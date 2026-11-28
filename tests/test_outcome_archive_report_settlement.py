@@ -28,8 +28,8 @@ from segment_test_helpers import document, write_private
 
 from buildlimits import (
     outcome_archive_files,
-    outcome_archive_retain,
     outcome_record_encode,
+    outcome_segment_inventory,
 )
 from buildlimits.outcome_archive_exit import EXIT_TEMPFAIL, exit_status
 from buildlimits.outcome_segments import archive_name, segment_name
@@ -64,8 +64,8 @@ def _at_report_snapshot(
     before_read : Callable[[], None]
         The writer change to inject before every report active-file read.
     """
-    real_snapshot = outcome_archive_retain.settled_snapshot
-    real_active = outcome_archive_retain.active_history
+    real_snapshot = outcome_segment_inventory.settled_snapshot
+    real_active = outcome_segment_inventory.active_history
     snapshots = 0
     armed = False
 
@@ -96,8 +96,10 @@ def _at_report_snapshot(
             before_read()
         return real_active(path, cutoff=cutoff, on_retry=on_retry)
 
-    monkeypatch.setattr(outcome_archive_retain, "settled_snapshot", snapshot_at_report)
-    monkeypatch.setattr(outcome_archive_retain, "active_history", active_at_report)
+    monkeypatch.setattr(
+        outcome_segment_inventory, "settled_snapshot", snapshot_at_report
+    )
+    monkeypatch.setattr(outcome_segment_inventory, "active_history", active_at_report)
 
 
 def test_the_final_report_retries_a_seal_at_its_active_read(

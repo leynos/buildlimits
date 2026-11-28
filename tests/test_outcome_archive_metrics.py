@@ -16,6 +16,7 @@ from buildlimits import (
     outcome_archive_retain,
     outcome_history,
     outcome_history_pin,
+    outcome_segment_inventory,
 )
 from buildlimits.metrics import Metrics
 from buildlimits.outcome_archive import RunOptions, inspect_store, run_archive
@@ -26,7 +27,6 @@ from buildlimits.outcome_archive_evictions import EVICTION_CAUSES, eviction_coun
 from buildlimits.outcome_archive_history import ActiveHistory
 from buildlimits.outcome_archive_lock import ArchiveLock
 from buildlimits.outcome_archive_report import Maintenance, RunReport
-from buildlimits.outcome_archive_retain import settled_snapshot
 from buildlimits.outcome_history import read_history
 from buildlimits.outcome_history_pin import (
     HISTORY_ATTEMPTS,
@@ -34,6 +34,7 @@ from buildlimits.outcome_history_pin import (
     pin_history,
 )
 from buildlimits.outcome_record_format import StoreHeader
+from buildlimits.outcome_segment_inventory import settled_snapshot
 from buildlimits.outcome_segments import SegmentLayout
 from buildlimits.retry_notice import report_retry
 
@@ -292,7 +293,7 @@ def test_a_snapshot_retry_names_its_attempt(
         read_inventory,
     )
     monkeypatch.setattr(
-        outcome_archive_retain, "active_history", lambda *_a, **_k: ActiveHistory()
+        outcome_segment_inventory, "active_history", lambda *_a, **_k: ActiveHistory()
     )
 
     inventory, _active, settled = settled_snapshot(layout(tmp_path), None, on_retry=log)

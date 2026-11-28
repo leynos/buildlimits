@@ -9,14 +9,12 @@ last permitted pass is confirmed settled rather than assumed.
 
 import collections.abc as cabc
 import datetime as dt
-import itertools
 import typing as typ
 from pathlib import Path
 
 from archive_cli_helpers import sealed_measured_source, sealed_source
 from archive_seal_helpers import (
     seal_active,
-    seal_five_rows_once,
     seal_on_each_archive,
     seal_one_row,
 )
@@ -36,9 +34,9 @@ from buildlimits import (
     outcome_archive_files,
     outcome_archive_quarantine,
     outcome_archive_retain,
+    outcome_segment_inventory,
 )
-from buildlimits.outcome_archive import inspect_store
-from buildlimits.outcome_archive_exit import EXIT_TEMPFAIL, exit_status
+from buildlimits.outcome_archive_exit import exit_status
 from buildlimits.outcome_segment_inventory import read_inventory
 from buildlimits.outcome_segments import archive_name, sidecar_name
 
@@ -203,6 +201,7 @@ def test_a_follow_up_replan_reports_the_pass_it_abandoned(
         return real(path, cutoff=cutoff, on_retry=on_retry)
 
     monkeypatch.setattr(outcome_archive_retain, "active_history", seal_second_read)
+    monkeypatch.setattr(outcome_segment_inventory, "active_history", seal_second_read)
     notices: list[tuple[str, int, str]] = []
 
     def record(operation: str, attempt: int, category: str) -> None:
@@ -288,111 +287,3 @@ def test_the_last_permitted_pass_is_confirmed_settled(
     assert len(archives(tmp_path)) == 4, "each seal becomes its own archive"
     assert report.status == "ok", "a store settled by the last pass is not retryable"
     assert exit_status(report.status) == 0, "the timer records a successful firing"
-
-
-def test_inspection_retries_a_seal_at_its_active_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Inspection counts the sealed rows instead of a torn inventory pair.
-
-    A seal between inspection's inventory scan and its active read would leave
-    the pair counting neither the sealed copy nor the rows that left the active
-    file. The retried reading describes one version, so the report and the plan
-    agree with the store the inspector was shown.
-    """
-    _, store_layout = store_with_archive(tmp_path, 1)
-    seal_five_rows_once(store_layout, monkeypatch)
-
-    report = inspect_store(
-        layout(tmp_path),
-        policy(
-            segment_bytes=1_000_000,
-            max_age_days=30,
-            max_bytes=15_000_000_000,
-        ),
-    )
-
-    assert report.dry_run, "inspection never changes the store"
-    assert report.status == "ok", "the retried reading describes one version"
-    assert report.retained_records == 8, (
-        "the archive, the sealed source and the active rows all count"
-    )
-    assert report.observed_until == NOW + dt.timedelta(minutes=4), (
-        "the span reaches the newest row in the sealed source"
-    )
-    assert report.plan is not None, "inspection reports the plan it would run"
-    assert report.plan.archive == 1, "the sealed source discovered by the retry"
-    assert len(archives(tmp_path)) == 1, "inspection publishes nothing"
-
-
-def test_a_dry_run_retries_a_seal_at_its_active_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A dry run reports the same settled version inspection reports.
-
-    The report is built from the inventory and active file the plan was
-    planned against, so a seal between them cannot make the plan and its
-    figures describe different versions of the store.
-    """
-    _, store_layout = store_with_archive(tmp_path, 1)
-    seal_five_rows_once(store_layout, monkeypatch)
-
-    report = run(
-        tmp_path, policy(segment_bytes=1_000_000, max_age_days=30), dry_run=True
-    )
-
-    assert report.dry_run, "no file was changed"
-    assert report.status == "ok", "the retried reading describes one version"
-    assert report.retained_records == 8, (
-        "the archive, the sealed source and the active rows all count"
-    )
-    assert report.plan is not None, "a dry run reports the plan it would run"
-    assert report.plan.archive == 1, "the sealed source discovered by the retry"
-
-
-def test_inspection_reports_unsettled_when_no_snapshot_holds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Inspection never reports a plan from a store that keeps moving.
-
-    A writer that seals on every bounded reading leaves no inventory and
-    active pair describing one version. Reporting the last pair as a complete
-    inspection would undercount history, so inspection reports a retryable
-    result and no plan instead.
-    """
-    _, store_layout = store_with_archive(tmp_path, 1)
-    real = outcome_archive_retain.active_history
-    sequences = itertools.count(2)
-
-    def seal_on_every_read(
-        path: Path,
-        *,
-        cutoff: dt.datetime | None = None,
-        on_retry: cabc.Callable[[str, int, str], None] | None = None,
-    ) -> ActiveHistory:
-        """Seal one fresh source at every active read."""
-        seal_one_row(store_layout, next(sequences))
-        return real(path, cutoff=cutoff, on_retry=on_retry)
-
-    monkeypatch.setattr(outcome_archive_retain, "active_history", seal_on_every_read)
-
-    report = inspect_store(
-        layout(tmp_path),
-        policy(
-            segment_bytes=1_000_000,
-            max_age_days=30,
-            max_bytes=15_000_000_000,
-        ),
-    )
-
-    assert report.status == "unsettled", "no reading describes the whole store"
-    assert exit_status(report.status) == EXIT_TEMPFAIL, "the timer retries the run"
-    assert report.dry_run, "inspection is still a dry run"
-    assert report.plan is None, "no torn pair is reported as a plan"
-    assert report.limits is not None, "the configured limits are still reported"
-    assert report.limits.max_bytes == 15_000_000_000, (
-        "the configured budget is not replaced by an unset value"
-    )
-    assert report.budget_bytes == 15_000_000_000, (
-        "the report budget matches the reported limits"
-    )

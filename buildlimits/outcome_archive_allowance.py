@@ -12,16 +12,13 @@ the writers do.
 """
 
 import dataclasses as dc
-import os
 import typing as typ
 
-from buildlimits.outcome_archive_fs import open_private_regular
 from buildlimits.outcome_archive_rows import DocumentReader, iter_records
 from buildlimits.outcome_archive_trim import Trim, policy_drops
-from buildlimits.outcome_record_stream import LineStream
 
 if typ.TYPE_CHECKING:
-    from pathlib import Path
+    from buildlimits.outcome_record_stream import LineStream
 
 __all__ = [
     "PolicyDrops",
@@ -31,7 +28,7 @@ __all__ = [
 ]
 
 
-def composed_trim(source_path: Path, trim: Trim, *, is_compressed: bool) -> Trim:
+def composed_trim(stream: LineStream, trim: Trim, *, is_compressed: bool) -> Trim:
     """Return the trim the writing pass needs, measuring policy drops first.
 
     A byte allowance must be compared with the document that survives the
@@ -48,8 +45,9 @@ def composed_trim(source_path: Path, trim: Trim, *, is_compressed: bool) -> Trim
 
     Parameters
     ----------
-    source_path : Path
-        The plain or compressed document the writing pass will read.
+    stream : LineStream
+        The source rows, opened by the caller that owns the file. The pass
+        consumes the stream, so a caller that writes afterwards opens its own.
     trim : Trim
         The prefix policy to resolve.
     is_compressed : bool
@@ -64,13 +62,7 @@ def composed_trim(source_path: Path, trim: Trim, *, is_compressed: bool) -> Trim
     """
     if trim.allowed_bytes is None:
         return trim
-    descriptor, _metadata = open_private_regular(
-        source_path, os.O_RDONLY, enforce_mode=False
-    )
-    with os.fdopen(descriptor, "rb") as source:
-        drops = measure_policy_drops(
-            LineStream(source, is_compressed=is_compressed), trim
-        )
+    drops = measure_policy_drops(stream, trim)
     if not is_compressed:
         # The plain writer terminates every kept row, and the reader drops an
         # undecodable fragment. Normalizing the source size by both keeps the
@@ -137,6 +129,7 @@ def measure_policy_drops(stream: LineStream, trim: Trim) -> PolicyDrops:
     >>> import datetime as dt, io
     >>> from buildlimits.outcome_record_encode import encode_line
     >>> from buildlimits.outcome_record_format import StoreHeader
+    >>> from buildlimits.outcome_record_stream import LineStream
     >>> header = StoreHeader("s", dt.datetime(2026, 1, 1, tzinfo=dt.UTC))
     >>> text = encode_line(header) + chr(10)
     >>> measure_policy_drops(LineStream(io.BytesIO(text.encode())), Trim())

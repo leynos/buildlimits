@@ -116,18 +116,20 @@ def unsettled_report(
 
 
 def unfinished_report(
-    started_at: dt.datetime,
     fault: Unfinished,
     context: ArchiveContext,
     *,
     dry_run: bool = False,
+    baseline_written: bool = False,
 ) -> RunReport:
     """Build a report for a run that could not start or complete.
 
     The effective limits are reported even when no run happened, so a caller
     that only reads the failure document still learns the policy in force. The
     dry-run marker is carried too: an inspection that could not start changed
-    no file, and its report must not read as a run that did.
+    no file, and its report must not read as a run that did. A locked fault may
+    still have recorded this firing's clock baseline before it was reported, so
+    the caller passes whether that write succeeded.
 
     Returns
     -------
@@ -140,14 +142,14 @@ def unfinished_report(
         operation=context.operation,
         clock_skew=context.clock_skew,
         clock_baseline_unreadable=context.clock_baseline_unreadable,
-        started_at=started_at,
+        started_at=context.now,
         finished_at=context.clock(),
         dry_run=dry_run,
         budget_bytes=limits.max_bytes,
         limits=limits,
         maintenance=Maintenance(
             state_written=False,
-            baseline_written=False,
+            baseline_written=baseline_written,
             reason=fault.reason,
         ),
         reason=fault.reason,

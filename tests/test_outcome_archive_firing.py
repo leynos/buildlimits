@@ -29,6 +29,7 @@ if typ.TYPE_CHECKING:
     import pytest
 
     from buildlimits.outcome_archive_report import RunStatus
+    from buildlimits.outcome_segments import SegmentLayout
 
 
 def _report(
@@ -132,6 +133,56 @@ def test_the_persisted_report_names_a_failed_baseline_write(
     )
 
 
+def _archive_run_with_boot(store_layout: SegmentLayout) -> RunReport:
+    """Run the archive operation with one fixed boot reading.
+
+    Returns
+    -------
+    RunReport
+        The run's report.
+    """
+    return outcome_archive.run_archive(
+        store_layout,
+        policy(1_000_000),
+        options=RunOptions(now=NOW, boot_id=lambda: "boot", boottime=lambda: 100.0),
+    )
+
+
+def _out_of_space(*_args: object, **_kwargs: object) -> typ.NoReturn:
+    """Fail as a full filesystem would once the lock is held."""
+    raise outcome_archive_lock.NoHeadroomError(28, "no space left")
+
+
+def _fault_after_the_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, write_fails: bool
+) -> RunReport:
+    """Run the archive into one post-lock NoHeadroomError.
+
+    Returns
+    -------
+    RunReport
+        The failure report the fault produced.
+    """
+    store_layout = layout(tmp_path)
+    reading = outcome_archive_clock_guard.ClockReading(
+        boot_id="boot", wall=NOW, boottime=100.0
+    )
+    monkeypatch.setattr(
+        outcome_archive_clock_state,
+        "read_baseline",
+        lambda _layout: BaselineRead(reading, "recorded"),
+    )
+    if write_fails:
+        monkeypatch.setattr(outcome_archive_clock_state, "write_baseline", refuse)
+    monkeypatch.setattr(outcome_archive_execute, "execute_locked", _out_of_space)
+
+    return outcome_archive.run_archive(
+        store_layout,
+        policy(1_000_000),
+        options=RunOptions(now=NOW, boot_id=lambda: "boot", boottime=lambda: 100.0),
+    )
+
+
 def test_a_post_lock_fault_reports_the_locked_clock_decision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -153,12 +204,8 @@ def test_a_post_lock_fault_reports_the_locked_clock_decision(
         """Return the pre-lock reading, then a baseline another firing wrote."""
         return next(readings)
 
-    def out_of_space(*_args: object, **_kwargs: object) -> typ.NoReturn:
-        """Fail as a full filesystem would once the lock is held."""
-        raise outcome_archive_lock.NoHeadroomError(28, "no space left")
-
     monkeypatch.setattr(outcome_archive_clock_state, "read_baseline", read_baseline)
-    monkeypatch.setattr(outcome_archive_execute, "execute_locked", out_of_space)
+    monkeypatch.setattr(outcome_archive_execute, "execute_locked", _out_of_space)
     options = RunOptions(now=NOW, boot_id=lambda: "boot", boottime=lambda: 100.0)
 
     report = run_retain(store_layout, policy(1_000_000), options)
@@ -167,6 +214,22 @@ def test_a_post_lock_fault_reports_the_locked_clock_decision(
     assert report.clock_skew is True, (
         "the report carries the locked decision, not the pre-lock one"
     )
+    assert report.maintenance.baseline_written is True, (
+        "the baseline recorded after the fault is reported as written"
+    )
+
+
+def test_a_post_lock_fault_reports_a_failed_baseline_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A baseline that could not be recorded is named in the fault report."""
+    report = _fault_after_the_lock(tmp_path, monkeypatch, write_fails=True)
+
+    assert report.status == "no_headroom", "the operational fault keeps its status"
+    assert report.maintenance.baseline_written is False, (
+        "the report does not claim a baseline it never wrote"
+    )
+    assert report.reason == "no_headroom", "the operational reason is preserved"
 
 
 def test_a_busy_lock_reports_the_pre_lock_decision(
@@ -189,11 +252,7 @@ def test_a_busy_lock_reports_the_pre_lock_decision(
 
     monkeypatch.setattr(outcome_archive_lock.ArchiveLock, "__enter__", busy)
 
-    report = outcome_archive.run_archive(
-        store_layout,
-        policy(1_000_000),
-        options=RunOptions(now=NOW, boot_id=lambda: "boot", boottime=lambda: 100.0),
-    )
+    report = _archive_run_with_boot(store_layout)
 
     assert report.status == "busy", "the lock is still held by another firing"
     assert report.clock_skew is False, "no locked decision exists to report"
@@ -203,7 +262,7 @@ def test_a_reading_that_never_settles_reports_unsettled_and_records_the_baseline
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A moving store is retryable, and the firing still records its reading."""
-    from buildlimits import outcome_archive_retain
+    from buildlimits import outcome_segment_inventory
     from buildlimits.outcome_archive_history import ActiveHistory
     from buildlimits.outcome_segment_inventory import Inventory
 
@@ -213,7 +272,7 @@ def test_a_reading_that_never_settles_reports_unsettled_and_records_the_baseline
         """Describe a store that changed across every bounded reading."""
         return Inventory(), ActiveHistory(), False
 
-    monkeypatch.setattr(outcome_archive_retain, "settled_snapshot", never_settles)
+    monkeypatch.setattr(outcome_segment_inventory, "settled_snapshot", never_settles)
 
     report = run_retain(store_layout, policy(1_000_000), RunOptions(now=NOW))
 

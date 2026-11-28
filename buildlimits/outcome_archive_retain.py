@@ -15,7 +15,6 @@ import typing as typ
 from buildlimits import outcome_archive_pending, outcome_segment_inventory
 from buildlimits.outcome_archive_active import active_history
 from buildlimits.outcome_archive_fs import is_proven_absent
-from buildlimits.outcome_archive_history import ActiveHistory
 from buildlimits.outcome_archive_plan import PlanInputs, PlanSummary, plan_run
 from buildlimits.outcome_archive_run import (
     ArchiveRun,
@@ -25,15 +24,10 @@ from buildlimits.outcome_archive_run import (
 )
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-    import datetime as dt
-
     from buildlimits.outcome_archive_pending import AppliedTrims
     from buildlimits.outcome_archive_plan import Plan
-    from buildlimits.outcome_segment_inventory import Inventory
-    from buildlimits.outcome_segments import SegmentLayout
 
-__all__ = ["retain", "settled_snapshot"]
+__all__ = ["retain"]
 
 # Follow-up planning passes one run may make after its plan is performed. The
 # first settles the sources this run archived, including a source the writer
@@ -47,11 +41,6 @@ __all__ = ["retain", "settled_snapshot"]
 # scan and the active-file read: the plan would count neither copy, so it is
 # abandoned and rebuilt from a fresh pair of reads.
 _MAX_RETAIN_PASSES = 3
-
-# Final-report readings retried when the writer moves a source out of the
-# active file between the inventory and active scans. Three readings cover a
-# seal on each attempt without making the report wait indefinitely.
-_SNAPSHOT_ATTEMPTS = 3
 
 
 class _InventoryChangedError(Exception):
@@ -240,55 +229,6 @@ def _replan(run: ArchiveRun) -> Plan:
             suppress_age=run.context.suppress_age,
         ),
     )
-
-
-def settled_snapshot(
-    layout: SegmentLayout,
-    floor: int | None,
-    *,
-    cutoff: dt.datetime | None = None,
-    on_retry: cabc.Callable[[str, int, str], None] | None = None,
-) -> tuple[Inventory, ActiveHistory, bool]:
-    """Read one inventory and active version for a plan or a report.
-
-    A seal between the inventory scan and the active-file read moves rows out
-    of the active file into a source the scan does not list, so the pair would
-    describe neither copy. Reading the inventory again after the active file
-    detects that move; the snapshot is accepted only when the two scans agree.
-    A seal after the second scan is harmless, because the active read and the
-    inventory then describe the store as it stood at that read.
-
-    Parameters
-    ----------
-    layout : SegmentLayout
-        The store's segment layout.
-    floor : int | None
-        The retention floor the inventory scan reports gaps from, or None when
-        the store has recorded none.
-    cutoff : datetime | None
-        The age cutoff to measure the active rows against, or None to count
-        the whole file. The returned history carries both figures either way.
-    on_retry : Callable[[str, int, str], None] | None
-        Receives each retried read's operation, attempt and category.
-
-    Returns
-    -------
-    tuple[Inventory, ActiveHistory, bool]
-        The last inventory and active readings, and whether they describe one
-        version of the store. A writer that keeps sealing across every attempt
-        leaves the caller to report an unsettled result so the timer retries.
-    """
-    inventory = outcome_segment_inventory.read_inventory(layout, retention_floor=floor)
-    active = ActiveHistory()
-    for attempt in range(_SNAPSHOT_ATTEMPTS):
-        active = active_history(layout.active, cutoff=cutoff, on_retry=on_retry)
-        after = outcome_segment_inventory.read_inventory(layout, retention_floor=floor)
-        if after == inventory:
-            return inventory, active, True
-        inventory = after
-        if on_retry is not None:
-            on_retry("snapshot", attempt + 1, "inventory_changed")
-    return inventory, active, False
 
 
 def _follow_up_run(run: ArchiveRun, plan: Plan) -> ArchiveRun:

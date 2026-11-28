@@ -123,6 +123,19 @@ maintenance pass is repaired rather than trusted.
       archive. The splits pushed two more modules over the line, so the
       deletion-fault suite moved to
       `tests/test_outcome_archive_delete_faults.py`.
+- [x] EP-6 (formal review round 4): the four inline findings and four
+      pre-merge rows are addressed. A post-lock fault now reports whether the
+      baseline write that followed it succeeded; a failed marker withdrawal
+      writes a `*.removed.cancelled` record so the leftover marker is inert,
+      and a failure of both routes propagates as a maintenance fault;
+      `settled_snapshot` moved to `outcome_segment_inventory`;
+      `composed_trim` takes an open `LineStream` and the allowance module is
+      free of filesystem imports; the guide corrects the clock example, the
+      baseline-failure wording, the `retention_run` event, `last-retain.json`
+      and the `outcome_store_clock` row. Tests cover the cancellation route,
+      the double-failure fault, the in-memory allowance, and the
+      baseline-write result. The settlement suite was split so every file stays
+      under the 400-line bound.
 - [ ] EP-6 (remaining): hosted CI green, CodeRabbit confirmation, readiness,
       merge.
 

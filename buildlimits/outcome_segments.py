@@ -49,6 +49,7 @@ __all__ = [
     "SEQUENCE_NAME",
     "SegmentLayout",
     "archive_name",
+    "cancelled_removal_name",
     "maintenance_prefix",
     "removed_marker_name",
     "replacing_name",
@@ -174,6 +175,26 @@ def removed_marker_name(sequence: int) -> str:
     'segment-000000000007.jsonl.removed'
     """
     return _named(sequence, ".removed")
+
+
+def cancelled_removal_name(sequence: int) -> str:
+    """Return the record that cancels a removal marker whose unlink failed.
+
+    A marker is withdrawn by unlinking it; when that fails, this record makes
+    the marker inert without needing to remove it, so a sequence the store
+    still holds cannot later be excused by the leftover marker.
+
+    Returns
+    -------
+    str
+        A zero-padded ``segment-<sequence>.jsonl.removed.cancelled`` name.
+
+    Examples
+    --------
+    >>> cancelled_removal_name(7)
+    'segment-000000000007.jsonl.removed.cancelled'
+    """
+    return _named(sequence, ".removed.cancelled")
 
 
 def sealed_marker_name(sequence: int) -> str:

@@ -167,8 +167,10 @@ def _attempt_run(context: ArchiveContext, selected: RunOptions) -> RunReport:
     """
     started = context.now
     # A fault raised after the lock is taken must report the clock decision the
-    # locked attempt used. Until then, only the pre-lock decision exists.
+    # locked attempt used. Until then, only the pre-lock decision exists. The
+    # baseline write that follows such a fault is reported the same way.
     report_context = context
+    baseline_written = False
     try:
         if selected.dry_run:
             # A dry run mutates nothing, so it may plan without the lock and
@@ -182,25 +184,36 @@ def _attempt_run(context: ArchiveContext, selected: RunOptions) -> RunReport:
             # acquired the lock.
             locked = outcome_archive_firing.guarded(context, selected, started)
             report_context = locked.context
-            with outcome_archive_firing.record_on_failure(
-                locked.context.layout, locked.reading
-            ):
+            try:
                 return outcome_archive_execute.execute_locked(
                     locked.context, started, locked.reading
                 )
+            except BaseException:
+                # The fault is reported by the handlers below; the baseline is
+                # still recorded, and its result belongs in that report.
+                baseline_written = outcome_archive_firing.record_quietly(
+                    locked.context.layout, locked.reading
+                )
+                raise
     except outcome_archive_lock.ArchiveBusyError:
         # Raised before the lock is held, so no locked decision exists.
-        return unfinished_report(started, BUSY, context, dry_run=selected.dry_run)
+        return unfinished_report(BUSY, context, dry_run=selected.dry_run)
     except outcome_archive_lock.NoHeadroomError:
         return unfinished_report(
-            started, NO_HEADROOM, report_context, dry_run=selected.dry_run
+            NO_HEADROOM,
+            report_context,
+            dry_run=selected.dry_run,
+            baseline_written=baseline_written,
         )
     except UnknownActiveHistoryError:
         # The record cap counts the writer's unsealed rows. A run that cannot
         # read them cannot show the store is within the cap, so it reports an
         # operational failure rather than counting the active file as empty.
         return unfinished_report(
-            started, UNREADABLE, report_context, dry_run=selected.dry_run
+            UNREADABLE,
+            report_context,
+            dry_run=selected.dry_run,
+            baseline_written=baseline_written,
         )
     except OSError as error:
         # The headroom check reads free space once, before the pass, so the
@@ -209,8 +222,8 @@ def _attempt_run(context: ArchiveContext, selected: RunOptions) -> RunReport:
         reason = outcome_archive_evict.failure_reason(error)
         status: RunStatus = "no_headroom" if reason == "no_headroom" else "failed"
         return unfinished_report(
-            started,
             Unfinished(status, reason),
             report_context,
             dry_run=selected.dry_run,
+            baseline_written=baseline_written,
         )

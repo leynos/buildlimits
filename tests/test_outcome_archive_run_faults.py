@@ -8,6 +8,7 @@ per-operation suites cannot show that a failure leaves the rest of the plan
 intact.
 """
 
+import datetime as dt
 import errno
 import typing as typ
 from pathlib import Path
@@ -29,10 +30,14 @@ from buildlimits.outcome_archive_verify import OutputFaultError, SegmentFaultErr
 from buildlimits.outcome_segments import segment_name
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     import pytest
 
     from buildlimits.outcome_archive_context import ActionResult, ArchiveContext
-    from buildlimits.outcome_segment_inventory import SegmentEntry
+    from buildlimits.outcome_archive_history import ActiveHistory
+    from buildlimits.outcome_segment_inventory import Inventory, SegmentEntry
+    from buildlimits.outcome_segments import SegmentLayout
 
 
 def test_a_duplicate_pair_is_settled_by_the_run(tmp_path: Path) -> None:
@@ -123,14 +128,34 @@ def test_an_unreadable_source_is_recorded_as_unreadable(
 
 
 def _deflate_after_the_work(monkeypatch: pytest.MonkeyPatch, errno_value: int) -> None:
-    """Make the post-work measurement fail with the supplied filesystem error."""
-    from buildlimits import outcome_archive_execute
+    """Make the post-work measurement fail with the supplied filesystem error.
 
-    def refuse_report(*_args: object, **_kwargs: object) -> typ.NoReturn:
-        """Fail the report measurement after the archives were published."""
-        raise OSError(errno_value, "injected failure")
+    The plan's snapshot is real; the report's read of the store is the one that
+    meets the fault, so the test exercises the real measurement path rather
+    than a replaced report builder.
+    """
+    from buildlimits import outcome_segment_inventory
 
-    monkeypatch.setattr(outcome_archive_execute, "_report", refuse_report)
+    real = outcome_segment_inventory.settled_snapshot
+    calls = 0
+
+    def deflate_on_report(
+        store_layout: SegmentLayout,
+        floor: int | None,
+        *,
+        cutoff: dt.datetime | None = None,
+        on_retry: cabc.Callable[[str, int, str], None] | None = None,
+    ) -> tuple[Inventory, ActiveHistory, bool]:
+        """Fail the second snapshot, which the report takes."""
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise OSError(errno_value, "injected failure")
+        return real(store_layout, floor, cutoff=cutoff, on_retry=on_retry)
+
+    monkeypatch.setattr(
+        outcome_segment_inventory, "settled_snapshot", deflate_on_report
+    )
 
 
 def test_a_full_filesystem_after_the_work_stays_retryable(

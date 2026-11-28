@@ -301,11 +301,12 @@ def _write_temp(source_path: Path, descriptor: int, trim: Trim) -> ArchiveFacts:
         The facts describing the bytes written.
     """
     with os.fdopen(descriptor, "wb") as sink:
-        measured = composed_trim(source_path, trim, is_compressed=False)
         source_descriptor, _metadata = open_private_regular(
             source_path, os.O_RDONLY, enforce_mode=False
         )
         with os.fdopen(source_descriptor, "rb") as source:
+            measured = composed_trim(LineStream(source), trim, is_compressed=False)
+            source.seek(0)
             facts = _write_plain(LineStream(source), sink, measured)
             sink.flush()
             os.fsync(sink.fileno())

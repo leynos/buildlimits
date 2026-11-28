@@ -254,13 +254,16 @@ def _write_temp(
     # that are not private regular files, and that rejection must not leak the
     # temporary's descriptor.
     with os.fdopen(descriptor, "wb") as sink:
-        trim = composed_trim(
-            source_path, options.trim, is_compressed=options.is_compressed
-        )
         source_descriptor, _metadata = open_private_regular(
             source_path, os.O_RDONLY, enforce_mode=False
         )
         with os.fdopen(source_descriptor, "rb") as source:
+            trim = composed_trim(
+                LineStream(source, is_compressed=options.is_compressed),
+                options.trim,
+                is_compressed=options.is_compressed,
+            )
+            source.seek(0)
             facts = write_archive(
                 LineStream(source, is_compressed=options.is_compressed),
                 sink,

@@ -167,7 +167,7 @@ def _plan(
     layout = context.layout
     cutoff = None if context.suppress_age else context.policy.cutoff(context.now)
     floor = outcome_segment_state.read_retention_floor(layout)
-    inventory, active, settled = outcome_archive_retain.settled_snapshot(
+    inventory, active, settled = outcome_segment_inventory.settled_snapshot(
         layout, floor.sequence, cutoff=cutoff, on_retry=context.on_retry
     )
     return (
@@ -269,7 +269,7 @@ def _report(
     cutoff = (
         None if run.context.suppress_age else run.context.policy.cutoff(run.started_at)
     )
-    final, final_active, snapshot_settled = outcome_archive_retain.settled_snapshot(
+    final, final_active, snapshot_settled = outcome_segment_inventory.settled_snapshot(
         layout,
         floor,
         cutoff=cutoff,

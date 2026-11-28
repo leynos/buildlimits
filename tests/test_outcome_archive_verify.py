@@ -339,7 +339,7 @@ def test_an_unterminated_final_row_costs_the_newline_its_rewrite_restores(
     source.write_bytes(document[:-1])
 
     trim = composed_trim(
-        source,
+        LineStream(io.BytesIO(document[:-1])),
         Trim(allowed_bytes=len(document) - 1, source_bytes=len(document) - 1),
         is_compressed=False,
     )

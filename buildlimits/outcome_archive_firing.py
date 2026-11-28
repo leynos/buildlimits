@@ -7,7 +7,6 @@ choose entry points and map faults, and gives both operations one definition of
 when age eviction is withheld.
 """
 
-import contextlib
 import dataclasses as dc
 import typing as typ
 
@@ -19,14 +18,13 @@ from buildlimits import (
 )
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     import datetime as dt
 
     from buildlimits.outcome_archive_context import ArchiveContext
     from buildlimits.outcome_archive_report import RunOptions, RunReport
     from buildlimits.outcome_segments import SegmentLayout
 
-__all__ = ["Guarded", "guarded", "record", "record_on_failure"]
+__all__ = ["Guarded", "guarded", "record", "record_quietly"]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -116,19 +114,21 @@ def record(
     return report
 
 
-@contextlib.contextmanager
-def record_on_failure(
-    layout: SegmentLayout, reading: clock_guard.ClockReading
-) -> cabc.Generator[None]:
-    """Record the baseline when the locked run raises before it reports.
+def record_quietly(layout: SegmentLayout, reading: clock_guard.ClockReading) -> bool:
+    """Record the baseline for a run that is already failing.
 
     The report the caller builds afterwards names the fault that stopped the
-    run, so this second write has no result to modify. Failing to record it
+    run, so this write has no result to modify; its outcome is returned so the
+    report can say whether the baseline was recorded. Failing to record it
     leaves the store intact and can only make the next firing more cautious.
+
+    Returns
+    -------
+    bool
+        Whether the baseline was written.
     """
     try:
-        yield
-    except BaseException:
-        with contextlib.suppress(OSError):
-            clock_state.write_baseline(layout, reading)
-        raise
+        clock_state.write_baseline(layout, reading)
+    except OSError:
+        return False
+    return True

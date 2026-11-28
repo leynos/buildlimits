@@ -12,7 +12,6 @@ present proves nothing: the unlink may have been the step that failed, and the
 floor derivation ignores it.
 """
 
-import contextlib
 import os
 import re
 import typing as typ
@@ -25,6 +24,7 @@ from buildlimits.outcome_archive_fs import (
 )
 from buildlimits.outcome_segments import (
     archive_name,
+    cancelled_removal_name,
     removed_marker_name,
     segment_name,
 )
@@ -35,6 +35,7 @@ if typ.TYPE_CHECKING:
     from buildlimits.outcome_segments import SegmentLayout
 
 _REMOVED_RE = re.compile(r"^segment-(\d{12})\.jsonl\.removed$")
+_CANCELLED_RE = re.compile(r"^segment-(\d{12})\.jsonl\.removed\.cancelled$")
 
 __all__ = [
     "clear_covered",
@@ -93,41 +94,51 @@ def removed_sequences(directory: Path) -> frozenset[int]:
     if descriptor is None:
         return frozenset()
     sequences: set[int] = set()
+    cancelled: set[int] = set()
     try:
         with os.scandir(descriptor) as iterator:
             for entry in iterator:
                 if match := _REMOVED_RE.fullmatch(entry.name):
                     sequences.add(int(match.group(1)))
+                elif match := _CANCELLED_RE.fullmatch(entry.name):
+                    cancelled.add(int(match.group(1)))
     finally:
         os.close(descriptor)
-    return frozenset(sequences)
+    # A cancellation record makes its marker inert even when the marker could
+    # not be unlinked, so the sequence is never recorded as intentionally
+    # removed on the strength of a withdrawal that did not complete.
+    return frozenset(sequences - cancelled)
 
 
 def clear_covered(directory: Path, floor: int) -> None:
-    """Remove the markers a recorded floor already explains.
+    """Remove the records a recorded floor already explains.
 
     A marker is only needed until a floor records the deletion; afterwards the
     floor itself says the sequence was removed on purpose. A failure is
-    suppressed because the floor is already installed and a leftover marker
+    suppressed because the floor is already installed and a leftover record
     changes no decision the store makes.
 
     Parameters
     ----------
     directory : Path
-        The private archive directory holding the markers.
+        The private archive directory holding the records.
     floor : int
-        The recorded floor. Markers below it are removed.
+        The recorded floor. Records below it are removed.
     """
     try:
         covered = [
-            removed_marker_name(sequence)
+            name
             for sequence in sorted(removed_sequences(directory))
             if sequence < floor
+            for name in (
+                removed_marker_name(sequence),
+                cancelled_removal_name(sequence),
+            )
         ]
         if covered:
             remove_private_files(directory, covered)
     except OSError:
-        # The floor is the durable record; a marker left behind is harmless.
+        # The floor is the durable record; a leftover record is harmless.
         pass
 
 
@@ -135,9 +146,11 @@ def withdraw_removal(directory: Path, sequence: int) -> None:
     """Withdraw one removal marker whose unlink did not happen.
 
     A marker published before a failed unlink must not outlive the failure: it
-    would explain a later loss of a sequence the store still holds. A failure
-    to remove the marker is suppressed because the next maintenance run
-    reconciles it again.
+    would explain a later loss of a sequence the store still holds. Removing
+    the marker is the direct route; when that fails, a cancellation record is
+    written so the leftover marker is inert. A failure of both routes
+    propagates, and the maintenance run reports it rather than leaving a
+    marker that could excuse a loss.
 
     Parameters
     ----------
@@ -145,10 +158,19 @@ def withdraw_removal(directory: Path, sequence: int) -> None:
         The private archive directory the marker lives in.
     sequence : int
         The sequence whose removal did not complete.
+
+    Notes
+    -----
+    `OSError` propagates from the cancellation write when neither route
+    succeeds; the maintenance run then reports the fault.
     """
-    with contextlib.suppress(OSError):
-        # A marker left behind is reconciled by clear_restored.
+    try:
         remove_private_files(directory, [removed_marker_name(sequence)])
+    except OSError:
+        atomic_write_json(
+            directory / cancelled_removal_name(sequence),
+            {"schema": 1, "sequence": sequence},
+        )
 
 
 def withdraw_if_survived(directory: Path, sequence: int, path: Path) -> None:
@@ -179,7 +201,9 @@ def clear_restored(layout: SegmentLayout) -> None:
     A process can stop after publishing a marker and before its unlink, and a
     failed unlink leaves the same pair. The next maintenance run reconciles the
     two: a sequence that still has a sealed source or an archive was not
-    removed, so its marker must not explain a later loss.
+    removed, so its marker is withdrawn or cancelled and cannot explain a
+    later loss. A withdrawal that cannot be recorded propagates as `OSError`,
+    which the run reports as a maintenance fault.
 
     Parameters
     ----------

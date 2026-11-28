@@ -11,10 +11,11 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from outcome_archive_helpers import refuse_removal_without_unlinking
 from outcome_test_helpers import records_at
 from segment_test_helpers import document, store_layout, write_private
 
-from buildlimits import outcome_archive_state
+from buildlimits import outcome_archive_state, outcome_segment_removed
 from buildlimits.outcome_archive_fs import ensure_private_directory
 from buildlimits.outcome_archive_run import RunOutcome
 from buildlimits.outcome_segment_inventory import read_inventory
@@ -203,3 +204,49 @@ def test_a_marker_for_an_absent_sequence_survives_reconciliation(
     assert removed_sequences(files.archive_dir) == frozenset({3}), (
         "an absent sequence keeps the record of its removal"
     )
+
+
+def test_a_marker_that_cannot_be_unlinked_is_cancelled_instead(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancellation record makes a marker inert when its unlink fails.
+
+    The source is then lost for another reason; the leftover marker must not
+    turn that loss into an intentional removal.
+    """
+    files = _sealed_source(tmp_path, 1)
+    _sealed_source(tmp_path, 2)
+    record_removal(files.archive_dir, 1)
+    monkeypatch.setattr(
+        outcome_segment_removed,
+        "remove_private_files",
+        refuse_removal_without_unlinking,
+    )
+
+    withdraw_removal(files.archive_dir, 1)
+
+    assert removed_sequences(files.archive_dir) == frozenset(), (
+        "the cancellation record makes the leftover marker inert"
+    )
+    (files.sealed_dir / segment_name(1)).unlink()
+    inventory = read_inventory(files, retention_floor=1)
+    assert 1 in inventory.gaps, "the later loss is reported as a gap"
+
+
+def test_a_withdrawal_that_cannot_be_recorded_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both routes failing surfaces the fault instead of hiding it."""
+    files = _private_archive(tmp_path)
+    record_removal(files.archive_dir, 1)
+    monkeypatch.setattr(
+        outcome_segment_removed,
+        "remove_private_files",
+        refuse_removal_without_unlinking,
+    )
+    monkeypatch.setattr(
+        outcome_segment_removed, "atomic_write_json", refuse_removal_without_unlinking
+    )
+
+    with pytest.raises(OSError, match="injected removal failure"):
+        withdraw_removal(files.archive_dir, 1)

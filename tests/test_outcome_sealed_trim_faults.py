@@ -27,9 +27,11 @@ from outcome_sealed_helpers import sealed_source
 from outcome_test_helpers import attributed_record, records_at
 from segment_test_helpers import write_private
 
-from buildlimits import outcome_sealed_trim
+from buildlimits import outcome_sealed_trim, outcome_segment_removed
+from buildlimits.outcome_archive_fs import ensure_private_directory
 from buildlimits.outcome_archive_verify import ArchiveFacts
 from buildlimits.outcome_segment_inventory import read_inventory
+from buildlimits.outcome_segment_removed import record_removal
 from buildlimits.outcome_segments import (
     SEALED_TEMP_PREFIX,
     removed_marker_name,
@@ -276,9 +278,6 @@ def test_a_marker_left_by_a_crash_before_its_unlink_is_withdrawn(
     tmp_path: Path,
 ) -> None:
     """A restart reconciles a marker whose sequence is still present."""
-    from buildlimits.outcome_archive_fs import ensure_private_directory
-    from buildlimits.outcome_segment_removed import record_removal
-
     sealed_source(tmp_path, 1, records_at(NOW - dt.timedelta(hours=1), 1))
     files = layout(tmp_path)
     ensure_private_directory(files.archive_dir)
@@ -290,6 +289,37 @@ def test_a_marker_left_by_a_crash_before_its_unlink_is_withdrawn(
     assert not (files.archive_dir / removed_marker_name(1)).exists(), (
         "the present source withdraws the marker on the next run"
     )
+    floor = json.loads(files.retention_file.read_text(encoding="utf-8"))
+    assert floor["floor_sequence"] == 1, (
+        "the surviving sequence is not recorded as a removal"
+    )
+
+
+def test_a_withdrawal_that_cannot_be_recorded_fails_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A marker that can be neither removed nor cancelled stops the run.
+
+    Suppressing both failures would leave a marker that could excuse a later
+    loss of the sequence the store still holds.
+    """
+    sealed_source(tmp_path, 1, records_at(NOW - dt.timedelta(hours=1), 1))
+    files = layout(tmp_path)
+    ensure_private_directory(files.archive_dir)
+    record_removal(files.archive_dir, 1)
+    monkeypatch.setattr(
+        outcome_segment_removed,
+        "remove_private_files",
+        refuse_removal_without_unlinking,
+    )
+    monkeypatch.setattr(
+        outcome_segment_removed, "atomic_write_json", refuse_removal_without_unlinking
+    )
+
+    report = retain(tmp_path, policy(1_000_000, max_age_days=0, max_bytes=0))
+
+    assert report.status == "failed", "the maintenance fault stops the run"
+    assert report.reason == "unreadable", "the closed reason names the fault"
 
 
 def test_a_corrupt_unmeasured_source_is_quarantined(tmp_path: Path) -> None:
