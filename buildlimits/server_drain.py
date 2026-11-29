@@ -122,10 +122,10 @@ def _retire_query_state(watch: ServerWatch) -> None:
 def _record_retention(watch: ServerWatch, reading: DrainObservation) -> None:
     """Explain why tokens remain held and carry the root count to the trigger.
 
-    The reading is a success, so it neither counts as a failed attempt nor
-    installs operator guidance: the automatic trigger uses the root count and
-    the retained age to decide whether a stop is still a fallback worth
-    taking.
+    The reading is a success, so it does not count as a failed attempt. It does
+    install the live-work guidance, so status can name who must act when
+    automatic recovery is not pending; while one is pending the guidance keeps
+    the fallback wording that tells the operator to wait.
     """
     owners = watch.admission.counts().cached_moving
     if reading.is_verified_empty:
@@ -142,6 +142,10 @@ def _record_retention(watch: ServerWatch, reading: DrainObservation) -> None:
     changed = fault != watch.drain_fault or watch.drain_fault_kind != "live_work"
     watch.drain_fault = fault
     watch.drain_fault_kind = "live_work"
+    # The guidance depends on whether automatic recovery is pending: the
+    # fallback wording while it is, the operator command otherwise. Manual
+    # policy and an exhausted outlook both make it the operator's call.
+    watch._action_kind = "live_work"
     watch._fault_roots = reading.active_compiles
     if changed:
         with contextlib.suppress(OSError):

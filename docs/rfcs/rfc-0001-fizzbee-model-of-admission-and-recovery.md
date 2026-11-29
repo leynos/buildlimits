@@ -236,23 +236,23 @@ Safety properties hold in every reachable state or transition; liveness
 properties hold under F1 to F7, and those that depend on the visible-roots
 grace also under F3a. Table 3 lists them.
 
-| ID  | Property                             | Statement                                                                                                                                                               |
-| --- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S1  | Stop safety                          | A stop is issued only with no cached group running or draining and a readable manager                                                                                   |
-| S2  | Token conservation                   | Tokens sum to capacity; held tokens partition into running, draining and server-drain groups; waiting requests hold none; a token returns once, after its scope empties |
-| S3  | Accounted release                    | A `SERVER_DRAIN` token is released only when visible work fits within what other cached groups can own, or on a stopped-and-empty accounting (ADR 012)                  |
-| S4  | Barrier ordering                     | A start is issued only with the barrier absent; the barrier stands from stop to restart                                                                                 |
-| S5  | Composition                          | No group is composed with the cache under a hold or after a negative reachability reading                                                                               |
-| S6  | Server work coverage                 | Live server work never exceeds the tokens held by cached groups (ADR 011[^7])                                                                                           |
-| S7  | Unhealthy quiescence                 | Nothing launches while the supervisor is unhealthy                                                                                                                      |
-| S8  | Explainable retention                | A retained token with a waiting request and no transaction always has a reason in status                                                                                |
-| S9  | Fault persistence                    | A refused restart's fault stays in status until a later transaction ends cleanly                                                                                        |
-| L1  | Retained drains do not starve demand | Under the `starved` policy, always eventually no token is in `SERVER_DRAIN` or nothing waits for one: `GF (server_drain = 0 ∨ ¬queue_waiting)` (RC5)                    |
-| L2  | Queue progress                       | The tracked request, unless cancelled or refused by a health failure, is eventually admitted                                                                            |
-| L3  | Transactions complete                | Every opened transaction eventually returns to idle                                                                                                                     |
-| L4a | Refusal justified                    | A request refused at once is refused only on a faulted manager transport                                                                                                |
-| L4b | Operator requests complete           | An accepted operator request eventually ends in a completed transaction or accounted tokens                                                                             |
-| R1  | Proportionate rest                   | After a clean ending the trigger is eligible within the settle units                                                                                                    |
+| ID  | Property                             | Statement                                                                                                                                                                                     |
+| --- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1  | Stop safety                          | A stop is issued only with no cached group running or draining and a readable manager                                                                                                         |
+| S2  | Token conservation                   | Tokens sum to capacity; held tokens partition into running, draining and server-drain groups; waiting requests hold none; a token returns once, after its scope empties                       |
+| S3  | Accounted release                    | A `SERVER_DRAIN` token is released only while more tokens are draining than there are visible trees beyond what other cached groups can cover, or on a stopped-and-empty accounting (ADR 012) |
+| S4  | Barrier ordering                     | A start is issued only with the barrier absent; the barrier stands from stop to restart                                                                                                       |
+| S5  | Composition                          | No group is composed with the cache under a hold or after a negative reachability reading                                                                                                     |
+| S6  | Server work coverage                 | Live server work never exceeds the tokens held by cached groups (ADR 011[^7])                                                                                                                 |
+| S7  | Unhealthy quiescence                 | Nothing launches while the supervisor is unhealthy                                                                                                                                            |
+| S8  | Explainable retention                | A retained token with a waiting request and no transaction always has a reason in status                                                                                                      |
+| S9  | Fault persistence                    | A refused restart's fault stays in status until a later transaction ends cleanly                                                                                                              |
+| L1  | Retained drains do not starve demand | Under the `starved` policy, always eventually no token is in `SERVER_DRAIN` or nothing waits for one: `GF (server_drain = 0 ∨ ¬queue_waiting)` (RC5)                                          |
+| L2  | Queue progress                       | The tracked request, unless cancelled or refused by a health failure, is eventually admitted                                                                                                  |
+| L3  | Transactions complete                | Every opened transaction eventually returns to idle                                                                                                                                           |
+| L4a | Refusal justified                    | A request refused at once is refused only on a faulted manager transport                                                                                                                      |
+| L4b | Operator requests complete           | An accepted operator request eventually ends in a completed transaction or accounted tokens                                                                                                   |
+| R1  | Proportionate rest                   | After a clean ending the trigger is eligible within the settle units                                                                                                                          |
 
 _Table 3: Safety (S), liveness (L) and bounded-response (R) properties._
 

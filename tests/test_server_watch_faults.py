@@ -144,6 +144,30 @@ def test_a_cleared_fault_clears_the_root_proof() -> None:
     )
 
 
+def test_a_readable_live_retention_names_the_operator_command() -> None:
+    """A live retention with no pending recovery keeps the mandatory guidance."""
+    watch = _watch(FakeServer(load=1), _draining(b"a"))
+    watch.drained_tokens()
+    assert "build-limits-recover" in (watch.recovery_action or ""), (
+        "with no automatic recovery pending, the operator command is named"
+    )
+
+
+def test_a_readable_live_retention_is_a_fallback_while_recovery_pends() -> None:
+    """The same retention reads as a fallback while the trigger will act."""
+    server = FakeServer(load=1)
+    watch = ServerWatch(
+        typ.cast("DetachedCacheBackend", server),
+        _draining(b"a"),
+        "sccache",
+        typ.cast("CacheBackend", server),
+        automatic_recovery_pending=lambda: True,
+    )
+    watch.drained_tokens()
+    assert watch.recovery_action_is_fallback, "the supervisor will recover itself"
+    assert "pending" in (watch.recovery_action or ""), "the guidance says to wait"
+
+
 def _procfs(root: Path, stat_texts: dict[int, str]) -> None:
     """Stage the ``/proc/<pid>/stat`` files a fixture process tree needs."""
     for pid, stat_text in stat_texts.items():

@@ -1180,9 +1180,11 @@ admission readiness. The status fields describe separate signals:
 - `drain_attempts` counts failed drain checks and resets when the drain fault
   clears. A successful live reading that still retains work is not a failed
   attempt.
-- `recovery_action` gives operator guidance once the retry threshold is reached.
-  `recovery_action_is_fallback` is true when that command is only a fallback
-  because automatic recovery is pending. This guidance can be delayed and can
+- `recovery_action` gives operator guidance. A readable live retention names it
+  at once, as the fallback wording while automatic recovery is pending and the
+  operator command otherwise; a failed drain check names it once the retry
+  threshold is reached. `recovery_action_is_fallback` is true when that command
+  is only a fallback because automatic recovery is pending. This guidance can
   change independently of admission classification, which uses the immediate
   fault and current recovery outlook.
 - `admission.state` is the readiness classification shown below.
@@ -1458,8 +1460,10 @@ g2 running (cached): cargo build in /home/owner/other, 30.0s
 ```
 
 Here one tree is the running group's own compilation and one is the ended
-group's orphan. When either ends, the count falls to the running groups'
-capacity and the retained token returns on the next one-second poll. The
+group's orphan. When the orphan ends, the count falls to the running group's
+capacity and the retained token returns on the next one-second poll. If the
+running group finishes first instead, its own token returns and the orphan's
+token stays held, because no cached owner remains to cover it. The
 `cache recovery idle` line is the fallback: if the orphan never ends, reaching
 the stale limit opens the automatic transaction. Its stop still waits for
 cached compiles to finish, and visible roots can delay it for the additional
