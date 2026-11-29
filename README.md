@@ -21,8 +21,8 @@ one build at a time.
   user process, not negotiated build by build.
 - **Nothing to rewrite**: Cargo already calls `RUSTC_WRAPPER` and `RUSTDOC`;
   buildlimits slots in there.
-- **Honest accounting**: a token returns only once every process in its
-  compiler scope has exited, including work detached into sccache.
+- **Honest accounting**: a token returns once its compiler scope is empty and
+  no visible cache work beyond the other cached groups' capacity still needs it.
 - **A choice of cache backend**: `sccache` with a server this supervisor
   manages, `kache` with a daemon somebody else runs, or no cache at all.
 - **Visible queueing**: waiting builds say so, and `build-limits-status` shows

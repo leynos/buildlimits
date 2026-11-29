@@ -138,7 +138,7 @@ def _combined(_report: int, directory: str) -> object:
 def _poll_drain(supervisor: Supervisor, state: _FaultState) -> None:
     """Advance beyond the retry deadline before checking retained server tokens."""
     state.now += 31
-    supervisor._apply(supervisor.server.drained_tokens())
+    supervisor._apply(supervisor.server.release_drained_tokens())
 
 
 def _pressure_drain(
@@ -183,7 +183,7 @@ def _recover_cache(
     state.stopped = True
     (path / "cache.service" / "cgroup.procs").write_text("")
     _poll_drain(supervisor, state)
-    supervisor._apply(supervisor.server.drained_tokens())
+    supervisor._apply(supervisor.server.release_drained_tokens())
     held["held_after_idle"] = supervisor.admission.tokens_held()
     return held
 

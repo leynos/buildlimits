@@ -206,7 +206,7 @@ well they can be foreseen.
 - `proc_trees.count_children` counts visible compiler roots in the server's
   control group, as a diagnostic only, inside
   `ManagedSccache._diagnostic_roots`. It runs only when the drain probe
-  (`ServerWatch.drained_tokens`, polled each second by
+  (`ServerWatch.release_drained_tokens`, polled each second by
   `supervisor_polling._poll_server`) finds a live service while a
   `SERVER_DRAIN` token waits. It counts trees, not groups, and includes the
   dep-info children of hits (C3), which can only raise it, so the zero-root

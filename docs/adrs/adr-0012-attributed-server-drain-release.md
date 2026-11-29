@@ -183,13 +183,15 @@ cover nothing. The clamped count means a server carrying more trees than every
 cached owner and draining token together can explain retains every token; extra
 clients below that threshold are still absorbed by the owners.
 
-`server_drain.drained_tokens` polls the observation once a second while a token
-waits. A successful reading that still leaves tokens held records a live-work
-fault whose text names the root and owner counts; the automatic recovery
-trigger reads that fault and the retained age exactly as before. A release
-journals the count and the reason, and emits `server_drain_released`. A failed
-reading keeps the existing manager and stopped-populated classifications and
-their guidance.
+`server_drain.release_drained_tokens` polls the observation once a second while
+a token waits. The poll is split into the read-only `drain_decision` and the
+command that applies it, with the mutable drain bookkeeping in
+`ServerWatch.drain`. A successful reading that still leaves tokens held records
+a live-work fault whose text names the root and owner counts; the automatic
+recovery trigger reads that fault and the retained age exactly as before. A
+release journals the observed roots, owners and count, and emits
+`server_drain_released`. A failed reading keeps the existing manager and
+stopped-populated classifications and their guidance.
 
 The recovery transaction's accounting phase no longer treats a zero token count
 as sufficient. It calls `ManagedSccache.accounted_drain` itself and advances
@@ -254,8 +256,11 @@ key on `drain_fault_kind`, `server_drain` and the recovery outlook.
   the owner both compile, so a spare slot does not make the release harmless.
   On a saturated host every owner normally has its own tree, which is the case
   the rule targets. The admission property test models every running cached
-  group as owning a compile, so it does not explore this case; the regression
-  test in `tests/test_admission_server_drain.py` pins the saturated-host scene.
+  group as owning a compile, so it does not explore this case.
+  `tests/test_server_release_properties.py` checks the release count,
+  oldest-first order, monotonicity and coverage over a generated range, and the
+  regression test in `tests/test_admission_server_drain.py` pins the
+  saturated-host scene.
 - A server shared with clients the supervisor did not admit can report more
   trees than the admitted groups and retained tokens together can explain. When
   the observed count reaches or exceeds `other_owners + len(draining)` the
@@ -282,6 +287,13 @@ key on `drain_fault_kind`, `server_drain` and the recovery outlook.
 - Whether live work should gain a dedicated metrics field. The existing
   `server_drain_released` record carries the released count and the admission
   gauges; no new label was needed for this decision.
+- CrossHair is not used for `server_release.releasable`. The rule's domain is a
+  heterogeneous group sequence whose `cached`, state and
+  `may_orphan_server_work` fields determine ownership; the Hypothesis property
+  in `tests/test_server_release_properties.py` generates that domain directly
+  and checks the release count, order, monotonicity and coverage. A symbolic
+  solver over dataclass sequences would need a bespoke completer and would not
+  express the capacity invariant more directly.
 
 ## Architectural rationale
 

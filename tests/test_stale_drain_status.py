@@ -280,7 +280,7 @@ def test_a_manager_fault_during_the_cooldown_shows_no_countdown(
         harness.tick()
         monkeypatch.setattr(harness.supervisor.recovery, "_cooling", harness.now + 60.0)
         assert idle_lines(harness), "a healthy retained drain counts down the cooldown"
-        harness.supervisor.server.drain_fault_kind = "manager"
+        harness.supervisor.server.drain.kind = "manager"
         assert status_recovery(harness)["cooling_for"] == pytest.approx(60.0), (
             "the cooldown itself is still reported"
         )

@@ -259,7 +259,7 @@ def test_an_emptied_kache_group_emits_no_server_drain_release(
         for effect in admission.group_emptied(launch.group_id)
         if isinstance(effect, ReturnToken)
     ]
-    drained = server_drain.drained_tokens(watch)
+    drained = server_drain.release_drained_tokens(watch)
 
     assert [effect.token for effect in returned] == [b"+"], (
         "the scenario is only meaningful if the emptied group gave its token back"

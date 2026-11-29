@@ -12,12 +12,14 @@ These documents take precedence over this guide when they disagree with it:
 
 - The design, the cache composition rules and the metrics schema are recorded
   upstream in dev-env-rocky: the [concurrent build limits RFC][rfc],
-  [ADR 011][adr-011] on sccache under compile admission, [ADR 012][adr-012] on
-  the provisioning collection and [ADR 013][adr-013] on compile-admission
-  metrics.
+  [upstream ADR 011][adr-011] on sccache under compile admission,
+  [upstream ADR 012][adr-012] on the provisioning collection and
+  [upstream ADR 013][adr-013] on compile-admission metrics.
 - [ADR 001](adrs/adr-0001-graceful-supervisor-restart.md) records how a
   supervisor restart cancels nothing: the graceful `SIGTERM` stop, the
   adapters' retry and the start-up stop of a live cache.
+- [ADR 012](adrs/adr-0012-attributed-server-drain-release.md) records the
+  local server-drain release rule and its capacity-attribution limit.
 - The [repository layout](repository-layout.md) names every path and its
   responsibility.
 - The [documentation style guide](documentation-style-guide.md) governs all
@@ -715,12 +717,15 @@ recovery paths annotate `DetachedCacheBackend`, not `ManagedSccache`, so that
 statement is enforced by the type checker: one of them reaching for a member
 only the sccache adapter has would fail `make typecheck`.
 
-`server_drain.drained_tokens` runs once a second while a token waits in
-`SERVER_DRAIN`. It reads `drain_observation` through `DrainMetrics`, asks
-`server_release.releasable` which groups the reading covers, and lets admission
-carry out the returns. A reading that still leaves tokens held records the
-live-work fault with its root count for the trigger; a failed reading records
-its own kind. A release journals the count and emits `server_drain_released`.
+`server_drain.release_drained_tokens` runs once a second while a token waits in
+`SERVER_DRAIN`. The poll is split: `drain_decision` reads `drain_observation`
+and asks `server_release.releasable` which groups the reading covers, writing
+nothing; the command then applies the decision through `DrainMetrics`,
+admission, the journal and `ServerWatch.drain`, the explicit `DrainState` that
+carries the retention, retry and guidance fields. A reading that still leaves
+tokens held records the live-work fault with its root count for the trigger; a
+failed reading records its own kind and backs off. A release journals the
+observed roots and owners, and emits `server_drain_released`.
 
 `in_scope_work` is the capability the object-holding paths read. `Supervisor`
 projects it once into `Admission(cache_detached=...)`, and the `SERVER_DRAIN`

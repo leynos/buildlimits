@@ -120,8 +120,8 @@ returns effects, and one `selectors` loop in `Supervisor` carries them out,
 with only the pool's blocking reads on a second thread, reported through a pipe
 (developer's guide §3 and §6). Each tick reaps leaders and notices emptied
 scopes, then polls the server once a second: the drain probe,
-`ServerWatch.drained_tokens`, runs before `CacheRecovery.tick`, which advances
-at most one phase step (`supervisor_polling._poll_server`). Only
+`ServerWatch.release_drained_tokens`, runs before `CacheRecovery.tick`, which
+advances at most one phase step (`supervisor_polling._poll_server`). Only
 `ManagedSccache.drain_observation`, on a live service, lets
 `Admission.server_activity` attribute visible work to the cached groups that
 can still own it and release the surplus tokens; a token stays held for a
@@ -417,7 +417,7 @@ one event-loop callback or one ordered tick sub-step.
 | Cancel          | `Admission.cancel`                          | Connection callback           |
 | LeaderExits     | `Groups.reap`, `Admission.leader_exited`    | `SIGCHLD` callback            |
 | ScopeEmpties    | `Groups.advance`, `Admission.group_emptied` | Tick, before the server poll  |
-| DrainProbe      | `ServerWatch.drained_tokens`                | Server poll, first            |
+| DrainProbe      | `ServerWatch.release_drained_tokens`        | Server poll, first            |
 | RecoveryStep    | `CacheRecovery.tick`, one `_step`           | Server poll, after DrainProbe |
 | OperatorRequest | `CacheRecovery.request`                     | Connection callback           |
 | CacheRefresh    | `ServerWatch.refresh_cache_mode`            | Cache poll                    |

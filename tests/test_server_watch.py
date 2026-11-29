@@ -26,11 +26,9 @@ class FakeServer:
     """A managed server whose answers are scripted.
 
     ``in_scope_work`` defaults to ``False`` because this fake stands in for a
-    detached server: the supervisor owns its service and composing against a
-    stopped one costs only a fallback notice. A backend whose work runs inside
-    the group's own scope, such as kache, sets it ``True`` — and then the
-    supervisor's composition decisions must treat a dead daemon as final rather
-    than as a possible slow answer.
+    detached server; a backend whose work runs inside the group's own scope,
+    such as kache, sets it ``True`` so composition treats a dead daemon as
+    final.
     """
 
     load: int | SccacheError = 0
@@ -99,9 +97,8 @@ def _watch(
 ) -> ServerWatch:
     """Watch a fake server for an admission state.
 
-    ``server`` is the detached adapter the drain paths query. ``backend`` is the
-    health port :meth:`ServerWatch.refresh_cache_mode` probes; it defaults to
-    the same fake for the cases that do not distinguish the two.
+    ``server`` is the detached adapter the drain paths query; ``backend`` is the
+    health port :meth:`ServerWatch.refresh_cache_mode` probes, defaulting to it.
     """
     return ServerWatch(
         typ.cast("DetachedCacheBackend", server),
@@ -146,13 +143,13 @@ def test_direct_mode_never_queries_the_server() -> None:
 def test_an_unknown_load_holds_the_server_drain_token() -> None:
     """A load that cannot be read returns no token."""
     watch = _watch(FakeServer(load=SccacheError("EACCES")), _draining(b"a"))
-    assert not watch.drained_tokens(), "an unknown load is not a zero load"
+    assert not watch.release_drained_tokens(), "an unknown load is not a zero load"
 
 
 def test_a_live_idle_server_returns_the_server_drain_token() -> None:
     """No visible compiler tree leaves nothing for the retained token to cover."""
     watch = _watch(FakeServer(load=0), _draining(b"a"))
-    assert watch.drained_tokens() == [ReturnToken(b"a")], (
+    assert watch.release_drained_tokens() == [ReturnToken(b"a")], (
         "an idle server no longer holds the ended group's work"
     )
     assert watch.admission.tokens_held() == 0, "the token returns to the pool"
@@ -161,7 +158,9 @@ def test_a_live_idle_server_returns_the_server_drain_token() -> None:
 def test_visible_work_with_no_other_owner_retains_the_server_drain_token() -> None:
     """The ended group's own compilation keeps its token until it finishes."""
     watch = _watch(FakeServer(load=1), _draining(b"a"))
-    assert not watch.drained_tokens(), "the visible tree may be the ended group's"
+    assert not watch.release_drained_tokens(), (
+        "the visible tree may be the ended group's"
+    )
     assert watch.admission.tokens_held() == 1, "the work remains covered"
     assert watch.drain_fault_kind == "live_work", "the reading explains the hold"
     assert "visible compiler root(s)" in (watch.drain_fault or ""), (
@@ -172,10 +171,10 @@ def test_visible_work_with_no_other_owner_retains_the_server_drain_token() -> No
 def test_verified_stopped_server_returns_the_token_once() -> None:
     """A stopped empty service accounts for all requests accepted before its stop."""
     watch = _watch(FakeServer(stopped=True), _draining(b"a"))
-    assert watch.drained_tokens() == [ReturnToken(b"a")], (
+    assert watch.release_drained_tokens() == [ReturnToken(b"a")], (
         "verified stop returns ownership"
     )
-    assert not watch.drained_tokens(), "the same token cannot be returned twice"
+    assert not watch.release_drained_tokens(), "the same token cannot be returned twice"
     assert watch.admission.tokens_held() == 0, (
         "no cached drain remains after accounting"
     )
@@ -184,7 +183,7 @@ def test_verified_stopped_server_returns_the_token_once() -> None:
 def test_no_waiting_token_means_no_query() -> None:
     """The load is only read while a server-drain token waits."""
     watch = _watch(FakeServer(load=SccacheError("never read")))
-    assert not watch.drained_tokens(), "nothing waits, so nothing is read"
+    assert not watch.release_drained_tokens(), "nothing waits, so nothing is read"
 
 
 def test_an_in_scope_cache_is_never_drained() -> None:
@@ -217,12 +216,12 @@ def test_metric_transitions_deduplicate_cache_polls(metrics, metric_sink) -> Non
     watch.metrics = metrics
     watch.refresh_cache_mode()
     watch.refresh_cache_mode()
-    watch.drained_tokens()
-    watch.drained_tokens()
+    watch.release_drained_tokens()
+    watch.release_drained_tokens()
     server.load = 0
     server.stopped = True
-    watch.drained_tokens()
-    watch.drained_tokens()
+    watch.release_drained_tokens()
+    watch.release_drained_tokens()
     assert [r["BUILD_LIMITS_EVENT"] for r in metric_sink.records] == [
         "cache_reachability",
         "cache_load_unknown",
@@ -244,7 +243,9 @@ def test_repeated_query_faults_are_bounded_then_a_live_reading_releases(
     watch = _watch(server, _draining(b"a"))
     watch.clock = lambda: now[0]
     for _ in range(8):
-        assert not watch.drained_tokens(), "failed accounting cannot return a token"
+        assert not watch.release_drained_tokens(), (
+            "failed accounting cannot return a token"
+        )
     assert server.drain_queries == 8, "the initial retries are finite"
     assert watch.recovery_action is not None, (
         "retry exhaustion requires explicit action"
@@ -254,12 +255,12 @@ def test_repeated_query_faults_are_bounded_then_a_live_reading_releases(
         "one fault and one action suffice"
     )
     for _ in range(100):
-        assert not watch.drained_tokens(), "backoff keeps unknown work covered"
+        assert not watch.release_drained_tokens(), "backoff keeps unknown work covered"
     assert server.drain_queries == 8, "same-clock ticks cannot flood the manager"
 
     now[0] = 30.0
     server.load = 0
-    assert watch.drained_tokens() == [ReturnToken(b"a")], (
+    assert watch.release_drained_tokens() == [ReturnToken(b"a")], (
         "a recovered manager now reads an idle server and returns the token"
     )
     assert watch.admission.tokens_held() == 0, "the live idle reading is attribution"
@@ -280,7 +281,9 @@ def test_live_cache_drain_diagnostic_does_not_report_a_manager_query_failure(
         ),
     )
     watch = ServerWatch(server, _draining(b"a"), "sccache", server)
-    assert not watch.drained_tokens(), "a live cache cannot prove completed work"
+    assert not watch.release_drained_tokens(), (
+        "a live cache cannot prove completed work"
+    )
     assert watch.drain_fault is not None, "the retained-work reason stays visible"
     assert "retained detached work" in watch.drain_fault, (
         "live work has a distinct reason"
@@ -316,7 +319,7 @@ def test_a_live_idle_cache_returns_its_token(
     fixture_cgroup(tmp_path, monkeypatch)
     server = _scripted(LIVE)
     watch = ServerWatch(server, _draining(b"a"), "sccache", server)
-    assert watch.drained_tokens() == [ReturnToken(b"a")], (
+    assert watch.release_drained_tokens() == [ReturnToken(b"a")], (
         "no visible compiler tree leaves nothing for the token to cover"
     )
     assert watch.drain_fault_kind is None, "a successful reading clears the kind"
@@ -330,7 +333,7 @@ def test_a_stopped_but_populated_cache_reports_its_own_kind(
     fixture_cgroup(tmp_path, monkeypatch)
     server = _scripted(STOPPED)
     watch = ServerWatch(server, _draining(b"a"), "sccache", server)
-    assert not watch.drained_tokens(), "surviving work keeps the token held"
+    assert not watch.release_drained_tokens(), "surviving work keeps the token held"
     assert watch.drain_fault_kind == "stopped_populated", (
         "a stopped populated service is its own kind"
     )
@@ -348,7 +351,9 @@ def test_an_unavailable_manager_reports_the_manager_kind() -> None:
         "fixture.service", Path("/fixture/socket"), UserManager(runner)
     )
     watch = ServerWatch(server, _draining(b"a"), "sccache", server)
-    assert not watch.drained_tokens(), "an unreadable state keeps the token held"
+    assert not watch.release_drained_tokens(), (
+        "an unreadable state keeps the token held"
+    )
     assert watch.drain_fault_kind == "manager", "transport faults are manager faults"
     assert watch.drain_attempts == 1, "one failed attempt is recorded"
     assert watch.drain_fault is not None, "the fault text is recorded"
@@ -366,7 +371,7 @@ def test_kind_specific_guidance_names_the_right_operator_action(
     populated.clock = lambda: now[0]
     # The first eight failures exhaust the limit and install the backoff.
     for _ in range(8):
-        populated.drained_tokens()
+        populated.release_drained_tokens()
     assert populated.drain_attempts == 8, "the guidance needs the exhausted limit"
     populated_action = populated.recovery_action or ""
     assert "control group still holds work" in populated_action, (
@@ -386,7 +391,7 @@ def test_kind_specific_guidance_names_the_right_operator_action(
     manager = ServerWatch(unreadable, _draining(b"a"), "sccache", unreadable)
     manager.clock = lambda: now[0]
     for _ in range(8):
-        manager.drained_tokens()
+        manager.release_drained_tokens()
     action = manager.recovery_action or ""
     assert action != populated_action, "distinct faults keep distinct guidance"
     assert "build-limits-recover" not in action, (

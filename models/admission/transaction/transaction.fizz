@@ -134,7 +134,7 @@ atomic fair action UncachedEnds:  # fairness: F2
 # ---------------------------------------------------------------------------
 # The supervisor's composite poll, F1: probe the retained work, then take at
 # most one recovery step, in the order D10 fixes for
-# `ServerWatch.drained_tokens` and `CacheRecovery.tick`.
+# `ServerWatch.release_drained_tokens` and `CacheRecovery.tick`.
 # ---------------------------------------------------------------------------
 
 atomic fair action SupervisorTick:  # fairness: F1
@@ -149,7 +149,7 @@ atomic fair action SupervisorTick:  # fairness: F1
   # maps: buildlimits.drain_guidance.stopped_populated
   # maps: buildlimits.drain_guidance.manager
 
-  # 1. `ServerWatch.drained_tokens`: probe the retained work. A successful
+  # 1. `ServerWatch.release_drained_tokens`: probe the retained work. A successful
   #    accounting releases every token it covers and is the observation
   #    `TokenReleasedByAccounting` exists to reach. The probe runs on every
   #    poll rather than on the production retry schedule: the model has no

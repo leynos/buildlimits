@@ -56,26 +56,29 @@ def _progress(sink: RecordingSink) -> list[dict[str, str]]:
 def test_due_cache_probe_counts_only_real_attempts_and_successful_recovery(
     supervisor: Supervisor,
     metric_sink: RecordingSink,
+    monkeypatch: pytest.MonkeyPatch,
     case: tuple[SccacheError, str, str, str],
 ) -> None:
     """Live cached work is pending while unknown accounting remains a fault."""
     error, state, recovered, failures = case
     cache = ScriptedCache([error, DrainObservation(0, is_verified_empty=False)])
     supervisor.server.server = typ.cast("DetachedCacheBackend", cache)
-    assert supervisor.server.drained_tokens() == [], "unaccounted work retains tokens"
+    assert supervisor.server.release_drained_tokens() == [], (
+        "unaccounted work retains tokens"
+    )
     assert supervisor.admission.tokens_held() == 1, "a probe fault never reclaims work"
     first = _progress(metric_sink)[0]
     assert first["BUILD_LIMITS_DRAIN_STATE"] == state, "the fault category is fixed"
     assert first["BUILD_LIMITS_DRAIN_FAILURES"] == failures, (
         "ordinary live work never increments the actual failure counter"
     )
-    supervisor.server._next_drain = 4.0
-    assert supervisor.server.drained_tokens() == [], (
+    monkeypatch.setattr(supervisor.server.drain, "next_poll", 4.0)
+    assert supervisor.server.release_drained_tokens() == [], (
         "before-deadline probes are skipped"
     )
     assert cache.calls == 1, "a skipped probe cannot manufacture an attempt"
-    supervisor.server._next_drain = 3.0
-    assert supervisor.server.drained_tokens() == [ReturnToken(b"a")], (
+    monkeypatch.setattr(supervisor.server.drain, "next_poll", 3.0)
+    assert supervisor.server.release_drained_tokens() == [ReturnToken(b"a")], (
         "a reading with no visible work releases the token"
     )
     records = _progress(metric_sink)
@@ -95,10 +98,10 @@ def test_no_wait_reset_never_claims_cache_recovery(
         DrainObservation(0, is_verified_empty=False),
     ])
     supervisor.server.server = typ.cast("DetachedCacheBackend", cache)
-    supervisor.server.drained_tokens()
+    supervisor.server.release_drained_tokens()
     recorded = tuple(metric_sink.records)
     supervisor.admission.groups.clear()
-    supervisor.server.drained_tokens()
+    supervisor.server.release_drained_tokens()
     assert tuple(metric_sink.records) == recorded, (
         "no waiting work emits no probe event"
     )
@@ -106,7 +109,7 @@ def test_no_wait_reset_never_claims_cache_recovery(
     supervisor.admission.groups["g2"] = Group(
         "g2", 2, b"b", True, state=GroupState.SERVER_DRAIN
     )
-    supervisor.server.drained_tokens()
+    supervisor.server.release_drained_tokens()
     assert _progress(metric_sink)[-1]["BUILD_LIMITS_DRAIN_STATE"] == "recovered", (
         "only the later actual stopped-empty query clears the observation fault"
     )

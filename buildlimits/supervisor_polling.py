@@ -41,7 +41,7 @@ def _poll_server(supervisor: Supervisor, now: float) -> None:
         # and it reads the cache's state before recovery can ask for a stop.
         # Recovery therefore runs afterwards: a token that this poll can
         # account for is returned without stopping a cache that is idle.
-        supervisor._apply(supervisor.server.drained_tokens())
+        supervisor._apply(supervisor.server.release_drained_tokens())
         supervisor.recovery.tick(now)
 
 
