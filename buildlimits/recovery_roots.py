@@ -13,11 +13,12 @@ opening policy, to keep both modules inside the size ceiling.
 
 import dataclasses
 
+from buildlimits.recovery_clock import RunSince
 from buildlimits.recovery_starvation import RECOVERY_ROOTS_GRACE_SECONDS
 
 
 @dataclasses.dataclass(slots=True)
-class VisibleRootsGrace:
+class VisibleRootsGrace(RunSince):
     """Measure how long roots have stayed visible with nothing cached moving.
 
     The clock starts at the first stop attempt of an automatic transaction
@@ -37,8 +38,6 @@ class VisibleRootsGrace:
     0.0
     """
 
-    since: float | None = None
-
     def observe(self, *, is_visible: bool, now: float) -> float:
         """Record one stop attempt's reading and return the elapsed time.
 
@@ -55,12 +54,7 @@ class VisibleRootsGrace:
             Seconds since the first such attempt of this unbroken run, or zero
             when the reading breaks the run.
         """
-        if not is_visible:
-            self.since = None
-            return 0.0
-        if self.since is None:
-            self.since = now
-        return now - self.since
+        return self.observe_run(is_running=bool(is_visible), now=now)
 
     def elapsed(self, now: float) -> float:
         """Read the elapsed time without recording an observation.
@@ -76,10 +70,6 @@ class VisibleRootsGrace:
             Seconds since the run began, or zero when none is running.
         """
         return 0.0 if self.since is None else now - self.since
-
-    def reset(self) -> None:
-        """Break the run, as a blocked stop or a transaction boundary does."""
-        self.since = None
 
 
 def roots_verdict(

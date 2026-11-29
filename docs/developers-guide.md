@@ -862,13 +862,16 @@ The staleness proof is a retained drain held without a break for
 `recovery_starvation.RetainedDrainAge` on its idle ticks and in its accounting
 phase, because admission holds no clock. The accounting observation retires the
 age when a transaction releases the drain, so a drain that returns before the
-next idle tick starts its own clock. The age is sound for the remaining token:
-attribution has already returned everything below the cached groups' capacity,
-so a token still held after the stale limit is covering work no owner can
-explain. `recovery_starvation.refusal` decides whether a transaction may open
-at all, and refuses only on a faulted manager transport. `blocked` decides
-whether the stop must wait, and adds the cached-moving clause. Opening early is
-safe because the open transaction holds new compiles off the cache.
+next idle tick starts its own clock. A partial release also restarts the age
+for the groups that remain: the trigger cannot identify which token the reading
+returned, so a newer drain never inherits an older one's staleness proof. The
+age is sound for the remaining token: attribution has already returned
+everything below the cached groups' capacity, so a token still held after the
+stale limit is covering work no owner can explain.
+`recovery_starvation.refusal` decides whether a transaction may open at all,
+and refuses only on a faulted manager transport. `blocked` decides whether the
+stop must wait, and adds the cached-moving clause. Opening early is safe
+because the open transaction holds new compiles off the cache.
 `recovery_starvation.proof` names which proof acted (`detached` or `stale`):
 the opening is journalled with its reason, which carries the retained age, and
 an age-opened transaction adds one to the `recovery_stale_openings` counter of

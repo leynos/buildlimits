@@ -119,5 +119,8 @@ def watch_and_recovery(
         hold_cache=watch.hold_cache,
         release_cache=watch.release_cache,
     )
+    # Installed after construction for the same reason as the watch's pending
+    # probe: the drain age belongs to the recovery machine built here.
+    watch.drain_age = recovery.drain_age
     holder.append(recovery)
     return watch, recovery

@@ -200,7 +200,10 @@ Start-up, the quiesce path and the strict accounting check are unchanged.
 The staleness trigger and the roots deadline remain. Under the new rule they
 fire only when work is visible beyond every cached group that could own it, for
 example a compilation that hangs inside the server, or when the count cannot be
-read at all.
+read at all. Because a reading returns the oldest tokens first, a partial
+release restarts the retained-drain age for the groups that remain: the trigger
+cannot identify which token the reading returned, so it never credits a newer
+drain with a released group's age.
 
 The opt-in systemd acceptance suite (`BUILD_LIMITS_HOST_ACCEPTANCE=1`)
 exercises both outcomes against a real user manager: two cancelled pre-spawn

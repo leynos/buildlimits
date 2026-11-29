@@ -93,6 +93,7 @@ def _release_accounted(watch: ServerWatch, reading: DrainObservation) -> list[Ef
     """
     _load_state(watch, unknown=False)
     _retire_query_state(watch)
+    owners = server_release.owner_count(watch.admission.groups.values())
     effects = watch.admission.server_activity(reading.active_compiles)
     released = sum(isinstance(effect, ReturnToken) for effect in effects)
     if released:
@@ -101,11 +102,15 @@ def _release_accounted(watch: ServerWatch, reading: DrainObservation) -> list[Ef
             **gauge_fields(watch.admission.counts()),
             released=released,
         )
-        _journal_release(watch, reading, released)
+        _journal_release(watch, reading, released, owners)
     if any(
         group.state is GroupState.SERVER_DRAIN
         for group in watch.admission.groups.values()
     ):
+        if released:
+            # The remaining groups start a fresh stale proof rather than
+            # inheriting the age of a group this reading released.
+            watch.drain_age.reset()
         _record_retention(watch, reading)
     else:
         _clear_drain_fault(watch)
@@ -154,14 +159,20 @@ def _record_retention(watch: ServerWatch, reading: DrainObservation) -> None:
 
 
 def _journal_release(
-    watch: ServerWatch, reading: DrainObservation, released: int
+    watch: ServerWatch,
+    reading: DrainObservation,
+    released: int,
+    owners: int,
 ) -> None:
-    """Record that the retained work no longer covers the tokens it held."""
+    """Record the attribution that returned the tokens, not a false proof."""
     name = mode_name(watch.cache_mode)
     if reading.is_verified_empty:
         detail = f"{name} service verified stopped and empty"
     else:
-        detail = f"{name} no longer holds visible work for an ended group"
+        detail = (
+            f"{name} attribution: {reading.active_compiles} visible compiler "
+            f"root(s), {owners} cached group(s) may own them"
+        )
     with contextlib.suppress(OSError):
         log(f"{detail}; {released} drain token(s) may return")
 

@@ -4,10 +4,9 @@ An interrupted cached compilation can leave accepted work inside the managed
 sccache server after its compiler scope has emptied. Admission holds that
 token while the server shows work no other cached group can own; attribution
 returns it when that work ends, and this module is the fallback for work that
-never ends or cannot be measured. It drives the intervention as a sequence of
-steps whose calls are bounded and whose retries are delayed: write the restart
-barrier, stop the cache, wait for the accounting, then clear the barrier and
-start the cache.
+never ends or cannot be measured. It drives the intervention as bounded,
+retried steps: write the restart barrier, stop the cache, wait for the
+accounting, then clear the barrier and start the cache.
 
 Only the two middle steps can fail, and neither releases a token. Time
 authorizes one thing only: an automatic stop whose visible roots outlast
@@ -122,7 +121,7 @@ class CacheRecovery:
     _last_fault: str | None = dc.field(default=None, init=False)
     _cooling: float = dc.field(default=0.0, init=False)
     _trigger: str = dc.field(default="manual", init=False)
-    _drain_age: recovery_starvation.RetainedDrainAge = dc.field(
+    drain_age: recovery_starvation.RetainedDrainAge = dc.field(
         default_factory=recovery_starvation.RetainedDrainAge, init=False
     )
     _roots_grace: recovery_roots.VisibleRootsGrace = dc.field(
@@ -151,7 +150,7 @@ class CacheRecovery:
             roots delay, and the :class:`~buildlimits.recovery_outlook.Outlook`.
         """
         outlook = recovery_outlook.outlook(
-            self._reading(now, seconds_since(self._drain_age.since, now)),
+            self._reading(now, seconds_since(self.drain_age.since, now)),
             is_idle=self._phase == "idle",
             has_attempts_left=self._attempts < RECOVERY_FAILURE_LIMIT,
         )
@@ -247,7 +246,7 @@ class CacheRecovery:
 
     def _starved(self, now: float) -> None:
         """Open the automatic transaction only for live-cache starvation."""
-        age = self._drain_age.observe(self.counts().server_drain, now=now)
+        age = self.drain_age.observe(self.counts().server_drain, now=now)
         reading = self._reading(now, age)
         reason = recovery_starvation.starvation(reading)
         if reason is not None:
@@ -317,9 +316,7 @@ class CacheRecovery:
             report_deadline_stop(waited, self._phase, self.metrics)
         self._advance("accounting", now)
 
-    # Bound rather than defined, so the stopped-empty proof lives beside the
-    # accounting check it performs; the signature and ``self`` binding are the
-    # ones the phase dispatch already expects.
+    # Bound to the module that owns the stopped-empty proof.
     _account: typ.ClassVar = recovery_account.account
 
     def _try_start(self, now: float) -> None:

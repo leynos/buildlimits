@@ -22,7 +22,9 @@ comes, costing the host one slot until every slot is retained. Attribution has
 already released every token its visible-work reading covered, so a token that
 is still retained is covering work no other cached group can own, or work whose
 count could not be read; its age is therefore a sound measure of how long it
-has been withheld. Opening the transaction is safe either way: it holds new
+has been withheld. A partial release restarts that age for the groups that
+remain, so a newer drain cannot inherit an older one's proof. Opening the
+transaction is safe either way: it holds new
 compiles off the cache, and the stop itself still waits for every cached group
 to finish and for the zero-root proof.
 
@@ -58,6 +60,7 @@ import dataclasses
 import typing as typ
 
 from buildlimits.cache_modes import is_detached_mode
+from buildlimits.recovery_clock import RunSince
 
 if typ.TYPE_CHECKING:
     from buildlimits.admission_state import Counts
@@ -145,7 +148,7 @@ class StarvationReading:
 
 
 @dataclasses.dataclass(slots=True)
-class RetainedDrainAge:
+class RetainedDrainAge(RunSince):
     """Measure how long server-drain tokens have been held without a break.
 
     Examples
@@ -154,8 +157,6 @@ class RetainedDrainAge:
     >>> age.observe(1, now=10.0), age.observe(2, now=25.0), age.observe(0, now=30.0)
     (0.0, 15.0, 0.0)
     """
-
-    since: float | None = None
 
     def observe(self, server_drain: int, *, now: float) -> float:
         """Record one reading of the retained count and return the age.
@@ -173,12 +174,7 @@ class RetainedDrainAge:
             Seconds since the count last rose from zero, or zero when nothing
             is retained.
         """
-        if server_drain == 0:
-            self.since = None
-            return 0.0
-        if self.since is None:
-            self.since = now
-        return now - self.since
+        return self.observe_run(is_running=server_drain != 0, now=now)
 
 
 def proof(reading: StarvationReading) -> str | None:

@@ -1504,12 +1504,13 @@ transaction by itself when a retained drain holds a token while requests wait.
 Attribution has already released everything the visible work did not cover, so
 the remaining token is held for work beyond the cached groups that could own
 it. The trigger's evidence is the retained drain's age: it opens after 300
-seconds without a break. The zero-root proof remains supported for a reading
-that establishes it, but the sccache probe no longer produces one while a token
-is retained, because attribution releases every token when no work is visible.
-That release is a capacity decision, not proof that no accepted request
-remains; start-up and the recovery transaction still require the strict
-stopped-and-empty accounting.
+seconds without a break. A partial release restarts that age for the groups
+that remain, so a newer drain never inherits an older one's proof. The
+zero-root proof remains supported for a reading that establishes it, but the
+sccache probe no longer produces one while a token is retained, because
+attribution releases every token when no work is visible. That release is a
+capacity decision, not proof that no accepted request remains; start-up and the
+recovery transaction still require the strict stopped-and-empty accounting.
 
 Either way the transaction holds new compiles off the cache while it runs, and
 it stops the cache only once no cached compile is running. An automatic stop

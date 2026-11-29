@@ -35,6 +35,7 @@ from buildlimits.cache_modes import (
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.journal import log
 from buildlimits.metrics import Metrics, gauge_fields
+from buildlimits.recovery_starvation import RetainedDrainAge
 from buildlimits.sccache import StartupAccountingError
 
 if typ.TYPE_CHECKING:
@@ -93,6 +94,9 @@ class ServerWatch:
     automatic_recovery_pending : Callable[[], bool]
         Reports whether the supervisor's own recovery is due or under way, so a
         live-work fault is not presented as needing an operator while it is.
+    drain_age : RetainedDrainAge
+        The recovery machine's retained-drain age, shared so a partial release
+        restarts the same clock the trigger reads.
     drain_metrics : DrainMetrics
         Shared operation observer; never changes cache-accounting authority.
     """
@@ -111,6 +115,7 @@ class ServerWatch:
     drain_fault_kind: FaultKind | None = None
     drain_attempts: int = 0
     automatic_recovery_pending: cabc.Callable[[], bool] = lambda: False
+    drain_age: RetainedDrainAge = dc.field(default_factory=RetainedDrainAge)
     _action_kind: FaultKind | None = None
     _journaled_action: str | None = None
     _next_drain: float = 0.0

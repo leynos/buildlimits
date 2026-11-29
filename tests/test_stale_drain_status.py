@@ -11,6 +11,7 @@ literal so a change to the production constant is a disagreement.
 import typing as typ
 
 import pytest
+from cache_recovery_harness import hold_drained_group, queue_request
 from cache_recovery_scenarios import (
     busy_supervisor,
     idle_lines,
@@ -24,7 +25,7 @@ from buildlimits.status_render import render
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-    from cache_recovery_harness import Harness
+    from cache_recovery_harness import Harness, HarnessFactory
     from syrupy.assertion import SnapshotAssertion
 
 COUNTDOWN = "cache recovery idle: automatic recovery may start in {}s"
@@ -77,6 +78,32 @@ def test_the_countdown_ends_at_the_limit(
         else:
             assert recovery["phase"] == "idle", "one second short still waits"
             assert recovery["opens_in"] == left, "one second is left"
+
+
+def test_a_partial_release_restarts_the_stale_proof(
+    recovery_harnesses: HarnessFactory, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A released older drain cannot lend its age to the groups that remain."""
+    harness = recovery_harnesses.build(mode="starved", slots=2)
+    supervisor = harness.supervisor
+    hold_drained_group(supervisor, "g1")
+    hold_drained_group(supervisor, "g2")
+    supervisor.admission.groups["g1"].token = b"a"
+    supervisor.admission.groups["g2"].token = b"b"
+    queue_request(supervisor)
+    harness.cache.visible_roots = 2
+    harness.tick()
+    harness.advance(100.0)
+    harness.cache.visible_roots = 1
+    harness.tick()
+
+    assert status_recovery(harness)["opens_in"] == pytest.approx(300.0), (
+        "the remaining group's age starts at the release"
+    )
+    assert (
+        "attribution: 1 visible compiler root(s), 0 cached group(s) may own them"
+        in capsys.readouterr().err
+    ), "the journal names the capacity decision, not a proven completion"
 
 
 def test_the_recovery_action_says_recovery_is_automatic(

@@ -45,7 +45,7 @@ def account(machine: CacheRecovery, now: float) -> None:
     machine._next_action = now
     server_drain = machine.counts().server_drain
     # Retire the age here: a new drain may land before the next idle tick.
-    machine._drain_age.observe(server_drain, now=now)
+    machine.drain_age.observe(server_drain, now=now)
     if server_drain != 0:
         return
     try:
