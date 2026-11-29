@@ -209,7 +209,18 @@ def _held(world: World) -> None:
     )
     helper = world.pids["helper"]
     assert pid_alive(helper), "the helper must outlive the wrapper this reads"
-    assert wait_for(lambda: world.h.status()["held"] == 1), world.h.status()
+
+    def draining_with_held() -> bool:
+        """Read one document after the supervisor has processed the exit."""
+        document = world.h.status()
+        admission = document.get("admission")
+        return (
+            isinstance(admission, dict)
+            and admission.get("draining") == 1
+            and document.get("held") == 1
+        )
+
+    assert wait_for(draining_with_held), world.h.status()
 
 
 @then("the helper is killed when the grace expires")

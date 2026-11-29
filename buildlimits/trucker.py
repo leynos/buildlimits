@@ -119,6 +119,26 @@ class Trucker:
             self, "resolved_executable", cache_paths.resolved_client(self.executable)
         )
 
+    def _client(self) -> str | None:
+        """Return the resolved client, retrying while none resolved.
+
+        A client installed after the supervisor started is picked up by the
+        next health poll. Once a file resolves, that path is retained, so a
+        later ``PATH`` change cannot switch the file composition runs.
+
+        Returns
+        -------
+        str or None
+            The resolved client, or ``None`` while nothing runnable matches.
+        """
+        if self.resolved_executable is None:
+            object.__setattr__(
+                self,
+                "resolved_executable",
+                cache_paths.resolved_client(self.executable),
+            )
+        return self.resolved_executable
+
     def compose(
         self, argv: tuple[str, ...], env: cabc.Mapping[str, str]
     ) -> tuple[tuple[str, ...], dict[str, str]]:
@@ -167,7 +187,7 @@ class Trucker:
         '/c'
         """
         composed_argv, composed = cache_paths.compose_client(
-            self.resolved_executable or self.executable,
+            self._client() or self.executable,
             argv,
             env,
             drop_prefixes=("SCCACHE_", "KACHE_"),
@@ -250,7 +270,8 @@ class Trucker:
         >>> Trucker("/nonexistent/trucker").is_reachable()
         False
         """
-        if self.resolved_executable is None:
+        client = self._client()
+        if client is None:
             return False
         store = self.store_dir()
         if store is None:
@@ -259,7 +280,7 @@ class Trucker:
             return False
         if not cache_paths.is_writable(store):
             return False
-        return _answers_usage(self.resolved_executable)
+        return _answers_usage(client)
 
 
 def _answers_usage(client: str) -> bool:

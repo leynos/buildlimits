@@ -55,16 +55,26 @@ pytestmark = [
 ]
 
 
+#: Every Cargo setting that can name a wrapper. An empty value is Cargo's
+#: documented override that disables a configured wrapper.
+WRAPPER_VARIABLES = (
+    "RUSTC_WRAPPER",
+    "RUSTC_WORKSPACE_WRAPPER",
+    "CARGO_BUILD_RUSTC_WRAPPER",
+    "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+)
+
+
 def _direct_environment(env: cabc.Mapping[str, str]) -> dict[str, str]:
     """Return a Cargo environment that composes no cache wrapper.
 
     Returns
     -------
     dict[str, str]
-        The environment with ``RUSTC_WRAPPER`` removed.
+        The environment with every wrapper setting overridden to empty.
     """
     direct = dict(env)
-    direct.pop("RUSTC_WRAPPER", None)
+    direct.update(dict.fromkeys(WRAPPER_VARIABLES, ""))
     return direct
 
 
@@ -204,5 +214,7 @@ def test_the_direct_environment_reaches_cargo_without_a_wrapper() -> None:
 
     direct = _direct_environment(env)
 
-    assert "RUSTC_WRAPPER" not in direct, "the oracle must not invoke a cache"
+    assert all(not direct[key] for key in WRAPPER_VARIABLES), (
+        "the oracle must override every wrapper setting"
+    )
     assert direct["PATH"] == env["PATH"], "the rest of the environment is unchanged"

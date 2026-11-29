@@ -89,6 +89,23 @@ def test_a_bare_name_is_resolved_on_the_supervisors_path(
     )
 
 
+def test_a_client_installed_after_startup_is_picked_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed startup resolution is retried, not frozen until restarted."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    kache = Kache("kache")
+    assert not kache.is_reachable(), "the client is not installed yet"
+
+    _client(bindir)
+    monkeypatch.setenv("PATH", str(bindir))
+
+    assert kache.is_reachable(), "the next health poll resolves the new client"
+
+
 def test_composition_runs_the_client_health_resolved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

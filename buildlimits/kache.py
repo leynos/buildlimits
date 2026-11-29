@@ -121,6 +121,26 @@ class Kache:
             self, "resolved_executable", cache_paths.resolved_client(self.executable)
         )
 
+    def _client(self) -> str | None:
+        """Return the resolved client, retrying while none resolved.
+
+        A client installed after the supervisor started is picked up by the
+        next health poll. Once a file resolves, that path is retained, so a
+        later ``PATH`` change cannot switch the file composition runs.
+
+        Returns
+        -------
+        str or None
+            The resolved client, or ``None`` while nothing runnable matches.
+        """
+        if self.resolved_executable is None:
+            object.__setattr__(
+                self,
+                "resolved_executable",
+                cache_paths.resolved_client(self.executable),
+            )
+        return self.resolved_executable
+
     def compose(
         self, argv: tuple[str, ...], env: cabc.Mapping[str, str]
     ) -> tuple[tuple[str, ...], dict[str, str]]:
@@ -173,7 +193,7 @@ class Kache:
             # probe verifies one filesystem while builds fill another.
             extra["KACHE_CACHE_DIR"] = str(self.cache_dir)
         composed_argv, composed = cache_paths.compose_client(
-            self.resolved_executable or self.executable,
+            self._client() or self.executable,
             argv,
             env,
             drop_prefixes=("SCCACHE_",),
@@ -229,11 +249,12 @@ class Kache:
             ``False`` when the client cannot be run, the store is unusable or
             no daemon answers on the configured socket.
         """
-        if self.resolved_executable is None:
+        client = self._client()
+        if client is None:
             return False
         if self.cache_dir is not None and not cache_paths.is_writable(self.cache_dir):
             return False
-        return self._daemon_running(self.resolved_executable)
+        return self._daemon_running(client)
 
     def _daemon_running(self, client: str) -> bool:
         """Ask kache whether a daemon answers on the configured socket.

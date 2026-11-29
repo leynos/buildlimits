@@ -71,6 +71,7 @@ def make_repository(root: Path) -> Path:
         "-c",
         "user.name=fixture",
         "commit",
+        "--no-gpg-sign",
         "-qm",
         "initial",
     )
@@ -142,10 +143,17 @@ def cargo_environment(
         The environment, including the adapter as ``RUSTC_WRAPPER``.
     """
     env = dict(harness.env)
+    # A host-exported target or wrapper setting must not change the fixture's
+    # layout or put another cache in front of the adapter.
+    for key in ("CARGO_BUILD_TARGET", "CARGO_TARGET_DIR"):
+        env.pop(key, None)
     env.update({
         "RUSTC": rustc,
         "CARGO_HOME": str(cargo_home),
         "RUSTC_WRAPPER": str(harness.adapter),
+        "CARGO_BUILD_RUSTC_WRAPPER": str(harness.adapter),
+        "RUSTC_WORKSPACE_WRAPPER": "",
+        "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER": "",
         "PATH": os.pathsep.join((
             str(Path(rustc).parent),
             str(Path(cargo).parent),

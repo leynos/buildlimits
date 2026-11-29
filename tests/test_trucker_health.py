@@ -102,6 +102,25 @@ def test_a_relative_path_entry_resolves_to_an_absolute_client(
     )
 
 
+def test_a_client_installed_after_startup_is_picked_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed startup resolution is retried, not frozen until restarted."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    cache_home = tmp_path / "cache"
+    cache_home.mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    trucker = Trucker("trucker", cache_home=cache_home)
+    assert not trucker.is_reachable(), "the client is not installed yet"
+
+    _launcher(bindir)
+    monkeypatch.setenv("PATH", str(bindir))
+
+    assert trucker.is_reachable(), "the next health poll resolves the new client"
+
+
 def test_composition_runs_the_client_health_resolved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
