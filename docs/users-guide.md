@@ -1322,7 +1322,9 @@ admission layer exists to account for.
 only while collection runs; a collection helper still running when the wrapper
 exits is a member of a group whose leader has gone, and the supervisor's
 ordinary termination may end it. If the cap matters on a host, run `trucker gc`
-from a timer. Host provisioning owns that unit.
+from a timer that sets `XDG_CACHE_HOME` to the cache home the supervisor
+resolved; Trucker selects the store from its own environment, not from
+`supervisor.toml`. Host provisioning owns that unit.
 
 A positive health answer requires the client to resolve, the store to be
 writable or creatable, and the client to answer its bounded usage path with the

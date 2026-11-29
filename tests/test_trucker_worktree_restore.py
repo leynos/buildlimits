@@ -122,18 +122,26 @@ def _edited_worktrees(  # pylint: disable=too-many-arguments,too-many-positional
     """Require the first and divergent edits to compile separately."""
     set_value(fresh, "2")
     settle()
+    before_first = len(_outcomes(cache_home))
     build_offline(cargo, fresh, env)
     assert run_fixture(fresh, env) == "2", "the first edit must be compiled"
-    assert _outcomes(cache_home)[-1].startswith("miss"), (
-        f"the first edit must not reuse the old entry: {_outcomes(cache_home)}"
+    first_outcomes = _outcomes(cache_home)
+    assert len(first_outcomes) > before_first, "the first edit wrote an outcome"
+    assert first_outcomes[-1].startswith("miss"), (
+        f"the first edit must not reuse the old entry: {first_outcomes}"
     )
 
     set_value(repository, "3")
     settle()
+    before_divergent = len(_outcomes(cache_home))
     build_offline(cargo, repository, env)
     assert run_fixture(repository, env) == "3", "the divergent edit compiles"
-    assert _outcomes(cache_home)[-1].startswith("miss"), (
-        f"the divergent edit must not reuse the other entry: {_outcomes(cache_home)}"
+    divergent_outcomes = _outcomes(cache_home)
+    assert len(divergent_outcomes) > before_divergent, (
+        "the divergent edit wrote a new outcome"
+    )
+    assert divergent_outcomes[-1].startswith("miss"), (
+        f"the divergent edit must not reuse the other entry: {divergent_outcomes}"
     )
 
     build_offline(cargo, fresh, env)
