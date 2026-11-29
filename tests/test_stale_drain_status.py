@@ -119,7 +119,9 @@ def test_a_complete_release_restarts_the_stale_proof(
     harness.tick()
     harness.advance(100.0)
     harness.cache.visible_roots = 0
-    harness.tick()
+    # Apply the release without a recovery tick: the idle observation would
+    # reset the age itself and hide whether the release branch does.
+    supervisor._apply(supervisor.server.release_drained_tokens())
     assert supervisor.admission.counts().server_drain == 0, "the drain returned"
 
     hold_drained_group(supervisor, "g2")
