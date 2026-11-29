@@ -1,8 +1,9 @@
 """The supervisor's view of the configured cache backend.
 
 The supervisor asks three things of a detached cache: whether a crashed
-predecessor left compilations running in it, how many it is running while
-server-drain tokens wait, and whether new groups can be composed with it.
+predecessor left compilations running in it, what work it is visibly running
+while server-drain tokens wait, and whether new groups can be composed with
+it.
 :class:`ServerWatch` answers them through the detached adapter --
 :class:`buildlimits.cache_backend.DetachedCacheBackend`, the lifecycle sccache
 is the only backend to implement today -- and turns a cache whose state cannot

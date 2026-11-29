@@ -19,6 +19,7 @@ from buildlimits import sccache_cgroup
 from buildlimits.bus_properties import BusQueryError, control_unit
 from buildlimits.cache_backend import (
     CacheError,
+    DrainObservation,
     LiveCacheWorkError,
     StartupAccountingError,
     StoppedPopulatedCacheError,
@@ -218,6 +219,44 @@ class ManagedSccache:
         except (SystemdError, OSError, ValueError) as error:
             msg = f"cannot read {self.unit}'s load: {error}"
             raise SccacheError(msg) from error
+
+    def drain_observation(self) -> DrainObservation:
+        """Report visible server work, or prove the service stopped and empty.
+
+        A live service is read rather than refused: admission attributes its
+        visible compiler trees to the cached groups that can still own them.
+        A stopped service still has to pass the strict stopped-and-empty
+        proof, because a stopped unit whose control group holds a process may
+        leave accepted work behind.
+
+        Returns
+        -------
+        DrainObservation
+            The visible compiler-root trees and whether the stopped-and-empty
+            proof holds.
+
+        Raises
+        ------
+        CacheError
+            If the unit, its control group or its processes cannot be read.
+            ``StoppedPopulatedCacheError`` keeps its own identity for the
+            stopped-but-populated state.
+        """
+        try:
+            properties = self.manager.show(
+                self.unit, "MainPID", "ControlGroup", "ActiveState"
+            )
+            sccache_cgroup.require_drain_properties(properties)
+            if int(properties["MainPID"]) != 0:
+                return DrainObservation(
+                    sccache_cgroup.live_roots(properties, counter=count_children),
+                    is_verified_empty=False,
+                )
+            self._verify_stopped(properties)
+        except (SystemdError, OSError, ValueError) as error:
+            msg = f"cannot read {self.unit}'s drain state: {error}"
+            raise SccacheError(msg) from error
+        return DrainObservation(0, is_verified_empty=True)
 
     def accounted_drain(self) -> int:
         """Verify that potentially detached server work can no longer start.

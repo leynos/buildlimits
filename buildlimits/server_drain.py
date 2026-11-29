@@ -16,7 +16,7 @@ import contextlib
 import typing as typ
 
 from buildlimits.admission import GroupState, ReturnToken
-from buildlimits.cache_backend import CacheError, LiveCacheWorkError
+from buildlimits.cache_backend import CacheError, DrainObservation, LiveCacheWorkError
 from buildlimits.cache_modes import mode_name
 from buildlimits.drain_guidance import (
     FAULT_PREFIXES,
@@ -40,11 +40,18 @@ DRAIN_RETRY_SECONDS = 30.0
 def drained_tokens(watch: ServerWatch) -> list[Effect]:
     """Decide which server-drain tokens the server's load releases.
 
+    A live server is read rather than refused. Its visible compiler trees are
+    attributed to the cached groups that can still own them, so a token held
+    for an ended group returns once that group's compilation is no longer
+    visible, without waiting for the whole server to go idle and without a
+    stop. A stopped-and-empty service still provides the strict proof that no
+    accepted request can start work, and releases every token it covers.
+
     Returns
     -------
     list[Effect]
         The returns admission decides on, or nothing while no token waits
-        or the load cannot be read.
+        or the reading cannot be trusted.
     """
     waiting = any(
         group.state is GroupState.SERVER_DRAIN
@@ -56,39 +63,36 @@ def drained_tokens(watch: ServerWatch) -> list[Effect]:
     if watch.clock() < watch._next_drain:
         return []
     try:
-        active = watch.drain_metrics.call(
-            "accounted_cache", watch.server.accounted_drain
+        reading = watch.drain_metrics.call(
+            "accounted_cache",
+            watch.server.drain_observation,
+            pending=lambda reading: reading.active_compiles > 0,
         )
     except CacheError as error:
         _load_state(watch, unknown=True)
         _record_drain_fault(watch, error)
         return []
-    return _release_accounted(watch, active)
+    return _release_accounted(watch, reading)
 
 
-def _release_accounted(watch: ServerWatch, active: int) -> list[Effect]:
-    """Release what a verified stopped-and-empty cache leaves unaccounted.
+def _release_accounted(watch: ServerWatch, reading: DrainObservation) -> list[Effect]:
+    """Release the tokens the reading no longer requires and explain why.
 
-    Only reached once the manager has proved the cache stopped and empty,
-    so this is where the earlier fault is retired and the tokens the server
-    no longer covers go back. The composition flag is whatever
+    A successful probe retires the retry budget a faulted manager spent. The
+    retention message is kept for a live reading that still leaves tokens
+    held, so the journal records the withholding once per change rather than
+    once per poll. The composition flag is whatever
     :meth:`~buildlimits.server_watch.ServerWatch.refresh_cache_mode` last
-    decided from a real probe; this method changes no part of it.
+    decided from a real probe; this function changes no part of it.
 
     Returns
     -------
     list[Effect]
-        The returns admission decides on for ``active`` live compilations.
+        The returns admission decides on for ``reading``.
     """
-    if watch.drain_fault is not None:
-        with contextlib.suppress(OSError):
-            log(
-                f"{mode_name(watch.cache_mode)} service verified stopped "
-                "and empty; drain tokens may return"
-            )
-    _clear_drain_fault(watch)
     _load_state(watch, unknown=False)
-    effects = watch.admission.server_activity(active)
+    _retire_query_state(watch)
+    effects = watch.admission.server_activity(reading.active_compiles)
     released = sum(isinstance(effect, ReturnToken) for effect in effects)
     if released:
         watch.metrics.emit(
@@ -96,7 +100,65 @@ def _release_accounted(watch: ServerWatch, active: int) -> list[Effect]:
             **gauge_fields(watch.admission.counts()),
             released=released,
         )
+        _journal_release(watch, reading, released)
+    if any(
+        group.state is GroupState.SERVER_DRAIN
+        for group in watch.admission.groups.values()
+    ):
+        _record_retention(watch, reading)
+    else:
+        _clear_drain_fault(watch)
     return effects
+
+
+def _retire_query_state(watch: ServerWatch) -> None:
+    """Forget a failed probe's retry budget after a successful reading."""
+    watch.drain_attempts = 0
+    watch._action_kind = None
+    watch._journaled_action = None
+    watch._next_drain = 0.0
+
+
+def _record_retention(watch: ServerWatch, reading: DrainObservation) -> None:
+    """Explain why tokens remain held and carry the root count to the trigger.
+
+    The reading is a success, so it neither counts as a failed attempt nor
+    installs operator guidance: the automatic trigger uses the root count and
+    the retained age to decide whether a stop is still a fallback worth
+    taking.
+    """
+    owners = watch.admission.counts().cached_moving
+    if reading.is_verified_empty:
+        fault = (
+            "retained detached work: the cache is stopped and empty but "
+            "server-drain tokens remain"
+        )
+    else:
+        fault = (
+            f"retained detached work: {reading.active_compiles} visible "
+            f"compiler root(s) in the live {mode_name(watch.cache_mode)} "
+            f"server, beyond the {owners} cached group(s) that may own them"
+        )
+    changed = fault != watch.drain_fault or watch.drain_fault_kind != "live_work"
+    watch.drain_fault = fault
+    watch.drain_fault_kind = "live_work"
+    watch._fault_roots = reading.active_compiles
+    if changed:
+        with contextlib.suppress(OSError):
+            log(f"{FAULT_PREFIXES['live_work']}{fault}")
+
+
+def _journal_release(
+    watch: ServerWatch, reading: DrainObservation, released: int
+) -> None:
+    """Record that the retained work no longer covers the tokens it held."""
+    name = mode_name(watch.cache_mode)
+    if reading.is_verified_empty:
+        detail = f"{name} service verified stopped and empty"
+    else:
+        detail = f"{name} no longer holds visible work for an ended group"
+    with contextlib.suppress(OSError):
+        log(f"{detail}; {released} drain token(s) may return")
 
 
 def _record_drain_fault(watch: ServerWatch, error: CacheError) -> None:

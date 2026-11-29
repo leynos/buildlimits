@@ -94,7 +94,7 @@ def _assert_entry_names_a_real_method(
 
 
 def _assert_method_exists(path: Path, full_name: str) -> None:
-    """Assert that one dotted ``module.Class.method`` name exists in the file."""
+    """Assert that one dotted name names a method or a bound function."""
     module = ast.parse(path.read_text(encoding="utf-8"))
     _, class_name, method_name = full_name.rsplit(".", maxsplit=2)
     class_node = next(
@@ -106,11 +106,57 @@ def _assert_method_exists(path: Path, full_name: str) -> None:
         None,
     )
     assert class_node is not None, f"{class_name} exists in {path}"
+    for node in class_node.body:
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == method_name
+        ):
+            return
+        bound = _bound_function(node, method_name)
+        if bound is not None:
+            _assert_bound_function_exists(path, module, bound)
+            return
+    msg = f"{class_name}.{method_name} exists in {path}"
+    raise AssertionError(msg)
+
+
+def _bound_function(node: ast.stmt, name: str) -> ast.expr | None:
+    """Return the function a class statement binds ``name`` to, if any.
+
+    A phase can be bound rather than defined, as ``ServerWatch`` does with its
+    drain policy, so the contract accepts ``name: ClassVar = module.function``
+    as long as the function it names exists.
+    """
+    if not isinstance(node, ast.AnnAssign):
+        return None
+    if not isinstance(node.target, ast.Name) or node.target.id != name:
+        return None
+    if not isinstance(node.value, ast.Attribute):
+        return None
+    if not isinstance(node.value.value, ast.Name):
+        return None
+    return node.value
+
+
+def _assert_bound_function_exists(
+    path: Path, module: ast.Module, value: ast.expr
+) -> None:
+    """Assert a bound class member names a function in an imported sibling."""
+    assert isinstance(value, ast.Attribute), "a bound member names an attribute"
+    assert isinstance(value.value, ast.Name), "the attribute root is a module"
+    imported = {
+        alias.name
+        for node in module.body
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    assert value.value.id in imported, f"{value.value.id} is imported by {path}"
+    target = path.parent / f"{value.value.id}.py"
+    target_module = ast.parse(target.read_text(encoding="utf-8"))
     assert any(
-        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name == method_name
-        for node in class_node.body
-    ), f"{class_name}.{method_name} exists in {path}"
+        isinstance(node, ast.FunctionDef) and node.name == value.attr
+        for node in target_module.body
+    ), f"{target.name} defines {value.attr}"
 
 
 @pytest.mark.parametrize(

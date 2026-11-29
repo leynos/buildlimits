@@ -178,14 +178,14 @@ def _scripted_live_cache(
     })
 
 
-def test_the_real_cgroup_reading_reaches_the_root_proof(
+def test_the_real_cgroup_reader_releases_an_idle_live_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A live idle fixture cache proves zero roots through the real reader.
+    """A live fixture cache with no compiler child covers no retained work.
 
-    The scripted faults above pin the classification; here the diagnostic
-    itself runs, so a change that stopped counting roots or stopped carrying
-    the count into the proof fails here rather than only in the fake.
+    The scripted faults above pin the classification; here the real reader
+    runs, so a change that stopped counting roots or that failed to release
+    when none are visible fails here rather than only in the fake.
     """
     # The server is the only member, so it has no children to count.
     server = _scripted_live_cache(
@@ -196,23 +196,20 @@ def test_the_real_cgroup_reading_reaches_the_root_proof(
     )
     watch = ServerWatch(server, _draining(b"a"), "sccache", server)
 
-    watch.drained_tokens()
-
-    assert watch.drain_fault_kind == "live_work", "the live cache is a live-work fault"
-    assert watch.zero_visible_roots is True, (
-        "the diagnostic's own reading reaches the proof"
-    )
+    assert watch.drained_tokens(), "the real reader found no work to cover"
+    assert watch.drain_fault_kind is None, "an idle live cache is no fault"
+    assert watch.admission.tokens_held() == 0, "the token returns"
 
 
-def test_the_real_reader_withdraws_the_proof_for_a_visible_child(
+def test_the_real_reader_retains_for_a_visible_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The same path refuses the proof when the server has a compiler child.
+    """The same path keeps the token when the server has a compiler child.
 
-    A guard against the proof passing because the reader always answers zero:
-    with one compiler child in the fixture tree, the count must be one and the
-    proof must be withheld. The child's parent field is what places it in the
-    server's tree.
+    A guard against the reader always answering zero: with one compiler child
+    in the fixture tree, the count must be one, the token must stay held, and
+    the zero-root proof must be withheld. The child's parent field is what
+    places it in the server's tree.
     """
     server = _scripted_live_cache(
         tmp_path,
@@ -231,6 +228,10 @@ def test_the_real_reader_withdraws_the_proof_for_a_visible_child(
     assert watch.zero_visible_roots is False, (
         "a visible compiler child withdraws the zero-root proof"
     )
+    assert watch.roots_are_visible is True, (
+        "the real reader's count reaches the trigger's positive proof"
+    )
+    assert watch.admission.tokens_held() == 1, "the visible work keeps the token"
 
 
 def test_a_pending_automatic_recovery_makes_the_command_a_fallback(

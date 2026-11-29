@@ -10,7 +10,8 @@ from cache_recovery_helpers import fixture_cgroup
 from test_ports import FakeRunner
 
 from buildlimits.admission import Admission, GroupState, ReturnToken
-from buildlimits.sccache import ManagedSccache, SccacheError
+from buildlimits.cache_backend import DrainObservation
+from buildlimits.sccache import ManagedSccache, SccacheError, StoppedPopulatedCacheError
 from buildlimits.server_watch import ServerWatch
 from buildlimits.systemd import UserManager
 
@@ -39,11 +40,28 @@ class FakeServer:
     drain_queries: int = 0
     in_scope_work: bool = False
 
-    def active_compiles(self) -> int:
-        """Return or raise the scripted load."""
+    def drain_observation(self) -> DrainObservation:
+        """Report the scripted load without requiring a stopped service.
+
+        A load scripted as an exception is raised unchanged.
+
+        Returns
+        -------
+        DrainObservation
+            The scripted visible work and whether the fake was stopped.
+
+        Raises
+        ------
+        StoppedPopulatedCacheError
+            If the fake is stopped but still reports work.
+        """
+        self.drain_queries += 1
         if isinstance(self.load, SccacheError):
             raise self.load
-        return self.load
+        if self.stopped and self.load:
+            msg = "stopped server control group still contains work"
+            raise StoppedPopulatedCacheError(msg)
+        return DrainObservation(self.load, is_verified_empty=self.stopped)
 
     def accounted_drain(self) -> int:
         """Verify the scripted stopped state before returning an accounted zero.
@@ -131,11 +149,24 @@ def test_an_unknown_load_holds_the_server_drain_token() -> None:
     assert not watch.drained_tokens(), "an unknown load is not a zero load"
 
 
-def test_a_live_idle_server_retains_the_server_drain_token() -> None:
-    """Accepted tasks waiting for jobserver tokens cannot be counted as complete."""
+def test_a_live_idle_server_returns_the_server_drain_token() -> None:
+    """No visible compiler tree leaves nothing for the retained token to cover."""
     watch = _watch(FakeServer(load=0), _draining(b"a"))
-    assert not watch.drained_tokens(), "a live idle snapshot cannot return the token"
-    assert watch.admission.tokens_held() == 1, "unknown detached work remains covered"
+    assert watch.drained_tokens() == [ReturnToken(b"a")], (
+        "an idle server no longer holds the ended group's work"
+    )
+    assert watch.admission.tokens_held() == 0, "the token returns to the pool"
+
+
+def test_visible_work_with_no_other_owner_retains_the_server_drain_token() -> None:
+    """The ended group's own compilation keeps its token until it finishes."""
+    watch = _watch(FakeServer(load=1), _draining(b"a"))
+    assert not watch.drained_tokens(), "the visible tree may be the ended group's"
+    assert watch.admission.tokens_held() == 1, "the work remains covered"
+    assert watch.drain_fault_kind == "live_work", "the reading explains the hold"
+    assert "visible compiler root(s)" in (watch.drain_fault or ""), (
+        "the status names the work that keeps the token"
+    )
 
 
 def test_verified_stopped_server_returns_the_token_once() -> None:
@@ -204,10 +235,10 @@ def test_metric_transitions_deduplicate_cache_polls(metrics, metric_sink) -> Non
     assert metric_sink.records[-1]["BUILD_LIMITS_RELEASED"] == "1", "release count"
 
 
-def test_repeated_query_faults_are_bounded_and_recovery_remains_conservative(
+def test_repeated_query_faults_are_bounded_then_a_live_reading_releases(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Retry exhaustion names an action, then recovered live work still retains tokens."""
+    """Retry exhaustion names an action; a recovered idle reading returns the token."""
     now = [0.0]
     server = FakeServer(load=SccacheError("injected transport refusal"))
     watch = _watch(server, _draining(b"a"))
@@ -228,18 +259,13 @@ def test_repeated_query_faults_are_bounded_and_recovery_remains_conservative(
 
     now[0] = 30.0
     server.load = 0
-    assert not watch.drained_tokens(), "reachable live-idle cache still holds its token"
-    assert watch.admission.tokens_held() == 1, "transport recovery is not completion"
-    assert server.drain_queries == 9, "the next bounded retry observes recovery"
-
-    now[0] = 60.0
-    server.stopped = True
     assert watch.drained_tokens() == [ReturnToken(b"a")], (
-        "verified empty stop returns once"
+        "a recovered manager now reads an idle server and returns the token"
     )
-    assert not watch.drained_tokens(), "accounted ownership stays released"
-    assert watch.recovery_action is None, "successful accounting clears the action"
-    assert watch.drain_fault is None, "successful accounting clears the current fault"
+    assert watch.admission.tokens_held() == 0, "the live idle reading is attribution"
+    assert server.drain_queries == 9, "the next bounded retry observes recovery"
+    assert watch.recovery_action is None, "a successful reading clears the action"
+    assert watch.drain_fault is None, "a successful reading clears the fault"
 
 
 def test_live_cache_drain_diagnostic_does_not_report_a_manager_query_failure(
@@ -283,16 +309,18 @@ def _scripted(properties: dict[str, str]) -> ManagedSccache:
     )
 
 
-def test_a_live_idle_cache_reports_the_live_work_kind(
+def test_a_live_idle_cache_returns_its_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A live service with zero visible roots is live-work, never transport."""
+    """A live service with zero visible roots no longer covers the ended group."""
     fixture_cgroup(tmp_path, monkeypatch)
     server = _scripted(LIVE)
     watch = ServerWatch(server, _draining(b"a"), "sccache", server)
-    assert not watch.drained_tokens(), "a live cache cannot prove completed work"
-    assert watch.drain_fault_kind == "live_work", "live work is classified as such"
-    assert watch.admission.tokens_held() == 1, "the kind never releases a token"
+    assert watch.drained_tokens() == [ReturnToken(b"a")], (
+        "no visible compiler tree leaves nothing for the token to cover"
+    )
+    assert watch.drain_fault_kind is None, "a successful reading clears the kind"
+    assert watch.admission.tokens_held() == 0, "the token returns to the pool"
 
 
 def test_a_stopped_but_populated_cache_reports_its_own_kind(
@@ -330,18 +358,22 @@ def test_an_unavailable_manager_reports_the_manager_kind() -> None:
 def test_kind_specific_guidance_names_the_right_operator_action(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Live work and manager faults must not share one recovery instruction."""
+    """A stopped populated cache and a manager fault get different advice."""
     fixture_cgroup(tmp_path, monkeypatch)
-    server = _scripted(LIVE)
-    live = ServerWatch(server, _draining(b"a"), "sccache", server)
+    stopped = _scripted(STOPPED)
+    populated = ServerWatch(stopped, _draining(b"a"), "sccache", stopped)
     now = [0.0]
-    live.clock = lambda: now[0]
+    populated.clock = lambda: now[0]
     # The first eight failures exhaust the limit and install the backoff.
     for _ in range(8):
-        live.drained_tokens()
-    assert live.drain_attempts == 8, "the guidance needs the exhausted limit"
-    assert "build-limits-recover" in (live.recovery_action or ""), (
-        "live-work guidance names the recovery command"
+        populated.drained_tokens()
+    assert populated.drain_attempts == 8, "the guidance needs the exhausted limit"
+    populated_action = populated.recovery_action or ""
+    assert "control group still holds work" in populated_action, (
+        "a stopped populated cache names the surviving processes"
+    )
+    assert "build-limits-recover" not in populated_action, (
+        "the recovery command cannot cure a populated stop"
     )
 
     def refuse(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -356,6 +388,7 @@ def test_kind_specific_guidance_names_the_right_operator_action(
     for _ in range(8):
         manager.drained_tokens()
     action = manager.recovery_action or ""
+    assert action != populated_action, "distinct faults keep distinct guidance"
     assert "build-limits-recover" not in action, (
         "a manager fault is not cured by the cache-recovery command"
     )

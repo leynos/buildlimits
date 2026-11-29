@@ -34,7 +34,7 @@ class RecoveryWorld:
         self.queued: subprocess.Popen[bytes] | None = None
         self.recovered: subprocess.CompletedProcess[str] | None = None
 
-    def start_waiting_build(self) -> subprocess.Popen[bytes]:
+    def start_waiting_build(self, script: str = "true") -> subprocess.Popen[bytes]:
         """Start a cached build that stops in the pre-spawn jobserver wait.
 
         The FIFO is created and held read-write here, so a blocking acquire
@@ -42,6 +42,13 @@ class RecoveryWorld:
         ``.waiting`` marker after it accepts the request and immediately
         before that blocking read, so a written marker means this build has
         been admitted and no compiler has spawned for it.
+
+        Parameters
+        ----------
+        script : str
+            The shell script the cache runs as its server-side compiler. The
+            default exits at once; a blocking script keeps a visible compiler
+            tree after the client is killed.
 
         Returns
         -------
@@ -53,12 +60,23 @@ class RecoveryWorld:
         self.holders.append(os.open(jobserver, os.O_RDWR))
         self.fifos.append(jobserver)
         process = self.harness.compile(
-            "true", env={"FAKE_SCCACHE_JOBSERVER": str(jobserver)}
+            script, env={"FAKE_SCCACHE_JOBSERVER": str(jobserver)}
         )
         self.processes.append(process)
         marker = Path(f"{jobserver}.waiting")
         assert wait_for(marker.exists), self.harness.journal()
         return process
+
+    def release_jobserver(self, index: int = 0) -> None:
+        """Hand one jobserver slot to an accepted request so its compiler spawns.
+
+        Parameters
+        ----------
+        index : int
+            The build's jobserver, in the order the builds were started.
+        """
+        assert index < len(self.holders), "the build has a jobserver"
+        os.write(self.holders[index], b" ")
 
     def cache_active(self) -> bool:
         """Report whether the fixture cache's unit is active.

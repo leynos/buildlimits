@@ -17,7 +17,7 @@ import pytest
 from descriptor_helpers import fill_table, isolated, open_fds
 from pool_helpers import attach_pool
 
-from buildlimits import cgroups
+from buildlimits import cgroups, sccache
 from buildlimits.admission import Group, GroupState
 from buildlimits.config import SupervisorConfig
 from buildlimits.descriptors import close_all
@@ -102,6 +102,14 @@ def _combined(_report: int, directory: str) -> object:
         supervisor.listener = listener
         supervisor.selector.register(listener, selectors.EVENT_READ, "listener")
         patch.setattr(cgroups, "directory", lambda group: path / group.relative_to("/"))
+        # The server's own process is not a compiler tree; every other cgroup
+        # member is one. That makes the live load deterministic without a
+        # fixture /proc tree.
+        patch.setattr(
+            sccache,
+            "count_children",
+            lambda _parent, members: max(0, len(list(members)) - 1),
+        )
         client.connect(listener.getsockname())
         baseline = open_fds()
         try:
@@ -180,27 +188,27 @@ def _recover_cache(
     return held
 
 
-def test_combined_pressure_and_transport_fault_recover_without_early_token_return(
+def test_combined_pressure_and_transport_fault_recover_by_attribution(
     tmp_path: Path,
 ) -> None:
-    """Only verified stopped cache work can release the retained drain token."""
+    """Unknown and visible cache work retain the token; visible work ending frees it."""
     group = tmp_path / "cache.service"
     group.mkdir()
     (group / "cgroup.procs").write_text("4242\n4243\n")
     result = isolated(lambda report: _combined(report, str(tmp_path)))
     assert isinstance(result, dict), "the child reports combined state evidence"
-    assert result["held_while_live_idle"] == 1, (
-        "reachable live-idle service still cannot account for detached requests"
-    )
     assert result["pressure_errno"] is None and result["healthy_under_pressure"], result
     assert result["held_after_pressure"] == result["held_while_active"] == 1, (
         "unknown and known live work both retain the token"
+    )
+    assert result["held_while_live_idle"] == 0, (
+        "a live server with no visible compiler tree releases by attribution"
     )
     assert (
         result["held_after_idle"] == 0
         and result["returned"] == 1
         and result["exit"] == 1
-    ), "verified stopped state releases exactly once before unhealthy exit"
+    ), "the verified stop neither re-releases nor withholds the token"
     assert result["baseline"], "all pressure descriptors recover to baseline"
     status = result["status"]
     assert (

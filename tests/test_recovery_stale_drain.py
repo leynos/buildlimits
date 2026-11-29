@@ -153,6 +153,7 @@ def test_a_drain_cleared_during_accounting_starts_its_age_again(
         now += 1.0
         if cache.machine.describe(now)["phase"] == "accounting":
             cache.snapshot[0] = cleared
+            cache.cache.active = False
         phase = tick_phase(cache, now)
         if phase == "idle":
             break

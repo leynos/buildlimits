@@ -1,11 +1,12 @@
 """How a failed drain check is classified, worded and advised.
 
-The supervisor asks the managed cache whether it is stopped and empty. When
-that check fails, three things follow from what the failure proved: a fault
-kind, the journal prefix that words it, and the guidance an operator is given.
-They live together so a new kind cannot silently reuse another's advice, and
-away from :mod:`buildlimits.server_watch` so that watch stays the probing of
-the server rather than a catalogue of its wording.
+The supervisor asks the managed cache what work it is visibly running, and
+whether a stopped service is empty. When that reading fails, three things
+follow from what the failure proved: a fault kind, the journal prefix that
+words it, and the guidance an operator is given. They live together so a new
+kind cannot silently reuse another's advice, and away from
+:mod:`buildlimits.server_watch` so that watch stays the probing of the server
+rather than a catalogue of its wording.
 """
 
 import typing as typ

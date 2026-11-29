@@ -31,7 +31,13 @@ COUNTDOWN = "cache recovery idle: automatic recovery may start in {}s"
 
 
 def _exhaust_drain_retries(harness: Harness) -> None:
-    """Fail the drain probe until the supervisor names a recovery action."""
+    """Fail the drain probe until the supervisor names a recovery action.
+
+    The scene's fault is live work whose extent cannot be read: the manager
+    answers, but the process tree does not, which is the reading that keeps
+    the operator guidance rather than releasing by attribution.
+    """
+    harness.cache.roots_unreadable = True
     for _ in range(8):
         harness.tick()
     assert harness.supervisor.server.drain_attempts >= 8, "the probe gave up"

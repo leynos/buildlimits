@@ -140,6 +140,9 @@ def test_a_request_under_a_running_compiler_waits_to_stop(
     harness = recovery_harnesses.build()
     supervisor = harness.supervisor
     hold_drain_beside_running_group(supervisor)
+    # One tree belongs to the running group and one to the drained group, so
+    # the attribution rule keeps the drained token.
+    harness.cache.visible_roots = 2
 
     document = supervisor.recovery.request("manual", harness.now)
     assert not document["blocked"], "a running cached group does not refuse it"

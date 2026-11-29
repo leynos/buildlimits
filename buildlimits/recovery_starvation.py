@@ -18,11 +18,13 @@ conjunction.
 The staleness proof exists because the first one cannot be met under load. A
 busy queue refills every free slot with a cached compile at once, so a single
 retained token can wait for a moment with nothing cached moving that never
-comes, costing the host one slot until every slot is retained. A retained token
-is only ever released by a verified stopped and empty cache, so its age is a
-sound measure of how long it has been withheld. Opening the transaction is safe
-either way: it holds new compiles off the cache, and the stop itself still
-waits for every cached group to finish and for the zero-root proof.
+comes, costing the host one slot until every slot is retained. Attribution has
+already released every token its visible-work reading covered, so a token that
+is still retained is covering work no other cached group can own, or work whose
+count could not be read; its age is therefore a sound measure of how long it
+has been withheld. Opening the transaction is safe either way: it holds new
+compiles off the cache, and the stop itself still waits for every cached group
+to finish and for the zero-root proof.
 
 Only cached groups are counted as moving. A transaction denies cache
 composition from the moment it opens, so the requests admitted while it runs

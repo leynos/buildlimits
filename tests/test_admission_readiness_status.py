@@ -71,8 +71,11 @@ def _assert_blocked_status_and_cli(
     assert blocked["healthy"] is True, "the supervisor process remains healthy"
     assert blocked["held"] == blocked["capacity"] == 1, "every slot stays held"
     assert blocked["drain_fault_kind"] == "live_work", "the live cache owns the fault"
-    assert "visible compiler roots=0" in str(blocked["drain_fault"]), (
-        "the live service has no visible compiler roots"
+    assert "1 visible compiler root(s)" in str(blocked["drain_fault"]), (
+        "the live service names the work that keeps the token"
+    )
+    assert "beyond the 0 cached group(s)" in str(blocked["drain_fault"]), (
+        "no other cached group can own the visible work"
     )
     assert admission == query_snapshot, "the blocked admission fields stay stable"
 
@@ -202,6 +205,10 @@ def test_starved_policy_keeps_a_progressing_drain_ready(
     if exhausted:
         harness.cache.refuse = "stop"
 
+    # Only the retained drain's age can open the transaction: the live server
+    # shows its own compiler root, so the zero-root proof cannot hold.
+    harness.tick()
+    harness.advance(300.0)
     harness.tick()
     if exhausted:
         harness.tick()
@@ -247,6 +254,9 @@ def test_declining_server_load_releases_oldest_drain_first(
     supervisor = harness.supervisor
     _fill_with_drains(harness, tokens=(b"A", b"B"))
     queue_request(supervisor)
+    # Both retained groups have their own compiler visible, so nothing returns
+    # before the load declines.
+    harness.cache.visible_roots = 2
     harness.tick()
 
     draining = _status(harness)

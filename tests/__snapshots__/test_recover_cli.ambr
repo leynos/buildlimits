@@ -51,7 +51,7 @@
 # ---
 # name: test_the_operator_text_reports_each_outcome[retained]
   '''
-  cache recovery idle; tokens are held until the cache is verified stopped and empty
+  cache recovery idle; tokens stay held until the work ends or the cache is stopped
   
   '''
 # ---

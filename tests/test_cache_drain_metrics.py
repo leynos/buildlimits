@@ -5,6 +5,7 @@ import typing as typ
 import pytest
 
 from buildlimits.admission import Group, GroupState, ReturnToken
+from buildlimits.cache_backend import DrainObservation
 from buildlimits.sccache import LiveCacheWorkError, SccacheError
 
 if typ.TYPE_CHECKING:
@@ -26,13 +27,13 @@ def supervisor(observed_supervisor: Supervisor) -> Supervisor:
 class ScriptedCache:
     """A cache probe with explicit results and an exact operation count."""
 
-    def __init__(self, outcomes: list[int | Exception]) -> None:
+    def __init__(self, outcomes: list[DrainObservation | Exception]) -> None:
         """Keep the probe script without acquiring any cache resources."""
         self.outcomes = outcomes
         self.calls = 0
 
-    def accounted_drain(self) -> int:
-        """Return a scripted accounted value or raise the original probe fault."""
+    def drain_observation(self) -> DrainObservation:
+        """Return a scripted reading or raise the original probe fault."""
         self.calls += 1
         value = self.outcomes.pop(0)
         if isinstance(value, Exception):
@@ -59,7 +60,7 @@ def test_due_cache_probe_counts_only_real_attempts_and_successful_recovery(
 ) -> None:
     """Live cached work is pending while unknown accounting remains a fault."""
     error, state, recovered, failures = case
-    cache = ScriptedCache([error, 0])
+    cache = ScriptedCache([error, DrainObservation(0, is_verified_empty=False)])
     supervisor.server.server = typ.cast("DetachedCacheBackend", cache)
     assert supervisor.server.drained_tokens() == [], "unaccounted work retains tokens"
     assert supervisor.admission.tokens_held() == 1, "a probe fault never reclaims work"
@@ -75,7 +76,7 @@ def test_due_cache_probe_counts_only_real_attempts_and_successful_recovery(
     assert cache.calls == 1, "a skipped probe cannot manufacture an attempt"
     supervisor.server._next_drain = 3.0
     assert supervisor.server.drained_tokens() == [ReturnToken(b"a")], (
-        "only verified stopped-empty accounting releases the token"
+        "a reading with no visible work releases the token"
     )
     records = _progress(metric_sink)
     assert records[-1]["BUILD_LIMITS_DRAIN_STATE"] == recovered, (
@@ -89,7 +90,10 @@ def test_no_wait_reset_never_claims_cache_recovery(
     supervisor: Supervisor, metric_sink: RecordingSink
 ) -> None:
     """Clearing drain bookkeeping without a probe emits no recovery observation."""
-    cache = ScriptedCache([SccacheError("unavailable"), 0])
+    cache = ScriptedCache([
+        SccacheError("unavailable"),
+        DrainObservation(0, is_verified_empty=False),
+    ])
     supervisor.server.server = typ.cast("DetachedCacheBackend", cache)
     supervisor.server.drained_tokens()
     recorded = tuple(metric_sink.records)

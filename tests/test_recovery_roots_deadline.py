@@ -134,6 +134,7 @@ def test_a_later_transaction_does_not_inherit_the_clock(tmp_path: Path) -> None:
     assert cache.cache.verbs == ["stop"], "the first transaction stops on deadline"
 
     cache.snapshot[0] = Counts(9, 3, 0, 0, 0, capacity=4, cached_moving=0)
+    cache.cache.active = False
     now = _tick_each_second(cache, now, 5)
     assert tick_phase(cache, now + 1.0) == "idle", "the transaction ends"
 

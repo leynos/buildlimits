@@ -1,10 +1,12 @@
 """Tests for releasing server-drain tokens as the sccache server's load falls.
 
 A cached group that ends abnormally may leave a compilation in the managed
-server. Its token may return only while the server's load fits within the
-server-drain tokens that remain; running and draining cached groups return
-their tokens without a poll, so they never cover another group's work.
+server. Its token may return once the server's visible work no longer exceeds
+what the cached groups still running or draining can own; an uncached group
+never reaches the server, so it covers nothing.
 """
+
+import pytest
 
 from buildlimits.admission import Admission, GroupState, ReturnToken
 from buildlimits.effects import Exit
@@ -26,25 +28,24 @@ def _kill(admission: Admission, *group_ids: str) -> None:
         admission.group_emptied(group_id)
 
 
-def test_a_draining_cached_token_never_covers_server_work() -> None:
-    """A normally exited group's token cannot stand in for a killed one's.
+def test_a_draining_token_returns_once_its_own_work_ends() -> None:
+    """Other cached groups cover the server while one ended group's work runs.
 
-    g1 is killed while the server compiles for it; g2 exits normally but its
-    scope has not emptied. Releasing g1's token against g2's would leave the
-    server's compilation uncovered once g2's scope empties without a poll.
+    Three cached groups keep the server busy and g1 is killed. While the
+    server shows four compiler trees, one of them must be g1's orphaned work,
+    so its token stays held. When the server falls to three, every remaining
+    tree fits within the three running groups and g1's token returns.
     """
-    admission = _cached_groups(2)
+    admission = _cached_groups(4)
     _kill(admission, "g1")
-    admission.leader_exited("g2", Exit(code=0))
-    assert not admission.server_activity(active_compiles=1), (
-        "g1's token is held while the server compiles for it"
+    assert not admission.server_activity(active_compiles=4), (
+        "g1's orphan is one of the four visible compilations"
     )
-    assert ReturnToken(b"b") in admission.group_emptied("g2"), (
-        "g2's token returns when its scope empties, without a poll"
+    assert admission.server_activity(active_compiles=3) == [ReturnToken(b"a")], (
+        "the three running groups can own every remaining compilation"
     )
-    assert admission.cached_tokens_held() == 1, "g1's token still covers the server"
-    assert admission.server_activity(active_compiles=0) == [ReturnToken(b"a")], (
-        "g1's token returns once the server is idle"
+    assert list(admission.groups) == ["g2", "g3", "g4"], (
+        "the other groups keep their tokens"
     )
 
 
@@ -75,27 +76,76 @@ def test_several_server_drain_tokens_return_together() -> None:
     assert list(admission.groups) == ["g3"], "the newest server-drain group remains"
 
 
-def test_a_running_cached_group_does_not_cover_server_work() -> None:
-    """A running group's token is reserved for its own compilation."""
+def test_a_running_cached_group_covers_one_server_compilation() -> None:
+    """A running group's own work explains one visible compiler tree.
+
+    Its token is reserved for that work, so a second tree must belong to the
+    ended group and keeps the draining token held.
+    """
     admission = _cached_groups(2)
     _kill(admission, "g1")
-    assert not admission.server_activity(active_compiles=1), (
-        "the live compilation may be g1's, so g1's token stays"
+    assert admission.server_activity(active_compiles=1) == [ReturnToken(b"a")], (
+        "g2's own compilation covers the only visible tree"
     )
     assert admission.groups["g2"].state is GroupState.RUNNING, "g2 keeps running"
-    assert admission.server_activity(active_compiles=0) == [ReturnToken(b"a")], (
-        "an idle server releases g1 even while g2 runs"
+
+
+def test_a_visible_compilation_beyond_the_running_groups_keeps_the_token() -> None:
+    """Two trees for one running group leave the ended group's work uncovered."""
+    admission = _cached_groups(2)
+    _kill(admission, "g1")
+    assert not admission.server_activity(active_compiles=2), (
+        "the second compilation may still be g1's orphan"
     )
+    assert admission.cached_tokens_held() == 2, "both cached tokens remain held"
 
 
-def test_an_idle_server_releases_despite_a_group_awaiting_emptiness() -> None:
-    """With no server work, a draining neighbour does not hold anything back."""
+@pytest.mark.parametrize(
+    ("active_compiles", "detail"),
+    [
+        (1, "g2's token covers the compilation its scope still holds"),
+        (0, "no visible work leaves nothing for g1's token to cover"),
+    ],
+)
+def test_a_draining_cached_group_covers_one_server_compilation(
+    active_compiles: int, detail: str
+) -> None:
+    """A draining neighbour covers one tree and never holds a token back."""
     admission = _cached_groups(2)
     _kill(admission, "g1")
     admission.leader_exited("g2", Exit(code=0))
-    assert admission.server_activity(active_compiles=0) == [ReturnToken(b"a")], (
-        "g1's token returns"
-    )
+    assert admission.server_activity(active_compiles=active_compiles) == [
+        ReturnToken(b"a")
+    ], detail
     assert admission.groups["g2"].state is GroupState.DRAINING, (
         "g2 still waits for its scope to empty"
     )
+
+
+def test_an_uncached_group_never_covers_server_work() -> None:
+    """A group composed without the cache cannot own a server compilation."""
+    admission = Admission(cached=True)
+    admission.submit(1)
+    admission.token_arrived(b"a")
+    admission.submit(2, cacheable=False)
+    admission.token_arrived(b"b")
+    _kill(admission, "g1")
+    assert not admission.server_activity(active_compiles=1), (
+        "g2 never reached the server, so the visible tree is still g1's"
+    )
+    assert admission.groups["g2"].cached is False, "the neighbour is uncached"
+
+
+def test_work_beyond_every_owner_keeps_every_token() -> None:
+    """A visible compilation no cached group can own releases nothing.
+
+    The server may also be serving work started outside this supervisor; the
+    count cannot distinguish it, so the conservative answer is to keep every
+    retained token.
+    """
+    admission = _cached_groups(3)
+    _kill(admission, "g1", "g2")
+    assert not admission.server_activity(active_compiles=5), (
+        "three owners cannot cover five visible compilations"
+    )
+    assert admission.cached_tokens_held() == 3, "all three cached tokens stay held"

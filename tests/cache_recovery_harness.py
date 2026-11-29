@@ -20,7 +20,7 @@ from cache_recovery_helpers import (
 from pool_helpers import FakePool
 from request_helpers import crate_pending
 
-from buildlimits import cache_recovery, sccache_cgroup
+from buildlimits import cache_recovery, sccache, sccache_cgroup
 from buildlimits.admission import Group, GroupState
 from buildlimits.config import SupervisorConfig
 from buildlimits.supervisor import Supervisor
@@ -155,6 +155,30 @@ def harness_for(
     group = _tmp_group(tmp_path, monkeypatch)
     state = CacheState()
     state.record(group)
+
+    # The scripted cgroup lists the server alone, so the real counter would
+    # read zero. Script the visible trees instead: a live retained drain is
+    # what every recovery scene starts from, and the counting itself is
+    # exercised against real fixture process trees in the watch tests.
+    def count_roots(_parent: int, _members: object) -> int:
+        """Answer the scripted root count, including its unreadable case.
+
+        Returns
+        -------
+        int
+            The scripted visible trees while the service is live.
+
+        Raises
+        ------
+        OSError
+            If the scene scripts the count as unreadable.
+        """
+        if state.roots_unreadable:
+            msg = "fixture process tree is unreadable"
+            raise OSError(msg)
+        return state.visible_roots if state.active else 0
+
+    monkeypatch.setattr(sccache, "count_children", count_roots)
     marker = tmp_path / "cache-recovery"
     state.marker = marker
     settings = SupervisorConfig(

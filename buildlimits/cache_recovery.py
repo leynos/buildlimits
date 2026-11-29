@@ -2,24 +2,30 @@
 
 An interrupted cached compilation can leave accepted work inside the managed
 sccache server after its compiler scope has emptied. Admission holds that
-token until the server is verified stopped and empty, so a server that retains
-detached work starves every other build until an operator intervenes. This
-module drives that intervention as a sequence of steps whose calls are
-bounded and whose retries are delayed: write the restart barrier, stop the
-cache, wait for the accounting, then clear the barrier and start the cache.
+token while the server shows work no other cached group can own; attribution
+returns it when that work ends, and this module is the fallback for work that
+never ends or cannot be measured. It drives the intervention as a sequence of
+steps whose calls are bounded and whose retries are delayed: write the restart
+barrier, stop the cache, wait for the accounting, then clear the barrier and
+start the cache.
 
 Only the two middle steps can fail, and neither releases a token. Time
 authorizes one thing only: an automatic stop whose visible roots outlast
 ``RECOVERY_ROOTS_GRACE_SECONDS`` with nothing cached moving. A refused stop
-retries for ever and accounting waits for ever for proof, so only the drain
-probe's verified stopped-and-empty state returns a token.
+retries for ever, and the accounting phase waits for the strict
+stopped-and-empty proof, which attribution cannot supply.
 """
 
 import contextlib
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import recovery_outlook, recovery_roots, recovery_starvation
+from buildlimits import (
+    recovery_account,
+    recovery_outlook,
+    recovery_roots,
+    recovery_starvation,
+)
 from buildlimits.journal import log
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
 from buildlimits.recovery_guidance import report_deadline_stop, report_exhaustion
@@ -311,19 +317,10 @@ class CacheRecovery:
             report_deadline_stop(waited, self._phase, self.metrics)
         self._advance("accounting", now)
 
-    def _account(self, now: float) -> None:
-        """Wait until no token still waits on the cache's accounting.
-
-        The count falls only when the drain probe has verified a stopped and
-        empty service and released the token it held, so this phase adds no
-        evidence of its own and can only wait.
-        """
-        self._next_action = now
-        server_drain = self.counts().server_drain
-        # Retire the age here: a new drain may land before the next idle tick.
-        self._drain_age.observe(server_drain, now=now)
-        if server_drain == 0:
-            self._advance("restarting", now)
+    # Bound rather than defined, so the stopped-empty proof lives beside the
+    # accounting check it performs; the signature and ``self`` binding are the
+    # ones the phase dispatch already expects.
+    _account: typ.ClassVar = recovery_account.account
 
     def _try_start(self, now: float) -> None:
         """Clear the barrier, restart the cache, and give up after the limit.

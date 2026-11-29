@@ -380,8 +380,8 @@ Each module owns one decision. This table is the single module inventory.
 | `sccache`, `sccache_cgroup`, `server_watch`                                        | The managed cache's reachability, control-group reads and accounting; `SERVER_DRAIN` release                                                                                                           |
 | `cache_backend`, `cache_backends`, `cache_modes`                                   | The backend protocols, the composition root that turns a mode into adapters, and the vocabulary                                                                                                        |
 | `kache`, `kache_guard`, `compiler_argv`                                            | The in-scope cache's composition and health; stray-process reports; leading cache-layer removal                                                                                                        |
-| `server_drain`                                                                     | The `SERVER_DRAIN` lifecycle, reachable only for a backend that leaves detached work                                                                                                                   |
-| `cache_recovery`, `recovery_*`                                                     | The recovery transaction, its barrier, reclamation, trigger and guidance                                                                                                                               |
+| `server_drain`, `server_release`                                                   | The `SERVER_DRAIN` lifecycle and the attribution rule that selects the groups a visible-work reading releases                                                                                          |
+| `cache_recovery`, `recovery_*`                                                     | The recovery transaction, its barrier, reclamation, strict accounting proof, trigger and guidance                                                                                                      |
 | `cache_quiesce`                                                                    | Start-up stop of a live managed cache under the barrier, before the strict accounting                                                                                                                  |
 | `bus_properties`, `systemd`                                                        | Validated public-bus fallback for unit queries; transient scopes and unit jobs through `busctl`                                                                                                        |
 | `cgroups`, `startup`, `proc_trees`                                                 | Control-group reads, the restart barrier, diagnostic process trees and shared `/proc` identity parsing                                                                                                 |
@@ -572,7 +572,11 @@ in the order the caller must carry them out:
   through `RUNNING`, `DRAINING` and, for a cached group that ended abnormally,
   `SERVER_DRAIN`.
 - `server_activity(active_compiles)` releases `SERVER_DRAIN` tokens, oldest
-  first, while the server's live work fits within the tokens that remain.
+  first, for each visible compiler tree that the cached groups still running or
+  draining cannot own. `server_release.releasable` holds the capacity rule:
+  `released = len(draining) - max(0, active_compiles - other_owners)`, where
+  `other_owners` counts cached `RUNNING` and `DRAINING` groups. Uncached groups
+  cover nothing.
 - `health_failed()` refuses queued requests, terminates running groups and
   emits `Shutdown` once they have drained.
 - `begin_closing()` is the graceful stop. It sets `closing`: no token is
@@ -697,14 +701,24 @@ composed vector and environment, `is_reachable()` answers health,
 `fallback_notice()` words the line an uncached build sees, `name` provides the
 journal and status wording, and `in_scope_work` states the capability.
 `DetachedCacheBackend` adds the lifecycle only a detached backend has:
-`accounted_drain`, `stop`, `start` and the `unit` a refused control verb must
-name. `DirectCache` implements the first with no cache and `ManagedSccache`
-implements both; `Kache` implements only the first, and its absence from the
-second is the type-level statement that an in-scope cache has no managed
-service to drain or stop. The drain, quiesce and recovery paths annotate
-`DetachedCacheBackend`, not `ManagedSccache`, so that statement is enforced by
-the type checker: one of them reaching for a member only the sccache adapter
-has would fail `make typecheck`.
+`accounted_drain`, `drain_observation`, `stop`, `start` and the `unit` a
+refused control verb must name. `drain_observation` returns a
+`DrainObservation`: a live service's visible compiler trees, or the verified
+stopped-and-empty proof. `accounted_drain` keeps the stricter startup and
+recovery meaning and refuses a live service. `DirectCache` implements the first
+with no cache and `ManagedSccache` implements both; `Kache` implements only the
+first, and its absence from the second is the type-level statement that an
+in-scope cache has no managed service to drain or stop. The drain, quiesce and
+recovery paths annotate `DetachedCacheBackend`, not `ManagedSccache`, so that
+statement is enforced by the type checker: one of them reaching for a member
+only the sccache adapter has would fail `make typecheck`.
+
+`server_drain.drained_tokens` runs once a second while a token waits in
+`SERVER_DRAIN`. It reads `drain_observation` through `DrainMetrics`, asks
+`server_release.releasable` which groups the reading covers, and lets admission
+carry out the returns. A reading that still leaves tokens held records the
+live-work fault with its root count for the trigger; a failed reading records
+its own kind. A release journals the count and emits `server_drain_released`.
 
 `in_scope_work` is the capability the object-holding paths read. `Supervisor`
 projects it once into `Admission(cache_detached=...)`, and the `SERVER_DRAIN`
@@ -780,11 +794,15 @@ and the connection always closes.
 capacity, held tokens, the queue, groups, health, whether the supervisor is
 `restarting` (closing for a graceful stop), the last `drain_fault` and its
 `drain_fault_kind` (`live_work`, `stopped_populated` or `manager`), the
-`descriptors` gauges and the `cache_recovery` transaction document. The
-automatic recovery trigger requires a `live_work` fault and then accepts either
-the prompt zero-root proof or the retained-drain staleness proof described
-below. `status_render.render` is a pure function of that document, pinned by
-Syrupy snapshots.
+`descriptors` gauges and the `cache_recovery` transaction document. A readable
+live reading that still leaves a token held records a `live_work` fault naming
+the visible roots and the cached groups that could own them; attribution has
+already returned every token below that capacity. The automatic recovery
+trigger requires the fault and then accepts either the prompt zero-root proof
+or the retained-drain staleness proof described below; under sccache the stale
+proof is the normal path while a token survives attribution.
+`status_render.render` is a pure function of that document, pinned by Syrupy
+snapshots.
 
 The status and recovery document commands share `document_cli.document_parser`
 for their program name and raw `--json` option. Each command adds its own
@@ -805,8 +823,10 @@ The classifier's `Counts.queued` and the published `queued` value both come
 from the admission queue, not `Requests.pending`; the latter may not yet have
 requester metadata. A `draining` state means the snapshot shows a current
 progress path, not that the path is guaranteed to finish. The classifier is
-read-only: it never releases or reassigns a token. Only verified accounting
-after a service is stopped and empty can release a retained server-drain token.
+read-only: it never releases or reassigns a token. A retained server-drain
+token returns either from the drain probe's attribution of a live reading or
+from the transaction's verified stopped-and-empty accounting; the classifier
+does neither.
 
 The `devhost.buildlimits` provisioning collection and its role live in
 dev-env-rocky, which owns host provisioning. That external consumer must use
@@ -817,10 +837,11 @@ drain and recovery fields for maintenance decisions.
 
 `cache_recovery.CacheRecovery` is a four-phase machine — `quiescing`,
 `stopping`, `accounting`, `restarting` — advancing at most one step per tick.
-Its calls are bounded and its retries delayed, but no path ends a transaction
-by releasing an unaccounted token: only `ManagedSccache.accounted_drain`
-releases, and only on a verified stopped-and-empty service. Both the automatic
-trigger and the stop guard in `recovery_starvation` read
+Its calls are bounded and its retries delayed. The accounting phase verifies
+the strict stopped-and-empty proof itself through `recovery_account.account`,
+because the drain probe can return every token by attribution while the service
+is still live; a zero token count is not the transaction's proof. Both the
+automatic trigger and the stop guard in `recovery_starvation` read
 `Counts.cached_moving`, the running and draining groups composed with sccache,
 rather than every moving group. The transaction denies cache composition while
 it runs, so the groups it admits cannot be interrupted by the stop; counting
@@ -832,21 +853,24 @@ after one that ended with its restart refused. The transaction document reports
 the remainder as `cooling_for`.
 
 The automatic trigger accepts either of two proofs. The prompt proof is a
-zero-root reading with nothing cached moving. The staleness proof is a retained
-drain held without a break for `RECOVERY_STALE_DRAIN_SECONDS`. The machine
-measures that age itself with `recovery_starvation.RetainedDrainAge` on its
-idle ticks and in its accounting phase, because admission holds no clock. The
-accounting observation retires the age when a transaction releases the drain,
-so a drain that returns before the next idle tick starts its own clock. The age
-is sound because a `server-drain` token is released only by a verified
-stopped-and-empty cache. `recovery_starvation.refusal` decides whether a
-transaction may open at all, and refuses only on a faulted manager transport.
-`blocked` decides whether the stop must wait, and adds the cached-moving
-clause. Opening early is safe because the open transaction holds new compiles
-off the cache. `recovery_starvation.proof` names which proof acted (`detached`
-or `stale`): the opening is journalled with its reason, which carries the
-retained age, and an age-opened transaction adds one to the
-`recovery_stale_openings` counter of the `cache_recovery` event.
+zero-root reading with nothing cached moving; a live sccache reading of zero
+work releases every token, so a retained sccache drain normally cannot show it.
+The staleness proof is a retained drain held without a break for
+`RECOVERY_STALE_DRAIN_SECONDS`. The machine measures that age itself with
+`recovery_starvation.RetainedDrainAge` on its idle ticks and in its accounting
+phase, because admission holds no clock. The accounting observation retires the
+age when a transaction releases the drain, so a drain that returns before the
+next idle tick starts its own clock. The age is sound for the remaining token:
+attribution has already returned everything below the cached groups' capacity,
+so a token still held after the stale limit is covering work no owner can
+explain. `recovery_starvation.refusal` decides whether a transaction may open
+at all, and refuses only on a faulted manager transport. `blocked` decides
+whether the stop must wait, and adds the cached-moving clause. Opening early is
+safe because the open transaction holds new compiles off the cache.
+`recovery_starvation.proof` names which proof acted (`detached` or `stale`):
+the opening is journalled with its reason, which carries the retained age, and
+an age-opened transaction adds one to the `recovery_stale_openings` counter of
+the `cache_recovery` event.
 
 Status reads the same clauses through
 `recovery_starvation.permits_but_for_time`, which asks everything the cooldown
@@ -863,7 +887,11 @@ recording it, so describing the machine between ticks moves nothing.
 for a document without the key. `ServerWatch` receives
 `automatic_recovery_pending` from the supervisor and derives `recovery_action`
 live from `drain_guidance`: the mandatory text, or the fallback text for a
-live-work fault while recovery is pending.
+live-work fault while recovery is pending. A readable live retention is not a
+failed check: it sets `drain_fault` and `drain_fault_kind` but not
+`drain_attempts`, so it installs no operator guidance while attribution is
+still making progress. Guidance appears for a live count that cannot be read,
+and for the stopped-populated and manager faults.
 `recovery_stop.request_stop(cache, fault_kind)` owns the one refusal that
 stands between a transaction and a stop: it raises `SystemdError` without
 stopping the cache when the last drain fault was a `manager` transport fault,
@@ -1651,9 +1679,9 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `journal_fixtures.py`                     | `journal_lines` (the shared record renderer), `journal_runner`, `fixture_query` and the native `journal_receiver`                                                       |
 | `metrics_support.py`                      | `SwitchableSnapshot` and `unavailable_snapshot`: a cached-state reader a test can fail on demand                                                                        |
 | `listener_helpers.py`                     | `watched_listener` (under `ListenerPressure` control), `unix_listener` (scoped) and `open_unix_listener` (caller-managed)                                               |
-| `cache_recovery_helpers.py`               | `CacheState`, `gauges`, `fixture_cgroup`, `settle_transaction` and scripted managers                                                                                    |
+| `cache_recovery_helpers.py`               | `CacheState`, `gauges`, `fixture_cgroup` and scripted managers                                                                                                          |
 | `cache_recovery_harness.py`               | `Harness`, `HarnessFactory`, `harness_for`, `opened_recovery` and the admission seeding helpers                                                                         |
-| `cache_recovery_machines.py`              | `machine_for`, `metered_machine`, `scripted_machine`, `tick_phase` and `ScriptedCache`                                                                                  |
+| `cache_recovery_machines.py`              | `machine_for`, `metered_machine`, `scripted_machine`, `settle_transaction`, `tick_phase` and `ScriptedCache`                                                            |
 | `cache_recovery_systemd_world.py`         | `RecoveryWorld`, the isolated supervisor and waited builds behind the real-manager recovery scenarios                                                                   |
 | `harness_processes.py`                    | `wait_for`, `start_adapter`, `journal_records`, `server_children` and host process observations                                                                         |
 | `fake_cache_processes.py`                 | `start_bound` and `kill_and_reap`: the fake sccache and kache stand-ins' start-and-stop pair                                                                            |

@@ -6,6 +6,10 @@
 - **Status:** Accepted
 - **Created:** 2026-10-18
 - **Accepted:** 2026-10-18; see [Acceptance](#acceptance)
+- **Amended:** 2026-11-29 by
+  [ADR 012](../adrs/adr-0012-attributed-server-drain-release.md). The release
+  rule in S3 is relaxed: a live reading may release work beyond what the other
+  cached groups can own. The models remain conservative under-approximations.
 - **Baseline:** `main` at `7445bf0` (PR #12), which carries the fixes for
   incidents 1, 2 and 4 (PR #9), for incident 3 (PR #10), and for the stale-path
   automatic stop that PR #10 left waiting for zero visible roots (PR #12)[^1].
@@ -116,12 +120,14 @@ with only the pool's blocking reads on a second thread, reported through a pipe
 scopes, then polls the server once a second: the drain probe,
 `ServerWatch.drained_tokens`, runs before `CacheRecovery.tick`, which advances
 at most one phase step (`supervisor_polling._poll_server`). Only
-`ManagedSccache.accounted_drain`, on a verified stopped-and-empty service, lets
-`Admission.server_activity` release a `SERVER_DRAIN` token. A running
-transaction denies composition through `ServerWatch.hold_cache` and writes the
-restart barrier before it stops the cache. Every supervisor decision is
-therefore a pure transition over small state, executed atomically between
-observations of the outside world, which suits model checking.
+`ManagedSccache.drain_observation`, on a live service, lets
+`Admission.server_activity` release work that no cached group still able to own
+it covers; `accounted_drain`, on a verified stopped-and-empty service, releases
+what a transaction's stop has accounted for. A running transaction denies
+composition through `ServerWatch.hold_cache` and writes the restart barrier
+before it stops the cache. Every supervisor decision is therefore a pure
+transition over small state, executed atomically between observations of the
+outside world, which suits model checking.
 
 ## Goals and non-goals
 
@@ -234,7 +240,7 @@ grace also under F3a. Table 3 lists them.
 | --- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | S1  | Stop safety                          | A stop is issued only with no cached group running or draining and a readable manager                                                                                   |
 | S2  | Token conservation                   | Tokens sum to capacity; held tokens partition into running, draining and server-drain groups; waiting requests hold none; a token returns once, after its scope empties |
-| S3  | Accounted release                    | A `SERVER_DRAIN` token is released only on a reading of a stopped, empty service                                                                                        |
+| S3  | Accounted release                    | A `SERVER_DRAIN` token is released only for visible work beyond what other cached groups can own, or on a stopped-and-empty accounting (ADR 012)                        |
 | S4  | Barrier ordering                     | A start is issued only with the barrier absent; the barrier stands from stop to restart                                                                                 |
 | S5  | Composition                          | No group is composed with the cache under a hold or after a negative reachability reading                                                                               |
 | S6  | Server work coverage                 | Live server work never exceeds the tokens held by cached groups (ADR 011[^7])                                                                                           |
