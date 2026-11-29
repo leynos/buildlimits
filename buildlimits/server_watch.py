@@ -1,8 +1,9 @@
 """The supervisor's view of the configured cache backend.
 
 The supervisor asks three things of a detached cache: whether a crashed
-predecessor left compilations running in it, how many it is running while
-server-drain tokens wait, and whether new groups can be composed with it.
+predecessor left compilations running in it, what work it is visibly running
+while server-drain tokens wait, and whether new groups can be composed with
+it.
 :class:`ServerWatch` answers them through the detached adapter --
 :class:`buildlimits.cache_backend.DetachedCacheBackend`, the lifecycle sccache
 is the only backend to implement today -- and turns a cache whose state cannot
@@ -34,6 +35,7 @@ from buildlimits.cache_modes import (
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.journal import log
 from buildlimits.metrics import Metrics, gauge_fields
+from buildlimits.recovery_starvation import RetainedDrainAge
 from buildlimits.sccache import StartupAccountingError
 
 if typ.TYPE_CHECKING:
@@ -92,6 +94,9 @@ class ServerWatch:
     automatic_recovery_pending : Callable[[], bool]
         Reports whether the supervisor's own recovery is due or under way, so a
         live-work fault is not presented as needing an operator while it is.
+    drain_age : RetainedDrainAge
+        The recovery machine's retained-drain age, shared so a partial release
+        restarts the same clock the trigger reads.
     drain_metrics : DrainMetrics
         Shared operation observer; never changes cache-accounting authority.
     """
@@ -103,19 +108,28 @@ class ServerWatch:
     metrics: MetricsPort = dc.field(default_factory=Metrics)
     _fault: str | None = None
     _reachable: bool | None = None
-    _load_unknown: bool = False
     _unreachable_polls: int = 0
     clock: cabc.Callable[[], float] = time.monotonic
-    drain_fault: str | None = None
-    drain_fault_kind: FaultKind | None = None
-    drain_attempts: int = 0
+    drain: server_drain.DrainState = dc.field(default_factory=server_drain.DrainState)
     automatic_recovery_pending: cabc.Callable[[], bool] = lambda: False
-    _action_kind: FaultKind | None = None
-    _journaled_action: str | None = None
-    _next_drain: float = 0.0
-    _fault_roots: int | None = None
+    drain_age: RetainedDrainAge = dc.field(default_factory=RetainedDrainAge)
     drain_metrics: DrainMetrics = dc.field(default_factory=DrainMetrics)
     _cache_hold_until: float = 0.0
+
+    @property
+    def drain_fault(self) -> str | None:
+        """The latest drain retention or failure reason."""
+        return self.drain.fault
+
+    @property
+    def drain_fault_kind(self) -> FaultKind | None:
+        """The latest drain fault classification."""
+        return self.drain.kind
+
+    @property
+    def drain_attempts(self) -> int:
+        """The number of consecutive failed drain checks."""
+        return self.drain.attempts
 
     def hold_cache(self, seconds: float) -> None:
         """Deny cache composition for a bounded interval from now.
@@ -235,7 +249,7 @@ class ServerWatch:
     # binding every caller already uses. The annotations are what tell a reader
     # and a type checker these are members of the class, not fields; they add
     # no value, because the bindings above are the ones the methods use.
-    drained_tokens: typ.ClassVar = server_drain.drained_tokens
+    release_drained_tokens: typ.ClassVar = server_drain.release_drained_tokens
     recovery_action: typ.ClassVar = property(server_drain.recovery_action)
     recovery_action_is_fallback: typ.ClassVar = property(
         server_drain.recovery_action_is_fallback

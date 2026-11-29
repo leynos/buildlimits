@@ -5506,8 +5506,8 @@ type Expectation = Holds | FailsAs | Reachable
 class Configuration:
     name: str
     constants: cabc.Mapping[str, str]
-    fairness: cabc.Mapping[str, str]          # tag -> "weak" | "strong" | "unfair"
-    options: cabc.Mapping[str, object]        # complete frontmatter
+    fairness: cabc.Mapping[str, str]  # tag -> "weak" | "strong" | "unfair"
+    options: cabc.Mapping[str, object]  # complete frontmatter
     min_states: int
     expectations: tuple[Expectation, ...]
 
@@ -5554,14 +5554,27 @@ kind would be claiming to expect the failure nobody could read (D39).
 The functions:
 
 ```python
-def judge(configuration: Configuration, expectation: Expectation,
-          spec: MaterializedSpec, result: CheckResult) -> Judgement: ...
-def materialize(source: str, configuration: Configuration,
-                *, expected_failure: str | None) -> MaterializedSpec: ...
-def drift(mapped: frozenset[str], inventory: frozenset[str], resolves: cabc.Callable[[str], bool],
-          exclusions: cabc.Mapping[str, str]) -> DriftReport: ...
-def run_matrix(source: ConfigurationSource, checker: ModelChecker) -> tuple[Judgement, ...]: ...
-def parse_output(stdout: str, exit_status: int, error_graph: str | None) -> CheckResult: ...
+def judge(
+    configuration: Configuration,
+    expectation: Expectation,
+    spec: MaterializedSpec,
+    result: CheckResult,
+) -> Judgement: ...
+def materialize(
+    source: str, configuration: Configuration, *, expected_failure: str | None
+) -> MaterializedSpec: ...
+def drift(
+    mapped: frozenset[str],
+    inventory: frozenset[str],
+    resolves: cabc.Callable[[str], bool],
+    exclusions: cabc.Mapping[str, str],
+) -> DriftReport: ...
+def run_matrix(
+    source: ConfigurationSource, checker: ModelChecker
+) -> tuple[Judgement, ...]: ...
+def parse_output(
+    stdout: str, exit_status: int, error_graph: str | None
+) -> CheckResult: ...
 ```
 
 Hexagonal boundaries:

@@ -30,7 +30,13 @@ def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> cabc.Iterator[Ha
 
 @given("a busy host retaining one drained token while a build waits")
 def _busy(harness: Harness) -> None:
-    """Poll until the drain retries are spent, starting the drain's age."""
+    """Poll until the drain retries are spent, starting the drain's age.
+
+    The retained work's extent cannot be read: the manager answers but the
+    process tree does not, which is what keeps the retries failing and the
+    operator guidance installed.
+    """
+    harness.cache.roots_unreadable = True
     for _ in range(8):
         harness.tick()
 

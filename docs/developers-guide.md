@@ -12,12 +12,14 @@ These documents take precedence over this guide when they disagree with it:
 
 - The design, the cache composition rules and the metrics schema are recorded
   upstream in dev-env-rocky: the [concurrent build limits RFC][rfc],
-  [ADR 011][adr-011] on sccache under compile admission, [ADR 012][adr-012] on
-  the provisioning collection and [ADR 013][adr-013] on compile-admission
-  metrics.
+  [upstream ADR 011][adr-011] on sccache under compile admission,
+  [upstream ADR 012][adr-012] on the provisioning collection and
+  [upstream ADR 013][adr-013] on compile-admission metrics.
 - [ADR 001](adrs/adr-0001-graceful-supervisor-restart.md) records how a
   supervisor restart cancels nothing: the graceful `SIGTERM` stop, the
   adapters' retry and the start-up stop of a live cache.
+- [ADR 012](adrs/adr-0012-attributed-server-drain-release.md) records the
+  local server-drain release rule and its capacity-attribution limit.
 - The [repository layout](repository-layout.md) names every path and its
   responsibility.
 - The [documentation style guide](documentation-style-guide.md) governs all
@@ -380,8 +382,8 @@ Each module owns one decision. This table is the single module inventory.
 | `sccache`, `sccache_cgroup`, `server_watch`                                        | The managed cache's reachability, control-group reads and accounting; `SERVER_DRAIN` release                                                                                                           |
 | `cache_backend`, `cache_backends`, `cache_modes`                                   | The backend protocols, the composition root that turns a mode into adapters, and the vocabulary                                                                                                        |
 | `kache`, `kache_guard`, `compiler_argv`                                            | The in-scope cache's composition and health; stray-process reports; leading cache-layer removal                                                                                                        |
-| `server_drain`                                                                     | The `SERVER_DRAIN` lifecycle, reachable only for a backend that leaves detached work                                                                                                                   |
-| `cache_recovery`, `recovery_*`                                                     | The recovery transaction, its barrier, reclamation, trigger and guidance                                                                                                                               |
+| `server_drain`, `drain_ports`, `server_release`                                    | The `SERVER_DRAIN` lifecycle, the narrow ports its command reads, and the attribution rule that selects the groups a visible-work reading releases                                                     |
+| `cache_recovery`, `recovery_*`                                                     | The recovery transaction, its barrier, reclamation, strict accounting proof, trigger and guidance                                                                                                      |
 | `cache_quiesce`                                                                    | Start-up stop of a live managed cache under the barrier, before the strict accounting                                                                                                                  |
 | `bus_properties`, `systemd`                                                        | Validated public-bus fallback for unit queries; transient scopes and unit jobs through `busctl`                                                                                                        |
 | `cgroups`, `startup`, `proc_trees`                                                 | Control-group reads, the restart barrier, diagnostic process trees and shared `/proc` identity parsing                                                                                                 |
@@ -571,8 +573,15 @@ in the order the caller must carry them out:
 - `launch_failed`, `cancel`, `leader_exited` and `group_emptied` move a group
   through `RUNNING`, `DRAINING` and, for a cached group that ended abnormally,
   `SERVER_DRAIN`.
-- `server_activity(active_compiles)` releases `SERVER_DRAIN` tokens, oldest
-  first, while the server's live work fits within the tokens that remain.
+- `release_drained(groups)` releases exactly the `SERVER_DRAIN` groups a
+  drain decision selected, oldest first, for the surplus after attributing
+  visible work to the cached groups that can still own it; a token covering
+  work beyond that capacity stays held. `server_release.releasable` holds the
+  capacity rule:
+  `released = max(0, len(draining) - max(0, active_compiles - other_owners))`,
+  where `other_owners` counts cached `RUNNING` groups and cached `DRAINING`
+  groups whose ending may have orphaned work. A clean draining exit covers
+  nothing, and an uncached group never reaches the server.
 - `health_failed()` refuses queued requests, terminates running groups and
   emits `Shutdown` once they have drained.
 - `begin_closing()` is the graceful stop. It sets `closing`: no token is
@@ -697,14 +706,42 @@ composed vector and environment, `is_reachable()` answers health,
 `fallback_notice()` words the line an uncached build sees, `name` provides the
 journal and status wording, and `in_scope_work` states the capability.
 `DetachedCacheBackend` adds the lifecycle only a detached backend has:
-`accounted_drain`, `stop`, `start` and the `unit` a refused control verb must
-name. `DirectCache` implements the first with no cache and `ManagedSccache`
-implements both; `Kache` implements only the first, and its absence from the
-second is the type-level statement that an in-scope cache has no managed
-service to drain or stop. The drain, quiesce and recovery paths annotate
-`DetachedCacheBackend`, not `ManagedSccache`, so that statement is enforced by
-the type checker: one of them reaching for a member only the sccache adapter
-has would fail `make typecheck`.
+`accounted_drain`, `drain_observation`, `stop`, `start` and the `unit` a
+refused control verb must name. `drain_observation` returns a
+`DrainObservation`: a live service's visible compiler trees, or the verified
+stopped-and-empty proof. `accounted_drain` keeps the stricter startup and
+recovery meaning and refuses a live service. `DirectCache` implements the first
+with no cache and `ManagedSccache` implements both; `Kache` implements only the
+first, and its absence from the second is the type-level statement that an
+in-scope cache has no managed service to drain or stop. The drain, quiesce and
+recovery paths annotate `DetachedCacheBackend`, not `ManagedSccache`, so that
+statement is enforced by the type checker: one of them reaching for a member
+only the sccache adapter has would fail `make typecheck`.
+
+`ManagedSccache` takes a keyword-only `root_counter`, default `None`, which
+resolves `proc_trees.count_children` at call time. It is the seam a test or a
+wiring caller uses to supply a scripted visible-root count; production leaves
+it unset. `sccache_cgroup.live_roots` reports an unreadable live root count as
+`LiveCacheWorkError(roots=None)` rather than as zero, and
+`sccache_cgroup.require_drain_properties` rejects an incomplete `MainPID`,
+`ControlGroup` or `ActiveState` snapshot with `ValueError`.
+
+`server_drain.release_drained_tokens` runs once a second while a token waits in
+`SERVER_DRAIN`. The poll is split: `drain_decision` reads `drain_observation`
+and asks `server_release.releasable` which groups the reading covers, writing
+nothing; `DrainDecision` carries those groups, so the command applies exactly
+that selection through `Admission.release_drained`, `DrainMetrics`, the journal
+and `ServerWatch.drain`, the explicit `DrainState` that carries the retention,
+retry and guidance fields. The command and its status predicates take the
+`DrainCommandPort` and `DrainStatusPort` protocols from
+`buildlimits.drain_ports`, which name the reader, admission, metric, journal,
+clock, age, mode and state members they use. A reading that still leaves tokens
+held records the live-work fault with its root count for the trigger; a failed
+reading records its own kind and backs off. A release journals the observed
+roots and owners, and emits `server_drain_released`.
+`drain_guidance.retention_message` and `drain_guidance.release_line` build that
+wording; both distinguish a verified stopped-and-empty proof from a live
+reading with visible compiler roots, and neither performs I/O.
 
 `in_scope_work` is the capability the object-holding paths read. `Supervisor`
 projects it once into `Admission(cache_detached=...)`, and the `SERVER_DRAIN`
@@ -780,11 +817,15 @@ and the connection always closes.
 capacity, held tokens, the queue, groups, health, whether the supervisor is
 `restarting` (closing for a graceful stop), the last `drain_fault` and its
 `drain_fault_kind` (`live_work`, `stopped_populated` or `manager`), the
-`descriptors` gauges and the `cache_recovery` transaction document. The
-automatic recovery trigger requires a `live_work` fault and then accepts either
-the prompt zero-root proof or the retained-drain staleness proof described
-below. `status_render.render` is a pure function of that document, pinned by
-Syrupy snapshots.
+`descriptors` gauges and the `cache_recovery` transaction document. A readable
+live reading that still leaves a token held records a `live_work` fault naming
+the visible roots and the cached groups that could own them; attribution has
+already returned every token below that capacity. The automatic recovery
+trigger requires the fault and then accepts either the prompt zero-root proof
+or the retained-drain staleness proof described below; under sccache the stale
+proof is the normal path while a token survives attribution.
+`status_render.render` is a pure function of that document, pinned by Syrupy
+snapshots.
 
 The status and recovery document commands share `document_cli.document_parser`
 for their program name and raw `--json` option. Each command adds its own
@@ -805,8 +846,10 @@ The classifier's `Counts.queued` and the published `queued` value both come
 from the admission queue, not `Requests.pending`; the latter may not yet have
 requester metadata. A `draining` state means the snapshot shows a current
 progress path, not that the path is guaranteed to finish. The classifier is
-read-only: it never releases or reassigns a token. Only verified accounting
-after a service is stopped and empty can release a retained server-drain token.
+read-only: it never releases or reassigns a token. A retained server-drain
+token returns either from the drain probe's attribution of a live reading or
+from the transaction's verified stopped-and-empty accounting; the classifier
+does neither.
 
 The `devhost.buildlimits` provisioning collection and its role live in
 dev-env-rocky, which owns host provisioning. That external consumer must use
@@ -817,36 +860,59 @@ drain and recovery fields for maintenance decisions.
 
 `cache_recovery.CacheRecovery` is a four-phase machine — `quiescing`,
 `stopping`, `accounting`, `restarting` — advancing at most one step per tick.
-Its calls are bounded and its retries delayed, but no path ends a transaction
-by releasing an unaccounted token: only `ManagedSccache.accounted_drain`
-releases, and only on a verified stopped-and-empty service. Both the automatic
-trigger and the stop guard in `recovery_starvation` read
-`Counts.cached_moving`, the running and draining groups composed with sccache,
-rather than every moving group. The transaction denies cache composition while
-it runs, so the groups it admits cannot be interrupted by the stop; counting
-them let a busy queue refill each free slot before every retried stop and hold
-the retained tokens indefinitely. `recovery_starvation.cooldown_after` sets the
-rest after each transaction: `RECOVERY_SETTLE_SECONDS` after a clean ending and
-`RECOVERY_COOLDOWN_SECONDS`, which outlasts the whole bounded retry sequence,
-after one that ended with its restart refused. The transaction document reports
-the remainder as `cooling_for`.
+Its calls are bounded and its retries delayed. An automatic transaction whose
+retained tokens attribution returned before the stop has lost its premise:
+`CacheRecovery.premise_lapsed` detects it in `quiescing` or `stopping`, and
+`recovery_abandon.retire` clears the barrier, queues a start (a no-op while the
+unit still runs), releases the recovery hold and finishes the transaction, so
+the cache is never stopped for work admission no longer holds. The accounting
+phase verifies the strict stopped-and-empty proof itself through
+`recovery_account.account`, because the drain probe can return every token by
+attribution while the service is still live; a zero token count is not the
+transaction's proof. Both the automatic trigger and the stop guard in
+`recovery_starvation` read `Counts.cached_moving`, the running and draining
+groups composed with sccache, rather than every moving group. The transaction
+denies cache composition while it runs, so the groups it admits cannot be
+interrupted by the stop; counting them let a busy queue refill each free slot
+before every retried stop and hold the retained tokens indefinitely.
+`recovery_starvation.cooldown_after` sets the rest after each transaction:
+`RECOVERY_SETTLE_SECONDS` after a clean ending and `RECOVERY_COOLDOWN_SECONDS`,
+which outlasts the whole bounded retry sequence, after one that ended with its
+restart refused. The transaction document reports the remainder as
+`cooling_for`.
 
 The automatic trigger accepts either of two proofs. The prompt proof is a
-zero-root reading with nothing cached moving. The staleness proof is a retained
-drain held without a break for `RECOVERY_STALE_DRAIN_SECONDS`. The machine
-measures that age itself with `recovery_starvation.RetainedDrainAge` on its
-idle ticks and in its accounting phase, because admission holds no clock. The
-accounting observation retires the age when a transaction releases the drain,
-so a drain that returns before the next idle tick starts its own clock. The age
-is sound because a `server-drain` token is released only by a verified
-stopped-and-empty cache. `recovery_starvation.refusal` decides whether a
-transaction may open at all, and refuses only on a faulted manager transport.
-`blocked` decides whether the stop must wait, and adds the cached-moving
-clause. Opening early is safe because the open transaction holds new compiles
-off the cache. `recovery_starvation.proof` names which proof acted (`detached`
-or `stale`): the opening is journalled with its reason, which carries the
-retained age, and an age-opened transaction adds one to the
-`recovery_stale_openings` counter of the `cache_recovery` event.
+zero-root reading with nothing cached moving; a live sccache reading of zero
+work releases every token, so a retained sccache drain normally cannot show it.
+The staleness proof is a retained drain held without a break for
+`RECOVERY_STALE_DRAIN_SECONDS`. The machine measures that age itself with
+`recovery_starvation.RetainedDrainAge` on its idle ticks and in its accounting
+phase, because admission holds no clock. `RetainedDrainAge` and
+`recovery_roots.VisibleRootsGrace` both derive from `recovery_clock.RunSince`,
+which owns the shared arithmetic: `since` records the start, `reset()` breaks
+the run, `record_run(is_running=..., now=...)` starts or breaks it, and
+`elapsed(now)` reads it without writing. Each subclass keeps only its own
+predicate and name: `RetainedDrainAge.record(server_drain, *, now)` records a
+run while the count is non-zero and `RetainedDrainAge.age(now)` reads it;
+`VisibleRootsGrace.record(*, is_visible, now)` records a run while an automatic
+stop has established a visible root, and `elapsed(now)` reads it. The two
+policies share that arithmetic but keep separate `since` state, so resetting
+one clock does not reset the other's start. The accounting observation retires
+the age when a transaction releases the drain, so a drain that returns before
+the next idle tick starts its own clock. A partial release also restarts the
+age for the groups that remain: the trigger cannot identify which token the
+reading returned, so a newer drain never inherits an older one's staleness
+proof. The age is sound for the remaining token: attribution has already
+returned everything below the cached groups' capacity, so a token still held
+after the stale limit is covering work no owner can explain.
+`recovery_starvation.refusal` decides whether a transaction may open at all,
+and refuses only on a faulted manager transport. `blocked` decides whether the
+stop must wait, and adds the cached-moving clause. Opening early is safe
+because the open transaction holds new compiles off the cache.
+`recovery_starvation.proof` names which proof acted (`detached` or `stale`):
+the opening is journalled with its reason, which carries the retained age, and
+an age-opened transaction adds one to the `recovery_stale_openings` counter of
+the `cache_recovery` event.
 
 Status reads the same clauses through
 `recovery_starvation.permits_but_for_time`, which asks everything the cooldown
@@ -855,7 +921,7 @@ one of those refuses, `0.0` when `starvation` acts on that reading, and
 otherwise the later of the cooldown and the stale remainder. `starvation` and
 `opens_in` share the helper so a countdown cannot promise an opening the
 trigger would not perform; `blocked` gates the stop, not the opening, and so
-has no part in it. `timing.seconds_since` reads the drain's start without
+has no part in it. `RetainedDrainAge.age(now)` reads the drain's start without
 recording it, so describing the machine between ticks moves nothing.
 `CacheRecovery.describe` adds `automatic`, `opens_in` and `pending` from
 `recovery_outlook.outlook`, and `status_render` prints the idle line from
@@ -863,14 +929,19 @@ recording it, so describing the machine between ticks moves nothing.
 for a document without the key. `ServerWatch` receives
 `automatic_recovery_pending` from the supervisor and derives `recovery_action`
 live from `drain_guidance`: the mandatory text, or the fallback text for a
-live-work fault while recovery is pending.
-`recovery_stop.request_stop(cache, fault_kind)` owns the one refusal that
-stands between a transaction and a stop: it raises `SystemdError` without
-stopping the cache when the last drain fault was a `manager` transport fault,
-because a cache whose state cannot be read must not be stopped, and otherwise
-queues the stop. `CacheRecovery.request_stop` delegates to it and `_try_stop`
-calls that method. The `DrainLoop` internal-error action involves no cache
-recovery and stays mandatory. Deferred: shortening
+live-work fault while recovery is pending. A readable live retention is not a
+failed check: it sets `drain_fault`, `drain_fault_kind` and the live-work
+action but not `drain_attempts`. The action reads as the fallback while
+automatic recovery is pending and as the operator command otherwise, so a
+manual policy or an exhausted outlook still names who must act. Guidance also
+appears for a live count that cannot be read, and for the stopped-populated and
+manager faults. `recovery_stop.request_stop(cache, fault_kind)` owns the one
+refusal that stands between a transaction and a stop: it raises `SystemdError`
+without stopping the cache when the last drain fault was a `manager` transport
+fault, because a cache whose state cannot be read must not be stopped, and
+otherwise queues the stop. `CacheRecovery.request_stop` delegates to it and
+`_try_stop` calls that method. The `DrainLoop` internal-error action involves
+no cache recovery and stays mandatory. Deferred: shortening
 `RECOVERY_STALE_DRAIN_SECONDS` when retention covers most of the pool.
 
 The automatic stop has a second, longer deadline. `_try_stop` first applies
@@ -1171,6 +1242,9 @@ absorbing transport exceptions instead of raising them, so the answer is the
 only channel through which a caller can learn that a record was lost.
 `metrics.NullSink` reports success because nothing was configured to send, while
 `JournalSink` reports `False` when the host has no journal socket at its path.
+The `drain_operation` vocabulary accepts `drain_probe` for new records, naming
+the live cache reading behind the drain decision, and keeps `accounted_cache`
+for records in journals written before that rename.
 
 `journal` renders line text and writes it; `journal_policy` decides which lines
 are written and applies that decision. `journal.log` takes the stream it writes
@@ -1637,79 +1711,80 @@ on the developer's own manager.
 
 Use these before writing a new arrange step; extend one rather than copying it.
 
-| Module                                    | Provides                                                                                                                                                                |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `conftest.py`                             | `RecordingSink` (with `of_event`), `metric_sink`, `metrics`, `telemetry` and `socket_pair` fixtures                                                                     |
-| `request_helpers.py`                      | `compile_request`, `connect_requester`, `crate_pending`, `recorded_request` and `refusal_from`                                                                          |
-| `pool_helpers.py`                         | `FakePool` and `attach_pool`                                                                                                                                            |
-| `descriptor_helpers.py`                   | `isolated` disposable-process runs, `open_fds`, `fill_table` and `still_open`                                                                                           |
-| `descriptor_guard.py`                     | `no_leaks`, the per-test leak guard, and `describe_descriptors`; see §11.5                                                                                              |
-| `skip_guard.py`                           | the `--fail-on-skip` option, which makes any skipped test fail the session; see §11.6                                                                                   |
-| `launch_helpers.py`                       | `plan`, `wait_reaped`, `outcome` and `clean_isolated_launch`                                                                                                            |
-| `adapter_doubles.py`                      | `immediate_retry` and `script_adapter` for driving the adapter in-process                                                                                               |
-| `toolchain_trees.py`                      | `make_toolchain` and `make_shim`: fake toolchain and rustup-proxy trees that never run a compiler                                                                       |
-| `journal_fixtures.py`                     | `journal_lines` (the shared record renderer), `journal_runner`, `fixture_query` and the native `journal_receiver`                                                       |
-| `metrics_support.py`                      | `SwitchableSnapshot` and `unavailable_snapshot`: a cached-state reader a test can fail on demand                                                                        |
-| `listener_helpers.py`                     | `watched_listener` (under `ListenerPressure` control), `unix_listener` (scoped) and `open_unix_listener` (caller-managed)                                               |
-| `cache_recovery_helpers.py`               | `CacheState`, `gauges`, `fixture_cgroup`, `settle_transaction` and scripted managers                                                                                    |
-| `cache_recovery_harness.py`               | `Harness`, `HarnessFactory`, `harness_for`, `opened_recovery` and the admission seeding helpers                                                                         |
-| `cache_recovery_machines.py`              | `machine_for`, `metered_machine`, `scripted_machine`, `tick_phase` and `ScriptedCache`                                                                                  |
-| `cache_recovery_systemd_world.py`         | `RecoveryWorld`, the isolated supervisor and waited builds behind the real-manager recovery scenarios                                                                   |
-| `harness_processes.py`                    | `wait_for`, `start_adapter`, `journal_records`, `server_children` and host process observations                                                                         |
-| `fake_cache_processes.py`                 | `start_bound` and `kill_and_reap`: the fake sccache and kache stand-ins' start-and-stop pair                                                                            |
-| `kache_unit_files.py`                     | `start_kache_daemon`, the separately managed daemon a kache scenario points its groups at                                                                               |
-| `kache_stray_fixture.py`                  | `stray_kache_scope`, `remove` and `named_kache_binary`: a kache-named process parked in a scope admission never held                                                    |
-| `harness_status.py`                       | `HarnessStatus`, the status document, readiness and drain-fault queries                                                                                                 |
-| `status_render_states.py`                 | Fixed status documents and their expected summary lines for the status-render tests                                                                                     |
-| `host_check_marks.py`                     | `HostCheck`, `host_check_marks`, `decoded_document` and `end_process`: the collection and teardown rule both host checks share                                          |
-| `sccache_host.py`                         | `sccache_host_marks` and private-server helpers for the opt-in real-binary check                                                                                        |
-| `kache_host.py`                           | `kache_host_marks`, a private daemon and the event and counter readers for the opt-in real-kache check                                                                  |
-| `sccache_stats.py`                        | Test-only sccache 0.14.0 counter validation and redacted replay-window fixtures                                                                                         |
-| `systemd_harness.py`                      | Host acceptance `Harness`; `compile` and arbitrary-argv `invoke` share session and pipe handling                                                                        |
-| `cache_outcome_harness.py`                | Cacheable fake-rustc requests, scripted statistics and outcome-store observations                                                                                       |
-| `cache_outcome_sighting_systemd_steps.py` | Real-manager child-sighting and H2 replay scenario steps                                                                                                                |
-| `systemd_harness_tokens.py`               | Read-only FIFO token counts for systemd acceptance tests                                                                                                                |
-| `rustc_linter_acceptance.py`              | `LinterAcceptance` and `run_linter_acceptance` for held-pool Clippy and Dylint host scenarios                                                                           |
-| `rustc_query_host_checks.py`              | Query and readiness assertions shared by host query and timing scenarios                                                                                                |
-| `rustc_query_host_observations.py`        | Compact host acceptance evidence and package-cache lock-wait observations                                                                                               |
-| `rustc_query_host_support.py`             | Private Cargo fixtures, held-token barriers and captured command output                                                                                                 |
-| `rustc_query_probe_records.py`            | `ProbeRecord` and JSON-line parsing for completed timing-shim observations                                                                                              |
-| `rustc_query_support.py`                  | `cargo_probe` and `temporary_executable` for rustc query and property tests                                                                                             |
-| `rustc_query_timing_shim.py`              | Sibling-adapter timing shim with JSON-line probe records                                                                                                                |
-| `harness_units.py`                        | User-manager readiness, acceptance marks, transient unit control, `stop_units` and unit properties                                                                      |
-| `harness_config.py`                       | `KacheSettings` and `write_config`, the supervisor document a harness runs against                                                                                      |
-| `admission_operations.py`                 | `StepResult`, `first`, `first_uncancelled`, `cancel` and `step`: the one generated-operation driver both admission property modules sample                              |
-| `groups_helpers.py`                       | `FakeGroups` (with `on_place` and `advance`), a group registry that scripts whether placement succeeds                                                                  |
-| `kache_guard_helpers.py`                  | `fake_scope`, the `cache_processes` fixture and `observed_stray` for the stray-process guard                                                                            |
-| `kache_harness_steps.py`                  | `KacheHarnessSteps`, the waiting and daemon steps the kache systemd scenarios share                                                                                     |
-| `supervisor_helpers.py`                   | `OneSlotScenario`, `one_slot_supervisor` (with its selectable port factory), `_empty_runner` and the `supervisor` fixture: scaffolding for direct-unit supervisor tests |
-| `systemd_world.py`                        | `World`, `scenario_world`, `background_script` and `parent_script`: state shared by one systemd scenario's steps                                                        |
-| `fake_rustc.py`                           | Scripted Rust compiler for the opt-in real-sccache and real-kache host checks                                                                                           |
-| `fixtures/fake_sccache_statistics.py`     | Fake sccache counter format and statistics-query behaviour                                                                                                              |
-| `test_sccache_real_binary.py`             | Opt-in sccache 0.14.0 acceptance test; `_RefusalProbe` is local to this test and is not shared API                                                                      |
-| `test_kache_real_binary.py`               | Opt-in real-kache acceptance test: health, a composed compilation and its miss-then-hit record                                                                          |
-| `outcome_store_helpers.py`                | Store rows, salts and asynchronous writer outcomes for outcome-store tests                                                                                              |
-| `outcome_reading_test_helpers.py`         | `delayed_reading_rows` (one statistics reading over completed cached launches) and `outcome_rows` (a reading's keyed rows, its window summary excluded)                 |
-| `segment_test_helpers.py`                 | Segment fixtures with their version-specific field sets, so a test that claims an older document's behaviour writes that document's real shape                          |
-| `sccache_outcome_observer_support.py`     | The launcher, toolchain and controlled-window drivers the opt-in real-sccache observer test runs against a live server                                                  |
-| `outcome_shell_test_support.py`           | Pending statistics, fake server and writer ports for shell-loop tests                                                                                                   |
-| `outcome_store_fixture_helpers.py`        | Single-row reader fixtures and torn UTF-8 tails for outcome-store tests                                                                                                 |
-| `outcome_sealing_helpers.py`              | Decoded store views and the writer harness the sealing tests drive                                                                                                      |
-| `history_fixtures.py`                     | Generated multi-domain histories, observed-time views and a scan-then-seal interleaving for history tests                                                               |
-| `archive_seal_helpers.py`                 | Seals a test performs at a chosen point inside an archive run, leaving the store as the writer would                                                                    |
-| `append_ledger_helpers.py`                | A ledger that matches each fixture row to the writer's own answer, so a fixture never misreads a discard as a refusal                                                   |
-| `outcome_vocabulary_test_support.py`      | Shared outcome-token aliases for schema and metrics-sink contract tests                                                                                                 |
-| `fizzbee_spike.py`                        | The scratch-directory `run_model` runner, output masking and error-graph readers                                                                                        |
-| `fizzbee_expectations.py`                 | `Expectation`, `check` and `paired`: what one run or a pass/fail pair must show, enforced per test                                                                      |
-| `fizzbee_process_stubs.py`                | `spec` and `stub`: the specification and the record-keeping launcher the three process-adapter test modules share                                                       |
-| `modelcheck_cases.py`                     | One expectation, result, configuration and trace of each kind, named once for the domain tests                                                                          |
-| `modelcheck_doubles.py`                   | `FakeChecker`, `Verbatim` and `Restated`: recorded checker output replayed through the real parser                                                                      |
-| `modelcheck_source_doubles.py`            | `FixedSource`: the model text and configurations a scenario hands the service, as values                                                                                |
-| `modelcheck_scenarios.py`                 | The model text, the `Matrix` one model-check scenario builds, and the readers its steps use                                                                             |
-| `modelcheck_cli_cases.py`                 | The command lines and expected exit statuses the CLI tests share                                                                                                        |
-| `modelcheck_configuration_support.py`     | `MODEL` and `model_directory`: the model and configuration file every TOML-configuration test reads                                                                     |
-| `modelcheck_service_cases.py`             | The model text, bounded configurations and checker doubles the service tests share, including `Answers`, `counterexample` and `mismatch`                                |
-| `directory_state_test_helpers.py`         | `FileState` and `snapshot_tree`: the before-and-after record both read-boundary tests compare                                                                           |
+| Module                                    | Provides                                                                                                                                                                                                         |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `conftest.py`                             | `RecordingSink` (with `of_event`), `metric_sink`, `metrics`, `telemetry` and `socket_pair` fixtures                                                                                                              |
+| `request_helpers.py`                      | `compile_request`, `connect_requester`, `crate_pending`, `recorded_request` and `refusal_from`                                                                                                                   |
+| `pool_helpers.py`                         | `FakePool` and `attach_pool`                                                                                                                                                                                     |
+| `descriptor_helpers.py`                   | `isolated` disposable-process runs, `open_fds`, `fill_table` and `still_open`                                                                                                                                    |
+| `descriptor_guard.py`                     | `no_leaks`, the per-test leak guard, and `describe_descriptors`; see §11.5                                                                                                                                       |
+| `skip_guard.py`                           | the `--fail-on-skip` option, which makes any skipped test fail the session; see §11.6                                                                                                                            |
+| `launch_helpers.py`                       | `plan`, `wait_reaped`, `outcome` and `clean_isolated_launch`                                                                                                                                                     |
+| `adapter_doubles.py`                      | `immediate_retry` and `script_adapter` for driving the adapter in-process                                                                                                                                        |
+| `toolchain_trees.py`                      | `make_toolchain` and `make_shim`: fake toolchain and rustup-proxy trees that never run a compiler                                                                                                                |
+| `journal_fixtures.py`                     | `journal_lines` (the shared record renderer), `journal_runner`, `fixture_query` and the native `journal_receiver`                                                                                                |
+| `metrics_support.py`                      | `SwitchableSnapshot` and `unavailable_snapshot`: a cached-state reader a test can fail on demand                                                                                                                 |
+| `listener_helpers.py`                     | `watched_listener` (under `ListenerPressure` control), `unix_listener` (scoped) and `open_unix_listener` (caller-managed)                                                                                        |
+| `cache_recovery_helpers.py`               | `CacheState`, `gauges`, `fixture_cgroup` and scripted managers                                                                                                                                                   |
+| `cache_recovery_harness.py`               | `Harness`, `HarnessFactory`, `harness_for`, `opened_recovery` and the admission seeding helpers                                                                                                                  |
+| `cache_recovery_machines.py`              | `machine_for`, `metered_machine`, `scripted_machine`, `settle_transaction`, `tick_phase` and `ScriptedCache`                                                                                                     |
+| `admission_drain_helpers.py`              | `release_for(admission, active_compiles)`: select the groups `server_release.releasable` covers and apply them through `Admission.release_drained`; use it instead of the removed admission-side capacity method |
+| `cache_recovery_systemd_world.py`         | `RecoveryWorld`, the isolated supervisor and waited builds behind the real-manager recovery scenarios                                                                                                            |
+| `harness_processes.py`                    | `wait_for`, `start_adapter`, `journal_records`, `server_children` and host process observations                                                                                                                  |
+| `fake_cache_processes.py`                 | `start_bound` and `kill_and_reap`: the fake sccache and kache stand-ins' start-and-stop pair                                                                                                                     |
+| `kache_unit_files.py`                     | `start_kache_daemon`, the separately managed daemon a kache scenario points its groups at                                                                                                                        |
+| `kache_stray_fixture.py`                  | `stray_kache_scope`, `remove` and `named_kache_binary`: a kache-named process parked in a scope admission never held                                                                                             |
+| `harness_status.py`                       | `HarnessStatus`, the status document, readiness and drain-fault queries                                                                                                                                          |
+| `status_render_states.py`                 | Fixed status documents and their expected summary lines for the status-render tests                                                                                                                              |
+| `host_check_marks.py`                     | `HostCheck`, `host_check_marks`, `decoded_document` and `end_process`: the collection and teardown rule both host checks share                                                                                   |
+| `sccache_host.py`                         | `sccache_host_marks` and private-server helpers for the opt-in real-binary check                                                                                                                                 |
+| `kache_host.py`                           | `kache_host_marks`, a private daemon and the event and counter readers for the opt-in real-kache check                                                                                                           |
+| `sccache_stats.py`                        | Test-only sccache 0.14.0 counter validation and redacted replay-window fixtures                                                                                                                                  |
+| `systemd_harness.py`                      | Host acceptance `Harness`; `compile` and arbitrary-argv `invoke` share session and pipe handling                                                                                                                 |
+| `cache_outcome_harness.py`                | Cacheable fake-rustc requests, scripted statistics and outcome-store observations                                                                                                                                |
+| `cache_outcome_sighting_systemd_steps.py` | Real-manager child-sighting and H2 replay scenario steps                                                                                                                                                         |
+| `systemd_harness_tokens.py`               | Read-only FIFO token counts for systemd acceptance tests                                                                                                                                                         |
+| `rustc_linter_acceptance.py`              | `LinterAcceptance` and `run_linter_acceptance` for held-pool Clippy and Dylint host scenarios                                                                                                                    |
+| `rustc_query_host_checks.py`              | Query and readiness assertions shared by host query and timing scenarios                                                                                                                                         |
+| `rustc_query_host_observations.py`        | Compact host acceptance evidence and package-cache lock-wait observations                                                                                                                                        |
+| `rustc_query_host_support.py`             | Private Cargo fixtures, held-token barriers and captured command output                                                                                                                                          |
+| `rustc_query_probe_records.py`            | `ProbeRecord` and JSON-line parsing for completed timing-shim observations                                                                                                                                       |
+| `rustc_query_support.py`                  | `cargo_probe` and `temporary_executable` for rustc query and property tests                                                                                                                                      |
+| `rustc_query_timing_shim.py`              | Sibling-adapter timing shim with JSON-line probe records                                                                                                                                                         |
+| `harness_units.py`                        | User-manager readiness, acceptance marks, transient unit control, `stop_units` and unit properties                                                                                                               |
+| `harness_config.py`                       | `KacheSettings` and `write_config`, the supervisor document a harness runs against                                                                                                                               |
+| `admission_operations.py`                 | `StepResult`, `first`, `first_uncancelled`, `cancel` and `step`: the one generated-operation driver both admission property modules sample                                                                       |
+| `groups_helpers.py`                       | `FakeGroups` (with `on_place` and `advance`), a group registry that scripts whether placement succeeds                                                                                                           |
+| `kache_guard_helpers.py`                  | `fake_scope`, the `cache_processes` fixture and `observed_stray` for the stray-process guard                                                                                                                     |
+| `kache_harness_steps.py`                  | `KacheHarnessSteps`, the waiting and daemon steps the kache systemd scenarios share                                                                                                                              |
+| `supervisor_helpers.py`                   | `OneSlotScenario`, `one_slot_supervisor` (with its selectable port factory), `_empty_runner` and the `supervisor` fixture: scaffolding for direct-unit supervisor tests                                          |
+| `systemd_world.py`                        | `World`, `scenario_world`, `background_script` and `parent_script`: state shared by one systemd scenario's steps                                                                                                 |
+| `fake_rustc.py`                           | Scripted Rust compiler for the opt-in real-sccache and real-kache host checks                                                                                                                                    |
+| `fixtures/fake_sccache_statistics.py`     | Fake sccache counter format and statistics-query behaviour                                                                                                                                                       |
+| `test_sccache_real_binary.py`             | Opt-in sccache 0.14.0 acceptance test; `_RefusalProbe` is local to this test and is not shared API                                                                                                               |
+| `test_kache_real_binary.py`               | Opt-in real-kache acceptance test: health, a composed compilation and its miss-then-hit record                                                                                                                   |
+| `outcome_store_helpers.py`                | Store rows, salts and asynchronous writer outcomes for outcome-store tests                                                                                                                                       |
+| `outcome_reading_test_helpers.py`         | `delayed_reading_rows` (one statistics reading over completed cached launches) and `outcome_rows` (a reading's keyed rows, its window summary excluded)                                                          |
+| `segment_test_helpers.py`                 | Segment fixtures with their version-specific field sets, so a test that claims an older document's behaviour writes that document's real shape                                                                   |
+| `sccache_outcome_observer_support.py`     | The launcher, toolchain and controlled-window drivers the opt-in real-sccache observer test runs against a live server                                                                                           |
+| `outcome_shell_test_support.py`           | Pending statistics, fake server and writer ports for shell-loop tests                                                                                                                                            |
+| `outcome_store_fixture_helpers.py`        | Single-row reader fixtures and torn UTF-8 tails for outcome-store tests                                                                                                                                          |
+| `outcome_sealing_helpers.py`              | Decoded store views and the writer harness the sealing tests drive                                                                                                                                               |
+| `history_fixtures.py`                     | Generated multi-domain histories, observed-time views and a scan-then-seal interleaving for history tests                                                                                                        |
+| `archive_seal_helpers.py`                 | Seals a test performs at a chosen point inside an archive run, leaving the store as the writer would                                                                                                             |
+| `append_ledger_helpers.py`                | A ledger that matches each fixture row to the writer's own answer, so a fixture never misreads a discard as a refusal                                                                                            |
+| `outcome_vocabulary_test_support.py`      | Shared outcome-token aliases for schema and metrics-sink contract tests                                                                                                                                          |
+| `fizzbee_spike.py`                        | The scratch-directory `run_model` runner, output masking and error-graph readers                                                                                                                                 |
+| `fizzbee_expectations.py`                 | `Expectation`, `check` and `paired`: what one run or a pass/fail pair must show, enforced per test                                                                                                               |
+| `fizzbee_process_stubs.py`                | `spec` and `stub`: the specification and the record-keeping launcher the three process-adapter test modules share                                                                                                |
+| `modelcheck_cases.py`                     | One expectation, result, configuration and trace of each kind, named once for the domain tests                                                                                                                   |
+| `modelcheck_doubles.py`                   | `FakeChecker`, `Verbatim` and `Restated`: recorded checker output replayed through the real parser                                                                                                               |
+| `modelcheck_source_doubles.py`            | `FixedSource`: the model text and configurations a scenario hands the service, as values                                                                                                                         |
+| `modelcheck_scenarios.py`                 | The model text, the `Matrix` one model-check scenario builds, and the readers its steps use                                                                                                                      |
+| `modelcheck_cli_cases.py`                 | The command lines and expected exit statuses the CLI tests share                                                                                                                                                 |
+| `modelcheck_configuration_support.py`     | `MODEL` and `model_directory`: the model and configuration file every TOML-configuration test reads                                                                                                              |
+| `modelcheck_service_cases.py`             | The model text, bounded configurations and checker doubles the service tests share, including `Answers`, `counterexample` and `mismatch`                                                                         |
+| `directory_state_test_helpers.py`         | `FileState` and `snapshot_tree`: the before-and-after record both read-boundary tests compare                                                                                                                    |
 
 _Table 4: Shared test helper modules._
 
@@ -1764,14 +1839,17 @@ stalled-query admission, H3 replay and the status line.
 
 Hypothesis state machines check the admission core (`tests/test_admission.py`)
 and the recovery transaction (`tests/cache_recovery_state_machine.py`, driven by
-`tests/test_cache_recovery_properties.py`). The recovery search asserts that
-it reached every control event, so a run that never opened, stopped or
-restarted the cache fails rather than passing vacuously. That reachability
-assertion failed once under xdist load during the import and has not recurred;
-treat a repeat as a signal to raise the search budget, not to delete the
-assertion. CrossHair proves the contracts in `tests/crosshair_contracts.py`.
-Snapshot tests pin rendered status, recovery and metrics output; pair any new
-snapshot with semantic assertions for the behaviour it represents.
+`tests/test_cache_recovery_properties.py`). The capacity rule has its own
+property in `tests/test_server_release_properties.py`, whose generated ledgers
+pin the release count, oldest-first order, owner count, monotonicity and
+coverage. The recovery search asserts that it reached every control event, so a
+run that never opened, stopped or restarted the cache fails rather than passing
+vacuously. That reachability assertion failed once under xdist load during the
+import and has not recurred; treat a repeat as a signal to raise the search
+budget, not to delete the assertion. CrossHair proves the contracts in
+`tests/crosshair_contracts.py`. Snapshot tests pin rendered status, recovery
+and metrics output; pair any new snapshot with semantic assertions for the
+behaviour it represents.
 
 The cache-outcome store has its own generated model in
 `tests/test_outcome_store_machine.py`. It drives append, compaction, reload,

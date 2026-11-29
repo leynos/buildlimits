@@ -12,6 +12,7 @@ from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.drain_summary import SuccessSummary
 from buildlimits.journal_native import JournalSink
 from buildlimits.metrics import Metrics
+from buildlimits.metrics_schema import VOCABULARIES
 from buildlimits.sccache import LiveCacheWorkError, SccacheError
 
 if typ.TYPE_CHECKING:
@@ -165,7 +166,9 @@ def test_unknown_operations_execute_without_labels(metric_sink) -> None:
         "unknown labels preserve operation"
     )
     assert metric_sink.records == [], "unknown operations do not emit a new label"
-    assert len(observer._attempts) == 5, "state contains only the five fixed operations"
+    assert set(observer._attempts) == VOCABULARIES["drain_operation"], (
+        "state contains only the fixed operation vocabulary"
+    )
 
 
 @given(history=st.lists(st.booleans(), min_size=1, max_size=30))

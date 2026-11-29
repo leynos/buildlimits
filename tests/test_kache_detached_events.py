@@ -99,17 +99,17 @@ class _KacheServer:
         self.health_queries += 1
         return self.reachable
 
-    def active_compiles(self) -> int:
-        """Raise: the detached-work census has no meaning for an in-scope cache.
+    def drain_observation(self) -> typ.Never:
+        """Raise: an in-scope cache has no detached work to read.
 
         Raises
         ------
         AssertionError
-            Always, because every kache group owns all of its own compiler
-            work and there is no server to census.
+            Always, naming the detached-work probe a kache supervisor must
+            never request.
         """
         self.server_queries += 1
-        msg = "kache mode asked how much detached work runs"
+        msg = "kache mode asked for a detached drain reading"
         raise AssertionError(msg)
 
     def accounted_drain(self) -> int:
@@ -259,7 +259,7 @@ def test_an_emptied_kache_group_emits_no_server_drain_release(
         for effect in admission.group_emptied(launch.group_id)
         if isinstance(effect, ReturnToken)
     ]
-    drained = server_drain.drained_tokens(watch)
+    drained = server_drain.release_drained_tokens(watch)
 
     assert [effect.token for effect in returned] == [b"+"], (
         "the scenario is only meaningful if the emptied group gave its token back"

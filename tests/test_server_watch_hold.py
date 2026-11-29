@@ -152,7 +152,7 @@ def test_a_hold_never_withholds_the_token_a_verified_drain_releases() -> None:
     watch.clock = lambda: 0.0
     watch.hold_cache(600.0)
 
-    effects = watch.drained_tokens()
+    effects = watch.release_drained_tokens()
     returned = [effect for effect in effects if isinstance(effect, ReturnToken)]
     assert returned == [ReturnToken(b"a")], (
         "the verified stopped-and-empty reading still returns its token"
@@ -171,5 +171,5 @@ def test_a_hold_keeps_its_denial_while_the_manager_is_unreadable() -> None:
     now[0] = 120.0
     assert watch.cache_allowed(), "the lapsed hold still leaves the probe's answer"
 
-    effects: cabc.Iterable[object] = watch.drained_tokens()
+    effects: cabc.Iterable[object] = watch.release_drained_tokens()
     assert not list(effects), "an unreadable server accounts for nothing"

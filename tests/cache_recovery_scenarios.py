@@ -67,8 +67,11 @@ def busy_supervisor(
         supervisor = harness.supervisor
         hold_drain_beside_running_group(supervisor)
         queue_request(supervisor)
-        supervisor.server.drain_fault_kind = "live_work"
-        monkeypatch.setattr(supervisor.server, "_fault_roots", 2)
+        # One tree is the running group's own compile and one is the drained
+        # group's orphan, so the attribution rule rightly keeps the token.
+        harness.cache.visible_roots = 2
+        supervisor.server.drain.kind = "live_work"
+        monkeypatch.setattr(supervisor.server.drain, "fault_roots", 2)
         yield harness
 
 

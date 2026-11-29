@@ -198,7 +198,7 @@ class RecoveryMachine(RuleBasedStateMachine):
         unproven = self.model.roots != 0
         before = self._moment()
         is_calm = self._phase() != "idle" and not (moved or faulted)
-        self._calm.observe(is_calm=is_calm, now=self.clock + STEP_SECONDS)
+        self._calm.record_run(is_running=is_calm, now=self.clock + STEP_SECONDS)
 
         self._advance()
         self._check_the_ending(before.phase)

@@ -18,8 +18,8 @@ mistaken for one carrying the post-accounting snapshot.
 import typing as typ
 from pathlib import Path
 
-from cache_recovery_helpers import gauges, settle_transaction
-from cache_recovery_machines import metered_machine
+from cache_recovery_helpers import gauges
+from cache_recovery_machines import metered_machine, settle_transaction
 
 if typ.TYPE_CHECKING:
     from conftest import RecordingSink
@@ -81,9 +81,9 @@ def test_a_transition_records_the_reading_taken_at_that_moment(
 ) -> None:
     """The stop's transition carries the reading that opened the transaction."""
     snapshot = [WAITING]
-    machine, _ = metered_machine(tmp_path, metrics, snapshot=snapshot)
+    machine, state = metered_machine(tmp_path, metrics, snapshot=snapshot)
 
-    now = settle_transaction(machine, snapshot)
+    now = settle_transaction(machine, state)
     assert machine.describe(now)["phase"] == "idle", "the transaction completed"
 
     readings = [_reading(record) for record in _records(metric_sink)]
@@ -103,7 +103,7 @@ def test_a_completed_transaction_records_the_settled_reading(
     state.refuse = ""
     machine.request("manual", 0.0)
 
-    now = settle_transaction(machine, snapshot)
+    now = settle_transaction(machine, state)
     assert machine.describe(now)["phase"] == "idle", "the transaction completed"
 
     completions = [

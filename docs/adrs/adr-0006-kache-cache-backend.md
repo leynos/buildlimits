@@ -763,5 +763,17 @@ managed, and why kache's scheduler is disabled rather than tuned: any second
 admission layer inside an admitted group makes the pool's accounting a partial
 truth.
 
+## Addendum: attributed server-drain release (2026-11-29)
+
+[ADR 012](adr-0012-attributed-server-drain-release.md) refines the detached
+sccache lifecycle described above. From 2026-11-29 a managed sccache group no
+longer holds its `SERVER_DRAIN` token until `ManagedSccache.accounted_drain`
+observes the unit stopped and empty. The supervisor attributes the server's
+visible compiler trees by capacity through `ManagedSccache.drain_observation`,
+releases the surplus, and keeps the token for work beyond what the cached
+groups still able to own it cover. `accounted_drain` keeps its
+stopped-and-empty meaning for start-up and the recovery transaction's
+accounting phase. The kache lifecycle in this record is unchanged.
+
 [issue-27]: https://github.com/leynos/buildlimits/issues/27
 [issue-30]: https://github.com/leynos/buildlimits/issues/30

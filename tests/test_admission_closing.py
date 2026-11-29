@@ -6,6 +6,8 @@ group has emptied tells whatever still waits to try again. Nothing is ever
 terminated, so nothing admitted is lost.
 """
 
+from admission_drain_helpers import release_for
+
 from buildlimits.admission import (
     Admission,
     GroupState,
@@ -142,8 +144,8 @@ def test_a_server_drain_token_keeps_a_closing_admission_open() -> None:
     assert admission.group_emptied("g1") == [NotifyFinished(1, Exit(signal=9))], (
         "the signalled cached group keeps its token and the supervisor stays up"
     )
-    assert admission.server_activity(1) == [], "a live compile holds the token"
-    assert admission.server_activity(0) == [ReturnToken(b"+"), Shutdown()], (
+    assert release_for(admission, 1) == [], "a live compile holds the token"
+    assert release_for(admission, 0) == [ReturnToken(b"+"), Shutdown()], (
         "only the accounted stop releases the token and lets the supervisor exit"
     )
 

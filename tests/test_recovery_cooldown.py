@@ -62,6 +62,7 @@ def _run_to_idle(cache: ScriptedCache, start: float) -> float:
         now += 1.0
         if "stop" in cache.cache.verbs:
             cache.snapshot[0] = gauges(queued=1)
+            cache.cache.active = False
         cache.machine.tick(now)
         assert now < start + 2_000.0, "the transaction ends within its bounds"
     return now

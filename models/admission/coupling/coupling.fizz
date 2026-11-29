@@ -15,11 +15,14 @@
 # holding them here as well is what made the unsplit graph too large.
 #
 # The accounting probe is likewise coarse. A retained token is released once
-# no cached work moves, which is the condition the real `server_activity`
-# observation needs; the retry schedule, the stopped-populated service state
-# and the faulted-manager probe belong to the transaction model. L1 is not
-# asserted here, so this model does not claim to show that the release always
-# happens; it claims only that the tokens it does release are conserved.
+# no cached work moves. That is the model's own premise, not a transcription
+# of the code's attribution rule (ADR 012): the model has no compiler-root
+# count, so it can release where production retains a token for a visible
+# root. It checks token conservation for the releases it takes, not release
+# fidelity. The retry schedule, the stopped-populated service state and the
+# faulted-manager probe belong to the transaction model. L1 is not asserted
+# here, so this model does not claim to show that the release always happens;
+# it claims only that the tokens it does release are conserved.
 #
 # The one tracked request is kept because W2 judges its liveness and the queue
 # is the state it lives in. No W1 property reads its position, which is why the
@@ -238,13 +241,13 @@ atomic fair action LeaderExitsUncached:  # fairness: F2
 # ---------------------------------------------------------------------------
 # The supervisor's composite poll, F1. It empties one draining scope and then
 # probes the retained work, in the order D10 fixes for `Groups.advance` and
-# `ServerWatch.drained_tokens`. The recovery step is absent: it is the
+# `ServerWatch.release_drained_tokens`. The recovery step is absent: it is the
 # transaction model's subject.
 # ---------------------------------------------------------------------------
 
 atomic fair action SupervisorTick:  # fairness: F1
   # maps: buildlimits.admission.Admission.group_emptied
-  # maps: buildlimits.admission.Admission.server_activity
+  # maps: buildlimits.admission.Admission.release_drained
   # maps: buildlimits.effects.NotifyFinished
   # maps: buildlimits.effects.ReturnToken
 
@@ -261,7 +264,7 @@ atomic fair action SupervisorTick:  # fairness: F1
     draining_uncached = draining_uncached - 1
     free = free + 1
 
-  # 2. `ServerWatch.drained_tokens`: once no cached work moves, the retained
+  # 2. `ServerWatch.release_drained_tokens`: once no cached work moves, the retained
   #    tokens cover nothing and are returned. The transaction model supplies
   #    the stopped-service and faulted-manager cases that make this probe
   #    partial; here the conservative premise is that a release happens only

@@ -160,10 +160,13 @@ VOCABULARIES = {
     "operation": frozenset({"read", "return", "device"}),
     "accept_state": frozenset({"paused", "resume_failed", "resumed"}),
     "accept_errno": frozenset({"emfile", "enfile", "none"}),
+    # ``accounted_cache`` is retained for journals recorded before the live
+    # probe was renamed; new records use ``drain_probe``.
     "drain_operation": frozenset({
         "terminate",
         "escalate",
         "empty_check",
+        "drain_probe",
         "accounted_cache",
         "control_loop",
     }),

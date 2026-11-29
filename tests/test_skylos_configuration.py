@@ -39,6 +39,11 @@ EXPECTED_ENTRYPOINTS = {
     "buildlimits.cache_recovery.CacheRecovery.reclaim_after_accounting": (
         "buildlimits/cache_recovery.py"
     ),
+    "buildlimits.recovery_starvation.RetainedDrainAge.record": (
+        "buildlimits/recovery_starvation.py"
+    ),
+    "buildlimits.recovery_clock.RunSince.reset": "buildlimits/recovery_clock.py",
+    "buildlimits.recovery_clock.RunSince.record_run": ("buildlimits/recovery_clock.py"),
     "buildlimits.outcome_replay.H2Report.as_dict": "buildlimits/outcome_replay.py",
     "buildlimits.outcome_replay.H3Report.as_dict": "buildlimits/outcome_replay.py",
     "buildlimits.metrics.NullSink.emit": "buildlimits/metrics.py",
@@ -94,7 +99,7 @@ def _assert_entry_names_a_real_method(
 
 
 def _assert_method_exists(path: Path, full_name: str) -> None:
-    """Assert that one dotted ``module.Class.method`` name exists in the file."""
+    """Assert that one dotted name names a class method or a bound function."""
     module = ast.parse(path.read_text(encoding="utf-8"))
     _, class_name, method_name = full_name.rsplit(".", maxsplit=2)
     class_node = next(
@@ -106,11 +111,31 @@ def _assert_method_exists(path: Path, full_name: str) -> None:
         None,
     )
     assert class_node is not None, f"{class_name} exists in {path}"
-    assert any(
-        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name == method_name
-        for node in class_node.body
-    ), f"{class_name}.{method_name} exists in {path}"
+    assert any(_defines_member(node, method_name) for node in class_node.body), (
+        f"{class_name}.{method_name} exists in {path}"
+    )
+
+
+def _defines_member(node: ast.stmt, name: str) -> bool:
+    """Report whether a class statement defines or binds ``name``.
+
+    A phase can be bound rather than defined, as ``ServerWatch`` does with its
+    drain policy, so the contract accepts ``name: ClassVar = module.function``
+    as well as a real method definition.
+
+    Returns
+    -------
+    bool
+        Whether the statement is a definition of ``name`` or an annotated
+        assignment binding it to a module attribute.
+    """
+    match node:
+        case ast.FunctionDef(name=defined) | ast.AsyncFunctionDef(name=defined):
+            return defined == name
+        case ast.AnnAssign(target=ast.Name(id=bound), value=ast.Attribute()):
+            return bound == name
+        case _:
+            return False
 
 
 @pytest.mark.parametrize(

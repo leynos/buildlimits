@@ -1172,14 +1172,19 @@ admission readiness. The status fields describe separate signals:
   admitted while sccache is unavailable.
 - `restarting` says the supervisor is winding down for a graceful stop. It can
   remain healthy while running groups finish.
-- `drain_fault` gives the latest failed drain-accounting check; its retained
-  tokens stay held until accounting succeeds. `drain_fault_kind` classifies the
-  failure as `live_work`, `stopped_populated` or `manager`.
+- `drain_fault` gives the latest drain reading that still leaves tokens held.
+  A live server's readable reading names the visible compiler trees and the
+  cached groups that could own them; a failed check names the fault instead.
+  `drain_fault_kind` classifies it as `live_work`, `stopped_populated` or
+  `manager`.
 - `drain_attempts` counts failed drain checks and resets when the drain fault
-  clears.
-- `recovery_action` gives operator guidance once the retry threshold is reached.
-  `recovery_action_is_fallback` is true when that command is only a fallback
-  because automatic recovery is pending. This guidance can be delayed and can
+  clears. A successful live reading that still retains work is not a failed
+  attempt.
+- `recovery_action` gives operator guidance. A readable live retention names it
+  at once, as the fallback wording while automatic recovery is pending and the
+  operator command otherwise; a failed drain check names it once the retry
+  threshold is reached. `recovery_action_is_fallback` is true when that command
+  is only a fallback because automatic recovery is pending. This guidance can
   change independently of admission classification, which uses the immediate
   fault and current recovery outlook.
 - `admission.state` is the readiness classification shown below.
@@ -1227,8 +1232,9 @@ result does not promise that a queued compile can start immediately; a
 Partial server-drain retention remains `ready` when capacity is available or
 `saturated` when all slots are occupied; it is not `draining`. Readiness
 failure is an operational signal; it never authorizes releasing tokens or
-stopping sccache. Retained tokens remain held until verified stopped-and-empty
-accounting permits their release.
+stopping sccache. Attribution returns a surplus token once the visible work is
+covered by the cached groups that can still own it, and the recovery
+transaction returns the rest after verifying the stopped-and-empty service.
 
 Under `descriptors`, `open` is the sampled count of open descriptors, or `null`
 with a numeric `sampling_errno` when enumeration failed; the text summary says
@@ -1275,10 +1281,13 @@ exits with status 1 and `Restart=always` may start a fresh instance through the
 same start-up checks.
 
 Cancellation or signal termination of a cached build can also leave a token in
-the `SERVER_DRAIN` state while the supervisor stays healthy. That slot stays
-held until the cache service is verified stopped and empty; enough retained
-slots can pause new admission. The recovery transaction below is the supported
-way out.
+the `SERVER_DRAIN` state while the supervisor stays healthy. Attribution keeps
+enough tokens to cover the visible compiler trees beyond what the cached groups
+that can still own work cover, and returns the surplus; on a busy host the last
+token is normally released seconds after the orphaned compilation finishes.
+Tokens stay held for visible work beyond the groups' capacity, and the recovery
+transaction below is the fallback when that work never ends or cannot be
+measured.
 
 ## Restart the supervisor after an upgrade
 
@@ -1343,10 +1352,12 @@ few seconds, groups the new supervisor admits compile without the cache, as
 after any cache restart.
 
 If the groups that remain are cached ones that ended by signal, their tokens
-return only once the cache is verified stopped and empty, so the stopping
-supervisor opens the recovery transaction described below by itself, and the
-restart continues when it completes. Only the graceful stop does this; the
-immediate stop below refuses the queue and cancels the groups instead.
+return once the server no longer shows work those groups could own, or after
+the recovery transaction described below verifies the cache stopped and empty.
+The stopping supervisor opens that transaction by itself whenever a retained
+drain remains, and the restart continues when it completes. Only the graceful
+stop does this; the immediate stop below refuses the queue and cancels the
+groups instead.
 
 `systemctl --user stop` performs the same graceful stop, except that nothing
 starts the new code: waiting builds keep retrying for the five minutes their
@@ -1433,56 +1444,80 @@ ConditionPathExists=!%t/buildlimits/cache-recovery
 ## Recover a retained managed cache
 
 An interrupted cached build can leave accepted work inside the managed sccache
-server after its compiler scope has emptied. No compiler process is visible,
-yet the work is live, so admission keeps the token, the queue grows and held
-tokens never fall. `build-limits-status` reports the condition:
+server after its compiler scope has emptied. While the server still shows a
+compiler tree that no running or draining cached group could own, admission
+keeps the token and `build-limits-status` reports the condition:
 
+<!-- tested-example: buildlimits-recovery-status -->
 ```plaintext
 capacity 4, held 2, healthy, caching through sccache
 drain fault kind: live_work
-drain check failed; tokens retained: retained detached work: live sccache
-service may retain detached requests; visible compiler roots=0; operator
-accounting required
+drain check failed; tokens retained: retained detached work: 2 visible
+compiler root(s) in the live sccache server, beyond the 1 cached group(s)
+that may own them
 fallback recovery action: Automatic recovery of the managed sccache service is
 pending and needs no operator action yet. As a fallback only, if it does not
 start or complete, run build-limits-recover to stop the service under the
 admission barrier, verify it is stopped and empty, and release the retained
-tokens; tokens remain held until that verification succeeds.
+tokens; tokens stay held until attribution covers the visible work with other
+cached groups, or that verification succeeds.
 cache recovery idle: automatic recovery may start in 212.0s
 waiting 9.0s: cargo check in /home/owner/project
 g1 server-drain (cached): cargo check in /home/owner/project, 88.0s
 g2 running (cached): cargo build in /home/owner/other, 30.0s
 ```
 
-Here a cached compile is still running, which defeats the prompt proof, so only
-the retained drain's age can open the recovery.
+Here one tree is the running group's own compilation and one is the ended
+group's orphan. When the orphan ends, the count falls to the running group's
+capacity and the retained token returns on the next one-second poll. If the
+running group finishes first instead, its own token returns and the orphan's
+token stays held, because no cached owner remains to cover it. The
+`cache recovery idle` line is the fallback: if the orphan never ends, reaching
+the stale limit opens the automatic transaction. Its stop still waits for
+cached compiles to finish, and visible roots can delay it for the additional
+600-second roots grace before the cache is verified empty.
 
-Each prefix is one rendered line; the fault and guidance lines are wrapped here
-to fit the page.
+Each prefix is one rendered line; the fault line is wrapped here to fit the
+page. A live reading whose extent cannot be read keeps the older wording
+(`visible compiler roots=unknown`) and installs the operator guidance described
+below, because attribution cannot release anything without a count.
 
 Elapsed time, idle CPU and a missing compiler process are never proof of
-completion. Only the supervisor's own accounting releases a token, and it
-demands a verified stopped-and-empty service. The recovery transaction performs
-that accounting in four phases, at most one per supervisor tick:
+completion. A visible count is not a proof of completion either: it retains
+enough tokens to cover the visible roots beyond what the cached groups still
+running or draining can own, and returns any surplus. The strict
+stopped-and-empty accounting is still what completes a recovery transaction,
+and a visible count never stands in for it. The transaction performs it in four
+phases, at most one per supervisor tick:
 
 1. `quiescing` writes the restart barrier,
    `$XDG_RUNTIME_DIR/buildlimits/cache-recovery`, which the cache unit's
    `ConditionPathExists=!` honours, so the cache cannot return early.
 2. `stopping` asks the user manager to stop the cache.
-3. `accounting` waits until the drain probe verifies the stopped, empty
-   service; that verification returns the tokens.
+3. `accounting` waits until no token waits and the strict stopped-and-empty
+   accounting succeeds. Attribution may already have returned some tokens; this
+   phase proves that the stop itself left nothing behind.
 4. `restarting` removes the barrier, then starts the cache again.
 
-With the default `cache_recovery = "starved"` policy, the supervisor opens a
-transaction by itself when a retained drain holds a token while requests wait,
-on either of two kinds of evidence:
+For an automatic recovery transaction, if attribution returns every retained
+token before the stop is issued, the transaction ends without stopping the
+cache: it clears the barrier, restores composition and records
+`cache recovery: attribution returned every retained token; the cache was not
+stopped`.
+Nothing is left for the stop to prove, and the restart is avoided.
 
-- The cache holds no visible compiler roots and no cached compile is running,
-  so the retained work is provably detached. The supervisor acts at once.
-- The drain has been retained without a break for 300 seconds. On a busy host
-  every freed slot is refilled with a cached compile at once, so the first
-  proof may never be available; without this one, a single retained token would
-  cost the host a slot until every slot was retained.
+With the default `cache_recovery = "starved"` policy, the supervisor opens a
+transaction by itself when a retained drain holds a token while requests wait.
+Attribution has already released everything the visible work did not cover, so
+the remaining token is held for work beyond the cached groups that could own
+it. The trigger's evidence is the retained drain's age: it opens after 300
+seconds without a break. A partial release restarts that age for the groups
+that remain, so a newer drain never inherits an older one's proof. The
+zero-root proof remains supported for a reading that establishes it, but the
+sccache probe no longer produces one while a token is retained, because
+attribution releases every token when no work is visible. That release is a
+capacity decision, not proof that no accepted request remains; start-up and the
+recovery transaction still require the strict stopped-and-empty accounting.
 
 Either way the transaction holds new compiles off the cache while it runs, and
 it stops the cache only once no cached compile is running. An automatic stop
@@ -1545,11 +1580,12 @@ seconds (300 by default). A failed step is retried after 30 seconds, then 60,
 and so on in 30-second steps up to 120 seconds apart; the eighth consecutive
 failure logs guidance for the phase. None of these numbers is a deadline for
 the accounting (the roots grace above only decides when an automatic stop may
-be issued, and the verified stopped-and-empty service still releases every
-token): a refused stop is retried for as long as the fault persists, and
-accounting waits for as long as the drain probe needs. Only the restart gives
-up: after eight failed attempts the transaction goes idle with the tokens
-already released and the last fault reported.
+be issued, and the strict stopped-and-empty proof still completes the phase): a
+refused stop is retried for as long as the fault persists, and accounting waits
+for as long as the drain probe needs. Attribution may have returned some or all
+tokens before the stop completes; the phase still waits for the proof. Only the
+restart gives up: after eight failed attempts the transaction goes idle with
+the tokens already released and the last fault reported.
 
 | Exit status | Meaning                                                                        |
 | ----------- | ------------------------------------------------------------------------------ |
@@ -1574,20 +1610,32 @@ build-limits-status --json | jq '{held, drain_fault, drain_fault_kind, caching}'
 
 ### What to do when status shows a retained drain
 
-Read the `cache recovery` line and the label of the action line first.
+Read the `drain check failed` line, then the `cache recovery` line and any
+action line.
 
-- `cache recovery idle: automatic recovery may start in Ns` with a
-  `fallback recovery action:` line means the supervisor will open the recovery
-  itself in at most `N` seconds. Keep waiting; do not escalate and do not run
+- A live reading naming visible compiler roots is normal: attribution has
+  already returned every token the visible work did not need to cover, and the
+  rest return as other cached groups can cover that work. If a
+  `cache recovery idle: automatic recovery may start in Ns` line is present,
+  the fallback transaction will open no sooner than `N` seconds without an
+  operator; a partial release restarts the countdown for the groups that
+  remain, so `N` can grow. Keep waiting; do not escalate and do not run
   `build-limits-recover` yet. Escalate only if the line disappears with the
-  drain still retained and requests still waiting, or the countdown reaches
-  zero without a `cache recovery quiescing` line appearing.
+  drain still retained and requests still waiting, or the current countdown
+  reaches zero without a `cache recovery quiescing` line appearing.
+- A `fallback recovery action:` line means automatic recovery is pending and
+  needs no operator action yet. The `drain check failed` text says whether
+  attribution can act: `visible compiler roots=unknown` means the count could
+  not be read, while a named root count means attribution is tracking visible
+  work. Both wait for the trigger.
 - `cache recovery quiescing`, `stopping`, `accounting` or `restarting` is the
   recovery under way. Keep waiting while its attempts stay below eight.
-- `required recovery action:` is a real instruction. It appears when waiting
-  cannot help: the `manual` policy, a faulted user manager, a stopped cache
-  that is not empty, or a transaction that used its eight attempts. A refused
-  restart keeps its `cache recovery last fault:` line.
+- `required recovery action:` is a real instruction when the work will not end
+  on its own. It appears under the `manual` policy, for a faulted user manager,
+  for a stopped cache that is not empty, or after a phase used its eight
+  attempts. Under `manual`, attribution can still return a readable live token;
+  run the command if the work does not end. A refused restart keeps its
+  `cache recovery last fault:` line.
 
 The `--json` document backs the lines. Under `cache_recovery`, `automatic` says
 whether the cache mode and policy let the trigger act, `opens_in` is the
@@ -1615,16 +1663,18 @@ found no server; a cache that stays down costs cache hits, not correctness.
 Read the fault kind before acting, because stopping the cache is the right
 answer to only one of them:
 
-| `drain_fault_kind`  | Meaning                                                     | Action                                                                                                                                                                                |
-| ------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `live_work`         | A live cache may retain detached work                       | Under `starved`, wait while a countdown or `fallback recovery action:` shows; otherwise run `build-limits-recover`, which stops the cache and proves it empty before releasing tokens |
-| `stopped_populated` | The cache is stopped but its control group still holds work | Inspect the surviving processes and wait for them to exit; tokens stay held until then                                                                                                |
-| `manager`           | The cache's state could not be read at all                  | Restore the systemd user-manager transport. Do not stop or restart the cache                                                                                                          |
+| `drain_fault_kind`  | Meaning                                                                                             | Action                                                                                                                                                                                                                           |
+| ------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `live_work`         | Live server work beyond the cached groups that could own it, or a live count that could not be read | Under `starved`, wait: tokens return as attribution covers the visible work with other cached groups, and the countdown opens the fallback stop. If the count is unreadable and no countdown appears, run `build-limits-recover` |
+| `stopped_populated` | The cache is stopped but its control group still holds work                                         | Inspect the surviving processes and wait for them to exit; tokens stay held until then                                                                                                                                           |
+| `manager`           | The cache's state could not be read at all                                                          | Restore the systemd user-manager transport. Do not stop or restart the cache                                                                                                                                                     |
 
 _Table 7: Drain fault kinds and their remedies._
 
 Stopping sccache by hand releases no token, and neither does restarting the
-supervisor; only the accounting does. While a transaction runs, a manual
+supervisor. Attribution releases a token only from a successful reading, and
+the transaction's accounting releases the rest only after the service is
+verified stopped and empty. While a transaction runs, a manual
 `systemctl --user restart buildlimits-sccache.service` cannot bring the cache
 back early, because the unit skips the start while the barrier exists. If the
 barrier itself cannot be removed, the transaction stays in its restart phase

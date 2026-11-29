@@ -19,6 +19,7 @@ import typing as typ
 from cache_recovery_helpers import (
     CACHE_UNIT,
     LIVE_WORK_ZERO_ROOTS,
+    MACHINE_STEP_SECONDS,
     CacheState,
     DrainReading,
     gauges,
@@ -101,6 +102,7 @@ def metered_machine(
     machine, state = machine_for(tmp_path)
     machine.counts = lambda: snapshot[0]
     machine.metrics = metrics
+    state.snapshot = snapshot
     return machine, state
 
 
@@ -132,6 +134,8 @@ class ScriptedCache:
     snapshot: list[Counts]
     roots: list[int | None]
     kind: list[str | None]
+    released: list[bool]
+    held: list[float]
 
 
 def scripted_machine(
@@ -164,8 +168,11 @@ def scripted_machine(
     state = CacheState()
     state.record(tmp_path / CACHE_UNIT)
     state.marker = tmp_path / "cache-recovery"
+    state.snapshot = snapshot
     roots_cell = [roots]
     kind_cell = [kind]
+    released: list[bool] = []
+    held: list[float] = []
     machine = cache_recovery.CacheRecovery(
         "starved",
         sccache_module.ManagedSccache(
@@ -178,8 +185,12 @@ def scripted_machine(
         roots_are_visible=lambda: (
             (roots_cell[0] or 0) > 0 and kind_cell[0] == "live_work"
         ),
+        hold_cache=held.append,
+        release_cache=lambda: released.append(True),
     )
-    return ScriptedCache(machine, state, snapshot, roots_cell, kind_cell)
+    return ScriptedCache(
+        machine, state, snapshot, roots_cell, kind_cell, released, held
+    )
 
 
 def tick_phase(cache: ScriptedCache, now: float) -> object:
@@ -199,3 +210,53 @@ def tick_phase(cache: ScriptedCache, now: float) -> object:
     """
     cache.machine.tick(now)
     return cache.machine.describe(now)["phase"]
+
+
+def settle_transaction(
+    machine: cache_recovery.CacheRecovery,
+    state: CacheState,
+    *,
+    ticks: int = 12,
+    start: float = 0.0,
+) -> float:
+    """Drive a transaction to its end by granting the accounting proof.
+
+    The gauges and the scripted service are settled together the moment the
+    machine reaches the accounting phase: the drained token is gone and the
+    manager reports the service stopped and empty. The transaction's own
+    strict accounting then accepts the stop, exactly as the supervisor's drain
+    probe does once it has verified the service.
+
+    Parameters
+    ----------
+    machine : cache_recovery.CacheRecovery
+        The transaction under test.
+    state : CacheState
+        The scripted service the transaction stops, carrying the mutable
+        gauge cell the machine reads.
+    ticks : int
+        How many steps to drive.
+    start : float
+        The instant the drive starts from.
+
+    Returns
+    -------
+    float
+        The instant the transaction last ticked at.
+
+    Raises
+    ------
+    ValueError
+        If the scene carries no gauge cell to settle.
+    """
+    if state.snapshot is None:
+        msg = "the scene must carry its gauge cell"
+        raise ValueError(msg)
+    now = start
+    for _ in range(ticks):
+        now += MACHINE_STEP_SECONDS
+        if machine.describe(now)["phase"] == "accounting":
+            state.snapshot[0] = gauges()
+            state.active = False
+        machine.tick(now)
+    return now

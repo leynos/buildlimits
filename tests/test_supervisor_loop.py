@@ -327,7 +327,7 @@ def test_tick_preserves_periodic_poll_order(
         """Record cache polling."""
         calls.append("cache")
 
-    monkeypatch.setattr(type(supervisor.server), "drained_tokens", _server_poll)
+    monkeypatch.setattr(type(supervisor.server), "release_drained_tokens", _server_poll)
     monkeypatch.setattr(type(supervisor.server), "refresh_cache_mode", _cache_poll)
     monkeypatch.setattr(FakePool, "is_same_device", _device_poll)
     supervisor.pool = typ.cast("TokenPool", FakePool(wake_fd=-1))

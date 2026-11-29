@@ -3,6 +3,7 @@
 import errno
 import typing as typ
 
+from admission_drain_helpers import release_for
 from pool_helpers import FakePool, attach_pool
 
 from buildlimits.admission import Group, GroupState
@@ -93,7 +94,7 @@ def test_control_fault_fallback_and_real_recovery_keep_tokens_accounted(
             assert instance.admission.tokens_held() == 1, "fault recovery retains work"
             assert not pool.returned, "a successful control call cannot return a token"
         else:
-            instance._apply(instance.admission.server_activity(0))
+            instance._apply(release_for(instance.admission, 0))
 
     result = _run_loop(instance, selector, tick)
     assert result == 1, "an accounted unhealthy shutdown keeps its failure status"
@@ -164,7 +165,7 @@ def test_control_metric_failure_preserves_held_token_recovery() -> None:
         if ticks == 1:
             assert instance.admission.tokens_held() == 1, "fallback keeps the token"
         else:
-            instance._apply(instance.admission.server_activity(0))
+            instance._apply(release_for(instance.admission, 0))
 
     result = _run_loop(instance, selector, tick)
     assert result == 1, "metric failures preserve admission-approved exit status"

@@ -22,8 +22,8 @@ import typing as typ
 from pathlib import Path
 
 from cache_recovery_barrier_helpers import unremovable_barrier
-from cache_recovery_helpers import MACHINE_STEP_SECONDS, gauges, settle_transaction
-from cache_recovery_machines import metered_machine
+from cache_recovery_helpers import MACHINE_STEP_SECONDS, gauges
+from cache_recovery_machines import metered_machine, settle_transaction
 
 from buildlimits import cache_recovery
 
@@ -32,7 +32,6 @@ if typ.TYPE_CHECKING:
     from cache_recovery_helpers import CacheState
     from conftest import RecordingSink
 
-    from buildlimits.admission import Counts
     from buildlimits.metrics import Metrics
 
 # A snapshot where one token awaits server accounting and one request waits:
@@ -93,20 +92,20 @@ def _clear_refuses_once(
 
 def _requested(
     tmp_path: Path, metrics: Metrics, *, refuse: str | None = None
-) -> tuple[cache_recovery.CacheRecovery, CacheState, list[Counts]]:
+) -> tuple[cache_recovery.CacheRecovery, CacheState]:
     """Open a manual transaction over a starving reading.
 
     Returns
     -------
-    tuple[cache_recovery.CacheRecovery, CacheState, list[Counts]]
-        The machine, its scripted cache with ``refuse`` applied, and the gauge
-        cell the transaction reads.
+    tuple[cache_recovery.CacheRecovery, CacheState]
+        The machine and its scripted cache, with ``refuse`` applied. The scene
+        carries the gauge cell the transaction reads.
     """
     snapshot = [STARVING]
     machine, state = metered_machine(tmp_path, metrics, snapshot=snapshot)
     state.refuse = refuse
     machine.request("manual", 0.0)
-    return machine, state, snapshot
+    return machine, state
 
 
 def _assert_one_restart_failure(sink: RecordingSink) -> None:
@@ -133,7 +132,7 @@ def test_attempts_count_once_per_failed_action_including_repeats(
     # A manager that refuses the stop fails the step on every attempt, with
     # identical text each time. The refusal is a refused job, not a transport
     # fault: a faulted transport blocks the transaction from opening at all.
-    machine, state, _ = _requested(tmp_path, metrics, refuse="stop")
+    machine, state = _requested(tmp_path, metrics, refuse="stop")
     _drive(machine, 4)
 
     attempts = _records(metric_sink, "recovery_attempts")
@@ -153,7 +152,7 @@ def test_exhaustion_emits_once_at_the_failure_limit(
     tmp_path: Path, metrics: Metrics, metric_sink: RecordingSink
 ) -> None:
     """Exhaustion is counted once, and a refused stop keeps retrying."""
-    machine, _, _ = _requested(tmp_path, metrics, refuse="stop")
+    machine, _ = _requested(tmp_path, metrics, refuse="stop")
     _drive(machine, cache_recovery.RECOVERY_FAILURE_LIMIT + 3)
 
     exhaustions = _records(metric_sink, "recovery_exhaustions")
@@ -185,10 +184,10 @@ def test_completion_emits_once_and_does_not_repeat_while_idle(
 ) -> None:
     """A clean transaction completes once and stays quiet afterwards."""
     snapshot = [STARVING]
-    machine, _ = metered_machine(tmp_path, metrics, snapshot=snapshot)
+    machine, state = metered_machine(tmp_path, metrics, snapshot=snapshot)
 
     # No explicit request: the first tick opens the transaction by policy.
-    now = settle_transaction(machine, snapshot)
+    now = settle_transaction(machine, state)
     assert machine.describe(now)["phase"] == "idle", "the transaction completed"
 
     assert _counted(metric_sink, "recovery_completions") == 1, (
@@ -213,11 +212,11 @@ def test_completion_after_retries_still_counts_one_transaction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A transient fault and a later success share one completion."""
-    machine, state, snapshot = _requested(tmp_path, metrics)
+    machine, state = _requested(tmp_path, metrics)
     # The barrier's first removal fails; the retry of that same action clears it.
     _clear_refuses_once(monkeypatch, machine.barrier.path)
 
-    now = settle_transaction(machine, snapshot)
+    now = settle_transaction(machine, state)
 
     assert machine.describe(now)["phase"] == "idle", (
         "a recovered fault still reaches a clean ending"
@@ -243,10 +242,12 @@ def test_a_refused_restart_counts_a_failure_and_still_completes(
     tmp_path: Path, metrics: Metrics, metric_sink: RecordingSink
 ) -> None:
     """An exhausted restart is its own terminal count, not a silent absence."""
-    machine, state, snapshot = _requested(tmp_path, metrics, refuse="start")
+    machine, state = _requested(tmp_path, metrics, refuse="start")
 
     now = settle_transaction(
-        machine, snapshot, ticks=cache_recovery.RECOVERY_FAILURE_LIMIT * 2 + 4
+        machine,
+        state,
+        ticks=cache_recovery.RECOVERY_FAILURE_LIMIT * 2 + 4,
     )
 
     _assert_one_restart_failure(metric_sink)
@@ -265,11 +266,13 @@ def test_a_barrier_that_cannot_be_removed_counts_a_failure_and_still_completes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An unremovable barrier exhausts the restart step like a refused start."""
-    machine, state, snapshot = _requested(tmp_path, metrics)
+    machine, state = _requested(tmp_path, metrics)
     unremovable_barrier(monkeypatch, machine.barrier.path, "Read-only file system")
 
     now = settle_transaction(
-        machine, snapshot, ticks=cache_recovery.RECOVERY_FAILURE_LIMIT * 2 + 4
+        machine,
+        state,
+        ticks=cache_recovery.RECOVERY_FAILURE_LIMIT * 2 + 4,
     )
 
     _assert_one_restart_failure(metric_sink)
@@ -287,7 +290,7 @@ def test_starved_policy_open_and_close_are_both_counted(
 ) -> None:
     """The automatic trigger emits the same counters as an operator request."""
     snapshot = [STARVING]
-    machine, _ = metered_machine(tmp_path, metrics, snapshot=snapshot)
+    machine, state = metered_machine(tmp_path, metrics, snapshot=snapshot)
 
     # No explicit request: the first tick opens the transaction by policy.
     machine.tick(MACHINE_STEP_SECONDS)
@@ -295,7 +298,7 @@ def test_starved_policy_open_and_close_are_both_counted(
         "starvation opened it"
     )
 
-    now = settle_transaction(machine, snapshot, start=MACHINE_STEP_SECONDS)
+    now = settle_transaction(machine, state, start=MACHINE_STEP_SECONDS)
     assert machine.describe(now)["phase"] == "idle", (
         "the automatic transaction completed"
     )

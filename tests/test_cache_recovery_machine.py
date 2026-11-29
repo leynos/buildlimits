@@ -124,10 +124,34 @@ def test_accounting_waits_for_every_server_drained_group(tmp_path: Path) -> None
         "one released token cannot finish the account"
     )
     cache.snapshot[0] = gauges(queued=0)
+    cache.cache.active = False
     # One tick to observe the accounting proof, one to issue the restart.
     cache.machine.tick(3.0)
     cache.machine.tick(4.0)
     assert "start" in cache.cache.verbs, "the cache restarts once nothing waits on it"
+
+
+def test_accounting_still_requires_the_stopped_empty_proof(tmp_path: Path) -> None:
+    """An attributed release cannot stand in for the transaction's own proof."""
+    cache = scripted_machine(tmp_path, [gauges(queued=1, server_drain=1)])
+    cache.machine.request("manual", 0.0)
+    cache.machine.tick(0.0)
+    cache.machine.tick(1.0)
+    # The drain probe has released the token by attribution while the service
+    # is still live; the barrier must stay until the stop is verified.
+    cache.snapshot[0] = gauges(queued=0)
+    cache.machine.tick(2.0)
+    assert cache.machine.describe(2.0)["phase"] == "accounting", (
+        "a live service cannot complete the accounting phase"
+    )
+    assert "start" not in cache.cache.verbs, "no restart is issued behind a live cache"
+
+    cache.cache.active = False
+    cache.machine.tick(3.0)
+    cache.machine.tick(4.0)
+    assert "start" in cache.cache.verbs, (
+        "the verified stopped and empty service completes the transaction"
+    )
 
 
 def test_a_clean_recovery_rests_only_briefly(tmp_path: Path) -> None:
@@ -142,6 +166,7 @@ def test_a_clean_recovery_rests_only_briefly(tmp_path: Path) -> None:
     cache.machine.tick(0.0)
     cache.machine.tick(1.0)
     cache.snapshot[0] = gauges(queued=1)
+    cache.cache.active = False
     # One tick to observe the accounting proof, one to issue the restart.
     cache.machine.tick(2.0)
     cache.machine.tick(3.0)
@@ -313,6 +338,7 @@ def test_a_failed_restart_reports_guidance_without_latching_recovery(
     )
     state.refuse = "start"
     machine.request("manual", 0.0)
+    state.active = False
     for second in range(4):
         machine.tick(float(second))
     document = machine.describe(3.0)

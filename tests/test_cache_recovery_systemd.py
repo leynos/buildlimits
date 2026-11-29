@@ -1,4 +1,4 @@
-"""Opt-in systemd acceptance for retained sccache work and recovery."""
+"""Opt-in systemd acceptance for attributed and recovered sccache work."""
 
 import collections.abc as cabc
 import json
@@ -19,28 +19,7 @@ pytestmark = [
 ]
 
 # pytest-bdd scopes step fixtures to the module where their decorators run.
-# Register the helper functions here because this module owns the scenarios.
-starved_supervisor = given(
-    "a supervisor with 2 slots using starved recovery and sccache"
-)(readiness_steps.starved_supervisor)
-manual_policy_blocked = then("manual recovery is required for admission readiness")(
-    readiness_steps.manual_policy_blocked
-)
-manual_policy_blocked = then("manual recovery remains required after a build queues")(
-    manual_policy_blocked
-)
-automatic_waits_for_demand = then(
-    "automatic recovery waits for demand and admission remains ready"
-)(readiness_steps.automatic_waits_for_demand)
-automatic_demand = when("a later build arrives to trigger automatic recovery")(
-    readiness_steps.automatic_demand
-)
-automatic_recovered = then(
-    "automatic recovery clears the drain fault and restores readiness"
-)(readiness_steps.automatic_recovered)
-readiness_remains_saturated = then("readiness remains true during ordinary saturation")(
-    readiness_steps.readiness_remains_saturated
-)
+# Register the helper function here because this module owns that scenario.
 admission_readiness_restored = then("admission readiness is restored")(
     readiness_steps.admission_readiness_restored
 )
@@ -100,33 +79,63 @@ def _both_killed(recovery_world: RecoveryWorld) -> None:
         assert process.wait(timeout=30) == -9, "the adapter was killed, not asked"
 
 
-@then("both killed builds' tokens stay held with no compiler running")
-def _held_without_visible_work(recovery_world: RecoveryWorld) -> None:
-    """Hold every token on unaccounted work, with no compiler root to point at."""
+@then("both tokens return once no compiler is visible")
+def _returned_by_attribution(recovery_world: RecoveryWorld) -> None:
+    """Release both tokens once the cache shows no compiler tree for them."""
     harness = recovery_world.harness
-    assert wait_for(lambda: harness.status()["held"] == 2), harness.journal()
-    assert wait_for(lambda: "retained detached work" in harness.drain_fault()), (
+    assert wait_for(lambda: harness.status()["held"] == 0, timeout=30), (
         harness.journal()
     )
+    assert harness.free_tokens() == harness.slots, "the pool is whole again"
+    assert not harness.drain_fault(), "attribution cleared the retained-work fault"
+    assert harness.server_children() == 0, "no compiler tree remains"
+
+
+@when(
+    "a cached build waits for a compiler slot before any compiler spawns, "
+    "with a blocked compiler"
+)
+def _blocking_build(recovery_world: RecoveryWorld) -> None:
+    """Admit one build whose server-side compiler will stay running."""
+    recovery_world.start_waiting_build("sleep 300")
+
+
+@when("the jobserver releases the slot so the cache starts the compiler")
+def _release_slot(recovery_world: RecoveryWorld) -> None:
+    """Hand the accepted request its slot and wait for the visible compiler."""
+    recovery_world.release_jobserver()
+    harness = recovery_world.harness
+    assert wait_for(lambda: harness.server_children() >= 1, timeout=30), (
+        harness.journal()
+    )
+
+
+@when("the build is killed while its compiler runs")
+def _killed_while_running(recovery_world: RecoveryWorld) -> None:
+    """Kill the client while its server-side compiler remains visible."""
+    build = recovery_world.processes[0]
+    recovery_world.cancelled.append(build)
+    kill_group(build)
+    assert build.wait(timeout=30) == -9, "the adapter was killed, not asked"
+    assert recovery_world.harness.server_children() >= 1, (
+        "the server-side compiler outlives its client"
+    )
+
+
+@then("the killed build's token stays held for the visible compiler")
+def _retained_for_visible_work(recovery_world: RecoveryWorld) -> None:
+    """Keep the token while the orphaned compiler is still visible."""
+    harness = recovery_world.harness
+    assert wait_for(lambda: harness.status()["held"] == 1, timeout=30), (
+        harness.journal()
+    )
+    assert wait_for(
+        lambda: "retained detached work" in harness.drain_fault(), timeout=30
+    ), harness.journal()
     status = harness.status()
     assert status["drain_fault_kind"] == "live_work", status
-    assert harness.server_children() == 0, (
-        "no visible compiler root remains, so no token may be released for being idle"
-    )
-    assert harness.free_tokens() == 0, "the pool has lent both of its tokens"
-
-
-@then("a later build waits for a token that is never free")
-def _queued(recovery_world: RecoveryWorld) -> None:
-    """Queue an unrelated requester behind the two retained tokens."""
-    harness = recovery_world.harness
-    queued = harness.compile("true")
-    recovery_world.processes.append(queued)
-    recovery_world.queued = queued
-    assert wait_for(lambda: bool(harness.status()["queued"]), timeout=20), (
-        harness.journal()
-    )
-    assert queued.poll() is None, "the waiting build must still be waiting"
+    assert harness.server_children() >= 1, "the visible tree is the retained work"
+    assert harness.free_tokens() == harness.slots - 1, "the other token is free"
 
 
 @when("the operator recovers the shared admission and waits for it")
@@ -149,94 +158,15 @@ def _recover(recovery_world: RecoveryWorld) -> None:
     )
 
 
-@when("one of the two builds is killed while it waits")
-def _one_killed(recovery_world: RecoveryWorld) -> None:
-    """Kill only the first build, leaving the second running beside it."""
-    first = recovery_world.processes[0]
-    recovery_world.cancelled.append(first)
-    kill_group(first)
-    assert first.wait(timeout=30) == -9, "the adapter was killed, not asked"
-    assert recovery_world.processes[1].poll() is None, "the other build lives on"
-
-
-@then("the killed build's token stays held while the other build keeps running")
-def _one_retained(recovery_world: RecoveryWorld) -> None:
-    """Wait for the retained-work fault with a cached build still admitted."""
-    harness = recovery_world.harness
-    assert wait_for(lambda: "retained detached work" in harness.drain_fault()), (
-        harness.journal()
-    )
-    status = harness.status()
-    assert status["held"] == 2, "the live build keeps its own token"
-
-
-@when("the operator asks for recovery without waiting")
-def _recover_nowait(recovery_world: RecoveryWorld) -> None:
-    """Open the transaction beside the running cached build."""
-    recovery_world.recovered = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys; from buildlimits.recover_cli import main; sys.exit(main([]))",
-        ],
-        env=recovery_world.harness.env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-
-
-@then("recovery opens but leaves the cache running under the live build")
-def _opened_beside_live_build(recovery_world: RecoveryWorld) -> None:
-    """Require an open transaction, a written barrier and an untouched cache."""
-    result = recovery_world.recovered
-    assert result is not None, "the operator command must have run"
-    assert "cannot start" not in result.stderr + result.stdout, (
-        result.stdout,
-        result.stderr,
-    )
-    harness = recovery_world.harness
-    marker = harness.runtime / "cache-recovery"
-    assert wait_for(marker.exists, timeout=30), harness.journal()
-    assert wait_for(
-        lambda: "still moving" in str(harness.status()["cache_recovery"]["last_fault"]),
-        timeout=60,
-    ), harness.journal()
-    assert recovery_world.cache_active(), "the stop waits for the running build"
-
-
-@when("the surviving build is killed")
-def _survivor_killed(recovery_world: RecoveryWorld) -> None:
-    """Kill the second build so no cached work remains to wait for."""
-    second = recovery_world.processes[1]
-    recovery_world.cancelled.append(second)
-    kill_group(second)
-    assert second.wait(timeout=30) == -9, "the adapter was killed, not asked"
-
-
-@then("the recovery completes and frees both held tokens")
+@then("the recovery completes and frees the held token")
 def _recovered(recovery_world: RecoveryWorld) -> None:
-    """Require the operator's own transaction to end and clear the fault.
-
-    The waiting build may already have taken one of the released tokens, so
-    the exact pool balance is only deterministic once it has finished; that
-    check belongs to the step that settles it.
-    """
+    """Require the operator's own transaction to end and clear the fault."""
     result = recovery_world.recovered
     assert result is not None, "the operator command must have run"
     assert result.returncode == 0, (result.stdout, result.stderr)
     harness = recovery_world.harness
     assert not harness.drain_fault(), "the retained-work fault is cleared"
-    assert harness.status()["held"] <= 1, harness.journal()
-
-
-@then("the waiting build succeeds")
-def _queued_succeeds(recovery_world: RecoveryWorld) -> None:
-    """Check that the request waiting throughout recovery made its own progress."""
-    queued = recovery_world.queued
-    assert queued is not None, "a request was queued behind the retained tokens"
-    assert queued.wait(timeout=120) == 0, queued.communicate(timeout=5)
+    assert harness.status()["held"] == 0, "the verified stop returned the token"
 
 
 @then("the cache was restarted after its accounting")
@@ -270,7 +200,7 @@ def _barrier_blocks_start(recovery_world: RecoveryWorld) -> None:
         "with the barrier gone the cache starts normally again"
     )
     print(
-        "issue285 recovery evidence: "
+        "issue84 recovery evidence: "
         + json.dumps(
             {
                 "cancelled": len(recovery_world.cancelled),

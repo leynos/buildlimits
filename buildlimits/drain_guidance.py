@@ -1,17 +1,19 @@
 """How a failed drain check is classified, worded and advised.
 
-The supervisor asks the managed cache whether it is stopped and empty. When
-that check fails, three things follow from what the failure proved: a fault
-kind, the journal prefix that words it, and the guidance an operator is given.
-They live together so a new kind cannot silently reuse another's advice, and
-away from :mod:`buildlimits.server_watch` so that watch stays the probing of
-the server rather than a catalogue of its wording.
+The supervisor asks the managed cache what work it is visibly running, and
+whether a stopped service is empty. When that reading fails, three things
+follow from what the failure proved: a fault kind, the journal prefix that
+words it, and the guidance an operator is given. They live together so a new
+kind cannot silently reuse another's advice, and away from
+:mod:`buildlimits.server_watch` so that watch stays the probing of the server
+rather than a catalogue of its wording.
 """
 
 import typing as typ
 
 from buildlimits.cache_backend import (
     CacheError,
+    DrainObservation,
     LiveCacheWorkError,
     StoppedPopulatedCacheError,
 )
@@ -31,9 +33,10 @@ FAULT_PREFIXES: dict[FaultKind, str] = {
 # its cgroup inspected, and a transport fault needs the manager restored.
 MANDATORY_ACTIONS: dict[FaultKind, str] = {
     "live_work": (
-        "Run build-limits-recover to stop the managed sccache service under the "
-        "admission barrier, verify it is stopped and empty, and release the "
-        "retained tokens; tokens remain held until that verification succeeds."
+        "Attribution returns a token when the visible work fits within the "
+        "cached groups that may own it. If it does not, run build-limits-recover "
+        "to stop the managed sccache service under the admission barrier, verify "
+        "it is stopped and empty, and release the retained tokens."
     ),
     "stopped_populated": (
         "The managed sccache service is stopped but its control group still "
@@ -56,8 +59,78 @@ PENDING_LIVE_WORK_ACTION = (
     "operator action yet. As a fallback only, if it does not start or "
     "complete, run build-limits-recover to stop the service under the "
     "admission barrier, verify it is stopped and empty, and release the "
-    "retained tokens; tokens remain held until that verification succeeds."
+    "retained tokens; tokens stay held until attribution covers the visible "
+    "work with other cached groups, or that verification succeeds."
 )
+
+
+def retention_message(
+    reading: DrainObservation,
+    *,
+    owners: int,
+    cache_name: str,
+) -> str:
+    """Word why a live or stopped cache still retains server-drain tokens.
+
+    Parameters
+    ----------
+    reading : DrainObservation
+        The probe's visible work and stopped-empty proof.
+    owners : int
+        Cached groups that may still own a visible tree.
+    cache_name : str
+        The cache backend's name for the message.
+
+    Returns
+    -------
+    str
+        The retention reason for the status document.
+    """
+    if reading.is_verified_empty:
+        return (
+            "retained detached work: the cache is stopped and empty but "
+            "server-drain tokens remain"
+        )
+    return (
+        f"retained detached work: {reading.active_compiles} visible compiler "
+        f"root(s) in the live {cache_name} server, beyond the {owners} cached "
+        "group(s) that may own them"
+    )
+
+
+def release_line(
+    reading: DrainObservation,
+    *,
+    owners: int,
+    released: int,
+    cache_name: str,
+) -> str:
+    """Word the attribution that returned a set of drain tokens.
+
+    Parameters
+    ----------
+    reading : DrainObservation
+        The probe's visible work and stopped-empty proof.
+    owners : int
+        Cached groups that may still own a visible tree.
+    released : int
+        Tokens the reading returned.
+    cache_name : str
+        The cache backend's name for the message.
+
+    Returns
+    -------
+    str
+        The journal line for the release.
+    """
+    if reading.is_verified_empty:
+        detail = f"{cache_name} service verified stopped and empty"
+    else:
+        detail = (
+            f"{cache_name} attribution: {reading.active_compiles} visible "
+            f"compiler root(s), {owners} cached group(s) may own them"
+        )
+    return f"{detail}; {released} drain token(s) may return"
 
 
 def journal_prefix(*, is_fallback: bool) -> str:

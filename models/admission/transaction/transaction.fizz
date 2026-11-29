@@ -134,11 +134,11 @@ atomic fair action UncachedEnds:  # fairness: F2
 # ---------------------------------------------------------------------------
 # The supervisor's composite poll, F1: probe the retained work, then take at
 # most one recovery step, in the order D10 fixes for
-# `ServerWatch.drained_tokens` and `CacheRecovery.tick`.
+# `ServerWatch.release_drained_tokens` and `CacheRecovery.tick`.
 # ---------------------------------------------------------------------------
 
 atomic fair action SupervisorTick:  # fairness: F1
-  # maps: buildlimits.admission.Admission.server_activity
+  # maps: buildlimits.admission.Admission.release_drained
   # maps: buildlimits.effects.ReturnToken
   # maps: buildlimits.cache_recovery.idle
   # maps: buildlimits.cache_recovery.quiescing
@@ -149,7 +149,7 @@ atomic fair action SupervisorTick:  # fairness: F1
   # maps: buildlimits.drain_guidance.stopped_populated
   # maps: buildlimits.drain_guidance.manager
 
-  # 1. `ServerWatch.drained_tokens`: probe the retained work. A successful
+  # 1. `ServerWatch.release_drained_tokens`: probe the retained work. A successful
   #    accounting releases every token it covers and is the observation
   #    `TokenReleasedByAccounting` exists to reach. The probe runs on every
   #    poll rather than on the production retry schedule: the model has no
@@ -159,7 +159,7 @@ atomic fair action SupervisorTick:  # fairness: F1
     if manager_faulted:
       drain_fault = "other"
     elif service == "stopped_empty":
-      # `server_activity` returns every released token to the pool; nothing
+      # `release_drained` returns every selected token to the pool; nothing
       # is compiling against a stopped, empty service. The seeded fault keeps
       # the token retained for ever, which is L1's negative control: while a
       # request keeps waiting, the demand-conditional release never happens.

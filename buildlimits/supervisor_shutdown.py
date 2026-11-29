@@ -125,11 +125,12 @@ def fail_placement(supervisor: Supervisor, entry: Pending, group_id: str) -> Non
 def settle_graceful_stop(supervisor: Supervisor) -> None:
     """Open the one recovery that can release the tokens a graceful stop awaits.
 
-    A cached group that ended by signal keeps its token until the cache is
-    verified stopped and empty, and nothing else stops the cache when no
-    request waits. Once only such groups remain, the supervisor opens the
-    recovery transaction itself; it is idempotent while one runs, and it never
-    releases a token, which still waits for the strict accounting.
+    A cached group that ended by signal keeps its token while its work is
+    visible and no other cached group can own it; attribution may return it,
+    and nothing else stops the cache when no request waits. Once only such
+    groups remain, the supervisor opens the recovery transaction itself; it is
+    idempotent while one runs, and it never releases a token, which still waits
+    for attribution or the strict accounting.
 
     Parameters
     ----------
