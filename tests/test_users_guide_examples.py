@@ -211,9 +211,8 @@ def test_the_archive_command_example_uses_subcommands_the_parser_accepts() -> No
     )
 
 
-def test_the_recovery_status_example_names_the_attribution_evidence() -> None:
-    """The guide sample is the renderer's own output for the documented state."""
-    body = _marked_example(RECOVERY_STATUS, "plaintext")
+def _joined_example_lines(body: str) -> list[str]:
+    """Join the plaintext example's wrapped rows into one line per status row."""
     prefixes = (
         "capacity ",
         "drain ",
@@ -229,8 +228,12 @@ def test_the_recovery_status_example_names_the_attribution_evidence() -> None:
             lines.append(line)
         else:
             lines[-1] += f" {line}"
+    return lines
 
-    state: dict[str, object] = {
+
+def _documented_recovery_state() -> dict[str, object]:
+    """Build the supervisor status the guide's retained-drain sample shows."""
+    return {
         "capacity": 4,
         "held": 2,
         "healthy": True,
@@ -278,7 +281,12 @@ def test_the_recovery_status_example_names_the_attribution_evidence() -> None:
             },
         ],
     }
-    assert lines == render(state).splitlines(), (
+
+
+def test_the_recovery_status_example_names_the_attribution_evidence() -> None:
+    """The guide sample is the renderer's own output for the documented state."""
+    lines = _joined_example_lines(_marked_example(RECOVERY_STATUS, "plaintext"))
+    assert lines == render(_documented_recovery_state()).splitlines(), (
         "the guide reproduces the renderer's own lines"
     )
     assert lines[0].startswith("capacity 4, held 2, healthy, caching"), (
