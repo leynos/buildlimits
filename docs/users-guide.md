@@ -1448,6 +1448,7 @@ server after its compiler scope has emptied. While the server still shows a
 compiler tree that no running or draining cached group could own, admission
 keeps the token and `build-limits-status` reports the condition:
 
+<!-- tested-example: buildlimits-recovery-status -->
 ```plaintext
 capacity 4, held 2, healthy, caching through sccache
 drain fault kind: live_work

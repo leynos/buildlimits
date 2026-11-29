@@ -20,6 +20,7 @@ ARCHIVE_TIMER = "buildlimits-outcome-archive-timer"
 ARCHIVE_ENABLE = "buildlimits-outcome-archive-enable"
 ARCHIVE_COMMANDS = "buildlimits-outcome-archive-commands"
 RETENTION_EXAMPLE = "buildlimits-cache-outcomes-retention"
+RECOVERY_STATUS = "buildlimits-recovery-status"
 
 
 def _marked_example(identifier: str, language: str) -> str:
@@ -206,3 +207,34 @@ def test_the_archive_command_example_uses_subcommands_the_parser_accepts() -> No
     assert invocations == [("inspect",), ("run", "--dry-run"), ("run",)], (
         "the guide shows the plan, a dry run and the real run"
     )
+
+
+def test_the_recovery_status_example_names_the_attribution_evidence() -> None:
+    """The retained-drain sample names the visible work, owners and countdown."""
+    body = _marked_example(RECOVERY_STATUS, "plaintext")
+    prefixes = ("capacity ", "drain ", "cache ", "waiting ", "g1 ", "g2 ")
+    joined: list[str] = []
+    for line in body.splitlines():
+        if line.startswith(prefixes):
+            joined.append(line)
+        else:
+            joined[-1] += f" {line}"
+    assert joined[0].startswith("capacity 4, held 2, healthy, caching"), (
+        "the sample starts with the capacity headline"
+    )
+    assert joined[1] == "drain fault kind: live_work", (
+        "the fault is classified as live work"
+    )
+    assert joined[2].startswith(
+        "drain check failed; tokens retained: retained detached work:"
+    ), "the fault names the retained work"
+    assert "2 visible compiler root(s)" in joined[2], "the root count is shown"
+    assert "1 cached group(s)" in joined[2], "the owners are named"
+    assert joined[3].startswith("cache recovery idle: automatic recovery may start"), (
+        "the fallback countdown is shown"
+    )
+    assert joined[4].startswith("waiting "), "the queued request is shown"
+    assert joined[5].startswith("g1 server-drain (cached): "), (
+        "the draining group is shown"
+    )
+    assert joined[6].startswith("g2 running (cached): "), "the owner is shown"
