@@ -52,8 +52,13 @@ def cargo_arguments(source: Path, out_dir: Path, metadata: str) -> tuple[str, ..
     )
 
 
-def write_slow_compiler(
-    path: Path, rustc: str, probe_dir: Path, sleep_seconds: float
+def write_slow_compiler(  # pylint: disable=too-many-arguments  # ruff: ignore[too-many-arguments] - one script needs each fact.
+    path: Path,
+    rustc: str,
+    probe_dir: Path,
+    hold_seconds: float,
+    *,
+    release: Path | None = None,
 ) -> Path:
     """Write a compiler that records its control group and then compiles.
 
@@ -65,14 +70,29 @@ def write_slow_compiler(
         The real compiler the script delegates to.
     probe_dir : Path
         The directory the script records ``compiler.<pid>`` files in.
-    sleep_seconds : float
-        How long to wait before running the real compiler.
+    hold_seconds : float
+        The longest wait before running the real compiler.
+    release : Path | None
+        A file whose appearance releases the compiler early. ``None`` makes
+        the script wait the full ``hold_seconds``.
 
     Returns
     -------
     Path
         The executable script.
     """
+    if release is None:
+        wait = f"sleep {hold_seconds}"
+    else:
+        # A bounded handshake: the test reads placement while the wrapper is
+        # still alive, then writes this file to let the compile finish.
+        wait = (
+            f"deadline=$((SECONDS + {int(hold_seconds)}))\n"
+            f"while [ ! -e {shlex.quote(str(release))} ] && "
+            '[ "$SECONDS" -lt "$deadline" ]; do\n'
+            "  sleep 0.05\n"
+            "done"
+        )
     body = f"""#!/bin/bash
 if [ "${{1:-}}" = "-vV" ] || [ "${{1:-}}" = "--version" ]; then
   exec {shlex.quote(rustc)} "$@"
@@ -84,7 +104,7 @@ record={shlex.quote(str(probe_dir))}/compiler.$$
   cat /proc/$$/cgroup
 }} > "$record.tmp"
 mv "$record.tmp" "$record"
-sleep {sleep_seconds}
+{wait}
 exec {shlex.quote(rustc)} "$@"
 """
     path.write_text(body, encoding="utf-8")

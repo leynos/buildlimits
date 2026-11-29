@@ -208,9 +208,9 @@ def test_a_caller_layer_is_stripped_when_switching_to_every_mode(
         launch_pending(("trucker", "/t/rustc", "-vV"), {}), cached=True
     )
 
-    assert spec.argv[0] == client, f"{settings.cache_mode} composed {spec.argv[0]!r}"
-    assert "trucker" not in spec.argv[1:], (
-        f"{settings.cache_mode} kept the caller's Trucker layer: {spec.argv}"
+    assert spec.argv == (client, "/t/rustc", "-vV"), (
+        f"{settings.cache_mode} composed {spec.argv!r}; the caller's Trucker "
+        "layer must be gone and the compiler and flags preserved"
     )
 
 

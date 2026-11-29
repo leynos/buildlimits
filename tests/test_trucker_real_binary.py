@@ -68,9 +68,8 @@ pytestmark = [
 #: helper is short-lived; this is what makes its control group observable.
 _STORE_ENTRIES = 30_000
 
-#: How long the compiler waits before delegating, so the wrapper and helper can
-#: be observed while they run.
-_OBSERVED_COMPILE_SECONDS = 1.5
+#: The bounded handshake that keeps the wrapper alive while placement is read.
+_PLACEMENT_SECONDS = 30.0
 
 #: The wait before a killed client is assumed to have left its scope behind.
 _ABANDON_SECONDS = 0.3
@@ -129,10 +128,11 @@ def _tag() -> str:
 def _running_scope(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # the keyword switches describe one scope at a glance.
     tmp_path: Path,
     *,
-    sleep_seconds: float,
+    hold_seconds: float,
     entries: int = 0,
     tag: str | None = None,
     slice_unit: str | None = None,
+    release: bool = False,
 ) -> cabc.Generator[tuple[_ScopeRun, str]]:
     """Start one isolated Trucker scope and tear it down afterwards.
 
@@ -140,14 +140,16 @@ def _running_scope(  # pylint: disable=too-many-arguments,too-many-positional-ar
     ----------
     tmp_path : Path
         The test's private directory.
-    sleep_seconds : float
-        How long the compiler waits before delegating.
+    hold_seconds : float
+        The longest the compiler waits before delegating.
     entries : int
         Empty store entries to create before the first compile.
     tag : str | None
         The scope and slice identifier, or a fresh one.
     slice_unit : str | None
         A private slice to place the scope under.
+    release : bool
+        Whether the caller releases the compiler through ``probe/release``.
 
     Yields
     ------
@@ -162,7 +164,13 @@ def _running_scope(  # pylint: disable=too-many-arguments,too-many-positional-ar
         create_store_entries(cache_home, entries)
     probe = tmp_path / "probe"
     probe.mkdir()
-    compiler = write_slow_compiler(tmp_path / "slow-rustc", rustc, probe, sleep_seconds)
+    compiler = write_slow_compiler(
+        tmp_path / "slow-rustc",
+        rustc,
+        probe,
+        hold_seconds,
+        release=probe / "release" if release else None,
+    )
     env = private_environment(tmp_path)
     tag = tag or _tag()
     unit = f"buildlimits-trucker-{tag}"
@@ -195,7 +203,10 @@ def test_real_trucker_keeps_compiler_and_gc_helper_in_the_scope(
     watcher = watch_gc_helpers(stop, sightings, cgroup_of)
     try:
         with _running_scope(
-            tmp_path, sleep_seconds=_OBSERVED_COMPILE_SECONDS, entries=_STORE_ENTRIES
+            tmp_path,
+            hold_seconds=_PLACEMENT_SECONDS,
+            entries=_STORE_ENTRIES,
+            release=True,
         ) as (run, unit):
             record = _record(run)
             assert record["cgroup"] == cgroup_of(record["ppid"]), (
@@ -206,6 +217,9 @@ def test_real_trucker_keeps_compiler_and_gc_helper_in_the_scope(
             assert unit in record["cgroup"], (
                 f"the wrapper ran outside the scope it was given: {record['cgroup']}"
             )
+            # Release the handshake only after placement has been read, so a
+            # loaded host cannot let the wrapper exit first.
+            (run.probe / "release").write_text("go\n", encoding="ascii")
             status, output = end_scope(run.scope)
             assert status == 0, output
             # The collection helper outlives the wrapper, so the scope is not
@@ -227,7 +241,7 @@ def test_real_trucker_scope_cancellation_leaves_no_processes(
     tmp_path: Path,
 ) -> None:
     """Killing the scope ends the wrapper and the compiler together."""
-    with _running_scope(tmp_path, sleep_seconds=60.0) as (run, _unit):
+    with _running_scope(tmp_path, hold_seconds=60.0) as (run, _unit):
         record = _record(run)
         directory = scope_directory(record["cgroup"])
         assert cgroups.is_populated(directory), "the compiler was observed"
@@ -245,7 +259,7 @@ def test_start_up_drains_a_surviving_real_trucker_scope(
     tag = _tag()
     slice_unit = f"{SCOPE_SLICE_STEM}-{tag}.slice"
     with _running_scope(
-        tmp_path, sleep_seconds=60.0, tag=tag, slice_unit=slice_unit
+        tmp_path, hold_seconds=60.0, tag=tag, slice_unit=slice_unit
     ) as (run, _unit):
         record = _record(run)
         run.scope.kill()
