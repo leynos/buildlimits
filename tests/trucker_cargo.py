@@ -164,7 +164,7 @@ def build_offline(cargo: str, directory: Path, env: cabc.Mapping[str, str]) -> N
         If the build fails; the message is Cargo's standard error.
     """
     completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
-        [cargo, "build", "--offline"],
+        [cargo, "build", "--offline", "--target-dir", str(directory / "target")],
         cwd=directory,
         env=dict(env),
         check=False,

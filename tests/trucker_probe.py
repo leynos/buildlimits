@@ -189,10 +189,10 @@ def _is_gc_helper(entry: Path, checked: set[str]) -> bool:
     if not entry.name.isdigit() or entry.name in checked:
         return False
     try:
-        comm = (entry / "comm").read_text(encoding="ascii").strip()
+        comm = (entry / "comm").read_bytes().strip()
     except OSError:
         return False
-    if comm != "trucker":
+    if comm != b"trucker":
         return False
     try:
         argv = (entry / "cmdline").read_bytes().split(b"\0")

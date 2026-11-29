@@ -7,7 +7,7 @@ shape, including the two ways it degrades: a Trucker that cannot serve a build,
 and a helper that outlives the wrapper that started it.
 """
 
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 import pytest
 from harness_config import TruckerSettings
@@ -118,6 +118,20 @@ def _build(world: World) -> None:
     assert "fake_trucker.py" in parent, parent
 
 
+def _unified(path: Path) -> PurePosixPath | None:
+    """Read a unified control-group path from a file, or ``None``.
+
+    Returns
+    -------
+    PurePosixPath | None
+        The recorded path, or ``None`` while the file is missing or empty.
+    """
+    try:
+        return cgroups.parse_unified_path(path.read_text(encoding="ascii"))
+    except OSError:
+        return None
+
+
 @when("a Trucker build leaves a helper outliving the wrapper")
 def _helper_build(world: World) -> None:
     """Run a build whose wrapper starts a helper that ignores ``SIGTERM``."""
@@ -127,6 +141,16 @@ def _helper_build(world: World) -> None:
     world.run(_record_cgroup(world))
     world.read_pid("helper")
     world.read_pid("wrapper")
+    # Both records are written after the identifiers, so the step must wait for
+    # the cgroup files themselves before the later steps read them.
+    helper_cgroup = world.marker("helper.cgroup")
+    compiler_cgroup = world.marker("cgroup")
+    assert wait_for(lambda: _unified(helper_cgroup) is not None), (
+        "the helper never recorded its control group"
+    )
+    assert wait_for(lambda: _unified(compiler_cgroup) is not None), (
+        "the compiler never recorded its control group"
+    )
 
 
 @when("a Trucker build starting a background process is cancelled")
@@ -168,7 +192,7 @@ def _parent_is_trucker(world: World) -> None:
 def _helper_scope(world: World) -> None:
     """Check the helper recorded the same scope as the compiler."""
     helper = world.helper_cgroup()
-    compiler = cgroups.parse_unified_path(world.marker("cgroup").read_text())
+    compiler = _unified(world.marker("cgroup"))
     assert helper is not None, "the helper reported a unified control group"
     assert helper == compiler, (
         f"the helper left the group's scope: helper {helper}, compiler {compiler}"
@@ -179,6 +203,10 @@ def _helper_scope(world: World) -> None:
 @then("the token stays held while the helper lives")
 def _held(world: World) -> None:
     """Check the wrapper's exit did not return the token while work remained."""
+    wrapper = world.pids["wrapper"]
+    assert wait_for(lambda: not pid_alive(wrapper)), (
+        "the wrapper must exit before retention is read"
+    )
     helper = world.pids["helper"]
     assert pid_alive(helper), "the helper must outlive the wrapper this reads"
     assert wait_for(lambda: world.h.status()["held"] == 1), world.h.status()

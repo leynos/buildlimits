@@ -63,6 +63,11 @@ def is_writable(directory: Path) -> bool:
 def resolved_client(executable: str) -> str | None:
     """Resolve a configured cache client on the supervisor's own ``PATH``.
 
+    A successful lookup is made absolute. ``shutil.which`` preserves a relative
+    ``PATH`` entry, and the composed group runs in the requesting build's
+    working directory rather than the supervisor's, so a relative result could
+    name a different file or none at all.
+
     Parameters
     ----------
     executable : str
@@ -71,9 +76,10 @@ def resolved_client(executable: str) -> str | None:
     Returns
     -------
     str | None
-        The resolved file, or ``None`` when nothing runnable matches.
+        The resolved absolute file, or ``None`` when nothing runnable matches.
     """
-    return shutil.which(executable)
+    found = shutil.which(executable)
+    return None if found is None else str(Path(found).absolute())
 
 
 def client_with_writable_store(executable: str, store: Path | None) -> str | None:

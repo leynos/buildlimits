@@ -172,7 +172,11 @@ def _running_scope(  # pylint: disable=too-many-arguments,too-many-positional-ar
     try:
         yield run, unit
     finally:
-        abort_scope(run.scope, None if run.record is None else run.record["cgroup"])
+        abort_scope(
+            run.scope,
+            None if run.record is None else run.record["cgroup"],
+            unit,
+        )
 
 
 def _record(run: _ScopeRun) -> dict[str, str]:

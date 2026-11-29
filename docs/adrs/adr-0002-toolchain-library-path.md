@@ -232,12 +232,17 @@ path reaches the process that composes the key, as it does for kache.
 
 Trucker's key is built from the compiler invocation, the crate's sources, the
 output directory and the environment variables it reads. `LD_LIBRARY_PATH` is
-not one of those variables: it is neither in Trucker's fixed keyed set nor
-named by rustc in dep-info, so changing it does not split a key. A restored
-crate does not read the variable from the entry; it is set by the group that
-restores it.
+not in Trucker's fixed keyed set and is not normally named in dep-info, so
+changing it does not split a key. A restored crate does not read the variable
+from the entry; it is set by the group that restores it.
 
-The qualification that applies to kache has no Trucker equivalent: the
-inspected Trucker release has no configuration that names extra key environment
-variables. An operator adopting a later release that adds one must review it
-against this amendment rather than assume it inherits the statement.
+The qualification is the one Rust itself imposes: a crate that declares
+`option_env!("LD_LIBRARY_PATH")`, or otherwise makes rustc record the variable
+as an `env-dep`, does have its current value hashed when Trucker selects an
+entry. The repair then changes the selection and can cost one miss for that
+crate. This is a property of the source, not of Trucker's configuration.
+
+There is no Trucker equivalent of the kache configuration that names additional
+key environment variables: the inspected release has no such setting. An
+operator adopting a later release that adds one must review it against this
+amendment rather than assume it inherits the statement.

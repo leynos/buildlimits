@@ -14,12 +14,13 @@ status.
 """
 
 import os
+import shlex
 import time
 from pathlib import Path
 
 import pytest
 
-from buildlimits.cache_paths import xdg_cache_home
+from buildlimits.cache_paths import resolved_client, xdg_cache_home
 from buildlimits.trucker import STATUS_TIMEOUT_SECONDS, USAGE_STATUS, Trucker
 
 
@@ -80,6 +81,24 @@ def test_a_bare_name_is_resolved_on_the_supervisors_path(
     assert trucker.is_reachable(), "the client resolves and answers its usage"
     assert argv[0] == str(client), (
         "a bare name must become the file health probed, or the launch searches again"
+    )
+
+
+def test_a_relative_path_entry_resolves_to_an_absolute_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative PATH entry cannot compose a client the build cannot find."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    client = _launcher(bindir)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "bin")
+
+    resolved = resolved_client("trucker")
+
+    assert resolved == str(client), "the resolved client is the file in bin"
+    assert Path(str(resolved)).is_absolute(), (
+        "a relative PATH entry must not leave a relative client in the group"
     )
 
 
@@ -182,7 +201,7 @@ def test_the_probe_runs_the_client_without_arguments(tmp_path: Path) -> None:
     client = _script(
         tmp_path,
         "#!/bin/sh\n"
-        f'printf "%s" "$#" > {recorded}\n'
+        f'printf "%s" "$#" > {shlex.quote(str(recorded))}\n'
         "printf 'usage: RUSTC_WRAPPER=trucker\\n' >&2\n"
         f"exit {USAGE_STATUS}\n",
     )

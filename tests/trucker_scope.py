@@ -177,6 +177,23 @@ def wait_for_empty(line: str, timeout: float = 30.0) -> None:
     raise AssertionError(message)
 
 
+def state_from_stat(text: str) -> str:
+    """Read the process state from one ``/proc/<pid>/stat`` line.
+
+    The kernel writes the process name inside parentheses without escaping
+    spaces or ``)``, so splitting the whole line on whitespace can read the
+    wrong field. The state always follows the last ``)``.
+
+    Returns
+    -------
+    str
+        The single-character state, or an empty string when the line is
+        malformed.
+    """
+    _prefix, separator, rest = text.rpartition(")")
+    return rest.split()[0] if separator and rest.split() else ""
+
+
 def process_alive(pid: int) -> bool:
     """Report whether a process exists and is not a zombie.
 
@@ -186,10 +203,10 @@ def process_alive(pid: int) -> bool:
         ``True`` when the process exists and has not become a zombie.
     """
     try:
-        stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii").split()
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
     except OSError:
         return False
-    return stat[2] != "Z"
+    return state_from_stat(stat) != "Z"
 
 
 def wait_for_gone(pids: cabc.Iterable[int], timeout: float = 30.0) -> None:
@@ -237,13 +254,29 @@ def end_scope(
     return process.returncode, output.decode(errors="replace")
 
 
-def abort_scope(process: subprocess.Popen[bytes], cgroup: str | None) -> None:
+def stop_unit(unit: str) -> None:
+    """Stop a transient scope by unit name, ignoring a unit already gone."""
+    name = unit if unit.endswith(".scope") else f"{unit}.scope"
+    subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
+        ["/usr/bin/systemctl", "--user", "stop", name],
+        check=False,
+        capture_output=True,
+        timeout=30,
+    )
+
+
+def abort_scope(
+    process: subprocess.Popen[bytes],
+    cgroup: str | None,
+    unit: str | None = None,
+) -> None:
     """End a scope a test no longer needs, without failing teardown.
 
-    The client is killed first, then the scope is killed through its control
-    group, because a killed client is exactly the state in which a scope
-    survives. Pipes are drained so a failed assertion cannot leak a descriptor
-    into the next test.
+    The scope is killed through its control group when the compiler recorded
+    one. If setup failed before that record existed, the unit name is the only
+    identity left, so the unit is stopped instead. The client is then killed
+    and its pipes are drained, because a failed assertion must not leak a
+    descriptor into the next test.
 
     Parameters
     ----------
@@ -252,9 +285,14 @@ def abort_scope(process: subprocess.Popen[bytes], cgroup: str | None) -> None:
     cgroup : str | None
         The ``0::<path>`` line of the scope, or ``None`` when no compiler ever
         recorded one.
+    unit : str | None
+        The unit name ``systemd-run`` was given, used when ``cgroup`` is
+        ``None``.
     """
     if cgroup:
         terminate_scope(cgroup)
+    elif unit:
+        stop_unit(unit)
     if process.poll() is None:
         process.kill()
     try:
