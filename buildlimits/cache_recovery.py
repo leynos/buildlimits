@@ -220,8 +220,8 @@ class CacheRecovery:
         self._last_fault = fault
 
     def request_stop(self) -> None:
-        """Ask the manager to stop the cache; an unreadable one is refused."""
-        stop_cache(self.cache, self.fault_kind())
+        """Ask the manager to stop the cache behind a written barrier."""
+        stop_cache(self.cache, self.fault_kind(), self.barrier)
 
     def reclaim_after_accounting(self) -> None:
         """Retire a barrier an interrupted transaction left behind."""

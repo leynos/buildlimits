@@ -9,6 +9,7 @@ disagreement.
 """
 
 import typing as typ
+from pathlib import Path
 
 import pytest
 from cache_recovery_barrier_helpers import unremovable_barrier
@@ -20,8 +21,6 @@ from buildlimits import cache_recovery
 from buildlimits.metrics import Metrics
 
 if typ.TYPE_CHECKING:
-    from pathlib import Path
-
     from cache_recovery_machines import ScriptedCache
     from conftest import RecordingSink
 
@@ -94,6 +93,19 @@ def _drive_to_idle(cache: ScriptedCache, now: float) -> float:
         if tick_phase(cache, now) == "idle":
             return now
     return now
+
+
+def _barrier_writes_fail(monkeypatch: pytest.MonkeyPatch, marker: Path) -> None:
+    """Refuse every later write of the guarded barrier."""
+
+    def refuse(self: Path, data: str, **kwargs: str | None) -> int:
+        """Refuse the guarded barrier's write and act normally otherwise."""
+        if self == marker:
+            msg = "Read-only file system"
+            raise OSError(msg)
+        return Path.write_text(self, data, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", refuse)
 
 
 def _failure_scene(
@@ -187,6 +199,30 @@ def test_describing_a_transaction_does_not_start_its_clock(tmp_path: Path) -> No
     cache.machine.describe(20.0)
 
     assert cache.machine.drain_age.since is None, "the query did not start the run"
+
+
+def test_a_failed_restore_cannot_stop_without_a_barrier(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    metric_sink: RecordingSink,
+) -> None:
+    """A new drain after a failed restore cannot stop behind no barrier."""
+    cache, now = _failure_scene(tmp_path, metric_sink)
+    cache.cache.refuse = "start"
+    assert tick_phase(cache, now) == "stopping", "the refused start is retried"
+
+    _barrier_writes_fail(monkeypatch, cache.cache.marker)
+    now += cache_recovery.RECOVERY_MAX_RETRY_SECONDS
+    assert tick_phase(cache, now) == "stopping", "the failed restore is recorded"
+
+    # A new drain with a zero-root proof would otherwise pass the stop guards.
+    cache.snapshot[0] = gauges(queued=1, server_drain=1)
+    cache.roots[0] = 0
+    now += cache_recovery.RECOVERY_MAX_RETRY_SECONDS
+    assert tick_phase(cache, now) == "stopping", (
+        "a stop cannot run behind an absent barrier"
+    )
+    assert "stop" not in cache.cache.verbs, "no stop was requested"
 
 
 def test_a_retained_token_keeps_the_transaction(

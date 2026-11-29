@@ -895,12 +895,12 @@ the run, `record_run(is_running=..., now=...)` starts or breaks it, and
 predicate and name: `RetainedDrainAge.record(server_drain, *, now)` records a
 run while the count is non-zero and `RetainedDrainAge.age(now)` reads it;
 `VisibleRootsGrace.record(*, is_visible, now)` records a run while an automatic
-stop has established a visible root, and `elapsed(now)` reads it. A shared
-clock means the two policies cannot drift apart, and a partial release that
-restarts one cannot silently keep the other's start. The accounting observation
-retires the age when a transaction releases the drain, so a drain that returns
-before the next idle tick starts its own clock. A partial release also restarts
-the age for the groups that remain: the trigger cannot identify which token the
+stop has established a visible root, and `elapsed(now)` reads it. The two
+policies share that arithmetic but keep separate `since` state, so resetting
+one clock does not reset the other's start. The accounting observation retires
+the age when a transaction releases the drain, so a drain that returns before
+the next idle tick starts its own clock. A partial release also restarts the
+age for the groups that remain: the trigger cannot identify which token the
 reading returned, so a newer drain never inherits an older one's staleness
 proof. The age is sound for the remaining token: attribution has already
 returned everything below the cached groups' capacity, so a token still held
