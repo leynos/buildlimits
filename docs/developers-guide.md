@@ -844,20 +844,26 @@ drain and recovery fields for maintenance decisions.
 
 `cache_recovery.CacheRecovery` is a four-phase machine — `quiescing`,
 `stopping`, `accounting`, `restarting` — advancing at most one step per tick.
-Its calls are bounded and its retries delayed. The accounting phase verifies
-the strict stopped-and-empty proof itself through `recovery_account.account`,
-because the drain probe can return every token by attribution while the service
-is still live; a zero token count is not the transaction's proof. Both the
-automatic trigger and the stop guard in `recovery_starvation` read
-`Counts.cached_moving`, the running and draining groups composed with sccache,
-rather than every moving group. The transaction denies cache composition while
-it runs, so the groups it admits cannot be interrupted by the stop; counting
-them let a busy queue refill each free slot before every retried stop and hold
-the retained tokens indefinitely. `recovery_starvation.cooldown_after` sets the
-rest after each transaction: `RECOVERY_SETTLE_SECONDS` after a clean ending and
-`RECOVERY_COOLDOWN_SECONDS`, which outlasts the whole bounded retry sequence,
-after one that ended with its restart refused. The transaction document reports
-the remainder as `cooling_for`.
+Its calls are bounded and its retries delayed. An automatic transaction whose
+retained tokens attribution returned before the stop has lost its premise:
+`recovery_abandon.premise_lapsed` detects it in `quiescing` or `stopping`, and
+`recovery_abandon.retire` clears the barrier, queues a start (a no-op while the
+unit still runs), releases the recovery hold and finishes the transaction, so
+the cache is never stopped for work admission no longer holds. The accounting
+phase verifies the strict stopped-and-empty proof itself through
+`recovery_account.account`, because the drain probe can return every token by
+attribution while the service is still live; a zero token count is not the
+transaction's proof. Both the automatic trigger and the stop guard in
+`recovery_starvation` read `Counts.cached_moving`, the running and draining
+groups composed with sccache, rather than every moving group. The transaction
+denies cache composition while it runs, so the groups it admits cannot be
+interrupted by the stop; counting them let a busy queue refill each free slot
+before every retried stop and hold the retained tokens indefinitely.
+`recovery_starvation.cooldown_after` sets the rest after each transaction:
+`RECOVERY_SETTLE_SECONDS` after a clean ending and `RECOVERY_COOLDOWN_SECONDS`,
+which outlasts the whole bounded retry sequence, after one that ended with its
+restart refused. The transaction document reports the remainder as
+`cooling_for`.
 
 The automatic trigger accepts either of two proofs. The prompt proof is a
 zero-root reading with nothing cached moving; a live sccache reading of zero
@@ -865,10 +871,19 @@ work releases every token, so a retained sccache drain normally cannot show it.
 The staleness proof is a retained drain held without a break for
 `RECOVERY_STALE_DRAIN_SECONDS`. The machine measures that age itself with
 `recovery_starvation.RetainedDrainAge` on its idle ticks and in its accounting
-phase, because admission holds no clock. The accounting observation retires the
-age when a transaction releases the drain, so a drain that returns before the
-next idle tick starts its own clock. A partial release also restarts the age
-for the groups that remain: the trigger cannot identify which token the reading
+phase, because admission holds no clock. `RetainedDrainAge` and
+`recovery_roots.VisibleRootsGrace` both derive from `recovery_clock.RunSince`,
+which owns the shared arithmetic: `since` records the start, `reset()` breaks
+the run, and `observe_run(is_running=..., now=...)` returns the elapsed time
+and starts or breaks the run. Each subclass keeps only its own predicate:
+`RetainedDrainAge.observe(server_drain, *, now)` reports a run while the count
+is non-zero, and `VisibleRootsGrace.observe(*, is_visible, now)` while an
+automatic stop has established a visible root. A shared clock means the two
+policies cannot drift apart, and a partial release that restarts one cannot
+silently keep the other's start. The accounting observation retires the age
+when a transaction releases the drain, so a drain that returns before the next
+idle tick starts its own clock. A partial release also restarts the age for the
+groups that remain: the trigger cannot identify which token the reading
 returned, so a newer drain never inherits an older one's staleness proof. The
 age is sound for the remaining token: attribution has already returned
 everything below the cached groups' capacity, so a token still held after the

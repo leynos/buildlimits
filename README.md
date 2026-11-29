@@ -6,8 +6,8 @@ every build in the queue.*
 buildlimits caps how many Cargo compiler groups run at once across a whole
 machine, for every agent, repository and worktree, without changing a single
 build command. A guildmaster token pool holds the budget; a small per-user
-supervisor hands out tokens and takes them back only when a compiler group has
-truly finished.
+supervisor hands out tokens and takes them back under the accounting rule
+described below.
 
 ______________________________________________________________________
 

@@ -20,6 +20,7 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits import (
+    recovery_abandon,
     recovery_account,
     recovery_outlook,
     recovery_roots,
@@ -205,8 +206,13 @@ class CacheRecovery:
             return
         # Renewed on every tick, backoff included, so the window stays shut.
         self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
-        if now >= self._next_action:
-            self._step(now)
+        if now < self._next_action:
+            return
+        if recovery_abandon.premise_lapsed(self):
+            # Attribution returned every retained token before the stop.
+            recovery_abandon.retire(self, now)
+            return
+        self._step(now)
 
     def request_stop(self) -> None:
         """Ask the manager to stop the managed cache under the barrier.

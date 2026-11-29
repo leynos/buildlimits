@@ -1459,8 +1459,8 @@ fallback recovery action: Automatic recovery of the managed sccache service is
 pending and needs no operator action yet. As a fallback only, if it does not
 start or complete, run build-limits-recover to stop the service under the
 admission barrier, verify it is stopped and empty, and release the retained
-tokens; tokens stay held until their visible work ends or that verification
-succeeds.
+tokens; tokens stay held until attribution covers the visible work with other
+cached groups, or that verification succeeds.
 cache recovery idle: automatic recovery may start in 212.0s
 waiting 9.0s: cargo check in /home/owner/project
 g1 server-drain (cached): cargo check in /home/owner/project, 88.0s
@@ -1498,6 +1498,13 @@ phases, at most one per supervisor tick:
    accounting succeeds. Attribution may already have returned some tokens; this
    phase proves that the stop itself left nothing behind.
 4. `restarting` removes the barrier, then starts the cache again.
+
+If attribution returns every retained token before the stop is issued, the
+transaction ends without stopping the cache: it clears the barrier, restores
+composition and records
+`cache recovery: attribution returned every retained token; the cache was not
+stopped`.
+Nothing is left for the stop to prove, and the restart is avoided.
 
 With the default `cache_recovery = "starved"` policy, the supervisor opens a
 transaction by itself when a retained drain holds a token while requests wait.
@@ -1608,13 +1615,14 @@ action line.
 
 - A live reading naming visible compiler roots is normal: attribution has
   already returned every token the visible work did not need to cover, and the
-  rest return as the server's work ends. If a
+  rest return as other cached groups can cover that work. If a
   `cache recovery idle: automatic recovery may start in Ns` line is present,
-  the fallback transaction will open in at most `N` seconds without an
-  operator. Keep waiting; do not escalate and do not run `build-limits-recover`
-  yet. Escalate only if the line disappears with the drain still retained and
-  requests still waiting, or the countdown reaches zero without a
-  `cache recovery quiescing` line appearing.
+  the fallback transaction will open no sooner than `N` seconds without an
+  operator; a partial release restarts the countdown for the groups that
+  remain, so `N` can grow. Keep waiting; do not escalate and do not run
+  `build-limits-recover` yet. Escalate only if the line disappears with the
+  drain still retained and requests still waiting, or the current countdown
+  reaches zero without a `cache recovery quiescing` line appearing.
 - A `fallback recovery action:` line means automatic recovery is pending and
   needs no operator action yet. The `drain check failed` text says whether
   attribution can act: `visible compiler roots=unknown` means the count could
@@ -1655,11 +1663,11 @@ found no server; a cache that stays down costs cache hits, not correctness.
 Read the fault kind before acting, because stopping the cache is the right
 answer to only one of them:
 
-| `drain_fault_kind`  | Meaning                                                                                             | Action                                                                                                                                                                                    |
-| ------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `live_work`         | Live server work beyond the cached groups that could own it, or a live count that could not be read | Under `starved`, wait: tokens return as the visible work ends, and the countdown opens the fallback stop. If the count is unreadable and no countdown appears, run `build-limits-recover` |
-| `stopped_populated` | The cache is stopped but its control group still holds work                                         | Inspect the surviving processes and wait for them to exit; tokens stay held until then                                                                                                    |
-| `manager`           | The cache's state could not be read at all                                                          | Restore the systemd user-manager transport. Do not stop or restart the cache                                                                                                              |
+| `drain_fault_kind`  | Meaning                                                                                             | Action                                                                                                                                                                                                                           |
+| ------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `live_work`         | Live server work beyond the cached groups that could own it, or a live count that could not be read | Under `starved`, wait: tokens return as attribution covers the visible work with other cached groups, and the countdown opens the fallback stop. If the count is unreadable and no countdown appears, run `build-limits-recover` |
+| `stopped_populated` | The cache is stopped but its control group still holds work                                         | Inspect the surviving processes and wait for them to exit; tokens stay held until then                                                                                                                                           |
+| `manager`           | The cache's state could not be read at all                                                          | Restore the systemd user-manager transport. Do not stop or restart the cache                                                                                                                                                     |
 
 _Table 7: Drain fault kinds and their remedies._
 

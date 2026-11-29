@@ -193,6 +193,21 @@ release journals the observed roots, owners and count, and emits
 `server_drain_released`. A failed reading keeps the existing manager and
 stopped-populated classifications and their guidance.
 
+A reading that returns every retained token also restarts the retained-drain
+age, so a drain that arrives before the next idle observation starts its own
+stale proof instead of inheriting the released set's age.
+
+Attribution can also empty the ledger after an automatic transaction has opened
+but before its stop is issued. The release clears the live-work fault whose
+root count the stop waits on, so the transaction would otherwise wait for
+evidence that can no longer be produced. `recovery_abandon.premise_lapsed`
+detects the empty set in `quiescing` or `stopping`, and
+`recovery_abandon.retire` clears the barrier, queues a start (a no-op while the
+unit still runs), releases the recovery hold and finishes the transaction
+without stopping a cache that no longer owes a token. The strict proof is not
+taken for that episode because no token remains for it to cover, and the
+journal records the retirement.
+
 The recovery transaction's accounting phase no longer treats a zero token count
 as sufficient. It calls `ManagedSccache.accounted_drain` itself and advances
 only on the verified stopped-and-empty proof, so attribution can empty the
@@ -212,6 +227,14 @@ exercises both outcomes against a real user manager: two cancelled pre-spawn
 requesters return their tokens by attribution, and a cancelled requester whose
 blocked compiler remains visible is released only by the verified recovery
 transaction.
+
+The starved-policy transaction, including the roots deadline and the pre-stop
+retirement, is covered at the machine level by
+`tests/test_recovery_stale_drain.py`, `tests/test_recovery_roots_deadline.py`
+and `tests/test_cache_recovery_abandon.py`. Those tests drive the production
+poll order and a hand-driven clock, which the systemd fixture cannot do without
+waiting out the 300-second stale limit; the systemd suite keeps the end-to-end
+attribution and recovery mechanics.
 
 ## Goals and non-goals
 
@@ -278,6 +301,10 @@ key on `drain_fault_kind`, `server_drain` and the recovery outlook.
   wait behind another group's still-running tree only when the totals require a
   token to stay held. Token conservation is unaffected; server-work coverage
   rests on the capacity assumption above.
+- A transaction retired by attribution ends without the strict stopped-and-empty
+  proof a stop would have taken. That is deliberate: the transaction's premise
+  is a retained token, and none remains. A later drain that needs the proof
+  starts its own transaction on a fresh age.
 
 ## Outstanding decisions
 

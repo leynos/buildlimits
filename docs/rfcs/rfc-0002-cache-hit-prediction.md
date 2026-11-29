@@ -6,6 +6,11 @@
 - **Status:** Accepted
 - **Created:** 2026-10-18
 - **Accepted:** 2026-10-23; see [Acceptance](#acceptance)
+- **Amended:** 2026-11-29 by
+  [ADR 012](../adrs/adr-0012-attributed-server-drain-release.md). The drain
+  path described under "Current state" now releases a `SERVER_DRAIN` token by
+  capacity attribution from a live reading; `accounted_drain` remains the
+  strict stopped-and-empty path for start-up and recovery.
 - **Baseline:** `main` at `32e2105`, with sccache 0.14.0 on the host. RFC
   0001, the FizzBee model of admission and recovery, has since been accepted
   and is on `main`[^1].
@@ -199,18 +204,23 @@ well they can be foreseen.
   supervisor never sees its output (user's guide, "What a build sees").
 - A `Group` records `cached: bool` and nothing about the outcome
   (`admission_state.Group`). A cached group that ends abnormally is retained in
-  `SERVER_DRAIN` (`Admission.group_emptied`, `Group.may_orphan_server_work`)
-  until `ManagedSccache.accounted_drain` verifies a stopped, empty service
-  (`ServerWatch._release_accounted`, `Admission.server_activity`). ADR 011
-  requires live server work to stay covered by held tokens[^2].
+  `SERVER_DRAIN` (`Admission.group_emptied`, `Group.may_orphan_server_work`).
+  `ManagedSccache.drain_observation` reports the live server's visible compiler
+  trees, and `ServerWatch.release_drained_tokens` applies
+  `Admission.server_activity`'s capacity attribution, returning a token once
+  the visible work fits within what the other cached groups can own (ADR 012).
+  `ManagedSccache.accounted_drain` remains the separate strict path for
+  start-up and the recovery transaction, which require a stopped, empty
+  service. ADR 011's coverage rule holds for the tokens attribution retains[^2].
 - `proc_trees.count_children` counts visible compiler roots in the server's
-  control group, as a diagnostic only, inside
-  `ManagedSccache._diagnostic_roots`. It runs only when the drain probe
-  (`ServerWatch.release_drained_tokens`, polled each second by
-  `supervisor_polling._poll_server`) finds a live service while a
-  `SERVER_DRAIN` token waits. It counts trees, not groups, and includes the
-  dep-info children of hits (C3), which can only raise it, so the zero-root
-  proof is never weakened.
+  control group. `ManagedSccache.drain_observation` reads it once per drain
+  probe (`ServerWatch.release_drained_tokens`, polled each second by
+  `supervisor_polling._poll_server`) and returns the count with the
+  stopped-empty flag; `server_drain.drain_decision` uses that count to select
+  the tokens attribution releases. It counts trees, not groups, and includes
+  the dep-info children of hits (C3), which can only raise it. An unreadable
+  count stays unknown rather than becoming zero, so it never authorizes a
+  release.
 - Recovery denies composition while it runs (`ServerWatch.hold_cache`), and its
   stop waits for `Counts.cached_moving` to reach zero
   (`recovery_starvation.blocked`).

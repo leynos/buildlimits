@@ -3,7 +3,7 @@
   list([
     'drain fault kind: live_work',
     'drain check failed; tokens retained: retained detached work: live sccache service may retain detached requests; visible compiler roots=unknown; fixture process tree is unreadable',
-    'fallback recovery action: Automatic recovery of the managed sccache service is pending and needs no operator action yet. As a fallback only, if it does not start or complete, run build-limits-recover to stop the service under the admission barrier, verify it is stopped and empty, and release the retained tokens; tokens stay held until their visible work ends or that verification succeeds.',
+    'fallback recovery action: Automatic recovery of the managed sccache service is pending and needs no operator action yet. As a fallback only, if it does not start or complete, run build-limits-recover to stop the service under the admission barrier, verify it is stopped and empty, and release the retained tokens; tokens stay held until attribution covers the visible work with other cached groups, or that verification succeeds.',
     'cache recovery idle: automatic recovery may start in 180.0s',
   ])
 # ---

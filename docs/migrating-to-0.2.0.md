@@ -29,22 +29,34 @@ behaviour is described under
 
 ## What changes
 
-| Area           | In 0.1.0                                      | In 0.2.0                                                                          |
-| -------------- | --------------------------------------------- | --------------------------------------------------------------------------------- |
-| Wheel contents | `buildlimits`                                 | `buildlimits` (unchanged)                                                         |
-| Source tree    | `buildlimits/`, `tests/`                      | Adds `modelcheck/` and `models/`                                                  |
-| Make targets   | Build, test, lint, release                    | Adds `fizzbee`, `model-fidelity`, `model-check` and `outcome-archive-bench`       |
-| Command line   | `build-limits-*` scripts                      | Adds `python -m modelcheck check` and `drift`, and `build-limits-outcome-archive` |
-| Configuration  | Supervisor keys as documented                 | Adds optional `cache_outcomes_max_*` and `cache_outcomes_archive_*` keys          |
-| Store layout   | One active `cache-outcomes.jsonl`             | Adds sealed and archive segments when archiving is enabled                        |
-| Dependencies   | Runtime and development set                   | Unchanged; the checker is an external pinned binary                               |
-| CI             | Pull-request and release                      | Adds a fidelity job per pull request and a nightly run                            |
-| Journal lines  | One line per admission and per finish         | Routine lines only when requested                                                 |
-| Drain progress | One `drain_progress` record per drain success | Repeated successes summarized                                                     |
-| Journal switch | None                                          | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                 |
-| Prediction     | None                                          | Adds opt-in `predict-dataset` and `predict-benchmark`                             |
+| Area           | In 0.1.0                                      | In 0.2.0                                                                                          |
+| -------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Wheel contents | `buildlimits`                                 | `buildlimits` (unchanged)                                                                         |
+| Source tree    | `buildlimits/`, `tests/`                      | Adds `modelcheck/` and `models/`                                                                  |
+| Make targets   | Build, test, lint, release                    | Adds `fizzbee`, `model-fidelity`, `model-check` and `outcome-archive-bench`                       |
+| Command line   | `build-limits-*` scripts                      | Adds `python -m modelcheck check` and `drift`, and `build-limits-outcome-archive`                 |
+| Configuration  | Supervisor keys as documented                 | Adds optional `cache_outcomes_max_*` and `cache_outcomes_archive_*` keys                          |
+| Store layout   | One active `cache-outcomes.jsonl`             | Adds sealed and archive segments when archiving is enabled                                        |
+| Dependencies   | Runtime and development set                   | Unchanged; the checker is an external pinned binary                                               |
+| CI             | Pull-request and release                      | Adds a fidelity job per pull request and a nightly run                                            |
+| Journal lines  | One line per admission and per finish         | Routine lines only when requested                                                                 |
+| Drain release  | A token after verified stopped-and-empty only | Attribution from the live compiler-tree count, with the stop proof kept for start-up and recovery |
+| Drain progress | One `drain_progress` record per drain success | Repeated successes summarized                                                                     |
+| Journal switch | None                                          | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                                 |
+| Prediction     | None                                          | Adds opt-in `predict-dataset` and `predict-benchmark`                                             |
 
 _Table 1: What 0.2.0 adds._
+
+A cached group's `SERVER_DRAIN` token is now returned when the live sccache
+server shows no compiler work beyond what the other cached groups can own,
+without stopping the server. Start-up and the recovery transaction still
+require a verified stopped and empty service. The `drain_fault` text and the
+release journal wording change accordingly; automation should keep keying on
+`drain_fault_kind`, `server_drain` and the recovery outlook rather than on the
+free text. The decision and its residual risks are recorded in
+[ADR 012](adrs/adr-0012-attributed-server-drain-release.md), with the operator
+procedure in the
+[users' guide](users-guide.md#recover-a-retained-managed-cache).
 
 The source distribution includes `modelcheck/` and `models/`. That is
 deliberate: the model is verification apparatus that a maintainer reads, and

@@ -106,6 +106,32 @@ def test_a_partial_release_restarts_the_stale_proof(
     ), "the journal names the capacity decision, not a proven completion"
 
 
+def test_a_complete_release_restarts_the_stale_proof(
+    recovery_harnesses: HarnessFactory,
+) -> None:
+    """A drain that arrives after a full release starts its own age."""
+    harness = recovery_harnesses.build(mode="starved", slots=3)
+    supervisor = harness.supervisor
+    hold_drained_group(supervisor, "g1")
+    supervisor.admission.groups["g1"].token = b"a"
+    queue_request(supervisor)
+    harness.cache.visible_roots = 1
+    harness.tick()
+    harness.advance(100.0)
+    harness.cache.visible_roots = 0
+    harness.tick()
+    assert supervisor.admission.counts().server_drain == 0, "the drain returned"
+
+    hold_drained_group(supervisor, "g2")
+    supervisor.admission.groups["g2"].token = b"b"
+    harness.cache.visible_roots = 1
+    harness.tick()
+
+    assert status_recovery(harness)["opens_in"] == pytest.approx(300.0), (
+        "the new drain does not inherit the released drain's age"
+    )
+
+
 def test_the_recovery_action_says_recovery_is_automatic(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

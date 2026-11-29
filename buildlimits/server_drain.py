@@ -192,6 +192,10 @@ def _apply_decision(watch: ServerWatch, decision: DrainDecision) -> list[Effect]
             watch.drain_age.reset()
         _record_retention(watch, decision)
     else:
+        if released:
+            # The retained set is empty, so a later drain starts its own stale
+            # proof rather than inheriting this one's age.
+            watch.drain_age.reset()
         _clear_drain_fault(watch)
     return effects
 

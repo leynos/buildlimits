@@ -2718,3 +2718,12 @@ members = [
     "tests/test_predict_snapshot_store.py::_journal",
 ]
 reason = "A shared one-line shape rather than shared logic: each reads a named key out of a document mapping and narrows it. The bodies coincide because the idiom is generic, and they answer different questions about different documents."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "buildlimits/cache_recovery.py",
+    "buildlimits/recovery_abandon.py",
+    "buildlimits/recovery_guidance.py",
+    "buildlimits/supervisor.py",
+]
+reason = "Four distinct operator journal lines that share only the `log` call shape: the transaction opening, the attribution retirement, the roots-deadline stop and supervisor start-up. Each message is the reason its call site exists, and a shared writer would move the wording away from the decision it records."
