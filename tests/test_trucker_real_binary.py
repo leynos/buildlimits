@@ -24,6 +24,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from harness_processes import wait_for
 from harness_units import systemd_user_marks
 from trucker_cargo import make_repository, settle, store_log
 from trucker_host import (
@@ -44,7 +45,7 @@ from trucker_scope import (
     cgroup_of,
     end_scope,
     private_environment,
-    process_alive,
+    scope_directory,
     scope_slice,
     start_scope,
     terminate_scope,
@@ -52,7 +53,7 @@ from trucker_scope import (
     wait_for_gone,
 )
 
-from buildlimits import startup
+from buildlimits import cgroups, startup
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -215,9 +216,7 @@ def test_real_trucker_keeps_compiler_and_gc_helper_in_the_scope(
         stop.set()
         watcher.join(timeout=5)
 
-    assert run.record is not None, "the compiler record was established above"
-    wait_for_gone([int(run.record["pid"]), int(run.record["ppid"])])
-    helpers = [pid for pid, line in sightings.items() if line == run.record["cgroup"]]
+    helpers = [pid for pid, line in sightings.items() if line == record["cgroup"]]
     assert helpers, (
         "no automatic collection helper was observed in the scope: "
         f"{sightings}; store log: {store_log(run.cache_home)}"
@@ -230,12 +229,13 @@ def test_real_trucker_scope_cancellation_leaves_no_processes(
     """Killing the scope ends the wrapper and the compiler together."""
     with _running_scope(tmp_path, sleep_seconds=60.0) as (run, _unit):
         record = _record(run)
-        assert process_alive(int(record["pid"])), "the compiler was observed"
+        directory = scope_directory(record["cgroup"])
+        assert cgroups.is_populated(directory), "the compiler was observed"
         terminate_scope(record["cgroup"])
         end_scope(run.scope)
-
-    assert run.record is not None, "the compiler record was established above"
-    wait_for_gone([int(run.record["pid"]), int(run.record["ppid"])])
+        assert wait_for(lambda: not cgroups.is_populated(directory), timeout=10), (
+            "the cancelled scope still holds a process"
+        )
 
 
 def test_start_up_drains_a_surviving_real_trucker_scope(
@@ -254,12 +254,13 @@ def test_start_up_drains_a_surviving_real_trucker_scope(
         # compiler survives a supervisor crash until the next start-up drains
         # the slice.
         wait_for_gone([int(record["ppid"])])
-        assert process_alive(int(record["pid"])), (
+        directory = scope_directory(record["cgroup"])
+        assert cgroups.is_populated(directory), (
             "the compiler must survive the client for the restart check"
         )
 
         drained = startup.drain_slice(scope_slice(record["cgroup"]), timeout=10.0)
         assert drained >= 1, "the start-up drain found no surviving scope"
-
-    assert run.record is not None, "the compiler record was established above"
-    wait_for_gone([int(run.record["pid"])])
+        assert not cgroups.is_populated(directory), (
+            "the start-up drain left the surviving scope populated"
+        )
