@@ -6,11 +6,13 @@ from pathlib import Path
 from outcome_retention_helpers import ROHGA_MAX_BYTES
 
 from buildlimits import config, outcome_archive_cli
+from buildlimits.drain_guidance import PENDING_LIVE_WORK_ACTION
 from buildlimits.journal_policy import ROUTINE_LINES_VARIABLE
 from buildlimits.outcome_record_encode import header_floor_bytes
 from buildlimits.outcome_record_format import MAX_COMPACT_BYTES
 from buildlimits.outcome_retention import policy_from_settings
 from buildlimits.predict import benchmark_cli, dataset_cli
+from buildlimits.status_render import render
 
 GUIDE = Path(__file__).parents[1] / "docs" / "users-guide.md"
 DROP_IN = "buildlimits-routine-lines-drop-in"
@@ -210,31 +212,77 @@ def test_the_archive_command_example_uses_subcommands_the_parser_accepts() -> No
 
 
 def test_the_recovery_status_example_names_the_attribution_evidence() -> None:
-    """The retained-drain sample names the visible work, owners and countdown."""
+    """The guide sample is the renderer's own output for the documented state."""
     body = _marked_example(RECOVERY_STATUS, "plaintext")
-    prefixes = ("capacity ", "drain ", "cache ", "waiting ", "g1 ", "g2 ")
-    joined: list[str] = []
+    prefixes = (
+        "capacity ",
+        "drain ",
+        "fallback ",
+        "cache ",
+        "waiting ",
+        "g1 ",
+        "g2 ",
+    )
+    lines: list[str] = []
     for line in body.splitlines():
         if line.startswith(prefixes):
-            joined.append(line)
+            lines.append(line)
         else:
-            joined[-1] += f" {line}"
-    assert joined[0].startswith("capacity 4, held 2, healthy, caching"), (
+            lines[-1] += f" {line}"
+
+    state: dict[str, object] = {
+        "capacity": 4,
+        "held": 2,
+        "healthy": True,
+        "caching": True,
+        "cache_mode": "sccache",
+        "drain_fault_kind": "live_work",
+        "drain_fault": (
+            "retained detached work: 2 visible compiler root(s) in the live "
+            "sccache server, beyond the 1 cached group(s) that may own them"
+        ),
+        "recovery_action": PENDING_LIVE_WORK_ACTION,
+        "recovery_action_is_fallback": True,
+        "cache_recovery": {
+            "phase": "idle",
+            "automatic": True,
+            "pending": True,
+            "opens_in": 212.0,
+            "attempts": 0,
+            "retry_in": 0.0,
+            "cooling_for": 0.0,
+        },
+        "queued": [
+            {
+                "label": "cargo check",
+                "directory": "/home/owner/project",
+                "waiting_seconds": 9.0,
+            }
+        ],
+        "groups": [
+            {
+                "group": "g1",
+                "state": "server-drain",
+                "cached": True,
+                "label": "cargo check",
+                "directory": "/home/owner/project",
+                "running_seconds": 88.0,
+            },
+            {
+                "group": "g2",
+                "state": "running",
+                "cached": True,
+                "label": "cargo build",
+                "directory": "/home/owner/other",
+                "running_seconds": 30.0,
+            },
+        ],
+    }
+    assert lines == render(state).splitlines(), (
+        "the guide reproduces the renderer's own lines"
+    )
+    assert lines[0].startswith("capacity 4, held 2, healthy, caching"), (
         "the sample starts with the capacity headline"
     )
-    assert joined[1] == "drain fault kind: live_work", (
-        "the fault is classified as live work"
-    )
-    assert joined[2].startswith(
-        "drain check failed; tokens retained: retained detached work:"
-    ), "the fault names the retained work"
-    assert "2 visible compiler root(s)" in joined[2], "the root count is shown"
-    assert "1 cached group(s)" in joined[2], "the owners are named"
-    assert joined[3].startswith("cache recovery idle: automatic recovery may start"), (
-        "the fallback countdown is shown"
-    )
-    assert joined[4].startswith("waiting "), "the queued request is shown"
-    assert joined[5].startswith("g1 server-drain (cached): "), (
-        "the draining group is shown"
-    )
-    assert joined[6].startswith("g2 running (cached): "), "the owner is shown"
+    assert "2 visible compiler root(s)" in lines[2], "the root count is shown"
+    assert "1 cached group(s)" in lines[2], "the owners are named"

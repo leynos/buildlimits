@@ -86,9 +86,11 @@ proof exists to account for exactly that invisible interval.
 
 ### Functional requirements
 
-- A `SERVER_DRAIN` token whose compilation is no longer visible returns within
-  seconds, without a cache stop.
-- A `SERVER_DRAIN` token whose compilation is still visible stays held.
+- A `SERVER_DRAIN` token returns within seconds once the visible compiler trees
+  fit within what the other cached groups can cover, without a cache stop.
+- A `SERVER_DRAIN` token stays held while visible work exceeds that capacity.
+  The server cannot attribute a tree to a group, so this is a capacity rule,
+  not a per-group proof that a particular compilation has finished.
 - The recovery transaction still verifies the service stopped and empty before
   it clears the restart barrier.
 - Start-up still requires the strict stopped-and-empty accounting.
@@ -169,16 +171,17 @@ manager or an unreadable process tree are faults that retain every token.
 `Admission.server_activity` releases
 
 ```text
-released = len(draining) - max(0, active_compiles - other_owners)
+released = max(0, len(draining) - max(0, active_compiles - other_owners))
 ```
 
-server-drain tokens, oldest first, where `other_owners` counts cached groups in
-`RUNNING` or `DRAINING`. Equivalently, it compares `active_compiles` with the
-cached groups that can still own work and releases at most one token per group
-that cannot. Uncached groups cover nothing. The release count is clamped at
-zero, so a server carrying more trees than every cached owner and draining
-token together can explain retains every token; extra clients below that
-threshold are still absorbed by the owners.
+server-drain tokens, oldest first, where `other_owners` counts cached `RUNNING`
+groups and cached `DRAINING` groups whose ending may have orphaned work. A
+clean draining exit proves its compilation finished and covers nothing.
+Equivalently, it compares `active_compiles` with the groups that can still own
+work and releases at most one token per group that cannot. Uncached groups
+cover nothing. The clamped count means a server carrying more trees than every
+cached owner and draining token together can explain retains every token; extra
+clients below that threshold are still absorbed by the owners.
 
 `server_drain.drained_tokens` polls the observation once a second while a token
 waits. A successful reading that still leaves tokens held records a live-work

@@ -15,6 +15,7 @@ for DF12's trivial-wrapper check to reject.
 import contextlib
 import typing as typ
 
+from buildlimits import server_release
 from buildlimits.admission import GroupState, ReturnToken
 from buildlimits.cache_backend import CacheError, DrainObservation, LiveCacheWorkError
 from buildlimits.cache_modes import mode_name
@@ -127,7 +128,7 @@ def _record_retention(watch: ServerWatch, reading: DrainObservation) -> None:
     automatic recovery is not pending; while one is pending the guidance keeps
     the fallback wording that tells the operator to wait.
     """
-    owners = watch.admission.counts().cached_moving
+    owners = server_release.owner_count(watch.admission.groups.values())
     if reading.is_verified_empty:
         fault = (
             "retained detached work: the cache is stopped and empty but "

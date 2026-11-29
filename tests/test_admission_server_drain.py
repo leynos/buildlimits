@@ -103,20 +103,36 @@ def test_a_visible_compilation_beyond_the_running_groups_keeps_the_token() -> No
 @pytest.mark.parametrize(
     ("active_compiles", "detail"),
     [
-        (1, "g2's token covers the compilation its scope still holds"),
+        (1, "the signalled group's token covers the tree its scope may hold"),
         (0, "no visible work leaves nothing for g1's token to cover"),
     ],
 )
-def test_a_draining_cached_group_covers_one_server_compilation(
+def test_a_signalled_draining_cached_group_covers_one_server_compilation(
     active_compiles: int, detail: str
 ) -> None:
-    """A draining neighbour covers one tree and never holds a token back."""
+    """A draining group that may have orphaned work covers one tree."""
     admission = _cached_groups(2)
     _kill(admission, "g1")
-    admission.leader_exited("g2", Exit(code=0))
+    admission.leader_exited("g2", Exit(signal=9))
     assert admission.server_activity(active_compiles=active_compiles) == [
         ReturnToken(b"a")
     ], detail
+    assert admission.groups["g2"].state is GroupState.DRAINING, (
+        "g2 still waits for its scope to empty"
+    )
+
+
+def test_a_clean_draining_cached_group_covers_nothing() -> None:
+    """A clean exit proves the draining group's compilation has finished."""
+    admission = _cached_groups(2)
+    _kill(admission, "g1")
+    admission.leader_exited("g2", Exit(code=0))
+    assert not admission.server_activity(active_compiles=1), (
+        "g2's clean exit cannot cover g1's visible orphan"
+    )
+    assert admission.server_activity(active_compiles=0) == [ReturnToken(b"a")], (
+        "an idle server releases the token"
+    )
     assert admission.groups["g2"].state is GroupState.DRAINING, (
         "g2 still waits for its scope to empty"
     )

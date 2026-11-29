@@ -1283,11 +1283,11 @@ same start-up checks.
 Cancellation or signal termination of a cached build can also leave a token in
 the `SERVER_DRAIN` state while the supervisor stays healthy. Attribution keeps
 enough tokens to cover the visible compiler trees beyond what the cached groups
-still running or draining can own, and returns the surplus; on a busy host the
-last token is normally released seconds after the orphaned compilation
-finishes. Tokens stay held for visible work beyond the groups' capacity, and
-the recovery transaction below is the fallback when that work never ends or
-cannot be measured.
+that can still own work cover, and returns the surplus; on a busy host the last
+token is normally released seconds after the orphaned compilation finishes.
+Tokens stay held for visible work beyond the groups' capacity, and the recovery
+transaction below is the fallback when that work never ends or cannot be
+measured.
 
 ## Restart the supervisor after an upgrade
 
@@ -1455,6 +1455,12 @@ drain fault kind: live_work
 drain check failed; tokens retained: retained detached work: 2 visible
 compiler root(s) in the live sccache server, beyond the 1 cached group(s)
 that may own them
+fallback recovery action: Automatic recovery of the managed sccache service is
+pending and needs no operator action yet. As a fallback only, if it does not
+start or complete, run build-limits-recover to stop the service under the
+admission barrier, verify it is stopped and empty, and release the retained
+tokens; tokens stay held until their visible work ends or that verification
+succeeds.
 cache recovery idle: automatic recovery may start in 212.0s
 waiting 9.0s: cargo check in /home/owner/project
 g1 server-drain (cached): cargo check in /home/owner/project, 88.0s
@@ -1500,7 +1506,10 @@ the remaining token is held for work beyond the cached groups that could own
 it. The trigger's evidence is the retained drain's age: it opens after 300
 seconds without a break. The zero-root proof remains supported for a reading
 that establishes it, but the sccache probe no longer produces one while a token
-is retained, because zero visible work releases every token immediately.
+is retained, because attribution releases every token when no work is visible.
+That release is a capacity decision, not proof that no accepted request
+remains; start-up and the recovery transaction still require the strict
+stopped-and-empty accounting.
 
 Either way the transaction holds new compiles off the cache while it runs, and
 it stops the cache only once no cached compile is running. An automatic stop
