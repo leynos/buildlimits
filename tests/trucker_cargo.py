@@ -27,6 +27,18 @@ if typ.TYPE_CHECKING:
 
 _BUILD_TIMEOUT_SECONDS = 300.0
 
+#: Git variables that redirect an operation to another repository. An
+#: inherited value would make the fixture's commands edit the caller's index
+#: or HEAD despite ``-C``, so the fixture environment clears them.
+_GIT_LOCATION_VARIABLES = frozenset({
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_WORK_TREE",
+})
+
 #: The minimum fields in one Trucker log line: time, crate, milliseconds and
 #: an outcome that may itself contain spaces.
 _LOG_FIELDS = 4
@@ -92,6 +104,22 @@ def _source(value: str) -> str:
     )
 
 
+def _git_environment() -> dict[str, str]:
+    """Return the environment a fixture git command runs with.
+
+    Returns
+    -------
+    dict[str, str]
+        The inherited environment without the variables that would redirect
+        the command to another repository.
+    """
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key not in _GIT_LOCATION_VARIABLES
+    }
+
+
 def _git(repository: Path, *arguments: str) -> None:
     """Run one fixed git command in a fixture repository."""
     subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
@@ -100,6 +128,7 @@ def _git(repository: Path, *arguments: str) -> None:
         capture_output=True,
         text=True,
         timeout=_BUILD_TIMEOUT_SECONDS,
+        env=_git_environment(),
     )
 
 

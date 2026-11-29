@@ -3032,6 +3032,7 @@ reason = "The matched fragment is one call that ages a fixture's sources past Tr
 [[tool.duplication_gate.allow]]
 members = [
     "tests/test_trucker_health.py",
+    "tests/test_trucker_cargo.py",
     "tests/test_outcome_archive_cli.py",
     "tests/test_adapter_busy.py",
     "tests/test_adapter_busy_metrics.py",
