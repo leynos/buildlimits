@@ -1,0 +1,270 @@
+"""The Trucker backend: an in-scope crate cache whose helpers stay in scope.
+
+Trucker is a ``RUSTC_WRAPPER`` that restores compiled crates from a store
+shared by every worktree on a machine. Its invocation is
+``trucker <compiler> <args...>``: the wrapper starts the supplied compiler
+itself, so a cache miss runs as a descendant of the wrapper inside the
+compiler group's own scope, exactly as kache's does.
+
+That one fact gives the backend its shape. No accepted work can outlive the
+group, so a Trucker group returns its token when its scope empties and never
+enters ``SERVER_DRAIN``, the start-up quiesce or the recovery transaction.
+Trucker has no daemon for the supervisor to own, and its background helpers
+inherit the scope: a garbage-collection helper is started in a new Unix process
+group but not a new control group, and the restoration read-ahead helper is a
+plain child. Both therefore die with the scope, and a token cannot return while
+either still runs.
+
+The store is ``$XDG_CACHE_HOME/trucker``, or ``$HOME/.cache/trucker`` when the
+variable is unset. The inspected release has no ``TRUCKER_CACHE_DIR`` or
+``TRUCKER_DIR`` setting, so the cache home is the supported interface: the
+supervisor resolves it once, health checks the store under it, and every
+admitted group is given that same home as ``XDG_CACHE_HOME``. Setting it for a
+build also changes where the compiler and its children look for caches of
+their own, which the users' guide records.
+
+Health is deliberately not a statistics or version probe. Trucker's
+``stats`` command reads the whole log, and the inspected command dispatch
+provides neither ``stats --json`` nor a version command. The probe therefore
+runs the client with no arguments, which the supported revision answers with
+its usage text and status 2 without touching the store, and checks that text
+before accepting the binary. A probe that does not answer that way, a client
+that cannot be resolved, and a store that cannot be written all read as
+unavailable, so the build compiles directly.
+
+Caching requires Rust and Cargo 1.100 or later; an older compiler runs
+untouched. The store and the build's target directory must share a filesystem;
+Trucker compiles uncached and says so when they do not. Both are upstream
+passthrough decisions, not failures buildlimits may retry.
+
+See ``docs/adrs/adr-0014-trucker-cache-backend.md``.
+"""
+
+import dataclasses as dc
+import os
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - a fixed argument vector, never a shell.
+import typing as typ
+
+from buildlimits import cache_paths
+from buildlimits.cache_paths import STATUS_TIMEOUT_SECONDS
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    from pathlib import Path
+
+#: The store directory Trucker appends to the XDG cache home.
+STORE_DIRECTORY = "trucker"
+
+#: The status the supported revision exits with when asked for usage.
+USAGE_STATUS = 2
+
+#: The first line of that usage text. It is pinned so that a binary which
+#: merely exits 2, or a version whose command surface has moved, is not
+#: mistaken for a usable Trucker.
+USAGE_MARKER = "usage: RUSTC_WRAPPER=trucker"
+
+#: Variables Trucker sets for its own helpers. A caller that leaked either one
+#: into a build would turn the wrapper into a reader or a linker, so the health
+#: probe runs without them.
+INTERNAL_VARIABLES = frozenset({"TRUCKER_READ", "TRUCKER_LINKER"})
+
+# ``STATUS_TIMEOUT_SECONDS`` is shared with kache through ``cache_paths``: both
+# probes run on every admission cycle and must not hold the supervisor open.
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Trucker:
+    """The Trucker backend, as seen by the supervisor.
+
+    Parameters
+    ----------
+    executable : str
+        The client that composes a cached group. It may be an absolute path or
+        a bare name, which is resolved on the supervisor's own ``PATH`` by
+        both health and composition, so a group runs the file health verified
+        rather than a second lookup of its own.
+    cache_home : Path or None
+        The XDG cache home exported to every admitted group. Trucker's store
+        is ``<cache_home>/trucker``. ``None`` resolves the home from the
+        supervisor's ``$XDG_CACHE_HOME`` or ``$HOME/.cache`` and pins that
+        value into every group, so health and the build cannot select
+        different stores.
+
+    Attributes
+    ----------
+    name : str
+        Always ``trucker``, for the journal and status wording.
+    in_scope_work : bool
+        Always ``True``: Trucker runs the compiler as a child of the wrapper
+        inside the group's scope.
+    """
+
+    executable: str = "trucker"
+    cache_home: Path | None = None
+
+    name: str = dc.field(init=False, default="trucker")
+    in_scope_work: bool = dc.field(init=False, default=True)
+
+    def compose(
+        self, argv: tuple[str, ...], env: cabc.Mapping[str, str]
+    ) -> tuple[tuple[str, ...], dict[str, str]]:
+        """Compose a compiler invocation with Trucker.
+
+        The caller's argument vector has already had any leading cache layer
+        stripped, so a caller that wrapped the compiler itself cannot produce
+        ``trucker trucker rustc``. A workspace wrapper stays in place: Trucker
+        wraps the wrapper, which then runs the compiler.
+
+        A bare name is written out as the absolute path health resolved, so the
+        group runs the file that was probed. Otherwise the launch would search
+        the requesting build's ``PATH``, which can differ from the
+        supervisor's and would make the health answer describe a different
+        executable.
+
+        The group's ``XDG_CACHE_HOME`` is the home health resolved, so the
+        build writes the store that was checked. ``TRUCKER_CACHE_SIZE`` and
+        every other ``TRUCKER_*`` setting are forwarded unchanged; only the
+        other supported caches' operational variables are dropped.
+
+        Parameters
+        ----------
+        argv : tuple[str, ...]
+            The bare compiler invocation, or a wrapper followed by it.
+        env : Mapping[str, str]
+            The requesting client's environment.
+
+        Returns
+        -------
+        tuple[tuple[str, ...], dict[str, str]]
+            The invocation prefixed with the Trucker client, and the
+            environment with the probed cache home and no ``SCCACHE_*`` or
+            ``KACHE_*`` variables.
+
+        Examples
+        --------
+        >>> from pathlib import Path
+        >>> cache = Trucker("/b/trucker", cache_home=Path("/c"))
+        >>> cache.compose(("/t/rustc", "-vV"), {})[0]
+        ('/b/trucker', '/t/rustc', '-vV')
+        >>> cache.compose(("/t/clippy-driver", "/t/rustc"), {})[0][:2]
+        ('/b/trucker', '/t/clippy-driver')
+        >>> cache.compose(("/t/rustc",), {})[1]["XDG_CACHE_HOME"]
+        '/c'
+        """
+        composed_argv, composed = cache_paths.compose_client(
+            self.executable, argv, env, drop_prefixes=("SCCACHE_", "KACHE_")
+        )
+        home = self._cache_home()
+        if home is not None:
+            # The group must write the store health checked; otherwise the
+            # probe verifies one cache home while builds fill another.
+            composed["XDG_CACHE_HOME"] = str(home)
+        return composed_argv, composed
+
+    def _cache_home(self) -> Path | None:
+        """Resolve the cache home whose store health checks.
+
+        Returns
+        -------
+        Path or None
+            The configured home, the supervisor's XDG cache home, or
+            ``$HOME/.cache``; ``None`` when none is absolute.
+        """
+        return cache_paths.xdg_cache_home(self.cache_home, os.environ)
+
+    def store_dir(self) -> Path | None:
+        """Return the store health checks and every group writes.
+
+        Returns
+        -------
+        Path or None
+            ``<cache_home>/trucker``, or ``None`` when no absolute cache home
+            could be resolved.
+        """
+        home = self._cache_home()
+        return None if home is None else home / STORE_DIRECTORY
+
+    def fallback_notice(self) -> str:  # ruff: ignore[no-self-use] - protocol member.
+        """Explain an uncached group that the configuration meant to cache.
+
+        Trucker has no managed server, so the notice names Trucker itself
+        rather than a service the supervisor owns. It is true of every health
+        failure: a missing client, a client that cannot answer its usage path,
+        and an unusable store all leave the build uncached.
+
+        Returns
+        -------
+        str
+            The line for the build's standard error.
+        """
+        return "trucker is unavailable; compiling without the cache"
+
+    def is_reachable(self) -> bool:
+        """Check that Trucker, its store and its executable are usable now.
+
+        Health has three parts, all of which must hold before a group is
+        composed: the client resolves, the store health checks is writable or
+        creatable, and the client answers with the supported usage text. The
+        last part proves that the configured file can run and presents the
+        command surface this backend was written against; it does not identify
+        a release, because the inspected dispatch has no version command.
+
+        Every failure is reported as unavailable rather than raised, because
+        the build can still compile directly.
+
+        Returns
+        -------
+        bool
+            ``False`` when the client cannot be run, the store is unusable or
+            the client does not answer as the supported release does.
+
+        Examples
+        --------
+        >>> Trucker("/nonexistent/trucker").is_reachable()
+        False
+        """
+        store = self.store_dir()
+        if store is None:
+            # Health cannot name a store to pin into the group, so it must not
+            # approve composition.
+            return False
+        client = cache_paths.client_with_writable_store(self.executable, store)
+        if client is None:
+            return False
+        return _answers_usage(client)
+
+
+def _answers_usage(client: str) -> bool:
+    """Run the bounded usage probe and read its answer.
+
+    Parameters
+    ----------
+    client : str
+        The resolved client, as :func:`buildlimits.cache_paths.resolved_client`
+        returned it, so the probe runs the same file the group will.
+
+    Returns
+    -------
+    bool
+        ``True`` only when the client exits with the supported usage status
+        and prints the supported usage marker.
+    """
+    env = {
+        key: value for key, value in os.environ.items() if key not in INTERNAL_VARIABLES
+    }
+    try:
+        finished = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argument vector.
+            [client],
+            capture_output=True,
+            text=True,
+            # Undecodable output must arrive as a string the marker test
+            # rejects, not as a UnicodeDecodeError that faults the tick.
+            errors="replace",
+            check=False,
+            stdin=subprocess.DEVNULL,
+            timeout=STATUS_TIMEOUT_SECONDS,
+            env=env,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return False
+    return finished.returncode == USAGE_STATUS and USAGE_MARKER in finished.stderr

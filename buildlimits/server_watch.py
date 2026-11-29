@@ -57,15 +57,17 @@ if typ.TYPE_CHECKING:
 #: once" from "consistently not answering", and it still falls back within two
 #: five-second poll intervals of a server that really has stopped.
 #:
-#: The allowance is deliberately *not* extended to an in-scope backend. There
-#: the supervisor owns no service, so composing against a dead daemon does not
-#: cost a fallback notice -- the client takes its own start branch and creates a
-#: daemon inside the admitted scope, where it outlives the wrapper that started
-#: it. That is measured, not presumed: kache 2.0.0-rc.1 does it even with
-#: ``KACHE_LOCAL_ONLY=1`` set, which only restricts the daemon it starts rather
-#: than preventing the start. So for an in-scope cache a single unreachable
+#: The allowance is deliberately *not* extended to an in-scope backend. The
+#: supervisor owns no service there, and a client composed against a daemon
+#: already known to be down may take its own start branch and create one inside
+#: the admitted scope, where it outlives the wrapper that started it. That is
+#: measured, not presumed, for kache 2.0.0-rc.1, which does it even with
+#: ``KACHE_LOCAL_ONLY=1`` set. So for an in-scope cache a single unreachable
 #: reading settles at once; the window this allowance would open is precisely
-#: the one the health probe exists to close.
+#: the one the health probe exists to close. Trucker has no daemon to start,
+#: but the same rule is applied: its health answer is the only evidence that
+#: the client and store are usable, and composing against a known failure has
+#: nothing to preserve.
 UNREACHABLE_POLLS_BEFORE_DIRECT = 2
 
 
@@ -271,13 +273,15 @@ class ServerWatch:
         back within two poll intervals while a lone slow answer is absorbed.
 
         An in-scope backend gets no such allowance and settles on its first
-        reading. There the supervisor owns no service to fall back from:
-        composing against a dead daemon lets the client start one inside the
-        admitted scope, where it outlives the wrapper. kache 2.0.0-rc.1 is
-        measured to do exactly that even with ``KACHE_LOCAL_ONLY=1``, so
-        holding composition open for one extra poll would open the very window
-        the probe exists to close. A reachable reading always restores
-        composition at once, because coming back is never the unsafe direction.
+        reading. The supervisor owns no service there to fall back from, and a
+        client composed against a daemon already known to be down may start one
+        inside the admitted scope, where it outlives the wrapper. kache
+        2.0.0-rc.1 is measured to do exactly that even with
+        ``KACHE_LOCAL_ONLY=1``, so holding composition open for one extra poll
+        would open the very window the probe exists to close. Trucker starts no
+        daemon, but the same rule keeps its client and store health decisive. A
+        reachable reading always restores composition at once, because coming
+        back is never the unsafe direction.
 
         Parameters
         ----------

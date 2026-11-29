@@ -22,6 +22,7 @@ from pathlib import Path
 from cache_outcome_harness import CacheOutcomeHarnessMixin
 from cached_unit_files import CachedUnits
 from harness_config import KacheSettings as KacheSettings
+from harness_config import TruckerSettings as TruckerSettings
 from harness_config import write_config
 from harness_processes import AdapterProcessOptions, start_adapter, wait_for
 from harness_processes import journal as journal
@@ -73,6 +74,10 @@ class HarnessOptions:
 
     cache_recovery: str = "starved"
     cache_outcomes: str = "off"
+    #: Seconds a terminated group gets before escalation. A scenario that
+    #: observes a helper outliving its wrapper needs a grace long enough to
+    #: read the retained token before the helper is killed.
+    cancel_grace_seconds: float = 2.0
 
 
 _DEFAULT_HARNESS_OPTIONS = HarnessOptions()
@@ -94,6 +99,9 @@ class Harness(
         fake daemon this harness starts as its own unit. A setting that names
         its own client and does not expect it to serve configures kache
         without starting a daemon, so the scenario can observe the fallback.
+    trucker : TruckerSettings | None
+        Whether to compose compilers with Trucker instead. Trucker has no
+        daemon, so nothing is started; its store is a private directory.
     nofile : tuple[int, int] | None
         Optional supervisor soft/hard descriptor limit for pressure tests.
     options : HarnessOptions
@@ -110,6 +118,7 @@ class Harness(
         *,
         cached: bool = False,
         kache: KacheSettings | None = None,
+        trucker: TruckerSettings | None = None,
         nofile: tuple[int, int] | None = None,
         options: HarnessOptions = _DEFAULT_HARNESS_OPTIONS,
     ) -> None:
@@ -132,9 +141,14 @@ class Harness(
         # group rather than left to kache's own default resolution.
         self.kache_socket = self.runtime / "kache.sock"
         self.kache_store = self.runtime / "kache-store"
+        self.trucker = trucker or TruckerSettings()
+        # The cache home every Trucker group is given; the store is its
+        # ``trucker`` child and health checks that same path.
+        self.trucker_cache_home = self.runtime / "trucker-cache"
         self.nofile = nofile
         self.cache_recovery = options.cache_recovery
         self.cache_outcomes = options.cache_outcomes
+        self.cancel_grace_seconds = options.cancel_grace_seconds
         self.placement = Placement(self.parent_slice, nofile)
         self.cached_units: CachedUnits | None = None
         # Test seams for the cached supervisor unit: a directory of command
@@ -190,12 +204,18 @@ class Harness(
             run_unit(self.unit, argv, self.unit_env, self.placement)
         if not wait_for(self._listening):
             raise RuntimeError(self.journal())
-        wants_cache = self.cached or (self.kache.enabled and self.kache.serving)
+        wants_cache = (
+            self.cached
+            or (self.kache.enabled and self.kache.serving)
+            or (self.trucker.enabled and self.trucker.serving)
+        )
         if wants_cache and not wait_for(lambda: self.status()["caching"], timeout=20):
             msg = "the isolated supervisor did not observe its ready cache"
             raise RuntimeError(msg)
         if self.kache.enabled and not self.kache.serving:
-            self._await_kache_fallback()
+            self._await_cache_fallback("kache")
+        if self.trucker.enabled and not self.trucker.serving:
+            self._await_cache_fallback("trucker")
 
     def _start_cached(self, argv: list[str]) -> None:
         """Install owned cache composition once and wait for its ordered startup.

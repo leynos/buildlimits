@@ -1,0 +1,245 @@
+"""Compiler and store probes for the real-Trucker acceptance checks.
+
+The placement checks need a compiler slow enough to observe, a record of the
+process that ran it, and a store with enough entries for Trucker's automatic
+collection to be visible. This module supplies those pieces; the scope that
+runs them lives in :mod:`trucker_scope`.
+
+A compiler record is written to a temporary file and renamed into place, so a
+reader never sees the first two lines of a record without the control-group
+line that follows them.
+"""
+
+import shlex
+import threading
+import time
+import typing as typ
+from pathlib import Path
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+#: How often the helper watcher scans ``/proc``.
+_WATCH_INTERVAL_SECONDS = 0.002
+
+#: The default compiler wait, long enough for Trucker's own version probe and
+#: a cold start.
+_COMPILER_TIMEOUT_SECONDS = 30.0
+
+
+def cargo_arguments(source: Path, out_dir: Path, metadata: str) -> tuple[str, ...]:
+    """Build the Cargo-shaped compiler arguments Trucker can cache.
+
+    The compiler itself is not part of the vector: Trucker takes it as its own
+    first argument and passes the rest to that compiler.
+
+    Returns
+    -------
+    tuple[str, ...]
+        The compiler flags and the source file.
+    """
+    return (
+        "--crate-name",
+        "fixture",
+        "--crate-type=rlib",
+        "--edition=2021",
+        "--emit=link,dep-info,metadata",
+        "-C",
+        f"metadata={metadata}",
+        "--out-dir",
+        str(out_dir),
+        str(source),
+    )
+
+
+def write_slow_compiler(
+    path: Path, rustc: str, probe_dir: Path, sleep_seconds: float
+) -> Path:
+    """Write a compiler that records its control group and then compiles.
+
+    Parameters
+    ----------
+    path : Path
+        The script to write.
+    rustc : str
+        The real compiler the script delegates to.
+    probe_dir : Path
+        The directory the script records ``compiler.<pid>`` files in.
+    sleep_seconds : float
+        How long to wait before running the real compiler.
+
+    Returns
+    -------
+    Path
+        The executable script.
+    """
+    body = f"""#!/bin/bash
+if [ "${{1:-}}" = "-vV" ] || [ "${{1:-}}" = "--version" ]; then
+  exec {shlex.quote(rustc)} "$@"
+fi
+record={shlex.quote(str(probe_dir))}/compiler.$$
+{{
+  echo "pid=$$"
+  echo "ppid=$PPID"
+  cat /proc/$$/cgroup
+}} > "$record.tmp"
+mv "$record.tmp" "$record"
+sleep {sleep_seconds}
+exec {shlex.quote(rustc)} "$@"
+"""
+    path.write_text(body, encoding="ascii")
+    path.chmod(0o755)
+    return path
+
+
+def _records(probe_dir: Path) -> list[Path]:
+    """List complete compiler records, excluding a record still being written.
+
+    Returns
+    -------
+    list[Path]
+        The records, in name order.
+    """
+    return sorted(
+        path for path in probe_dir.glob("compiler.*") if not path.name.endswith(".tmp")
+    )
+
+
+def compiler_record(probe_dir: Path) -> dict[str, str]:
+    """Return the first compiler record a scope wrote.
+
+    Returns
+    -------
+    dict[str, str]
+        ``pid``, ``ppid`` and ``cgroup`` from the compiler's own record.
+
+    Raises
+    ------
+    AssertionError
+        If the compiler never wrote a record.
+    """
+    records = _records(probe_dir)
+    if not records:
+        message = "the compiler never recorded its control group"
+        raise AssertionError(message)
+    text = records[0].read_text(encoding="ascii")
+    fields: dict[str, str] = {}
+    for line in text.splitlines():
+        if line.startswith("pid="):
+            fields["pid"] = line.removeprefix("pid=")
+        elif line.startswith("ppid="):
+            fields["ppid"] = line.removeprefix("ppid=")
+        elif line.startswith("0::"):
+            fields["cgroup"] = line
+    if fields.keys() < {"pid", "ppid", "cgroup"}:
+        message = text
+        raise AssertionError(message)
+    return fields
+
+
+def wait_for_compiler(
+    probe_dir: Path, timeout: float = _COMPILER_TIMEOUT_SECONDS
+) -> dict[str, str]:
+    """Wait for the scope's compiler to record itself.
+
+    Returns
+    -------
+    dict[str, str]
+        The compiler's ``pid``, ``ppid`` and ``cgroup`` record.
+
+    Raises
+    ------
+    AssertionError
+        If the compiler never starts.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if _records(probe_dir):
+            return compiler_record(probe_dir)
+        time.sleep(0.02)
+    message = "the scope's compiler never started"
+    raise AssertionError(message)
+
+
+def create_store_entries(cache_home: Path, count: int) -> None:
+    """Fill a store with empty entries so an automatic collection has work."""
+    entries = cache_home / "trucker" / "entries"
+    entries.mkdir(parents=True, exist_ok=True)
+    for index in range(count):
+        (entries / f"entry{index}").mkdir()
+
+
+def _is_gc_helper(entry: Path, checked: set[str]) -> bool:
+    """Report whether one procfs entry is a Trucker collection helper.
+
+    Parameters
+    ----------
+    entry : Path
+        A directory under ``/proc``.
+    checked : set[str]
+        Process identifiers already inspected; this entry is added once its
+        command line has been read.
+
+    Returns
+    -------
+    bool
+        ``True`` only for a process whose executable is named ``trucker`` and
+        whose arguments include ``gc``.
+    """
+    if not entry.name.isdigit() or entry.name in checked:
+        return False
+    try:
+        comm = (entry / "comm").read_text(encoding="ascii").strip()
+    except OSError:
+        return False
+    if comm != "trucker":
+        return False
+    try:
+        argv = (entry / "cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    checked.add(entry.name)
+    return b"gc" in argv
+
+
+def watch_gc_helpers(
+    stop: threading.Event,
+    sightings: dict[int, str],
+    cgroup_of: cabc.Callable[[int | str], str],
+) -> threading.Thread:
+    """Record every ``trucker gc`` process that appears while it runs.
+
+    The helper is started just before its wrapper exits, so it is reparented
+    almost immediately and cannot be found through the wrapper's children.
+    The scan reads each process's short ``comm`` first, which is cheap enough
+    to poll while a collection lasts under a second.
+
+    Parameters
+    ----------
+    stop : threading.Event
+        Set when the watcher should stop.
+    sightings : dict[int, str]
+        Filled with each helper's process identifier and control-group line.
+    cgroup_of : Callable[[int | str], str]
+        Reads a process's unified control-group line.
+
+    Returns
+    -------
+    threading.Thread
+        The started watcher.
+    """
+    checked: set[str] = set()
+
+    def watch() -> None:
+        while not stop.is_set():
+            for entry in Path("/proc").iterdir():
+                if not _is_gc_helper(entry, checked):
+                    continue
+                line = cgroup_of(entry.name)
+                if line:
+                    sightings[int(entry.name)] = line
+            time.sleep(_WATCH_INTERVAL_SECONDS)
+
+    thread = threading.Thread(target=watch, daemon=True)
+    thread.start()
+    return thread

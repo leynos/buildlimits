@@ -43,9 +43,11 @@ See ``docs/adrs/adr-0006-kache-cache-backend.md``.
 import dataclasses as dc
 import json
 import os
-import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argument vectors, never a shell.
 import typing as typ
+
+from buildlimits import cache_paths
+from buildlimits.cache_paths import STATUS_TIMEOUT_SECONDS as STATUS_TIMEOUT_SECONDS
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -65,12 +67,8 @@ SCHEDULER_DISABLE = "0"
 #: :data:`buildlimits.server_watch.UNREACHABLE_POLLS_BEFORE_DIRECT`.
 LOCAL_ONLY = "1"
 
-#: The health probe runs on every admission cycle, so it must not hold the
-#: supervisor open when a daemon accepts the connection and then stalls. It is
-#: the same budget as sccache's socket probe: a slow probe reads as unavailable
-#: and the build compiles directly, which is a safe degradation that the next
-#: poll reverses, whereas a long timeout stalls reaping and token returns.
-STATUS_TIMEOUT_SECONDS = 0.5
+# ``STATUS_TIMEOUT_SECONDS`` is shared with Trucker through ``cache_paths`` and
+# re-exported here because the kache health tests read it by this name.
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -154,34 +152,21 @@ class Kache:
         >>> env["KACHE_CACHE_DIR"], "KACHE_SOCKET_PATH" in env
         ('/s', False)
         """
-        composed = {
-            key: value for key, value in env.items() if not key.startswith("SCCACHE_")
+        extra = {
+            "KACHE_SCHEDULER": SCHEDULER_DISABLE,
+            "KACHE_LOCAL_ONLY": LOCAL_ONLY,
         }
-        composed["KACHE_SCHEDULER"] = SCHEDULER_DISABLE
-        composed["KACHE_LOCAL_ONLY"] = LOCAL_ONLY
         if self.socket_path is not None:
-            composed["KACHE_SOCKET_PATH"] = str(self.socket_path)
+            extra["KACHE_SOCKET_PATH"] = str(self.socket_path)
         if self.cache_dir is not None:
             # The group must write the store health checked; otherwise the
             # probe verifies one filesystem while builds fill another.
-            composed["KACHE_CACHE_DIR"] = str(self.cache_dir)
-        return (self._client() or self.executable, *argv), composed
-
-    def _client(self) -> str | None:
-        """Resolve the configured client to the file the supervisor can run.
-
-        ``shutil.which`` searches the supervisor's own ``PATH``, and for a
-        value that carries a directory component it checks that exact file.
-        Health, the daemon probe and composition all read this one answer, so
-        they cannot disagree about which executable they mean: a bare name
-        cannot resolve for the probe and then fail to resolve for the build.
-
-        Returns
-        -------
-        str or None
-            The resolved client, or ``None`` when nothing runnable matches.
-        """
-        return shutil.which(self.executable)
+            extra["KACHE_CACHE_DIR"] = str(self.cache_dir)
+        composed_argv, composed = cache_paths.compose_client(
+            self.executable, argv, env, drop_prefixes=("SCCACHE_",)
+        )
+        composed.update(extra)
+        return composed_argv, composed
 
     def fallback_notice(self) -> str:  # ruff: ignore[no-self-use] - protocol member.
         """Explain an uncached group that the configuration meant to cache.
@@ -231,10 +216,8 @@ class Kache:
             ``False`` when the client cannot be run, the store is unusable or
             no daemon answers on the configured socket.
         """
-        client = self._client()
+        client = cache_paths.client_with_writable_store(self.executable, self.cache_dir)
         if client is None:
-            return False
-        if self.cache_dir is not None and not _is_writable(self.cache_dir):
             return False
         return self._daemon_running(client)
 
@@ -364,23 +347,3 @@ def _reports_running(returncode: int, stdout: str, socket_path: Path | None) -> 
             return socket_path is None or document.get("socket") == str(socket_path)
         case _:
             return False
-
-
-def _is_writable(directory: Path) -> bool:
-    """Report whether a cache directory can be used.
-
-    A directory that does not exist yet is acceptable when its nearest
-    existing parent is writable, because kache creates its store on first use.
-
-    Returns
-    -------
-    bool
-        ``True`` when the directory exists and is writable, or can be created.
-    """
-    probe = directory
-    while not probe.exists() and probe != probe.parent:
-        probe = probe.parent
-    try:
-        return probe.is_dir() and os.access(probe, os.W_OK | os.X_OK)
-    except OSError:
-        return False

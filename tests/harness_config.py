@@ -40,6 +40,38 @@ class KacheSettings:
     serving: bool = True
 
 
+@dc.dataclass(slots=True)
+class TruckerSettings:
+    """How a harness selects the Trucker backend.
+
+    Trucker has no daemon, so there is nothing for the harness to start. The
+    client the harness writes records its own process model, and the cache home
+    it is given is the one composed into every group.
+
+    Parameters
+    ----------
+    enabled : bool
+        Whether to compose compilers with Trucker.
+    executable : str | None
+        A client to configure in place of the Trucker stand-in, so a scenario
+        can stand in for a host where Trucker is configured but not installed.
+    serving : bool
+        Whether this harness expects Trucker to serve builds. A scenario that
+        configures a client which cannot run sets this false, because it means
+        to observe the fallback rather than wait for a cache that will never
+        appear.
+    cache_home : Path | None
+        The XDG cache home composed into every group. A real binary needs a
+        home on the same filesystem as the build's target directory, which the
+        harness's default runtime directory may not be.
+    """
+
+    enabled: bool = False
+    executable: str | None = None
+    serving: bool = True
+    cache_home: Path | None = None
+
+
 def write_config(harness: Harness) -> None:
     """Write owned launcher and supervisor configuration fixtures.
 
@@ -58,7 +90,7 @@ def write_config(harness: Harness) -> None:
         "socket_path": str(harness.runtime / "supervisor.sock"),
         "lock_path": str(harness.runtime / "supervisor.lock"),
         "compilers_slice": harness.compilers_slice,
-        "cancel_grace_seconds": 2.0,
+        "cancel_grace_seconds": harness.cancel_grace_seconds,
         "drain_timeout_seconds": 20.0,
         # A scenario that drives the operator's own command pins the policy to
         # "manual", so only that command can open the transaction.
@@ -93,6 +125,13 @@ def _cache_settings(harness: Harness) -> dict[str, object]:
             "kache_executable": _kache_client(harness),
             "kache_socket": str(harness.kache_socket),
             "kache_cache_dir": str(harness.kache_store),
+        }
+    if harness.trucker.enabled:
+        cache_home = harness.trucker.cache_home or harness.trucker_cache_home
+        return {
+            "cache_mode": "trucker",
+            "trucker_executable": _trucker_client(harness),
+            "trucker_cache_home": str(cache_home),
         }
     return {
         "cache_mode": "sccache" if harness.cached else "direct",
@@ -157,3 +196,16 @@ def _kache_client(harness: Harness) -> str:
     if harness.kache.executable is not None:
         return harness.kache.executable
     return _stand_in(harness, "fake-kache", "fake_kache.py")
+
+
+def _trucker_client(harness: Harness) -> str:
+    """Return the configured Trucker client, writing the stand-in when unnamed.
+
+    Returns
+    -------
+    str
+        The configured client, which may not exist on this host.
+    """
+    if harness.trucker.executable is not None:
+        return harness.trucker.executable
+    return _stand_in(harness, "fake-trucker", "fake_trucker.py")

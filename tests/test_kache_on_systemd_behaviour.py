@@ -8,11 +8,9 @@ build, and a kache process no admitted scope accounts for.
 """
 
 import socket
-import typing as typ
 
 import pytest
 from harness_config import KacheSettings
-from harness_processes import journal_records
 from kache_stray_fixture import Stray, is_observable, remove, stray_kache_scope
 from pytest_bdd import given, parsers, scenarios, then, when
 from systemd_harness import Harness, systemd_user_marks, wait_for
@@ -87,21 +85,6 @@ def _daemon_answers(harness: Harness) -> bool:
         except OSError:
             return False
     return True
-
-
-def _metrics(harness: Harness, event: str) -> list[dict[str, typ.Any]]:
-    """Return the supervisor unit's own records for one metric event.
-
-    The supervisor's metric transport is trusted by the installed unit name,
-    and a harness names its unit after its own tag, so the reported records
-    are read from that unit's journal rather than through the reporter.
-    """
-    return [
-        record
-        for record in journal_records(harness.unit)
-        if record.get("BUILD_LIMITS_SOURCE") == "supervisor"
-        and record.get("BUILD_LIMITS_EVENT") == event
-    ]
 
 
 @given(
@@ -206,10 +189,10 @@ def _notice(world: World) -> None:
 @then("the build admits one direct fallback")
 def _fallback_metric(world: World) -> None:
     """Check the supervisor metered the admission as an uncached fallback."""
-    assert wait_for(lambda: bool(_metrics(world.h, "request_admitted")), timeout=20), (
+    assert wait_for(lambda: bool(world.metrics("request_admitted")), timeout=20), (
         world.h.journal()
     )
-    admissions = _metrics(world.h, "request_admitted")
+    admissions = world.metrics("request_admitted")
     assert len(admissions) == 1, admissions
     assert admissions[0].get("BUILD_LIMITS_CACHE_PATH") == "direct_fallback", admissions
     assert admissions[0].get("BUILD_LIMITS_CACHE_BACKEND") == "kache", admissions

@@ -42,8 +42,14 @@ MANAGER: typ.Final = typ.cast("UserManager", object())
             SupervisorConfig(cache_mode="kache", kache_executable="/managed/kache"),
             "/managed/kache",
         ),
+        (
+            SupervisorConfig(
+                cache_mode="trucker", trucker_executable="/managed/trucker"
+            ),
+            "/managed/trucker",
+        ),
     ],
-    ids=["sccache", "kache"],
+    ids=["sccache", "kache", "trucker"],
 )
 def test_the_configured_client_is_the_one_composed(
     configured: SupervisorConfig, expected: str
@@ -133,4 +139,27 @@ def test_the_configured_daemon_and_store_reach_a_kache_group() -> None:
     )
     assert env["KACHE_CACHE_DIR"] == "/var/cache/kache", (
         "the group writes the store health checked"
+    )
+
+
+def test_the_configured_cache_home_reaches_a_trucker_group() -> None:
+    """The group's XDG cache home is the one whose store health checks.
+
+    Trucker derives ``<home>/trucker`` from the environment, so a group left to
+    the requesting build's environment could write a store the supervisor
+    never checked.
+    """
+    built = cache_backends.select(
+        SupervisorConfig(
+            cache_mode="trucker", trucker_cache_home=Path("/var/cache/user")
+        ),
+        MANAGER,
+    )
+    _argv, env = built.composition.compose(("/t/rustc", "-vV"), {})
+
+    assert env["XDG_CACHE_HOME"] == "/var/cache/user", (
+        "the group's Trucker store is the one health checked"
+    )
+    assert "TRUCKER_CACHE_DIR" not in env, (
+        "the inspected Trucker release has no dedicated store variable"
     )
