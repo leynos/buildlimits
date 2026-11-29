@@ -144,9 +144,23 @@ def _edited_worktrees(  # pylint: disable=too-many-arguments,too-many-positional
         f"the divergent edit must not reuse the other entry: {divergent_outcomes}"
     )
 
+    # Rewriting the same source makes Cargo run the compiler again while the
+    # content, and therefore Trucker's key, is unchanged. Trucker may compile an
+    # own-crate rebuild from a session candidate rather than report a hit, but
+    # the store must still be the path, never a passthrough.
+    set_value(fresh, "2")
+    settle()
+    before_rebuild = len(_outcomes(cache_home))
     build_offline(cargo, fresh, env)
     assert run_fixture(fresh, env) == "2", (
         "the untouched fresh worktree keeps its own first edit"
+    )
+    rebuild_outcomes = _outcomes(cache_home)
+    assert len(rebuild_outcomes) > before_rebuild, (
+        "touching the source must make Cargo invoke the compiler again"
+    )
+    assert rebuild_outcomes[-1].startswith(("hit", "miss")), (
+        f"the rebuild must be served by the cache, not passed through: {rebuild_outcomes}"
     )
 
 
