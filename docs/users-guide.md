@@ -1471,10 +1471,11 @@ page. A live reading whose extent cannot be read keeps the older wording
 below, because attribution cannot release anything without a count.
 
 Elapsed time, idle CPU and a missing compiler process are never proof of
-completion. A visible count is not a proof either: it only moves a token when
-no cached group that could own the work remains. The strict stopped-and-empty
-accounting is still what completes a recovery transaction. The transaction
-performs it in four phases, at most one per supervisor tick:
+completion. A visible count is not a proof of completion either: it moves a
+token only when the visible compiler roots fit within the cached groups that
+are still running or draining. The strict stopped-and-empty accounting is still
+what completes a recovery transaction, and a visible count never stands in for
+it. The transaction performs it in four phases, at most one per supervisor tick:
 
 1. `quiescing` writes the restart barrier,
    `$XDG_RUNTIME_DIR/buildlimits/cache-recovery`, which the cache unit's
