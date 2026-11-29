@@ -46,8 +46,8 @@ to a release rather than to a semver range.
 
 ## Decision Drivers
 
-- A Trucker group must never hold a token for work that cannot escape its
-  scope.
+- A Trucker group must return its token only when the complete scope empties,
+  including any helper the wrapper started.
 - The supervisor must not take ownership of a daemon: Trucker has none.
 - Admission must remain the only place that limits compile concurrency.
 - Health must stay bounded and safe to call on every admission cycle.

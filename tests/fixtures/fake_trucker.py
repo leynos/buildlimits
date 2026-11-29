@@ -111,9 +111,16 @@ def start_helper(env: cabc.Mapping[str, str]) -> None:
     if not marker:
         return
     seconds = env.get("FAKE_TRUCKER_HELPER_SECONDS", str(HELPER_SECONDS))
+    # A hosted runner reaps an orphan that carries RUNNER_TRACKING_ID. The
+    # helper must outlive its wrapper for the retention check, so it is not
+    # given the variable and is left to the supervisor's scope termination.
+    helper_env = {
+        key: value for key, value in os.environ.items() if key != "RUNNER_TRACKING_ID"
+    }
     # The helper must outlive this wrapper, so nothing waits for it to end.
     child = subprocess.Popen(  # pylint: disable=consider-using-with
         [sys.executable, __file__, HELPER_ARGUMENT, marker, seconds],
+        env=helper_env,
         process_group=0,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
