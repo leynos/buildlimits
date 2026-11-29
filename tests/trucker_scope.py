@@ -267,6 +267,26 @@ def stop_unit(unit: str) -> None:
     )
 
 
+def _stop_scope(cgroup: str | None, unit: str | None) -> None:
+    """Stop a scope through its cgroup, falling back to its unit name.
+
+    Raises
+    ------
+    OSError
+        If the cgroup cannot be read and no unit name is available.
+    """
+    if cgroup:
+        try:
+            terminate_scope(cgroup)
+        except OSError:
+            if unit is None:
+                raise
+        else:
+            return
+    if unit:
+        stop_unit(unit)
+
+
 def abort_scope(
     process: subprocess.Popen[bytes],
     cgroup: str | None,
@@ -292,21 +312,20 @@ def abort_scope(
         ``None``.
     """
     try:
-        if cgroup:
-            terminate_scope(cgroup)
-        elif unit:
-            stop_unit(unit)
+        _stop_scope(cgroup, unit)
     except OSError, subprocess.TimeoutExpired:
         # Teardown must still reap the client when the unit is already gone or
         # will not stop; the client cleanup below is the part it cannot skip.
         pass
     finally:
         if process.poll() is None:
-            process.kill()
+            with contextlib.suppress(OSError):
+                process.kill()
         try:
             process.communicate(timeout=30)
         except OSError, ValueError, subprocess.TimeoutExpired:
-            process.kill()
+            with contextlib.suppress(OSError):
+                process.kill()
             with contextlib.suppress(OSError, ValueError, subprocess.TimeoutExpired):
                 process.communicate(timeout=30)
         finally:

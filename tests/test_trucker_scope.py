@@ -47,16 +47,35 @@ def test_cargo_release_parses_the_version_line(
     assert _cargo_release(text) == release, f"{text!r} parsed as {release!r}"
 
 
-def test_abort_scope_stops_the_unit_when_no_cgroup_was_recorded(
+@pytest.mark.parametrize(
+    ("cgroup", "terminate_fails"),
+    [(None, False), ("0::/scope", True)],
+    ids=["no-record", "unreadable-cgroup"],
+)
+def test_abort_scope_falls_back_to_the_unit_name(
     monkeypatch: pytest.MonkeyPatch,
+    cgroup: str | None,
+    terminate_fails: bool,
 ) -> None:
-    """A setup failure before the compiler record still ends the scope."""
+    """The unit name still ends the scope when the cgroup cannot."""
     stopped: list[str] = []
+    terminated: list[str] = []
+
+    def terminate(path: str) -> None:
+        """Record the attempted cgroup and fail when the case asks."""
+        terminated.append(path)
+        if terminate_fails:
+            raise OSError(path)
+
+    monkeypatch.setattr(trucker_scope, "terminate_scope", terminate)
     monkeypatch.setattr(trucker_scope, "stop_unit", stopped.append)
     with subprocess.Popen(["/bin/true"]) as process:
         process.wait(timeout=30)
-        trucker_scope.abort_scope(process, None, "buildlimits-trucker-test")
+        trucker_scope.abort_scope(process, cgroup, "buildlimits-trucker-test")
 
     assert stopped == ["buildlimits-trucker-test"], (
-        "the unit name is the only identity left before the compiler records"
+        "the unit name is the fallback when no cgroup can stop the scope"
+    )
+    assert terminated == ([] if cgroup is None else [cgroup]), (
+        "a recorded cgroup is attempted before the unit fallback"
     )

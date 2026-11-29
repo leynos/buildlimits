@@ -104,6 +104,10 @@ class Trucker:
     resolved_executable : str or None
         The file the configured client resolved to when the adapter was built,
         or ``None`` when nothing runnable matched.
+    resolved_cache_home : Path or None
+        The cache home resolved when the adapter was built. A configured home
+        wins; otherwise the supervisor's ``$XDG_CACHE_HOME`` or
+        ``$HOME/.cache`` is used. ``None`` means health cannot name a store.
     """
 
     executable: str = "trucker"
@@ -112,11 +116,17 @@ class Trucker:
     name: str = dc.field(init=False, default="trucker")
     in_scope_work: bool = dc.field(init=False, default=True)
     resolved_executable: str | None = dc.field(init=False, default=None)
+    resolved_cache_home: Path | None = dc.field(init=False, default=None)
 
     def __post_init__(self) -> None:
-        """Resolve the client once, so health and composition share one file."""
+        """Resolve the client and default cache home once for this adapter."""
         object.__setattr__(
             self, "resolved_executable", cache_paths.resolved_client(self.executable)
+        )
+        object.__setattr__(
+            self,
+            "resolved_cache_home",
+            cache_paths.xdg_cache_home(self.cache_home, os.environ),
         )
 
     def _client(self) -> str | None:
@@ -201,23 +211,12 @@ class Trucker:
             for key, value in composed.items()
             if key not in INTERNAL_VARIABLES
         }
-        home = self._cache_home()
+        home = self.resolved_cache_home
         if home is not None:
             # The group must write the store health checked; otherwise the
             # probe verifies one cache home while builds fill another.
             composed["XDG_CACHE_HOME"] = str(home)
         return composed_argv, composed
-
-    def _cache_home(self) -> Path | None:
-        """Resolve the cache home whose store health checks.
-
-        Returns
-        -------
-        Path or None
-            The configured home, the supervisor's XDG cache home, or
-            ``$HOME/.cache``; ``None`` when none is absolute.
-        """
-        return cache_paths.xdg_cache_home(self.cache_home, os.environ)
 
     def store_dir(self) -> Path | None:
         """Return the store health checks and every group writes.
@@ -226,9 +225,9 @@ class Trucker:
         -------
         Path or None
             ``<cache_home>/trucker``, or ``None`` when no absolute cache home
-            could be resolved.
+            could be resolved when the adapter was built.
         """
-        home = self._cache_home()
+        home = self.resolved_cache_home
         return None if home is None else home / STORE_DIRECTORY
 
     def fallback_notice(self) -> str:  # ruff: ignore[no-self-use] - protocol member.

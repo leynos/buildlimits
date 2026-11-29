@@ -102,6 +102,29 @@ def test_a_relative_path_entry_resolves_to_an_absolute_client(
     )
 
 
+def test_the_default_cache_home_is_pinned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A later environment change cannot select a store health never saw."""
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    monkeypatch.setenv("XDG_CACHE_HOME", str(first))
+    monkeypatch.delenv("HOME", raising=False)
+
+    trucker = Trucker("trucker")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(second))
+    _argv, env = trucker.compose(("/t/rustc",), {})
+
+    assert trucker.store_dir() == first / "trucker", (
+        "health and composition share the store resolved at construction"
+    )
+    assert env["XDG_CACHE_HOME"] == str(first), (
+        "the group is not given a store the health check never saw"
+    )
+
+
 def test_a_client_installed_after_startup_is_picked_up(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

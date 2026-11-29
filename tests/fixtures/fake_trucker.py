@@ -17,7 +17,9 @@ fake keeps the shape without a real crate store:
 
 The helper is deliberately stubborn: it exists to prove that a token is held
 while it lives and that cancellation ends it, so it must not disappear when
-the wrapper exits.
+the wrapper exits. ``FAKE_TRUCKER_EXITED`` names a file where the wrapper
+records its own exit, so a scenario observes that event through the wrapper
+rather than by reading a process it does not own.
 """
 
 import os
@@ -177,7 +179,13 @@ def main(argv: list[str], env: cabc.Mapping[str, str]) -> int:
             if marker:
                 pathlib.Path(marker).write_text(f"{os.getpid()}\n", encoding="ascii")
             start_helper(env)
-            return subprocess.run(argv, check=False).returncode
+            code = subprocess.run(argv, check=False).returncode
+            exited = env.get("FAKE_TRUCKER_EXITED")
+            if exited:
+                # The wrapper's own record of its exit lets a scenario observe
+                # that event without reading a process it does not own.
+                pathlib.Path(exited).write_text(f"{os.getpid()}\n", encoding="ascii")
+            return code
 
 
 if __name__ == "__main__":

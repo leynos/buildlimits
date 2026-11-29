@@ -16,7 +16,6 @@ from systemd_harness import (
     Harness,
     HarnessOptions,
     kill_group,
-    pid_alive,
     systemd_user_marks,
     wait_for,
 )
@@ -138,6 +137,7 @@ def _helper_build(world: World) -> None:
     world.h.env["FAKE_TRUCKER_HELPER"] = str(world.marker("helper"))
     world.h.env["FAKE_TRUCKER_HELPER_SECONDS"] = "60"
     world.h.env["FAKE_TRUCKER_WRAPPER"] = str(world.marker("wrapper"))
+    world.h.env["FAKE_TRUCKER_EXITED"] = str(world.marker("wrapper-exited"))
     world.run(_record_cgroup(world))
     world.read_pid("helper")
     world.read_pid("wrapper")
@@ -150,6 +150,10 @@ def _helper_build(world: World) -> None:
     )
     assert wait_for(lambda: _unified(compiler_cgroup) is not None), (
         "the compiler never recorded its control group"
+    )
+    exited = world.marker("wrapper-exited")
+    assert wait_for(lambda: exited.exists() and bool(exited.read_text().strip())), (
+        "the wrapper never recorded its own exit"
     )
 
 
@@ -202,13 +206,18 @@ def _helper_scope(world: World) -> None:
 
 @then("the token stays held while the helper lives")
 def _held(world: World) -> None:
-    """Check the wrapper's exit did not return the token while work remained."""
-    wrapper = world.pids["wrapper"]
-    assert wait_for(lambda: not pid_alive(wrapper)), (
-        "the wrapper must exit before retention is read"
+    """Check the wrapper's exit did not return the token while work remained.
+
+    The wrapper records its own exit, and the helper's scope is still
+    populated, so the hold is read after the leader has gone rather than while
+    the group is still running. Nothing here reads a process the test did not
+    start; the scope is the evidence.
+    """
+    helper = world.helper_cgroup()
+    assert helper is not None, "the helper reported its control group"
+    assert cgroups.is_populated(cgroups.directory(helper)), (
+        "the helper's scope must still hold the helper"
     )
-    helper = world.pids["helper"]
-    assert pid_alive(helper), "the helper must outlive the wrapper this reads"
 
     def draining_with_held() -> bool:
         """Read one document after the supervisor has processed the exit."""
@@ -225,22 +234,28 @@ def _held(world: World) -> None:
 
 @then("the helper is killed when the grace expires")
 def _killed(world: World) -> None:
-    """Check escalation ended a helper that ignored polite termination."""
+    """Check escalation ended a helper that ignored polite termination.
+
+    The adapter receives its result only after the scope is verified empty, so
+    its exit is the evidence that the helper is gone.
+    """
     process = world.builds[-1]
     process.wait(timeout=30)
-    helper = world.pids["helper"]
-    assert wait_for(lambda: not pid_alive(helper)), (
-        "the helper survived the supervisor's escalation"
+    helper = world.helper_cgroup()
+    assert helper is not None, "the helper reported its control group"
+    assert not cgroups.is_populated(cgroups.directory(helper)), (
+        "the helper's scope is still populated after the build finished"
     )
 
 
 @then("no process from that group survives")
 def _gone(world: World) -> None:
-    """Check the compiler, its background child and the helper all ended."""
-    world.assert_background_group_gone()
-    helper = world.pids["helper"]
-    assert wait_for(lambda: not pid_alive(helper)), (
-        "the helper survived its cancelled group"
+    """Check the whole group scope has emptied after cancellation."""
+    helper = world.helper_cgroup()
+    assert helper is not None, "the helper reported its control group"
+    directory = cgroups.directory(helper)
+    assert wait_for(lambda: not cgroups.is_populated(directory), timeout=30), (
+        "a process from the cancelled group still populates its scope"
     )
 
 
