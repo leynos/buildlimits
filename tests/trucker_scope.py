@@ -12,6 +12,7 @@ inherited variable would make the probe describe a deployment the check did not
 intend.
 """
 
+import contextlib
 import os
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv, no shell.
@@ -80,7 +81,9 @@ def start_scope(
     Returns
     -------
     subprocess.Popen[bytes]
-        The ``systemd-run`` client, whose exit means the scope emptied.
+        The ``systemd-run`` client. Its exit means the command it started
+        finished, not that the scope is empty: a background helper can remain.
+        Call :func:`wait_for_empty` when that distinction matters.
     """
     command = [
         "/usr/bin/systemd-run",
@@ -304,3 +307,10 @@ def abort_scope(
             process.communicate(timeout=30)
         except OSError, ValueError, subprocess.TimeoutExpired:
             process.kill()
+            with contextlib.suppress(OSError, ValueError, subprocess.TimeoutExpired):
+                process.communicate(timeout=30)
+        finally:
+            for stream in (process.stdout, process.stderr):
+                if stream is not None:
+                    with contextlib.suppress(OSError):
+                        stream.close()

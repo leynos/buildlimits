@@ -87,7 +87,7 @@ mv "$record.tmp" "$record"
 sleep {sleep_seconds}
 exec {shlex.quote(rustc)} "$@"
 """
-    path.write_text(body, encoding="ascii")
+    path.write_text(body, encoding="utf-8")
     path.chmod(0o755)
     return path
 

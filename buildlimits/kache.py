@@ -79,9 +79,9 @@ class Kache:
     ----------
     executable : str
         The client that composes a cached group. It may be an absolute path or
-        a bare name, which is resolved on the supervisor's own ``PATH`` by
-        both the health probe and composition, so a group runs the file
-        health verified rather than a second lookup of its own.
+        a bare name, which is resolved once on the supervisor's own ``PATH``
+        when the adapter is built, so the health probe and composition share
+        one file rather than each searching again.
     socket_path : Path or None
         The separately managed daemon's socket, passed to every admitted group
         and named in the health probe. Configuration requires it in kache
@@ -102,6 +102,9 @@ class Kache:
     in_scope_work : bool
         Always ``True``: kache runs the compiler as a child of the wrapper
         inside the group's scope.
+    resolved_executable : str or None
+        The file the configured client resolved to when the adapter was built,
+        or ``None`` when nothing runnable matched.
     """
 
     executable: str = "kache"
@@ -110,6 +113,13 @@ class Kache:
 
     name: str = dc.field(init=False, default="kache")
     in_scope_work: bool = dc.field(init=False, default=True)
+    resolved_executable: str | None = dc.field(init=False, default=None)
+
+    def __post_init__(self) -> None:
+        """Resolve the client once, so health and composition share one file."""
+        object.__setattr__(
+            self, "resolved_executable", cache_paths.resolved_client(self.executable)
+        )
 
     def compose(
         self, argv: tuple[str, ...], env: cabc.Mapping[str, str]
@@ -163,7 +173,10 @@ class Kache:
             # probe verifies one filesystem while builds fill another.
             extra["KACHE_CACHE_DIR"] = str(self.cache_dir)
         composed_argv, composed = cache_paths.compose_client(
-            self.executable, argv, env, drop_prefixes=("SCCACHE_",)
+            self.resolved_executable or self.executable,
+            argv,
+            env,
+            drop_prefixes=("SCCACHE_",),
         )
         composed.update(extra)
         return composed_argv, composed
@@ -216,10 +229,11 @@ class Kache:
             ``False`` when the client cannot be run, the store is unusable or
             no daemon answers on the configured socket.
         """
-        client = cache_paths.client_with_writable_store(self.executable, self.cache_dir)
-        if client is None:
+        if self.resolved_executable is None:
             return False
-        return self._daemon_running(client)
+        if self.cache_dir is not None and not cache_paths.is_writable(self.cache_dir):
+            return False
+        return self._daemon_running(self.resolved_executable)
 
     def _daemon_running(self, client: str) -> bool:
         """Ask kache whether a daemon answers on the configured socket.

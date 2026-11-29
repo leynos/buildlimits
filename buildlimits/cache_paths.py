@@ -53,6 +53,10 @@ def is_writable(directory: Path) -> bool:
     """
     probe = directory
     while not probe.exists() and probe != probe.parent:
+        if probe.is_symlink():
+            # A dangling symlink cannot be created through, however writable
+            # its textual parent is.
+            return False
         probe = probe.parent
     try:
         return probe.is_dir() and os.access(probe, os.W_OK | os.X_OK)
@@ -80,35 +84,6 @@ def resolved_client(executable: str) -> str | None:
     """
     found = shutil.which(executable)
     return None if found is None else str(Path(found).absolute())
-
-
-def client_with_writable_store(executable: str, store: Path | None) -> str | None:
-    """Resolve a client and require its store to be usable.
-
-    Both in-scope caches answer health with the same first two questions: can
-    the supervisor run the configured client, and can it write the store? Only
-    the third question differs, so this helper answers the shared pair and the
-    backend answers its own probe.
-
-    Parameters
-    ----------
-    executable : str
-        The configured client, absolute or a bare name.
-    store : Path | None
-        The store to check, or ``None`` when the backend resolves its own and
-        health cannot name it.
-
-    Returns
-    -------
-    str | None
-        The resolved client when the store is usable, otherwise ``None``.
-    """
-    client = resolved_client(executable)
-    if client is None:
-        return None
-    if store is not None and not is_writable(store):
-        return None
-    return client
 
 
 def compose_client(

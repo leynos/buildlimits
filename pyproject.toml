@@ -3045,3 +3045,7 @@ members = [
     "tests/test_trucker_composition.py::test_trucker_composition",
 ]
 reason = "Both suites assert the same composition contract against their own backend; the shared table and assertion live in cache_composition_helpers, and the remaining line is each backend's own group registry call."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_kache_health.py", "tests/test_trucker_health.py"]
+reason = "The two health suites pin the same composition rule against their own adapter: the client resolved when the adapter was built is the one the group runs. Each module names its own constructor and client fixture, and a shared helper would hide which backend a failure belongs to."

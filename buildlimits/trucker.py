@@ -84,9 +84,9 @@ class Trucker:
     ----------
     executable : str
         The client that composes a cached group. It may be an absolute path or
-        a bare name, which is resolved on the supervisor's own ``PATH`` by
-        both health and composition, so a group runs the file health verified
-        rather than a second lookup of its own.
+        a bare name, which is resolved once on the supervisor's own ``PATH``
+        when the adapter is built, so health and composition share the same
+        file rather than each searching again.
     cache_home : Path or None
         The XDG cache home exported to every admitted group. Trucker's store
         is ``<cache_home>/trucker``. ``None`` resolves the home from the
@@ -101,6 +101,9 @@ class Trucker:
     in_scope_work : bool
         Always ``True``: Trucker runs the compiler as a child of the wrapper
         inside the group's scope.
+    resolved_executable : str or None
+        The file the configured client resolved to when the adapter was built,
+        or ``None`` when nothing runnable matched.
     """
 
     executable: str = "trucker"
@@ -108,6 +111,13 @@ class Trucker:
 
     name: str = dc.field(init=False, default="trucker")
     in_scope_work: bool = dc.field(init=False, default=True)
+    resolved_executable: str | None = dc.field(init=False, default=None)
+
+    def __post_init__(self) -> None:
+        """Resolve the client once, so health and composition share one file."""
+        object.__setattr__(
+            self, "resolved_executable", cache_paths.resolved_client(self.executable)
+        )
 
     def compose(
         self, argv: tuple[str, ...], env: cabc.Mapping[str, str]
@@ -157,7 +167,10 @@ class Trucker:
         '/c'
         """
         composed_argv, composed = cache_paths.compose_client(
-            self.executable, argv, env, drop_prefixes=("SCCACHE_", "KACHE_")
+            self.resolved_executable or self.executable,
+            argv,
+            env,
+            drop_prefixes=("SCCACHE_", "KACHE_"),
         )
         # These are internal to Trucker's own helpers: a caller that leaked
         # either one would make the launched wrapper act as a reader or a
@@ -237,15 +250,16 @@ class Trucker:
         >>> Trucker("/nonexistent/trucker").is_reachable()
         False
         """
+        if self.resolved_executable is None:
+            return False
         store = self.store_dir()
         if store is None:
             # Health cannot name a store to pin into the group, so it must not
             # approve composition.
             return False
-        client = cache_paths.client_with_writable_store(self.executable, store)
-        if client is None:
+        if not cache_paths.is_writable(store):
             return False
-        return _answers_usage(client)
+        return _answers_usage(self.resolved_executable)
 
 
 def _answers_usage(client: str) -> bool:

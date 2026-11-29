@@ -89,6 +89,27 @@ def test_a_bare_name_is_resolved_on_the_supervisors_path(
     )
 
 
+def test_composition_runs_the_client_health_resolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A later PATH change cannot swap the file the group runs."""
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    first_client = _client(first)
+    _client(second)
+    monkeypatch.setenv("PATH", str(first))
+
+    kache = Kache("kache")
+    monkeypatch.setenv("PATH", str(second))
+    argv, _env = kache.compose(("/t/rustc",), {})
+
+    assert argv[0] == str(first_client), (
+        "composition must not resolve a different file from the one health saw"
+    )
+
+
 def test_a_name_that_does_not_resolve_is_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

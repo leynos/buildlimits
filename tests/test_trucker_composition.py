@@ -165,48 +165,59 @@ def test_the_adapter_recognizes_the_compiler_behind_a_cache_layer(
     )
 
 
+#: One configured backend and the client it composes, for the switch check.
+SWITCH_CASES: typ.Final[tuple[tuple[SupervisorConfig, str], ...]] = (
+    (
+        SupervisorConfig(cache_mode="trucker", trucker_executable="/managed/trucker"),
+        "/managed/trucker",
+    ),
+    (
+        SupervisorConfig(
+            cache_mode="kache",
+            kache_executable="/managed/kache",
+            kache_socket=Path("/run/kache.sock"),
+        ),
+        "/managed/kache",
+    ),
+    (SupervisorConfig(cache_mode="sccache"), "sccache"),
+)
+
+
+@pytest.mark.parametrize(
+    ("settings", "client"), SWITCH_CASES, ids=["trucker", "kache", "sccache"]
+)
 def test_a_caller_layer_is_stripped_when_switching_to_every_mode(
     selector: selectors.BaseSelector,
+    settings: SupervisorConfig,
+    client: str,
 ) -> None:
     """Every selected backend sees a bare compiler, whatever the caller wrapped.
 
     This is the switch the issue calls out: a caller that already wrapped rustc
-    in Trucker must not produce ``kache trucker rustc`` after a mode change, and
-    a direct group must not keep a cache layer either.
+    in Trucker must not produce ``kache trucker rustc`` after a mode change.
     """
-    cases = {
-        "trucker": "/managed/trucker",
-        "kache": "/managed/kache",
-        "sccache": "sccache",
-    }
-    for mode, client in cases.items():
-        match mode:
-            case "trucker":
-                settings = SupervisorConfig(cache_mode=mode, trucker_executable=client)
-            case "kache":
-                settings = SupervisorConfig(
-                    cache_mode=mode,
-                    kache_executable=client,
-                    kache_socket=Path("/run/kache.sock"),
-                )
-            case _:
-                settings = SupervisorConfig(cache_mode=mode)
-        built = cache_backends.select(settings, typ.cast("UserManager", object()))
-        groups = Groups(
-            settings,
-            typ.cast("UserManager", object()),
-            selector,
-            lambda: 0.0,
-            built.composition,
-        )
-        spec = groups.launch_spec(
-            launch_pending(("trucker", "/t/rustc", "-vV"), {}), cached=True
-        )
-        assert spec.argv[0] == client, f"{mode} composed {spec.argv[0]!r}"
-        assert "trucker" not in spec.argv[1:], (
-            f"{mode} kept the caller's Trucker layer: {spec.argv}"
-        )
+    built = cache_backends.select(settings, typ.cast("UserManager", object()))
+    groups = Groups(
+        settings,
+        typ.cast("UserManager", object()),
+        selector,
+        lambda: 0.0,
+        built.composition,
+    )
+    spec = groups.launch_spec(
+        launch_pending(("trucker", "/t/rustc", "-vV"), {}), cached=True
+    )
 
+    assert spec.argv[0] == client, f"{settings.cache_mode} composed {spec.argv[0]!r}"
+    assert "trucker" not in spec.argv[1:], (
+        f"{settings.cache_mode} kept the caller's Trucker layer: {spec.argv}"
+    )
+
+
+def test_a_caller_layer_is_stripped_in_direct_mode(
+    selector: selectors.BaseSelector,
+) -> None:
+    """A direct group must not keep a cache layer either."""
     direct = Groups(
         SupervisorConfig(cache_mode="direct"),
         typ.cast("UserManager", object()),
