@@ -102,7 +102,7 @@ def test_the_recovery_action_says_recovery_is_automatic(
 def test_a_manual_policy_keeps_the_mandatory_action(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Nothing recovers by itself under ``manual``, so the operator must act."""
+    """An unreadable count under ``manual`` leaves the operator the only way out."""
     with busy_supervisor(tmp_path, monkeypatch) as harness:
         harness.supervisor.recovery.policy = "manual"
         _exhaust_drain_retries(harness)
@@ -113,7 +113,8 @@ def test_a_manual_policy_keeps_the_mandatory_action(
         assert "pending" not in str(document["recovery_action"]), "mandatory text"
         assert document["recovery_action_is_fallback"] is False, "not a fallback"
         assert any(
-            line.startswith("required recovery action: Run build-limits-recover")
+            line.startswith("required recovery action: Attribution returns a token")
+            and "build-limits-recover" in line
             for line in status_lines(harness)
         ), "the mandatory wording stays"
         assert not idle_lines(harness), "no countdown without the policy"

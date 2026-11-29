@@ -8,8 +8,10 @@
 - **Accepted:** 2026-10-18; see [Acceptance](#acceptance)
 - **Amended:** 2026-11-29 by
   [ADR 012](../adrs/adr-0012-attributed-server-drain-release.md). The release
-  rule in S3 is relaxed: a live reading may release work beyond what the other
-  cached groups can own. The models remain conservative under-approximations.
+  rule in S3 is relaxed: a live reading may release a token when the visible
+  work fits within what the other cached groups can own, and a partial reading
+  can release some of several draining tokens. The models remain coarse
+  abstractions with release-fidelity exclusions.
 - **Baseline:** `main` at `7445bf0` (PR #12), which carries the fixes for
   incidents 1, 2 and 4 (PR #9), for incident 3 (PR #10), and for the stale-path
   automatic stop that PR #10 left waiting for zero visible roots (PR #12)[^1].

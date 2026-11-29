@@ -1602,15 +1602,19 @@ action line.
   yet. Escalate only if the line disappears with the drain still retained and
   requests still waiting, or the countdown reaches zero without a
   `cache recovery quiescing` line appearing.
-- A `fallback recovery action:` line means the work's extent could not be read,
-  so attribution cannot act. The fallback text applies for the same `N` seconds
-  as above.
+- A `fallback recovery action:` line means automatic recovery is pending and
+  needs no operator action yet. The `drain check failed` text says whether
+  attribution can act: `visible compiler roots=unknown` means the count could
+  not be read, while a named root count means attribution is tracking visible
+  work. Both wait for the trigger.
 - `cache recovery quiescing`, `stopping`, `accounting` or `restarting` is the
   recovery under way. Keep waiting while its attempts stay below eight.
-- `required recovery action:` is a real instruction. It appears when waiting
-  cannot help: the `manual` policy, a faulted user manager, a stopped cache
-  that is not empty, or a transaction that used its eight attempts. A refused
-  restart keeps its `cache recovery last fault:` line.
+- `required recovery action:` is a real instruction when the work will not end
+  on its own. It appears under the `manual` policy, for a faulted user manager,
+  for a stopped cache that is not empty, or after a transaction used its eight
+  attempts. Under `manual`, attribution can still return a readable live token;
+  run the command if the work does not end. A refused restart keeps its
+  `cache recovery last fault:` line.
 
 The `--json` document backs the lines. Under `cache_recovery`, `automatic` says
 whether the cache mode and policy let the trigger act, `opens_in` is the

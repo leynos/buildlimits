@@ -32,9 +32,10 @@ FAULT_PREFIXES: dict[FaultKind, str] = {
 # its cgroup inspected, and a transport fault needs the manager restored.
 MANDATORY_ACTIONS: dict[FaultKind, str] = {
     "live_work": (
-        "Run build-limits-recover to stop the managed sccache service under the "
+        "Attribution returns a token when its visible work ends. If it does not, "
+        "run build-limits-recover to stop the managed sccache service under the "
         "admission barrier, verify it is stopped and empty, and release the "
-        "retained tokens; tokens remain held until that verification succeeds."
+        "retained tokens."
     ),
     "stopped_populated": (
         "The managed sccache service is stopped but its control group still "
@@ -57,7 +58,8 @@ PENDING_LIVE_WORK_ACTION = (
     "operator action yet. As a fallback only, if it does not start or "
     "complete, run build-limits-recover to stop the service under the "
     "admission barrier, verify it is stopped and empty, and release the "
-    "retained tokens; tokens remain held until that verification succeeds."
+    "retained tokens; tokens stay held until their visible work ends or that "
+    "verification succeeds."
 )
 
 
