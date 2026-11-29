@@ -32,7 +32,7 @@ __all__ = [
     "write_deleted_floor",
     "write_floor",
     "write_floor_after_failure",
-    "write_state",
+    "write_report",
 ]
 
 
@@ -124,25 +124,24 @@ def _floor_baseline(
     return 1
 
 
-def write_state(layout: SegmentLayout, floor: int, report: RunReport) -> None:
-    """Persist the retention floor and the run report durably.
+def write_report(layout: SegmentLayout, report: RunReport) -> None:
+    """Persist one operation's report beside its retention floor.
 
-    The floor is shared by both operations, because either may delete history.
-    The report is not: an archive firing and a retention-only firing write
-    separate documents, so a timer that runs one cannot make the other's most
-    recent result disappear.
+    The floor and the report are separate documents so a caller can install the
+    floor, finish maintenance that the floor makes possible, and only then
+    write the report that describes the result. A ``retain`` firing writes
+    ``last-retain.json`` and an archive firing writes ``last-run.json``, so a
+    timer can read either operation's latest result without the other's
+    history.
 
     Parameters
     ----------
     layout : SegmentLayout
         The store's segment layout.
-    floor : int
-        The retention floor to record.
     report : RunReport
         The completed run's report. A filesystem failure propagates as
-        ``OSError`` so the caller can report that no state was installed.
+        ``OSError``.
     """
-    write_floor(layout, floor, report)
     destination = (
         layout.last_retain_file
         if report.operation == "retain"

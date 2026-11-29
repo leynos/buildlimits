@@ -160,11 +160,11 @@ def test_the_document_renders_the_integrity_and_state_fields() -> None:
     assert document["retained"] == _RETAINED.as_dict(), (
         "the retained history is published"
     )
-    assert document["maintenance"] == {
-        "state_written": False,
-        "baseline_written": True,
-        "reason": "state_write_failed",
-    }, "a failed state write is named in the document"
+    maintenance = typ.cast("dict[str, object]", document["maintenance"])
+    assert maintenance["state_written"] is False, "the failed write is named"
+    assert maintenance["baseline_written"] is True, "the baseline was written"
+    assert maintenance["markers_cleared"] is True, "the records were retired"
+    assert maintenance["reason"] == "state_write_failed", "the closed reason"
     assert document["reason"] == "unreadable", "the run-level reason is published"
     assert empty["plan"] is None, "an absent plan is null"
     assert empty["cutoff"] is None, "an absent cutoff is null"
@@ -175,11 +175,11 @@ def test_the_document_renders_the_integrity_and_state_fields() -> None:
     assert empty["reason"] is None, "an absent reason is null"
     assert empty["limits"] is None, "an underived policy is null"
     assert empty["retained"] is None, "an unmeasured history is null"
-    assert empty["maintenance"] == {
-        "state_written": True,
-        "baseline_written": True,
-        "reason": None,
-    }, "a report built without state still says nothing failed"
+    fresh = typ.cast("dict[str, object]", empty["maintenance"])
+    assert fresh["state_written"] is True, "no state write failed"
+    assert fresh["baseline_written"] is True, "no baseline write failed"
+    assert fresh["markers_cleared"] is True, "no record cleanup failed"
+    assert fresh["reason"] is None, "nothing failed"
     assert empty["operation"] == "archive", "the default operation is archival"
     assert empty["clock_skew"] is False, "a fresh report has no clock decision"
     assert empty["clock_baseline_unreadable"] is False, (

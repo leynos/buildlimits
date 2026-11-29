@@ -209,6 +209,9 @@ VOCABULARIES = {
         # store is intact; the next firing may withhold age eviction once more
         # than it needed to.
         "clock_baseline_failed",
+        # A completed pass whose removal records could not be retired. The
+        # store and its floor are intact; the next firing retries the cleanup.
+        "marker_cleanup_failed",
     }),
 }
 DURATIONS = frozenset({

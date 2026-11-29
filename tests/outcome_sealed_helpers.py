@@ -12,6 +12,8 @@ import typing as typ
 from segment_test_helpers import document, write_private
 from segment_test_helpers import store_layout as layout
 
+from buildlimits.outcome_archive_fs import ensure_private_directory
+from buildlimits.outcome_segment_removed import record_removal
 from buildlimits.outcome_segments import sealed_meta_name, segment_name
 from buildlimits.outcome_store_documents import sealed_metadata
 
@@ -20,10 +22,17 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from buildlimits.outcome_record_format import StoreRecord
+    from buildlimits.outcome_segments import SegmentLayout
 
 NOW = dt.datetime(2026, 11, 19, tzinfo=dt.UTC)
 
-__all__ = ["NOW", "sealed_bytes", "sealed_source", "sealed_source_exists"]
+__all__ = [
+    "NOW",
+    "marked_sealed_source",
+    "sealed_bytes",
+    "sealed_source",
+    "sealed_source_exists",
+]
 
 
 def sealed_source(
@@ -89,3 +98,18 @@ def sealed_source_exists(root: Path, sequence: int) -> bool:
         True when the source file exists.
     """
     return (layout(root).sealed_dir / segment_name(sequence)).exists()
+
+
+def marked_sealed_source(root: Path, sequence: int) -> SegmentLayout:
+    """Write one sealed source and the marker a crash before its unlink leaves.
+
+    Returns
+    -------
+    SegmentLayout
+        The layout the source and marker live in.
+    """
+    sealed_source(root, sequence, ())
+    files = layout(root)
+    ensure_private_directory(files.archive_dir)
+    record_removal(files.archive_dir, sequence)
+    return files

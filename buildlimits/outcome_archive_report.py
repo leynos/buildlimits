@@ -110,12 +110,18 @@ class Maintenance:
     baseline_written : bool
         Whether this firing's clock baseline was recorded. A failure keeps the
         store intact but may withhold age eviction once more than necessary.
+    markers_cleared : bool
+        Whether the removal records this run needed to retire were retired. A
+        failure leaves the records for the next firing but is reported, because
+        a leftover marker could otherwise excuse a later loss. A run that did
+        not attempt cleanup reports True.
     reason : str | None
         A closed reason when a document could not be persisted.
     """
 
     state_written: bool = True
     baseline_written: bool = True
+    markers_cleared: bool = True
     reason: str | None = None
 
     def as_dict(self) -> dict[str, object]:
@@ -129,6 +135,7 @@ class Maintenance:
         return {
             "state_written": self.state_written,
             "baseline_written": self.baseline_written,
+            "markers_cleared": self.markers_cleared,
             "reason": self.reason,
         }
 

@@ -28,7 +28,11 @@ from buildlimits import (
 from buildlimits.outcome_archive_budget import UnknownActiveHistoryError
 from buildlimits.outcome_archive_history import SettledStore
 from buildlimits.outcome_archive_plan import PlanInputs, PlanSummary, plan_run
-from buildlimits.outcome_archive_report_builders import dry_report, unsettled_report
+from buildlimits.outcome_archive_report_builders import (
+    dry_report,
+    maintenance_fault,
+    unsettled_report,
+)
 from buildlimits.outcome_archive_unmeasured import unmeasured_after_work
 
 if typ.TYPE_CHECKING:
@@ -107,25 +111,71 @@ def _install_state(context: ArchiveContext, floor: int, report: RunReport) -> Ru
     RunReport
         The report, marked failed when its state could not be installed.
     """
+    layout = context.layout
+    state_written = True
     try:
-        outcome_archive_state.write_state(context.layout, floor, report)
+        # The floor is installed first: retiring the removal records it
+        # explains can then run before the report that names the outcome.
+        outcome_archive_state.write_floor(layout, floor, report)
     except OSError:
         # The archives and their evictions are real even when the state could
         # not be replaced. The floor gets its own attempt, so completed
         # deletions are not reported as gaps later.
-        outcome_archive_state.write_floor_after_failure(context.layout, floor, report)
-        _clear_removal_markers(context.layout)
-        return dc.replace(
-            report,
-            status="failed",
+        outcome_archive_state.write_floor_after_failure(layout, floor, report)
+        state_written = False
+    report = _retire_records(layout, report)
+    if not state_written:
+        report = _state_write_failed(report)
+    try:
+        outcome_archive_state.write_report(layout, report)
+    except OSError:
+        outcome_archive_state.write_floor_after_failure(layout, floor, report)
+        report = _state_write_failed(report)
+    return report
+
+
+def _state_write_failed(report: RunReport) -> RunReport:
+    """Mark a report whose state document could not be installed.
+
+    Returns
+    -------
+    RunReport
+        The report with the closed state-write fault recorded.
+    """
+    return dc.replace(
+        report,
+        status="failed",
+        reason="state_write_failed",
+        maintenance=dc.replace(
+            report.maintenance,
+            state_written=False,
             reason="state_write_failed",
-            maintenance=dc.replace(
-                report.maintenance,
-                state_written=False,
-                reason="state_write_failed",
-            ),
+        ),
+    )
+
+
+def _retire_records(layout: SegmentLayout, report: RunReport) -> RunReport:
+    """Retire the removal records a recorded floor explains, reporting a fault.
+
+    The state is already installed here, so a failure to retire the records is
+    not turned into a retry of the whole run: the records are left for the next
+    firing and the report says they were not retired. An existing run-level
+    reason is kept, because the fault that stopped the run is the more useful
+    one.
+
+    Returns
+    -------
+    RunReport
+        The report, marked failed when record retirement is the only fault.
+    """
+    try:
+        _clear_removal_markers(layout)
+    except OSError:
+        return maintenance_fault(
+            report,
+            maintenance=dc.replace(report.maintenance, markers_cleared=False),
+            reason="marker_cleanup_failed",
         )
-    _clear_removal_markers(context.layout)
     return report
 
 

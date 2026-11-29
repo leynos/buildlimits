@@ -136,6 +136,19 @@ maintenance pass is repaired rather than trusted.
       the double-failure fault, the in-memory allowance, and the
       baseline-write result. The settlement suite was split so every file stays
       under the 400-line bound.
+- [x] EP-6 (formal review round 5): the two inline findings and three
+      pre-merge rows are addressed. Cleanup now selects records by name so a
+      cancellation record below the floor is retired with its marker, and a
+      cleanup failure is reported as `marker_cleanup_failed` with
+      `Maintenance.markers_cleared` in the JSON and plain report. The floor is
+      installed before cleanup and the report is written afterwards, so the
+      persisted document describes the result. `_held_state` distinguishes
+      held, absent and unknown, and an uninspectable sequence raises rather
+      than reading as absent. Property tests cover the floor with durable
+      removals, the composed byte allowance (including torn tails), `narrow`
+      and the failed-eviction barrier, and retain transitions over generated
+      lifecycles. The developer's guide and ADR 010 document the cancellation
+      record.
 - [ ] EP-6 (remaining): hosted CI green, CodeRabbit confirmation, readiness,
       merge.
 

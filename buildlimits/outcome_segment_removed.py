@@ -12,6 +12,7 @@ present proves nothing: the unlink may have been the step that failed, and the
 floor derivation ignores it.
 """
 
+import errno
 import os
 import re
 import typing as typ
@@ -36,6 +37,8 @@ if typ.TYPE_CHECKING:
 
 _REMOVED_RE = re.compile(r"^segment-(\d{12})\.jsonl\.removed$")
 _CANCELLED_RE = re.compile(r"^segment-(\d{12})\.jsonl\.removed\.cancelled$")
+
+type HeldState = typ.Literal["held", "absent", "unknown"]
 
 __all__ = [
     "clear_covered",
@@ -114,9 +117,11 @@ def clear_covered(directory: Path, floor: int) -> None:
     """Remove the records a recorded floor already explains.
 
     A marker is only needed until a floor records the deletion; afterwards the
-    floor itself says the sequence was removed on purpose. A failure is
-    suppressed because the floor is already installed and a leftover record
-    changes no decision the store makes.
+    floor itself says the sequence was removed on purpose. Both forms are
+    selected by name, because a cancellation record makes its marker inert but
+    must still be retired with it. The selection is by sequence below the
+    floor rather than by ``removed_sequences``, which deliberately omits a
+    cancelled sequence and would leave its records behind.
 
     Parameters
     ----------
@@ -124,22 +129,40 @@ def clear_covered(directory: Path, floor: int) -> None:
         The private archive directory holding the records.
     floor : int
         The recorded floor. Records below it are removed.
+
+    Notes
+    -----
+    A listing or removal failure propagates as `OSError`; the caller records it
+    as a maintenance fault instead of leaving the store's records unexplained.
     """
+    covered = [name for sequence, name in _records(directory) if sequence < floor]
+    if covered:
+        remove_private_files(directory, covered)
+
+
+def _records(directory: Path) -> list[tuple[int, str]]:
+    """List every removal marker and cancellation record by sequence.
+
+    Returns
+    -------
+    list[tuple[int, str]]
+        One ``(sequence, name)`` pair per record, in name order.
+    """
+    descriptor = open_private_chain_when_present(directory)
+    if descriptor is None:
+        return []
+    records: list[tuple[int, str]] = []
     try:
-        covered = [
-            name
-            for sequence in sorted(removed_sequences(directory))
-            if sequence < floor
-            for name in (
-                removed_marker_name(sequence),
-                cancelled_removal_name(sequence),
-            )
-        ]
-        if covered:
-            remove_private_files(directory, covered)
-    except OSError:
-        # The floor is the durable record; a leftover record is harmless.
-        pass
+        with os.scandir(descriptor) as iterator:
+            for entry in iterator:
+                match = _REMOVED_RE.fullmatch(entry.name) or _CANCELLED_RE.fullmatch(
+                    entry.name
+                )
+                if match is not None:
+                    records.append((int(match.group(1)), entry.name))
+    finally:
+        os.close(descriptor)
+    return sorted(records)
 
 
 def withdraw_removal(directory: Path, sequence: int) -> None:
@@ -202,41 +225,51 @@ def clear_restored(layout: SegmentLayout) -> None:
     failed unlink leaves the same pair. The next maintenance run reconciles the
     two: a sequence that still has a sealed source or an archive was not
     removed, so its marker is withdrawn or cancelled and cannot explain a
-    later loss. A withdrawal that cannot be recorded propagates as `OSError`,
-    which the run reports as a maintenance fault.
+    later loss.
 
     Parameters
     ----------
     layout : SegmentLayout
         The store whose markers are reconciled.
 
-    Notes
-    -----
-    A store that cannot be listed propagates ``OSError``; maintenance then
-    reports the fault rather than trusting a marker it could not check.
+    Raises
+    ------
+    OSError
+        If the records cannot be listed, a sequence's presence cannot be
+        inspected, or a withdrawal cannot be recorded. The run reports the
+        fault rather than trusting a marker it could not check.
     """
     for sequence in sorted(removed_sequences(layout.archive_dir)):
-        held = (
-            _is_held(layout.sealed_dir / segment_name(sequence)),
-            _is_held(layout.archive_dir / archive_name(sequence)),
+        states = (
+            _held_state(layout.sealed_dir / segment_name(sequence)),
+            _held_state(layout.archive_dir / archive_name(sequence)),
         )
-        if any(held):
+        if "held" in states:
             withdraw_removal(layout.archive_dir, sequence)
+        elif "unknown" in states:
+            # The marker cannot be trusted either way: withdrawing it might
+            # discard the record of a real removal, and keeping it might excuse
+            # a loss. Report the fault and leave the store for the next run.
+            msg = "a removal marker's sequence could not be inspected"
+            raise OSError(errno.EIO, msg)
 
 
-def _is_held(path: Path) -> bool:
-    """Whether one file is proven to exist.
+def _held_state(path: Path) -> HeldState:
+    """Return whether one file is held, absent or unreadable.
 
     ``Path.exists`` answers ``False`` for every ``OSError``, so an entry the
     process may not inspect must not be mistaken for an absent one.
 
     Returns
     -------
-    bool
-        True only when the file's metadata could be read.
+    HeldState
+        ``held`` when the file's metadata was read, ``absent`` when the lookup
+        proved there is no file, and ``unknown`` for any other failure.
     """
     try:
         path.stat()
+    except FileNotFoundError:
+        return "absent"
     except OSError:
-        return False
-    return True
+        return "unknown"
+    return "held"

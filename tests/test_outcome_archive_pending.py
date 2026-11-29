@@ -9,6 +9,8 @@ between an entry that is proven gone and one the process may no longer inspect.
 import typing as typ
 from pathlib import Path
 
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from outcome_archive_helpers import NOW, layout, policy
 
 from buildlimits import outcome_archive_pending
@@ -168,3 +170,91 @@ def test_a_proven_absent_entry_is_dropped(tmp_path: Path) -> None:
 
     assert narrowed.deletes == (), "a missing entry is not acted on again"
     assert not outcome_archive_pending.has_work(narrowed), "nothing remains"
+
+
+_ROOT = Path("/store")
+
+
+def _fixture(sequence: int) -> SegmentEntry:
+    """Build one entry at a fixed store path, with no fixture needed.
+
+    Returns
+    -------
+    SegmentEntry
+        The entry the property's plan names.
+    """
+    return _entry(_ROOT, sequence)
+
+
+_SEQUENCES = st.lists(
+    st.integers(min_value=1, max_value=20), min_size=1, max_size=6, unique=True
+)
+_STEPS = st.sets(st.integers(min_value=1, max_value=20), max_size=5)
+_BARRIER = st.one_of(st.none(), st.integers(min_value=1, max_value=20))
+_DONE = st.tuples(_SEQUENCES, _STEPS, _STEPS, _STEPS, _BARRIER)
+
+
+@settings(deadline=None)
+@given(case=_DONE)
+def test_narrow_keeps_only_the_steps_that_can_still_run(
+    case: tuple[list[int], set[int], set[int], set[int], int | None],
+) -> None:
+    """No step survives a removed or proven-absent sequence, or its barrier.
+
+    The barrier is derived from the failures the way the run derives it, so
+    this pins that no step at or after the oldest failed eviction runs.
+    """
+    sequences, failed, removed, proven, blocked = case
+    entries = [_fixture(sequence) for sequence in sequences]
+    plan = Plan(
+        deletes=tuple(entries),
+        trims=tuple((entry, _trim()) for entry in entries),
+    )
+    derived = [sequence for sequence in sequences if sequence in failed - removed]
+    barrier = min(derived) if derived else blocked
+    done = outcome_archive_pending.Done(
+        failed=failed,
+        blocked=barrier,
+        applied={},
+        removed=removed,
+        proven_absent=frozenset(proven),
+    )
+
+    narrowed = outcome_archive_pending.narrow(plan, done)
+
+    for entry, _policy in narrowed.trims:
+        assert entry.sequence not in removed, "a removed entry is not trimmed"
+        assert entry.sequence not in proven, "a proven-absent entry is not trimmed"
+        assert barrier is None or entry.sequence < barrier, "the barrier holds"
+    for entry in narrowed.deletes:
+        assert entry.sequence not in removed, "a removed entry is not deleted again"
+        assert entry.sequence not in proven, "a proven-absent entry is not deleted"
+        assert barrier is None or entry.sequence < barrier, "the barrier holds"
+
+
+@settings(deadline=None)
+@given(
+    sequences=_SEQUENCES,
+    failed=_STEPS,
+    removed=_STEPS,
+)
+def test_the_barrier_is_the_oldest_planned_failure_that_survived(
+    sequences: list[int],
+    failed: set[int],
+    removed: set[int],
+) -> None:
+    """A removal that completed despite its fault is not a barrier."""
+    entries = [_fixture(sequence) for sequence in sequences]
+    plan = Plan(deletes=tuple(entries), trims=())
+    run = _run(_ROOT, plan)
+    outcome = RunOutcome(
+        failures=[(sequence, "unreadable") for sequence in failed],
+        actions=[ActionResult("deleted", sequence) for sequence in removed],
+    )
+
+    barrier = outcome_archive_pending.failed_eviction(run, outcome)
+
+    expected = [sequence for sequence in sequences if sequence in failed - removed]
+    assert barrier == (min(expected) if expected else None), (
+        "the barrier is the oldest failure that was not a completed removal"
+    )

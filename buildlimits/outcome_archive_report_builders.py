@@ -7,6 +7,7 @@ clock is supplied at the boundary rather than read from a module default, so a
 caller decides what instant a finish time reports.
 """
 
+import dataclasses as dc
 import typing as typ
 
 from buildlimits.outcome_archive_report import Maintenance, RunReport, Unfinished
@@ -25,6 +26,7 @@ if typ.TYPE_CHECKING:
 __all__ = [
     "after_work_failure",
     "dry_report",
+    "maintenance_fault",
     "unfinished_report",
     "unsettled_report",
 ]
@@ -198,4 +200,38 @@ def after_work_failure(
         limits=RetentionLimits.of(run.context.policy),
         maintenance=Maintenance(state_written=False, reason=reason),
         reason=reason,
+    )
+
+
+def maintenance_fault(
+    report: RunReport, *, maintenance: Maintenance, reason: str
+) -> RunReport:
+    """Record one maintenance fault without discarding a primary reason.
+
+    A state document that was installed and a fault that followed it are
+    separate facts: the flag describes what happened to the maintenance step,
+    while an existing run-level reason names the fault that stopped the run.
+    Only a report with no reason of its own is turned into a failure.
+
+    Parameters
+    ----------
+    report : RunReport
+        The report the fault belongs to.
+    maintenance : Maintenance
+        The maintenance state with the failed step's flag cleared.
+    reason : str
+        The closed reason for this fault.
+
+    Returns
+    -------
+    RunReport
+        The report, failed only when this fault is the only one.
+    """
+    if report.reason is not None:
+        return dc.replace(report, maintenance=maintenance)
+    return dc.replace(
+        report,
+        status="failed",
+        reason=reason,
+        maintenance=dc.replace(maintenance, reason=reason),
     )

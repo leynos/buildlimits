@@ -10,6 +10,7 @@ run performs after a state write fails.
 import dataclasses as dc
 import datetime as dt
 import json
+import typing as typ
 from pathlib import Path
 
 from outcome_archive_helpers import (
@@ -128,11 +129,11 @@ def test_a_run_reports_limits_history_and_maintenance(tmp_path: Path) -> None:
     assert rendered["evictions"] == NO_EVICTIONS, (
         "nothing was evicted under a permissive policy"
     )
-    assert rendered["maintenance"] == {
-        "state_written": True,
-        "baseline_written": True,
-        "reason": None,
-    }, "the state and clock baseline were written"
+    maintenance = typ.cast("dict[str, object]", rendered["maintenance"])
+    assert maintenance["state_written"] is True, "the state was written"
+    assert maintenance["baseline_written"] is True, "the clock baseline was written"
+    assert maintenance["markers_cleared"] is True, "the records were retired"
+    assert maintenance["reason"] is None, "nothing failed"
 
 
 def _reported(report: RunReport, subject: str) -> tuple[dict, dict]:

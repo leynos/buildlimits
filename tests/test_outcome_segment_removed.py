@@ -7,6 +7,8 @@ that a marker cannot excuse a sequence the store still holds.
 """
 
 import datetime as dt
+import errno
+import os
 import typing as typ
 from pathlib import Path
 
@@ -29,6 +31,7 @@ from buildlimits.outcome_segment_removed import (
 from buildlimits.outcome_segment_state import RetentionFloor
 from buildlimits.outcome_segments import (
     archive_name,
+    cancelled_removal_name,
     removed_marker_name,
     segment_name,
 )
@@ -83,6 +86,26 @@ def _recomputed_floor(files: SegmentLayout) -> int:
         RunOutcome(),
         removed_sequences(files.archive_dir),
     )
+
+
+def _marked_archive(
+    root: Path, monkeypatch: pytest.MonkeyPatch, sequence: int = 1
+) -> SegmentLayout:
+    """Write one marker and make its unlink fail.
+
+    Returns
+    -------
+    SegmentLayout
+        The layout whose marker cannot be unlinked.
+    """
+    files = _private_archive(root)
+    record_removal(files.archive_dir, sequence)
+    monkeypatch.setattr(
+        outcome_segment_removed,
+        "remove_private_files",
+        refuse_removal_without_unlinking,
+    )
+    return files
 
 
 def test_a_recorded_removal_is_durable_before_any_floor_is_written(
@@ -250,3 +273,78 @@ def test_a_withdrawal_that_cannot_be_recorded_raises(
 
     with pytest.raises(OSError, match="injected removal failure"):
         withdraw_removal(files.archive_dir, 1)
+
+
+def test_a_cancelled_record_below_the_floor_is_removed_with_its_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cleanup selects by sequence, not by the marker's still-valid meaning.
+
+    ``removed_sequences`` omits a cancelled sequence, so a cleanup that asked
+    it which records to retire would leave both records behind for ever.
+    """
+    files = _marked_archive(tmp_path, monkeypatch)
+    withdraw_removal(files.archive_dir, 1)
+    assert (files.archive_dir / cancelled_removal_name(1)).exists(), (
+        "the cancellation record was written"
+    )
+    assert (files.archive_dir / removed_marker_name(1)).exists(), (
+        "the marker survived its failed unlink"
+    )
+    monkeypatch.undo()
+
+    clear_covered(files.archive_dir, 2)
+
+    assert removed_sequences(files.archive_dir) == frozenset(), "the marker is gone"
+    assert not (files.archive_dir / cancelled_removal_name(1)).exists(), (
+        "the cancellation record is retired with its marker"
+    )
+
+
+def test_cleanup_propagates_a_removal_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record the run cannot retire is a maintenance fault, not silence."""
+    files = _marked_archive(tmp_path, monkeypatch)
+
+    with pytest.raises(OSError, match="injected removal failure"):
+        clear_covered(files.archive_dir, 2)
+
+
+def test_an_uninspectable_sequence_keeps_its_marker_and_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stat failure is unknown, not an absent source."""
+    files = _sealed_source(tmp_path, 1)
+    record_removal(files.archive_dir, 1)
+    source = files.sealed_dir / segment_name(1)
+    real_stat = Path.stat
+    is_hidden = False
+
+    def refuse_to_inspect(
+        self: Path, *, follow_symlinks: bool = True
+    ) -> os.stat_result:
+        """Refuse the source's own lookup while the fault is in force."""
+        if is_hidden and self == source:
+            raise PermissionError(errno.EACCES, "the entry cannot be inspected")
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    def hide() -> None:
+        """Hide the source from the reconciliation's lookup."""
+        nonlocal is_hidden
+        is_hidden = True
+
+    original = outcome_segment_removed.removed_sequences
+    monkeypatch.setattr(Path, "stat", refuse_to_inspect)
+    monkeypatch.setattr(
+        outcome_segment_removed,
+        "removed_sequences",
+        lambda directory: (hide(), original(directory))[1],
+    )
+
+    with pytest.raises(OSError, match="could not be inspected"):
+        clear_restored(files)
+
+    assert (files.archive_dir / removed_marker_name(1)).exists(), (
+        "an unknown sequence keeps the record for the next run"
+    )

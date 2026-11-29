@@ -108,6 +108,8 @@ def _write_maintenance(report: RunReport) -> None:
         print(f"state: not written ({maintenance.reason})")
     elif not maintenance.baseline_written:
         print(f"clock baseline: not written ({maintenance.reason})")
+    elif not maintenance.markers_cleared:
+        print("removal records: not retired; the next firing retries")
 
 
 def _write_clock(report: RunReport) -> None:

@@ -16,6 +16,7 @@ from buildlimits import (
 from buildlimits import (
     outcome_archive_clock_state as clock_state,
 )
+from buildlimits import outcome_archive_report_builders
 
 if typ.TYPE_CHECKING:
     import datetime as dt
@@ -99,17 +100,12 @@ def record(
     try:
         clock_state.write_baseline(layout, reading)
     except OSError:
-        maintenance = dc.replace(report.maintenance, baseline_written=False)
-        if report.reason is not None:
-            # The fault that stopped the run is the more useful reason, and the
-            # state flag belongs to that fault; only the baseline marker is
-            # added.
-            return dc.replace(report, maintenance=maintenance)
-        return dc.replace(
+        # The fault that stopped the run is the more useful reason, and the
+        # state flag belongs to that fault; only the baseline marker is added.
+        return outcome_archive_report_builders.maintenance_fault(
             report,
-            status="failed",
+            maintenance=dc.replace(report.maintenance, baseline_written=False),
             reason="clock_baseline_failed",
-            maintenance=dc.replace(maintenance, reason="clock_baseline_failed"),
         )
     return report
 

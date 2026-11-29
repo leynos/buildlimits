@@ -452,7 +452,7 @@ Each module owns one decision. This table is the single module inventory.
 | `outcome_retention_history`                                                        | Combining the closed-history inventory with the active snapshot into one retained view                                                                                                                                                                           |
 | `outcome_segments`                                                                 | Segment naming and layout derivation only                                                                                                                                                                                                                        |
 | `outcome_segment_inventory`, `outcome_segment_scan`                                | Read-only, content-free inventory of sealed and archived segments, and the filesystem walk that lists them                                                                                                                                                       |
-| `outcome_segment_removed`                                                          | The durable removal marker a crash-safe deletion publishes before its unlink, and the cleanup that retires or withdraws it                                                                                                                                       |
+| `outcome_segment_removed`                                                          | The durable removal marker a crash-safe deletion publishes before its unlink, the cancellation record that makes a marker whose unlink failed inert, and the floor-driven cleanup that retires both                                                              |
 | `outcome_sealed_scan`                                                              | Listing sealed sources and the writer metadata published beside them                                                                                                                                                                                             |
 | `outcome_sealed_trim`                                                              | In-place plain rewrite of one sealed source under a prefix trim, including its marker protocol and metadata repair                                                                                                                                               |
 | `outcome_segment_sidecar`                                                          | One verified archive or sealed source's sidecar record, with strict validation                                                                                                                                                                                   |
@@ -499,7 +499,7 @@ Each module owns one decision. This table is the single module inventory.
 | `outcome_archive_report_builders`                                                  | The dry, unsettled, unfinished and post-work-failure builders, each taking its clock at the boundary                                                                                                                                                             |
 | `outcome_archive_settled`                                                          | Building one settled run's report, classifying its status and testing whether retention still owes work                                                                                                                                                          |
 | `outcome_archive_report_fields`                                                    | The shared report fields both settled-report builders derive from one store view                                                                                                                                                                                 |
-| `outcome_archive_events`                                                           | One bounded `archive_run` metrics event per timer firing                                                                                                                                                                                                         |
+| `outcome_archive_events`                                                           | One bounded metrics event per timer firing: `archive_run` for an archive firing and `retention_run` for a retain firing, with the same fields                                                                                                                    |
 | `outcome_archive_codec`                                                            | Stable JSON rendering of one run report                                                                                                                                                                                                                          |
 | `outcome_archive_render`                                                           | The plain-text report and diagnostics a terminal or journal reads                                                                                                                                                                                                |
 | `outcome_archive_exit`                                                             | Mapping a run status to the process exit code a timer records                                                                                                                                                                                                    |
@@ -1344,11 +1344,15 @@ baseline; a missing record lets the baseline come from the history the store
 has, while a damaged record keeps the lowest sequence any store can start at,
 so a gap below the first survivor is still reported instead of being silently
 raised over. `outcome_archive_state.retention_floor` derives the floor a run
-records: it advances only past a contiguous deleted prefix, and its
-`write_state` replaces `retention.json` and the run report together once the
-final snapshot is read. A run that could not replace `retention.json` leaves
-`retention-pending.json` instead, and every read merges the two records and
-uses the higher valid floor, so a fault local to one file does not turn
+records: it advances only past a contiguous deleted prefix. `write_floor`
+installs `retention.json`, `write_report` installs the operation's report, and
+`outcome_archive_execute._install_state` writes the floor first so the removal
+records it explains are retired before the report describes the run. A failed
+retirement is reported as `marker_cleanup_failed` and sets
+`Maintenance.markers_cleared` to false; a report that cannot be installed is
+reported as `state_write_failed`. A run that could not replace `retention.json`
+leaves `retention-pending.json` instead, and every read merges the two records
+and uses the higher valid floor, so a fault local to one file does not turn
 completed deletions into reported gaps. The floor is why evicting old history
 does not look like corruption, so the inventory reports a missing sequence only
 at or above it. `outcome_segment_gaps.retained_gaps` names those sequences for
@@ -1389,8 +1393,14 @@ become a permanent gap. Markers below a recorded floor are cleared once the
 floor explains them. A marker whose sequence is still present is withdrawn
 instead: a removal whose unlink fails withdraws it as the fault propagates, and
 `clear_restored` reconciles one left by a process that stopped between the
-marker and its unlink. A survived sequence is therefore never excused by the
-record of a removal that did not happen.
+marker and its unlink. Withdrawal unlinks the marker, or, when that fails,
+writes `segment-NNNNNNNNNNNN.jsonl.removed.cancelled` through
+`outcome_segment_removed.withdraw_removal`. `removed_sequences` ignores a
+sequence that has a cancellation record, so the leftover marker is inert, and
+`clear_covered` removes both records once the sequence is below the recorded
+floor. A failure of both withdrawal routes propagates as a maintenance fault,
+so a survived sequence is never excused by the record of a removal that did not
+happen.
 
 A firing's clock reading is guarded across runs. `outcome_archive_clock_guard`
 reads the wall clock and `CLOCK_BOOTTIME` together with the boot identity, and
