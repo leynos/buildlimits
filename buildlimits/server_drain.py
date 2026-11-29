@@ -7,16 +7,21 @@ admission release, metrics, journal and retry state. :class:`DrainState` holds
 the probe's mutable bookkeeping, so the command mutates an explicit object
 rather than private fields of the watch.
 
-The capacity rule itself lives in :mod:`buildlimits.server_release`; this
-module owns the reading, the retention wording and the bounded retry policy.
+The capacity rule lives in :mod:`buildlimits.server_release`; the retention
+and release wording lives in :mod:`buildlimits.drain_guidance`. What remains
+here is one policy: the one-second probe, its fault classification, the retry
+budget and the release that acts on the same reading. Those pieces change
+together whenever a fault kind or a probe rule changes, so a split by
+presentation, retry and state would put one state machine in three modules
+with no caller boundary between them.
 """
 
 import contextlib
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import server_release
-from buildlimits.admission import GroupState, ReturnToken
+from buildlimits import drain_guidance, server_release
+from buildlimits.admission import Group, GroupState, ReturnToken
 from buildlimits.cache_backend import CacheError, DrainObservation, LiveCacheWorkError
 from buildlimits.cache_modes import mode_name
 from buildlimits.drain_guidance import (
@@ -83,20 +88,23 @@ class DrainDecision:
         The visible work and stopped-empty proof the probe established.
     owners : int
         Cached groups that may still own a visible compiler tree.
-    release_count : int
-        Server-drain groups the capacity rule selects for release.
+    releases : tuple[Group, ...]
+        The server-drain groups the capacity rule selects, oldest first. The
+        command releases exactly these groups, so it cannot recompute a
+        different answer from admission state that has since moved.
     remaining : bool
         Whether any server-drain group stays held after the release.
-    retention : str or None
-        The status reason for the remaining hold, or ``None`` when every
-        selected token returns.
     """
 
     reading: DrainObservation
     owners: int
-    release_count: int
+    releases: tuple[Group, ...]
     remaining: bool
-    retention: str | None
+
+    @property
+    def release_count(self) -> int:
+        """The number of tokens the decision selects."""
+        return len(self.releases)
 
 
 def drain_decision(watch: ServerWatch) -> DrainDecision:
@@ -116,10 +124,9 @@ def drain_decision(watch: ServerWatch) -> DrainDecision:
     groups = list(watch.admission.groups.values())
     draining = [group for group in groups if group.state is GroupState.SERVER_DRAIN]
     owners = server_release.owner_count(groups)
-    release_count = len(server_release.releasable(groups, reading.active_compiles))
-    remaining = release_count < len(draining)
-    retention = _retention_message(watch, reading, owners) if remaining else None
-    return DrainDecision(reading, owners, release_count, remaining, retention)
+    releases = tuple(server_release.releasable(groups, reading.active_compiles))
+    remaining = len(releases) < len(draining)
+    return DrainDecision(reading, owners, releases, remaining)
 
 
 def release_drained_tokens(watch: ServerWatch) -> list[Effect]:
@@ -150,7 +157,7 @@ def release_drained_tokens(watch: ServerWatch) -> list[Effect]:
         return []
     try:
         decision = watch.drain_metrics.call(
-            "accounted_cache",
+            "drain_probe",
             lambda: drain_decision(watch),
             pending=lambda decision: decision.reading.active_compiles > 0,
         )
@@ -176,7 +183,7 @@ def _apply_decision(watch: ServerWatch, decision: DrainDecision) -> list[Effect]
     """
     _load_state(watch, unknown=False)
     _retire_query_state(watch)
-    effects = watch.admission.server_activity(decision.reading.active_compiles)
+    effects = watch.admission.release_drained(decision.releases)
     released = sum(isinstance(effect, ReturnToken) for effect in effects)
     if released:
         watch.metrics.emit(
@@ -208,28 +215,6 @@ def _retire_query_state(watch: ServerWatch) -> None:
     watch.drain.next_poll = 0.0
 
 
-def _retention_message(
-    watch: ServerWatch, reading: DrainObservation, owners: int
-) -> str:
-    """Word the status reason a live or stopped cache still retains work.
-
-    Returns
-    -------
-    str
-        The retention reason for the status document.
-    """
-    if reading.is_verified_empty:
-        return (
-            "retained detached work: the cache is stopped and empty but "
-            "server-drain tokens remain"
-        )
-    return (
-        f"retained detached work: {reading.active_compiles} visible "
-        f"compiler root(s) in the live {mode_name(watch.cache_mode)} "
-        f"server, beyond the {owners} cached group(s) that may own them"
-    )
-
-
 def _record_retention(watch: ServerWatch, decision: DrainDecision) -> None:
     """Record why tokens remain held and carry the root count to the trigger.
 
@@ -238,8 +223,10 @@ def _record_retention(watch: ServerWatch, decision: DrainDecision) -> None:
     automatic recovery is not pending; while one is pending the guidance keeps
     the fallback wording that tells the operator to wait.
     """
-    fault = decision.retention or _retention_message(
-        watch, decision.reading, decision.owners
+    fault = drain_guidance.retention_message(
+        decision.reading,
+        owners=decision.owners,
+        cache_name=mode_name(watch.cache_mode),
     )
     changed = fault != watch.drain.fault or watch.drain.kind != "live_work"
     watch.drain.fault = fault
@@ -260,17 +247,15 @@ def _journal_release(
     released: int,
 ) -> None:
     """Record the attribution that returned the tokens, not a false proof."""
-    name = mode_name(watch.cache_mode)
     reading = decision.reading
-    if reading.is_verified_empty:
-        detail = f"{name} service verified stopped and empty"
-    else:
-        detail = (
-            f"{name} attribution: {reading.active_compiles} visible compiler "
-            f"root(s), {decision.owners} cached group(s) may own them"
-        )
+    line = drain_guidance.release_line(
+        reading,
+        owners=decision.owners,
+        released=released,
+        cache_name=mode_name(watch.cache_mode),
+    )
     with contextlib.suppress(OSError):
-        log(f"{detail}; {released} drain token(s) may return")
+        log(line)
 
 
 def _record_drain_fault(watch: ServerWatch, error: CacheError) -> None:

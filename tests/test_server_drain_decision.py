@@ -55,11 +55,8 @@ def test_a_retention_decision_writes_nothing() -> None:
 
     assert decision.release_count == 0, "the visible tree keeps the token"
     assert decision.remaining is True, "the group stays in server drain"
-    assert decision.retention is not None, "the decision carries the reason"
-    assert "retained detached work" in decision.retention, (
-        "the reason names the retained work"
-    )
-    assert watch.drain.fault is None, "the decision did not record the reason"
+    assert not decision.releases, "the decision selects no group"
+    assert watch.drain.fault is None, "the decision did not record a reason"
     assert admission.tokens_held() == 1, "the decision did not release the token"
 
 

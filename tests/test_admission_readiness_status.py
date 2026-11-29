@@ -6,6 +6,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from admission_drain_helpers import release_for
 from cache_recovery_harness import hold_drained_group, queue_request
 
 from buildlimits import status, status_cli
@@ -269,7 +270,7 @@ def test_declining_server_load_releases_oldest_drain_first(
         == 0
     ), "the automatic drain remains ready"
 
-    first = supervisor.admission.server_activity(active_compiles=1)
+    first = release_for(supervisor.admission, active_compiles=1)
     supervisor._apply(first)
     assert _returned_token_effects(first) == [ReturnToken(b"A")], (
         "the oldest token returns when one compile remains"
@@ -279,7 +280,7 @@ def test_declining_server_load_releases_oldest_drain_first(
     assert partial_admission["state"] == "ready", "partial retention leaves capacity"
     assert partial_admission["server_drain"] == 1, "one drain token remains accounted"
 
-    last = supervisor.admission.server_activity(active_compiles=0)
+    last = release_for(supervisor.admission, active_compiles=0)
     supervisor._apply(last)
     assert _returned_token_effects(last) == [ReturnToken(b"B")], (
         "the remaining token returns after the load reaches zero"

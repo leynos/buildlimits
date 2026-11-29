@@ -3,6 +3,7 @@
 import typing as typ
 
 import pytest
+from admission_drain_helpers import release_for
 from pool_helpers import attach_pool
 
 from buildlimits import supervisor as supervisor_module
@@ -99,10 +100,10 @@ def test_repeated_loop_faults_hold_cached_work_until_accounted_recovery(
         if ticks <= supervisor_module.MAX_INTERNAL_FAILURES + 2:
             raise OSError(24, "injected pressure/query transport failure")
         if ticks == supervisor_module.MAX_INTERNAL_FAILURES + 3:
-            supervisor._apply(supervisor.admission.server_activity(1))
+            supervisor._apply(release_for(supervisor.admission, 1))
             assert not pool.returned, "live server work still retains the token"
         else:
-            supervisor._apply(supervisor.admission.server_activity(0))
+            supervisor._apply(release_for(supervisor.admission, 0))
 
     monkeypatch.setattr(supervisor, "_tick", recover)
     assert supervisor.serve() == 1, "unhealthy completion keeps a failing exit status"

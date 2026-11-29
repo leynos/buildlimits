@@ -138,7 +138,7 @@ atomic fair action UncachedEnds:  # fairness: F2
 # ---------------------------------------------------------------------------
 
 atomic fair action SupervisorTick:  # fairness: F1
-  # maps: buildlimits.admission.Admission.server_activity
+  # maps: buildlimits.admission.Admission.release_drained
   # maps: buildlimits.effects.ReturnToken
   # maps: buildlimits.cache_recovery.idle
   # maps: buildlimits.cache_recovery.quiescing
@@ -159,7 +159,7 @@ atomic fair action SupervisorTick:  # fairness: F1
     if manager_faulted:
       drain_fault = "other"
     elif service == "stopped_empty":
-      # `server_activity` returns every released token to the pool; nothing
+      # `release_drained` returns every selected token to the pool; nothing
       # is compiling against a stopped, empty service. The seeded fault keeps
       # the token retained for ever, which is L1's negative control: while a
       # request keeps waiting, the demand-conditional release never happens.

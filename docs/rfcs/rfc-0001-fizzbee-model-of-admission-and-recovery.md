@@ -123,14 +123,15 @@ scopes, then polls the server once a second: the drain probe,
 `ServerWatch.release_drained_tokens`, runs before `CacheRecovery.tick`, which
 advances at most one phase step (`supervisor_polling._poll_server`). Only
 `ManagedSccache.drain_observation`, on a live service, lets
-`Admission.server_activity` attribute visible work to the cached groups that
-can still own it and release the surplus tokens; a token stays held for a
-visible tree no other cached group can cover. `accounted_drain`, on a verified
-stopped-and-empty service, releases what a transaction's stop has accounted
-for. A running transaction denies composition through `ServerWatch.hold_cache`
-and writes the restart barrier before it stops the cache. Every supervisor
-decision is therefore a pure transition over small state, executed atomically
-between observations of the outside world, which suits model checking.
+`server_drain.drain_decision` attribute visible work to the cached groups that
+can still own it, and `Admission.release_drained` releases the surplus tokens;
+a token stays held for a visible tree no other cached group can cover.
+`accounted_drain`, on a verified stopped-and-empty service, releases what a
+transaction's stop has accounted for. A running transaction denies composition
+through `ServerWatch.hold_cache` and writes the restart barrier before it stops
+the cache. Every supervisor decision is therefore a pure transition over small
+state, executed atomically between observations of the outside world, which
+suits model checking.
 
 ## Goals and non-goals
 

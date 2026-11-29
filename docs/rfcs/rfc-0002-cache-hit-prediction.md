@@ -206,9 +206,10 @@ well they can be foreseen.
   (`admission_state.Group`). A cached group that ends abnormally is retained in
   `SERVER_DRAIN` (`Admission.group_emptied`, `Group.may_orphan_server_work`).
   `ManagedSccache.drain_observation` reports the live server's visible compiler
-  trees, and `ServerWatch.release_drained_tokens` applies
-  `Admission.server_activity`'s capacity attribution, returning a token once
-  the visible work fits within what the other cached groups can own (ADR 012).
+  trees, and `ServerWatch.release_drained_tokens` applies the capacity
+  attribution `server_drain.drain_decision` selects through
+  `Admission.release_drained`, returning a token once the visible work fits
+  within what the other cached groups can own (ADR 012).
   `ManagedSccache.accounted_drain` remains the separate strict path for
   start-up and the recovery transaction, which require a stopped, empty
   service. ADR 011's coverage rule holds for the tokens attribution retains[^2].

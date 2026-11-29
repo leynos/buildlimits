@@ -7,7 +7,9 @@ never reaches the server, so it covers nothing.
 """
 
 import pytest
+from admission_drain_helpers import release_for
 
+from buildlimits import server_release
 from buildlimits.admission import Admission, GroupState, ReturnToken
 from buildlimits.effects import Exit
 
@@ -38,10 +40,10 @@ def test_a_draining_token_returns_once_its_own_work_ends() -> None:
     """
     admission = _cached_groups(4)
     _kill(admission, "g1")
-    assert not admission.server_activity(active_compiles=4), (
+    assert not release_for(admission, active_compiles=4), (
         "g1's orphan is one of the four visible compilations"
     )
-    assert admission.server_activity(active_compiles=3) == [ReturnToken(b"a")], (
+    assert release_for(admission, active_compiles=3) == [ReturnToken(b"a")], (
         "the three running groups can own every remaining compilation"
     )
     assert list(admission.groups) == ["g2", "g3", "g4"], (
@@ -49,18 +51,33 @@ def test_a_draining_token_returns_once_its_own_work_ends() -> None:
     )
 
 
+def test_the_release_is_exactly_the_selected_groups() -> None:
+    """The command carries out the selection without choosing its own."""
+    admission = _cached_groups(3)
+    _kill(admission, "g1", "g2", "g3")
+    selected = tuple(server_release.releasable(admission.groups.values(), 1))
+
+    released = admission.release_drained(selected)
+
+    tokens = [effect.token for effect in released if isinstance(effect, ReturnToken)]
+    assert tokens == [group.token for group in selected], (
+        "the release returns exactly the selected tokens, in order"
+    )
+    assert list(admission.groups) == ["g3"], "only the unselected group remains"
+
+
 def test_server_drain_tokens_return_oldest_first_as_load_declines() -> None:
     """Each finished server compilation releases one token, oldest first."""
     admission = _cached_groups(3)
     _kill(admission, "g1", "g2", "g3")
-    assert not admission.server_activity(active_compiles=3), "all three are covered"
-    assert admission.server_activity(active_compiles=2) == [ReturnToken(b"a")], (
+    assert not release_for(admission, active_compiles=3), "all three are covered"
+    assert release_for(admission, active_compiles=2) == [ReturnToken(b"a")], (
         "the oldest token returns first"
     )
-    assert admission.server_activity(active_compiles=1) == [ReturnToken(b"b")], (
+    assert release_for(admission, active_compiles=1) == [ReturnToken(b"b")], (
         "the next oldest follows"
     )
-    assert admission.server_activity(active_compiles=0) == [ReturnToken(b"c")], (
+    assert release_for(admission, active_compiles=0) == [ReturnToken(b"c")], (
         "the last returns when the server is idle"
     )
 
@@ -69,7 +86,7 @@ def test_several_server_drain_tokens_return_together() -> None:
     """A load that fell by several releases several tokens at once."""
     admission = _cached_groups(3)
     _kill(admission, "g1", "g2", "g3")
-    assert admission.server_activity(active_compiles=1) == [
+    assert release_for(admission, active_compiles=1) == [
         ReturnToken(b"a"),
         ReturnToken(b"b"),
     ], "two tokens return, oldest first, leaving one for the live compilation"
@@ -84,7 +101,7 @@ def test_a_running_cached_group_covers_one_server_compilation() -> None:
     """
     admission = _cached_groups(2)
     _kill(admission, "g1")
-    assert admission.server_activity(active_compiles=1) == [ReturnToken(b"a")], (
+    assert release_for(admission, active_compiles=1) == [ReturnToken(b"a")], (
         "g2's own compilation covers the only visible tree"
     )
     assert admission.groups["g2"].state is GroupState.RUNNING, "g2 keeps running"
@@ -94,7 +111,7 @@ def test_a_visible_compilation_beyond_the_running_groups_keeps_the_token() -> No
     """Two trees for one running group leave the ended group's work uncovered."""
     admission = _cached_groups(2)
     _kill(admission, "g1")
-    assert not admission.server_activity(active_compiles=2), (
+    assert not release_for(admission, active_compiles=2), (
         "the second compilation may still be g1's orphan"
     )
     assert admission.cached_tokens_held() == 2, "both cached tokens remain held"
@@ -114,7 +131,7 @@ def test_a_signalled_draining_cached_group_covers_one_server_compilation(
     admission = _cached_groups(2)
     _kill(admission, "g1")
     admission.leader_exited("g2", Exit(signal=9))
-    assert admission.server_activity(active_compiles=active_compiles) == [
+    assert release_for(admission, active_compiles=active_compiles) == [
         ReturnToken(b"a")
     ], detail
     assert admission.groups["g2"].state is GroupState.DRAINING, (
@@ -127,10 +144,10 @@ def test_a_clean_draining_cached_group_covers_nothing() -> None:
     admission = _cached_groups(2)
     _kill(admission, "g1")
     admission.leader_exited("g2", Exit(code=0))
-    assert not admission.server_activity(active_compiles=1), (
+    assert not release_for(admission, active_compiles=1), (
         "g2's clean exit cannot cover g1's visible orphan"
     )
-    assert admission.server_activity(active_compiles=0) == [ReturnToken(b"a")], (
+    assert release_for(admission, active_compiles=0) == [ReturnToken(b"a")], (
         "an idle server releases the token"
     )
     assert admission.groups["g2"].state is GroupState.DRAINING, (
@@ -146,7 +163,7 @@ def test_an_uncached_group_never_covers_server_work() -> None:
     admission.submit(2, cacheable=False)
     admission.token_arrived(b"b")
     _kill(admission, "g1")
-    assert not admission.server_activity(active_compiles=1), (
+    assert not release_for(admission, active_compiles=1), (
         "g2 never reached the server, so the visible tree is still g1's"
     )
     assert admission.groups["g2"].cached is False, "the neighbour is uncached"
@@ -161,7 +178,7 @@ def test_work_beyond_every_owner_keeps_every_token() -> None:
     """
     admission = _cached_groups(3)
     _kill(admission, "g1", "g2")
-    assert not admission.server_activity(active_compiles=5), (
+    assert not release_for(admission, active_compiles=5), (
         "three owners cannot cover five visible compilations"
     )
     assert admission.cached_tokens_held() == 3, "all three cached tokens stay held"

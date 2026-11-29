@@ -11,13 +11,14 @@ import functools
 import typing as typ
 from pathlib import Path
 
-from test_server_watch import FakeServer, _draining, _scripted, _watch
+from test_ports import FakeRunner
+from test_server_watch import FakeServer, _draining, _watch
 
-from buildlimits import sccache as sccache_module
 from buildlimits import sccache_cgroup
 from buildlimits.proc_trees import count_children
 from buildlimits.sccache import LiveCacheWorkError, ManagedSccache, SccacheError
 from buildlimits.server_watch import ServerWatch
+from buildlimits.systemd import UserManager
 
 if typ.TYPE_CHECKING:
     import pytest
@@ -194,12 +195,13 @@ def _scripted_live_cache(
     _procfs(proc, stats)
     monkeypatch.setattr(sccache_cgroup.cgroups, "directory", lambda _path: tmp_path)
     wired = functools.partial(count_children, proc=proc)
-    monkeypatch.setattr(sccache_module, "count_children", wired, raising=True)
-    return _scripted({
-        "MainPID": "4242",
-        "ControlGroup": "/fixture.service",
-        "ActiveState": "active",
-    })
+    text = "MainPID=4242\nControlGroup=/fixture.service\nActiveState=active\n"
+    return ManagedSccache(
+        "fixture.service",
+        Path("/fixture/socket"),
+        UserManager(FakeRunner(stdout=text)),
+        root_counter=wired,
+    )
 
 
 def test_the_real_cgroup_reader_releases_an_idle_live_cache(

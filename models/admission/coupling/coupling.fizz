@@ -247,7 +247,7 @@ atomic fair action LeaderExitsUncached:  # fairness: F2
 
 atomic fair action SupervisorTick:  # fairness: F1
   # maps: buildlimits.admission.Admission.group_emptied
-  # maps: buildlimits.admission.Admission.server_activity
+  # maps: buildlimits.admission.Admission.release_drained
   # maps: buildlimits.effects.NotifyFinished
   # maps: buildlimits.effects.ReturnToken
 

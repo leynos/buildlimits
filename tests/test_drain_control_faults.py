@@ -6,6 +6,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from admission_drain_helpers import release_for
 from pool_helpers import attach_pool
 
 from buildlimits import supervisor as supervisor_module
@@ -133,7 +134,7 @@ def test_tick_completes_unhealthy_shutdown_only_after_complete_accounting() -> N
         instance._tick()
         assert instance.exit_status is None, "server-drain ownership prevents exit"
         pool = attach_pool(instance)
-        effects = instance.admission.server_activity(0)
+        effects = release_for(instance.admission, 0)
         for effect in effects:
             if isinstance(effect, ReturnToken):
                 instance._return_token(effect.token)

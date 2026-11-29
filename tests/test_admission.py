@@ -6,6 +6,7 @@ import dataclasses as dc
 from pathlib import Path
 
 import pytest
+from admission_drain_helpers import release_for
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import (
@@ -133,10 +134,10 @@ def test_a_killed_cached_group_holds_its_token_for_the_server() -> None:
     assert admission.groups["g1"].state is GroupState.SERVER_DRAIN, (
         "the group waits for the server compilation to drain"
     )
-    assert not admission.server_activity(active_compiles=1), (
+    assert not release_for(admission, active_compiles=1), (
         "the token stays held while the server is still active"
     )
-    assert admission.server_activity(active_compiles=0) == [ReturnToken(b"a")], (
+    assert release_for(admission, active_compiles=0) == [ReturnToken(b"a")], (
         "the token returns once the server has no active compiles"
     )
 
@@ -290,7 +291,7 @@ class AdmissionMachine(RuleBasedStateMachine):
     @rule()
     def server_polled(self) -> None:
         """Report the server's live compilations."""
-        self.apply(self.admission.server_activity(self.server_active()))
+        self.apply(release_for(self.admission, self.server_active()))
 
     @rule()
     def health_fails(self) -> None:

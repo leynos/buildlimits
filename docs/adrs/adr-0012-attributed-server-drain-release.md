@@ -168,20 +168,21 @@ answers with its tree count instead of refusing; a stopped service must still
 pass the strict empty-cgroup proof; a stopped-populated service, an absent
 manager or an unreadable process tree are faults that retain every token.
 
-`Admission.server_activity` releases
+`server_drain.drain_decision` selects the groups with
 
 ```text
 released = max(0, len(draining) - max(0, active_compiles - other_owners))
 ```
 
-server-drain tokens, oldest first, where `other_owners` counts cached `RUNNING`
-groups and cached `DRAINING` groups whose ending may have orphaned work. A
-clean draining exit proves its compilation finished and covers nothing.
-Equivalently, it compares `active_compiles` with the groups that can still own
-work and releases at most one token per group that cannot. Uncached groups
-cover nothing. The clamped count means a server carrying more trees than every
-cached owner and draining token together can explain retains every token; extra
-clients below that threshold are still absorbed by the owners.
+and `Admission.release_drained` releases exactly those groups, oldest first,
+where `other_owners` counts cached `RUNNING` groups and cached `DRAINING`
+groups whose ending may have orphaned work. A clean draining exit proves its
+compilation finished and covers nothing. Equivalently, it compares
+`active_compiles` with the groups that can still own work and releases at most
+one token per group that cannot. Uncached groups cover nothing. The clamped
+count means a server carrying more trees than every cached owner and draining
+token together can explain retains every token; extra clients below that
+threshold are still absorbed by the owners.
 
 `server_drain.release_drained_tokens` polls the observation once a second while
 a token waits. The poll is split into the read-only `drain_decision` and the
@@ -200,13 +201,13 @@ stale proof instead of inheriting the released set's age.
 Attribution can also empty the ledger after an automatic transaction has opened
 but before its stop is issued. The release clears the live-work fault whose
 root count the stop waits on, so the transaction would otherwise wait for
-evidence that can no longer be produced. `recovery_abandon.premise_lapsed`
-detects the empty set in `quiescing` or `stopping`, and
-`recovery_abandon.retire` clears the barrier, queues a start (a no-op while the
-unit still runs), releases the recovery hold and finishes the transaction
-without stopping a cache that no longer owes a token. The strict proof is not
-taken for that episode because no token remains for it to cover, and the
-journal records the retirement.
+evidence that can no longer be produced. `CacheRecovery.premise_lapsed` detects
+the empty set in `quiescing` or `stopping`, and `recovery_abandon.retire`
+clears the barrier, queues a start (a no-op while the unit still runs),
+releases the recovery hold and finishes the transaction without stopping a
+cache that no longer owes a token. The strict proof is not taken for that
+episode because no token remains for it to cover, and the journal records the
+retirement.
 
 The recovery transaction's accounting phase no longer treats a zero token count
 as sufficient. It calls `ManagedSccache.accounted_drain` itself and advances

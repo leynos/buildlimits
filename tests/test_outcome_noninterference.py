@@ -4,6 +4,7 @@ import ast
 import typing as typ
 from pathlib import Path
 
+from admission_drain_helpers import release_for
 from differential_trace_test_helpers import (
     CompletingStatistics,
     DifferentialObservations,
@@ -119,7 +120,7 @@ def _drain_one_group(trace: Trace) -> None:
     assert not any(isinstance(effect, ReturnToken) for effect in empty_effects), (
         "admission keeps the token while its group drains"
     )
-    trace.observe("server_activity", (0,), admission.server_activity(0))
+    trace.observe("release_drained", (0,), release_for(admission, 0))
     if trace.clock[0] < 1.2:
         trace.tick(1.2)
 

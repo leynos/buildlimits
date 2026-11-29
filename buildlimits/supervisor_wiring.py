@@ -9,7 +9,7 @@ the one late-resolved probe that keeps the cycle lazy.
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import cache_recovery
+from buildlimits import cache_recovery, recovery_starvation
 from buildlimits.server_watch import ServerWatch
 
 if typ.TYPE_CHECKING:
@@ -80,6 +80,8 @@ def watch_and_recovery(
     server = wiring.server
     holder: list[cache_recovery.CacheRecovery] = []
 
+    drain_age = recovery_starvation.RetainedDrainAge()
+
     def automatic_recovery_pending() -> bool:
         """Report whether recovery has work it would start without demand.
 
@@ -98,6 +100,7 @@ def watch_and_recovery(
         clock=wiring.clock,
         metrics=wiring.metrics,
         automatic_recovery_pending=automatic_recovery_pending,
+        drain_age=drain_age,
     )
     # Installed once the watch exists, because the permission it answers for
     # cannot be read before then. A bound method rather than a closure or a
@@ -118,9 +121,7 @@ def watch_and_recovery(
         metrics=wiring.metrics,
         hold_cache=watch.hold_cache,
         release_cache=watch.release_cache,
+        drain_age=drain_age,
     )
-    # Installed after construction for the same reason as the watch's pending
-    # probe: the drain age belongs to the recovery machine built here.
-    watch.drain_age = recovery.drain_age
     holder.append(recovery)
     return watch, recovery

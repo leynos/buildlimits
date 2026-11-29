@@ -23,10 +23,9 @@ unchanged, as the jobserver protocol requires.
 """
 
 import collections
+import collections.abc as cabc
 import dataclasses as dc
-import typing as typ
 
-from buildlimits import server_release
 from buildlimits.admission_state import Counts, Gauges, Group, GroupState
 from buildlimits.effects import (
     Effect,
@@ -42,9 +41,6 @@ from buildlimits.effects import (
     Shutdown,
     Terminate,
 )
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
 
 __all__ = [
     "Admission",
@@ -282,18 +278,19 @@ class Admission(Gauges):
         del self.groups[group_id]
         return [ReturnToken(group.token), *effects, *self._maybe_shutdown()]
 
-    def server_activity(self, active_compiles: int) -> list[Effect]:
-        """Release server-drain tokens that no remaining owner can account for.
+    def release_drained(self, groups: cabc.Sequence[Group]) -> list[Effect]:
+        """Release exactly the server-drain groups a decision selected.
 
-        :func:`buildlimits.server_release.releasable` decides which groups the
-        reading covers; this method only carries out its answer and reports a
-        shutdown if the last group has gone.
+        :func:`buildlimits.server_drain.drain_decision` asks
+        :func:`buildlimits.server_release.releasable` which groups the reading
+        covers; this method carries out that answer without recomputing it.
 
         Parameters
         ----------
-        active_compiles : int
-            Visible compiler trees in the detached cache, including work whose
-            client has gone.
+        groups : Sequence[Group]
+            The selected server-drain groups, oldest first. A group that is no
+            longer the same object is left alone: the decision and the command
+            run on one synchronous snapshot.
 
         Returns
         -------
@@ -303,15 +300,15 @@ class Admission(Gauges):
         Examples
         --------
         >>> admission = Admission(cached=True)
-        >>> admission.groups["g1"] = Group("g1", 1, b"a", True, GroupState.SERVER_DRAIN)
-        >>> admission.groups["g2"] = Group("g2", 2, b"b", True)
-        >>> admission.server_activity(2)
-        []
-        >>> admission.server_activity(1)
+        >>> group = Group("g1", 1, b"a", True, GroupState.SERVER_DRAIN)
+        >>> admission.groups["g1"] = group
+        >>> admission.release_drained([group])
         [ReturnToken(token=b'a')]
         """
         effects: list[Effect] = []
-        for group in server_release.releasable(self.groups.values(), active_compiles):
+        for group in groups:
+            if self.groups.get(group.group_id) is not group:
+                continue
             del self.groups[group.group_id]
             effects.append(ReturnToken(group.token))
         return effects + self._maybe_shutdown()

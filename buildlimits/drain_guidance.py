@@ -13,6 +13,7 @@ import typing as typ
 
 from buildlimits.cache_backend import (
     CacheError,
+    DrainObservation,
     LiveCacheWorkError,
     StoppedPopulatedCacheError,
 )
@@ -61,6 +62,75 @@ PENDING_LIVE_WORK_ACTION = (
     "retained tokens; tokens stay held until attribution covers the visible "
     "work with other cached groups, or that verification succeeds."
 )
+
+
+def retention_message(
+    reading: DrainObservation,
+    *,
+    owners: int,
+    cache_name: str,
+) -> str:
+    """Word why a live or stopped cache still retains server-drain tokens.
+
+    Parameters
+    ----------
+    reading : DrainObservation
+        The probe's visible work and stopped-empty proof.
+    owners : int
+        Cached groups that may still own a visible tree.
+    cache_name : str
+        The cache backend's name for the message.
+
+    Returns
+    -------
+    str
+        The retention reason for the status document.
+    """
+    if reading.is_verified_empty:
+        return (
+            "retained detached work: the cache is stopped and empty but "
+            "server-drain tokens remain"
+        )
+    return (
+        f"retained detached work: {reading.active_compiles} visible compiler "
+        f"root(s) in the live {cache_name} server, beyond the {owners} cached "
+        "group(s) that may own them"
+    )
+
+
+def release_line(
+    reading: DrainObservation,
+    *,
+    owners: int,
+    released: int,
+    cache_name: str,
+) -> str:
+    """Word the attribution that returned a set of drain tokens.
+
+    Parameters
+    ----------
+    reading : DrainObservation
+        The probe's visible work and stopped-empty proof.
+    owners : int
+        Cached groups that may still own a visible tree.
+    released : int
+        Tokens the reading returned.
+    cache_name : str
+        The cache backend's name for the message.
+
+    Returns
+    -------
+    str
+        The journal line for the release.
+    """
+    if reading.is_verified_empty:
+        detail = f"{cache_name} service verified stopped and empty"
+    else:
+        detail = (
+            f"{cache_name} attribution: {reading.active_compiles} visible "
+            f"compiler root(s), {owners} cached group(s) may own them"
+        )
+    return f"{detail}; {released} drain token(s) may return"
 
 
 def journal_prefix(*, is_fallback: bool) -> str:

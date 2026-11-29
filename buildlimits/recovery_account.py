@@ -42,7 +42,7 @@ def account(machine: CacheRecovery, now: float) -> None:
     now : float
         Current monotonic time.
     """
-    machine._next_action = now
+    machine.expedite(now)
     server_drain = machine.counts().server_drain
     # Retire the age here: a new drain may land before the next idle tick.
     machine.drain_age.observe(server_drain, now=now)
@@ -53,11 +53,11 @@ def account(machine: CacheRecovery, now: float) -> None:
     except (LiveCacheWorkError, StoppedPopulatedCacheError) as error:
         # The service is live or still emptying: an ordinary wait, not a
         # failed read, so it neither spends an attempt nor delays the poll.
-        machine._last_fault = ascii(str(error)[:400])[1:-1]
+        machine.record_fault(ascii(str(error)[:400])[1:-1])
         return
     except CacheError as error:
         # A manager transport fault is a failed attempt: back off, count it,
         # and keep the reason visible in status.
-        machine._fail(now, ascii(str(error)[:400])[1:-1])
+        machine.fail(now, ascii(str(error)[:400])[1:-1])
         return
-    machine._advance("restarting", now)
+    machine.advance("restarting", now)

@@ -573,10 +573,11 @@ in the order the caller must carry them out:
 - `launch_failed`, `cancel`, `leader_exited` and `group_emptied` move a group
   through `RUNNING`, `DRAINING` and, for a cached group that ended abnormally,
   `SERVER_DRAIN`.
-- `server_activity(active_compiles)` releases `SERVER_DRAIN` tokens, oldest
-  first, for the surplus after attributing visible work to the cached groups
-  that can still own it; a token covering work beyond that capacity stays held.
-  `server_release.releasable` holds the capacity rule:
+- `release_drained(groups)` releases exactly the `SERVER_DRAIN` groups a
+  drain decision selected, oldest first, for the surplus after attributing
+  visible work to the cached groups that can still own it; a token covering
+  work beyond that capacity stays held. `server_release.releasable` holds the
+  capacity rule:
   `released = max(0, len(draining) - max(0, active_compiles - other_owners))`,
   where `other_owners` counts cached `RUNNING` groups and cached `DRAINING`
   groups whose ending may have orphaned work. A clean draining exit covers
@@ -720,12 +721,13 @@ only the sccache adapter has would fail `make typecheck`.
 `server_drain.release_drained_tokens` runs once a second while a token waits in
 `SERVER_DRAIN`. The poll is split: `drain_decision` reads `drain_observation`
 and asks `server_release.releasable` which groups the reading covers, writing
-nothing; the command then applies the decision through `DrainMetrics`,
-admission, the journal and `ServerWatch.drain`, the explicit `DrainState` that
-carries the retention, retry and guidance fields. A reading that still leaves
-tokens held records the live-work fault with its root count for the trigger; a
-failed reading records its own kind and backs off. A release journals the
-observed roots and owners, and emits `server_drain_released`.
+nothing; `DrainDecision` carries those groups, so the command applies exactly
+that selection through `Admission.release_drained`, `DrainMetrics`, the journal
+and `ServerWatch.drain`, the explicit `DrainState` that carries the retention,
+retry and guidance fields. A reading that still leaves tokens held records the
+live-work fault with its root count for the trigger; a failed reading records
+its own kind and backs off. A release journals the observed roots and owners,
+and emits `server_drain_released`.
 
 `in_scope_work` is the capability the object-holding paths read. `Supervisor`
 projects it once into `Admission(cache_detached=...)`, and the `SERVER_DRAIN`
@@ -846,7 +848,7 @@ drain and recovery fields for maintenance decisions.
 `stopping`, `accounting`, `restarting` — advancing at most one step per tick.
 Its calls are bounded and its retries delayed. An automatic transaction whose
 retained tokens attribution returned before the stop has lost its premise:
-`recovery_abandon.premise_lapsed` detects it in `quiescing` or `stopping`, and
+`CacheRecovery.premise_lapsed` detects it in `quiescing` or `stopping`, and
 `recovery_abandon.retire` clears the barrier, queues a start (a no-op while the
 unit still runs), releases the recovery hold and finishes the transaction, so
 the cache is never stopped for work admission no longer holds. The accounting

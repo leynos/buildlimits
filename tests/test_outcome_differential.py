@@ -4,6 +4,7 @@ import tempfile
 import typing as typ
 from pathlib import Path
 
+from admission_drain_helpers import release_for
 from differential_trace_test_helpers import (
     CompletingStatistics,
     Trace,
@@ -123,7 +124,7 @@ class DifferentialMachine(RuleBasedStateMachine):
         self._empty(draining)
         self._end(completed, _CLEAN_EXIT)
         self._empty(completed)
-        self._apply("server_activity", (0,))
+        self._release_server(0)
         for now in (1.1, 1.2, 2.3, 2.4):
             self._advance_to(now)
         self.requests += 1
@@ -178,10 +179,21 @@ class DifferentialMachine(RuleBasedStateMachine):
         if group_id is not None:
             self._empty(group_id)
 
+    def _release_server(self, active_compiles: int) -> list[Effect]:
+        """Release the groups one reading selects in both admissions."""
+        produced: list[Effect] = []
+        for trace in (self.enabled, self.disabled):
+            produced = release_for(trace.world.admission, active_compiles)
+            trace.observe("release_drained", (active_compiles,), produced)
+        assert self.enabled.dispatched_effects == self.disabled.dispatched_effects, (
+            "release dispatches identical effects with recording on and off"
+        )
+        return produced
+
     @rule(active_compiles=st.integers(min_value=0, max_value=3))
     def server_activity(self, active_compiles: int) -> None:
         """Poll the server's load in both admissions."""
-        self._apply("server_activity", (active_compiles,))
+        self._release_server(active_compiles)
 
     @invariant()
     def recording_preserves_the_authority_trace(self) -> None:

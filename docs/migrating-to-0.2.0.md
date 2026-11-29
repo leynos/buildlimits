@@ -51,9 +51,11 @@ A cached group's `SERVER_DRAIN` token is now returned when the live sccache
 server shows no compiler work beyond what the other cached groups can own,
 without stopping the server. Start-up and the recovery transaction still
 require a verified stopped and empty service. The `drain_fault` text and the
-release journal wording change accordingly; automation should keep keying on
-`drain_fault_kind`, `server_drain` and the recovery outlook rather than on the
-free text. The decision and its residual risks are recorded in
+release journal wording change accordingly, and the `drain_operation` metric
+label for the live probe is now `drain_probe` (`accounted_cache` remains
+accepted for journals recorded before the change). Automation should keep
+keying on `drain_fault_kind`, `server_drain` and the recovery outlook rather
+than on the free text. The decision and its residual risks are recorded in
 [ADR 012](adrs/adr-0012-attributed-server-drain-release.md), with the operator
 procedure in the
 [users' guide](users-guide.md#recover-a-retained-managed-cache).

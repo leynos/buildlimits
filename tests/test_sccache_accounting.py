@@ -22,7 +22,11 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
-def _server(properties: dict[str, str]) -> ManagedSccache:
+def _server(
+    properties: dict[str, str],
+    *,
+    root_counter: cabc.Callable[[int, cabc.Sequence[int]], int] | None = None,
+) -> ManagedSccache:
     """Provide fixed manager properties without invoking an external command."""
 
     def runner(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -31,7 +35,10 @@ def _server(properties: dict[str, str]) -> ManagedSccache:
         return subprocess.CompletedProcess(list(argv), 0, text, "")
 
     return ManagedSccache(
-        "fixture.service", Path("/fixture/socket"), UserManager(runner)
+        "fixture.service",
+        Path("/fixture/socket"),
+        UserManager(runner),
+        root_counter=root_counter,
     )
 
 
@@ -154,12 +161,14 @@ def test_drain_reading_counts_live_work_without_a_stop(
 ) -> None:
     """A live service answers with its visible trees instead of refusing."""
     fixture_cgroup(tmp_path, monkeypatch, "4242\n")
-    monkeypatch.setattr(sccache, "count_children", lambda _parent, _members: 2)
-    server = _server({
-        "MainPID": "4242",
-        "ControlGroup": "/fixture.service",
-        "ActiveState": "active",
-    })
+    server = _server(
+        {
+            "MainPID": "4242",
+            "ControlGroup": "/fixture.service",
+            "ActiveState": "active",
+        },
+        root_counter=lambda _parent, _members: 2,
+    )
     assert server.drain_observation() == DrainObservation(2, is_verified_empty=False), (
         "a live service reports its visible trees without a stop"
     )

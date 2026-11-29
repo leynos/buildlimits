@@ -39,7 +39,7 @@ class DrainMetrics:
         *,
         summary: SuccessSummary | None = None,
     ) -> None:
-        """Reset five fixed operation counters for this supervisor lifetime."""
+        """Reset one counter per fixed drain operation for this lifetime."""
         self._port = port if port is not None else Metrics()
         self._summary = summary if summary is not None else SuccessSummary()
         self._attempts = dict.fromkeys(VOCABULARIES["drain_operation"], 0)
@@ -59,7 +59,7 @@ class DrainMetrics:
         Parameters
         ----------
         operation : str
-            One of the five fixed drain operations; unknown operations execute
+            One of the fixed drain operations; unknown operations execute
             without allocating observer state or emitting a label.
         action : Callable[[], T]
             Existing control or probe operation.
