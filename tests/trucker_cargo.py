@@ -172,9 +172,15 @@ def cargo_environment(
         The environment, including the adapter as ``RUSTC_WRAPPER``.
     """
     env = dict(harness.env)
-    # A host-exported target or wrapper setting must not change the fixture's
-    # layout or put another cache in front of the adapter.
-    for key in ("CARGO_BUILD_TARGET", "CARGO_TARGET_DIR"):
+    # A host-exported target, wrapper or build-flag setting must not change the
+    # fixture's layout or make the compiler reject its own invocation.
+    for key in (
+        "CARGO_BUILD_RUSTFLAGS",
+        "CARGO_BUILD_TARGET",
+        "CARGO_ENCODED_RUSTFLAGS",
+        "CARGO_TARGET_DIR",
+        "RUSTFLAGS",
+    ):
         env.pop(key, None)
     env.update({
         "RUSTC": rustc,

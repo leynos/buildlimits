@@ -223,18 +223,25 @@ def test_real_trucker_keeps_compiler_and_gc_helper_in_the_scope(
             status, output = end_scope(run.scope)
             assert status == 0, output
             # The collection helper outlives the wrapper, so the scope is not
-            # empty when the client returns. Waiting for it is what makes the
-            # sighting below evidence rather than a race.
+            # empty when the client returns. Waiting for it keeps the watcher
+            # armed for the whole collection window.
             wait_for_empty(record["cgroup"])
     finally:
         stop.set()
         watcher.join(timeout=5)
 
-    helpers = [pid for pid, line in sightings.items() if line == record["cgroup"]]
-    assert helpers, (
-        "no automatic collection helper was observed in the scope: "
-        f"{sightings}; store log: {store_log(run.cache_home)}"
+    misplaced = [pid for pid, line in sightings.items() if line != record["cgroup"]]
+    assert not misplaced, (
+        "collection helpers ran outside the admitted scope: "
+        f"{misplaced}; store log: {store_log(run.cache_home)}"
     )
+    helpers = [pid for pid, line in sightings.items() if line == record["cgroup"]]
+    if not helpers:
+        pytest.fail(
+            "the collection helper was not observed, so its placement is "
+            f"unverified: {sightings}; store log: {store_log(run.cache_home)}",
+            pytrace=False,
+        )
 
 
 def test_real_trucker_scope_cancellation_leaves_no_processes(
