@@ -482,14 +482,14 @@ Each module owns one decision. This table is the single module inventory.
 | `outcome_archive_run`                                                              | Performing one plan entry by entry, with quarantine and completed-work recovery                                                                                                                                                                                  |
 | `outcome_archive_evict`                                                            | Applying one plan's trims and deletions oldest-first, with quarantine and fault reporting                                                                                                                                                                        |
 | `outcome_archive_evictions`                                                        | The closed eviction-cause vocabulary and the counters a report renders                                                                                                                                                                                           |
-| `outcome_archive_retain`                                                           | Bounded follow-up passes, the settled snapshot pair, and the retention-only operation that never compresses                                                                                                                                                      |
+| `outcome_archive_retain`                                                           | Bounded follow-up passes and the retention-only operation that never compresses; the settled snapshot lives in `outcome_segment_inventory`                                                                                                                       |
 | `outcome_archive_verify`                                                           | Streaming XZ write and verification, and the closed segment-fault reasons                                                                                                                                                                                        |
 | `outcome_archive_trim`                                                             | Prefix-trim policy and the policy-drop measurement a byte allowance composes with                                                                                                                                                                                |
 | `outcome_archive_rows`                                                             | Decodes one segment's rows, tolerating a torn tail, and walks its records under the closed fault reasons                                                                                                                                                         |
 | `outcome_archive_allowance`                                                        | Composing a byte allowance with a trim's count and age rules, and pricing the document a plain rewrite emits                                                                                                                                                     |
 | `outcome_archive_encode`                                                           | Verified temporary archives and the sidecars that describe them                                                                                                                                                                                                  |
 | `outcome_archive_quarantine`                                                       | Quarantine moves for files an archive run cannot trust                                                                                                                                                                                                           |
-| `outcome_archive_files`                                                            | Per-segment archive, release, heal, trim, delete and quarantine operations                                                                                                                                                                                       |
+| `outcome_archive_files`                                                            | Per-segment archive, release, heal, trim, delete and quarantine operations; duplicate-sequence reconciliation lives in `outcome_archive_reconcile`                                                                                                               |
 | `outcome_archive_replace`                                                          | The replacement marker an archive rewrite leaves until a sidecar describes the bytes that were published                                                                                                                                                         |
 | `outcome_archive_lock`                                                             | The archive lock and the disk-headroom guard for one run                                                                                                                                                                                                         |
 | `outcome_archive_fs`                                                               | Private file primitives: no-follow opens, exclusive temporaries, no-clobber publication, descriptor-relative removal and atomic state writes                                                                                                                     |
@@ -1309,15 +1309,17 @@ directory and `remove_private_files` unlinks from it, both by descriptor and
 never by re-opening the path, so a path swapped after validation cannot
 redirect the listing or the removal to another directory.
 
-`outcome_archive_files` owns the per-segment operations: archive, reconcile,
-heal, trim, delete and quarantine. `outcome_archive_quarantine` performs the
-quarantine moves for files a run cannot trust, and `outcome_archive_run`
-performs one plan entry by entry: reconcile, stale-marker removal, sealed
-metadata repair, archive or in-place trim, heal, orphan cleanup and eviction,
-each step credited to the entry it names. A pass that returns before its
-eviction steps, because a segment fault quarantined an earlier entry, records
-the quarantined history so the caller rebuilds the plan from the store as it
-now stands rather than crediting steps that never ran.
+`outcome_archive_files` owns the per-segment operations: archive, release,
+heal, trim, delete and quarantine. `outcome_archive_reconcile` owns
+`reconcile_duplicate`, which settles a sealed source whose archive was already
+published. `outcome_archive_quarantine` performs the quarantine moves for files
+a run cannot trust, and `outcome_archive_run` performs one plan entry by entry:
+reconcile, stale-marker removal, sealed metadata repair, archive or in-place
+trim, heal, orphan cleanup and eviction, each step credited to the entry it
+names. A pass that returns before its eviction steps, because a segment fault
+quarantined an earlier entry, records the quarantined history so the caller
+rebuilds the plan from the store as it now stands rather than crediting steps
+that never ran.
 
 The segment contract is defined by `outcome_segments`, which owns naming and
 layout only; `outcome_segment_sidecar` defines the record that describes one
@@ -1398,9 +1400,11 @@ writes `segment-NNNNNNNNNNNN.jsonl.removed.cancelled` through
 `outcome_segment_removed.withdraw_removal`. `removed_sequences` ignores a
 sequence that has a cancellation record, so the leftover marker is inert, and
 `clear_covered` removes both records once the sequence is below the recorded
-floor. A failure of both withdrawal routes propagates as a maintenance fault,
-so a survived sequence is never excused by the record of a removal that did not
-happen.
+floor. If both withdrawal routes fail, the fault propagates and the marker
+remains: a later run withdraws it only while the sequence is still held, so a
+sequence that is lost before that run can be excused by the leftover marker
+until the floor covers it. The maintenance fault is what tells an operator the
+store's removal records are not trustworthy in that window.
 
 A firing's clock reading is guarded across runs. `outcome_archive_clock_guard`
 reads the wall clock and `CLOCK_BOOTTIME` together with the boot identity, and

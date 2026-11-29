@@ -17,6 +17,7 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.outcome_retention import RetentionPolicy
     from buildlimits.outcome_segments import SegmentLayout
+    from buildlimits.outcome_store_clock import BootState
 
 type ActionName = typ.Literal[
     "archived",
@@ -86,6 +87,10 @@ class ArchiveContext:
         ``clock_skew`` so an inspection can report the decision without acting
         on it.
     clock_baseline_unreadable : bool
+        Whether the persisted baseline could not be read.
+    clock_boot_state : BootState
+        How this firing's boot-clock sources answered; a source that is
+        unavailable or unreadable applies no guard.
         Whether the persisted clock baseline could not be read for an
         environmental reason. The guard applies no comparison, and the report
         names the fault rather than presenting the baseline as absent.
@@ -108,6 +113,7 @@ class ArchiveContext:
     clock_skew: bool = False
     suppress_age: bool = False
     clock_baseline_unreadable: bool = False
+    clock_boot_state: BootState = "recorded"
     clock: cabc.Callable[[], dt.datetime] = utc_now
     quarantine_token: cabc.Callable[[], str] = _required_token
     on_retry: cabc.Callable[[str, int, str], None] = ignore_retry

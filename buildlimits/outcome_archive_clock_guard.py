@@ -23,6 +23,8 @@ undisturbed next firing resumes age eviction.
 import dataclasses as dc
 import typing as typ
 
+from buildlimits.outcome_store_clock import BootReading, BootState
+
 if typ.TYPE_CHECKING:
     import datetime as dt
 
@@ -57,27 +59,79 @@ class ClockReading:
         The UTC wall time the firing started at.
     boottime : float | None
         Seconds since boot including suspend, or None when unavailable.
+    boot_state : BootState
+        How the two boot-clock sources answered: ``recorded`` when both
+        carried a value, ``unavailable`` when the platform has no source, and
+        ``unreadable`` when a source exists but its read failed.
     """
 
     boot_id: str | None
     wall: dt.datetime
     boottime: float | None
+    boot_state: BootState = "recorded"
 
 
 def observe(
     *,
     wall: dt.datetime,
-    boot_id: str | None,
-    boottime: float | None,
+    boot_id: BootReading[str] | str | None,
+    boottime: BootReading[float] | float | None,
 ) -> ClockReading:
     """Build one firing's reading from the clocks the caller supplied.
+
+    A bare string, float or None is accepted as well as a stateful reading, so
+    a caller that has no state to describe (a test or a reconstructed record)
+    can still build one. Two bare values are ``recorded``; a bare None is
+    ``unavailable``.
 
     Returns
     -------
     ClockReading
         The reading the baseline comparison uses.
     """
-    return ClockReading(boot_id=boot_id, wall=wall, boottime=boottime)
+    identity = _as_reading(boot_id)
+    seconds = _as_reading(boottime)
+    return ClockReading(
+        boot_id=identity.value,
+        wall=wall,
+        boottime=seconds.value,
+        boot_state=_boot_state(identity.state, seconds.state),
+    )
+
+
+def _as_reading[ValueT](
+    value: BootReading[ValueT] | ValueT | None,
+) -> BootReading[ValueT]:
+    """Normalize one caller-supplied clock source to a stateful reading.
+
+    Returns
+    -------
+    BootReading[ValueT]
+        The reading, with a state the caller may have supplied.
+    """
+    if isinstance(value, BootReading):
+        return value
+    if value is None:
+        return BootReading(None, "unavailable")
+    return BootReading(value, "recorded")
+
+
+def _boot_state(*states: BootState) -> BootState:
+    """Combine the states of the two boot-clock sources.
+
+    An unreadable source outranks an unavailable one: the report names the
+    harder fault when both applied.
+
+    Returns
+    -------
+    BootState
+        The state the report carries.
+    """
+    if "unreadable" in states:
+        return "unreadable"
+    if "unavailable" in states:
+        return "unavailable"
+    return "recorded"
 
 
 def is_skewed(previous: ClockReading | None, current: ClockReading) -> bool:

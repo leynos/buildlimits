@@ -10,9 +10,15 @@ insufficient data rather than a result. A timer-facing archiver,
 `build-limits-outcome-archive`, moves closed cache-outcome history into
 verified XZ archives and applies the retention policy; it too is opt-in, and a
 host that writes none of its keys keeps the single-file store it has today. The
-wheel still contains only `buildlimits`, and no existing threshold,
-configuration key, status document or metric field changes; the retention and
-archive keys are new and optional.
+same command also gains a `retain` subcommand that enforces retention without
+archiving sealed sources. The wheel still contains only `buildlimits`, and no
+existing threshold, configuration key, status document or metric field changes.
+The retention and archive keys are new and optional, and the report, state and
+metric additions are additive: `operation`, `clock_skew`,
+`clock_baseline_unreadable`, `clock_boot_state`, `sealed_replacing`,
+`baseline_written`, `markers_cleared`, `sealed_repair` and `stale_marker`, the
+`retention_run` event and the `last-retain.json` document. A reader that
+ignores the new fields sees the same values it did before.
 
 The supervisor's journal does change. A plain line per admission and per clean
 finish is no longer written by default, and repeated drain successes are
@@ -29,20 +35,20 @@ behaviour is described under
 
 ## What changes
 
-| Area           | In 0.1.0                                      | In 0.2.0                                                                          |
-| -------------- | --------------------------------------------- | --------------------------------------------------------------------------------- |
-| Wheel contents | `buildlimits`                                 | `buildlimits` (unchanged)                                                         |
-| Source tree    | `buildlimits/`, `tests/`                      | Adds `modelcheck/` and `models/`                                                  |
-| Make targets   | Build, test, lint, release                    | Adds `fizzbee`, `model-fidelity`, `model-check` and `outcome-archive-bench`       |
-| Command line   | `build-limits-*` scripts                      | Adds `python -m modelcheck check` and `drift`, and `build-limits-outcome-archive` |
-| Configuration  | Supervisor keys as documented                 | Adds optional `cache_outcomes_max_*` and `cache_outcomes_archive_*` keys          |
-| Store layout   | One active `cache-outcomes.jsonl`             | Adds sealed and archive segments when archiving is enabled                        |
-| Dependencies   | Runtime and development set                   | Unchanged; the checker is an external pinned binary                               |
-| CI             | Pull-request and release                      | Adds a fidelity job per pull request and a nightly run                            |
-| Journal lines  | One line per admission and per finish         | Routine lines only when requested                                                 |
-| Drain progress | One `drain_progress` record per drain success | Repeated successes summarized                                                     |
-| Journal switch | None                                          | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                 |
-| Prediction     | None                                          | Adds opt-in `predict-dataset` and `predict-benchmark`                             |
+| Area           | In 0.1.0                                      | In 0.2.0                                                                                                                             |
+| -------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Wheel contents | `buildlimits`                                 | `buildlimits` (unchanged)                                                                                                            |
+| Source tree    | `buildlimits/`, `tests/`                      | Adds `modelcheck/` and `models/`                                                                                                     |
+| Make targets   | Build, test, lint, release                    | Adds `fizzbee`, `model-fidelity`, `model-check` and `outcome-archive-bench`                                                          |
+| Command line   | `build-limits-*` scripts                      | Adds `python -m modelcheck check` and `drift`, and `build-limits-outcome-archive` with its `run`, `retain` and `inspect` subcommands |
+| Configuration  | Supervisor keys as documented                 | Adds optional `cache_outcomes_max_*` and `cache_outcomes_archive_*` keys                                                             |
+| Store layout   | One active `cache-outcomes.jsonl`             | Adds sealed and archive segments when archiving is enabled                                                                           |
+| Dependencies   | Runtime and development set                   | Unchanged; the checker is an external pinned binary                                                                                  |
+| CI             | Pull-request and release                      | Adds a fidelity job per pull request and a nightly run                                                                               |
+| Journal lines  | One line per admission and per finish         | Routine lines only when requested                                                                                                    |
+| Drain progress | One `drain_progress` record per drain success | Repeated successes summarized                                                                                                        |
+| Journal switch | None                                          | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                                                                    |
+| Prediction     | None                                          | Adds opt-in `predict-dataset` and `predict-benchmark`                                                                                |
 
 _Table 1: What 0.2.0 adds._
 
@@ -180,6 +186,17 @@ the first time, unless the pinned version or digest changes.
    changes admission or token accounting, and a host that writes none of the
    retention keys keeps its single-file store.
 
+9. Optionally provision the retention-only timer after the archive timer. It
+   runs `build-limits-outcome-archive retain`, which applies the same
+   `cache_outcomes_max_*` bounds without compressing sealed history, so a host
+   that wants the bounds enforced without paying for XZ can run it instead. It
+   takes the same archive lock, so the two timers cannot interleave, and a
+   firing that cannot take the lock reports `busy`. The service and timer are
+   described under
+   [Enforce retention without archiving](users-guide.md#enforce-retention-without-archiving).
+   Provision it after the archive timer, because the archive service's state
+   and report are the ones a later archive firing reads.
+
 ## What does not need to change
 
 Admission, FIFO order, token accounting, cache composition, recovery,
@@ -239,6 +256,13 @@ trace for the same configuration.
 The JSON record names the kind of result each failed run produced, and a run
 that reported no exploration time of its own carries the time the harness
 waited for it under a separate field rather than as the checker's duration.
+
+The outcome archiver writes its latest result beside its archives: `run` writes
+`last-run.json` and `retain` writes `last-retain.json`, and both publish a
+metric event with the same fields (`archive_run` and `retention_run`
+respectively). Both operations withhold age eviction for one firing after the
+wall clock jumps by more than a day relative to `CLOCK_BOOTTIME`, and report
+the decision as `clock_skew`.
 
 ## Rollback
 

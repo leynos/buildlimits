@@ -199,7 +199,7 @@ def write_floor(layout: SegmentLayout, floor: int, report: RunReport) -> None:
 
 def write_floor_after_failure(
     layout: SegmentLayout, floor: int, report: RunReport
-) -> None:
+) -> bool:
     """Give the retention floor a second attempt after the state write failed.
 
     The retention pass has already deleted every sequence the floor advances
@@ -223,8 +223,15 @@ def write_floor_after_failure(
         The retention floor to record.
     report : RunReport
         The measurements the floor document describes.
+
+    Returns
+    -------
+    bool
+        Whether a record now holds the floor. False means both the primary and
+        the pending record refused it, so a caller must not treat the deletions
+        as recorded.
     """
-    _keep_floor(layout, _floor_document(floor, report))
+    return _keep_floor(layout, _floor_document(floor, report))
 
 
 def contiguous_floor(start: int, deleted: cabc.Iterable[int]) -> int:
@@ -314,7 +321,7 @@ def write_deleted_floor(
     )
 
 
-def _keep_floor(layout: SegmentLayout, document: dict[str, object]) -> None:
+def _keep_floor(layout: SegmentLayout, document: dict[str, object]) -> bool:
     """Record a floor without raising when no record can be installed.
 
     The primary record is tried first because that is the document a reader
@@ -331,16 +338,24 @@ def _keep_floor(layout: SegmentLayout, document: dict[str, object]) -> None:
         The store's segment layout.
     document : dict[str, object]
         The floor document to install.
+
+    Returns
+    -------
+    bool
+        Whether either record now holds the floor.
     """
     try:
         outcome_archive_fs.atomic_write_json(layout.retention_file, document)
     except OSError:
-        with contextlib.suppress(OSError):
+        try:
             outcome_archive_fs.atomic_write_json(
                 layout.pending_retention_file, document
             )
-        return
+        except OSError:
+            return False
+        return True
     _clear_pending(layout)
+    return True
 
 
 def _clear_pending(layout: SegmentLayout) -> None:

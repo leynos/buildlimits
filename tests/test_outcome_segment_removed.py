@@ -348,3 +348,26 @@ def test_an_uninspectable_sequence_keeps_its_marker_and_reports(
     assert (files.archive_dir / removed_marker_name(1)).exists(), (
         "an unknown sequence keeps the record for the next run"
     )
+
+
+def test_a_removal_after_a_cancellation_is_recorded_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancellation only voids the marker it answered, not later removals."""
+    files = _marked_archive(tmp_path, monkeypatch)
+    withdraw_removal(files.archive_dir, 1)
+    assert removed_sequences(files.archive_dir) == frozenset(), (
+        "the first marker is inert"
+    )
+    monkeypatch.undo()
+
+    record_removal(files.archive_dir, 1)
+
+    assert removed_sequences(files.archive_dir) == frozenset({1}), (
+        "the later removal is reported"
+    )
+    (files.sealed_dir / segment_name(1)).unlink(missing_ok=True)
+    inventory = read_inventory(files, retention_floor=1)
+    floor = _recomputed_floor(files)
+    assert 1 not in inventory.gaps, "the marker explains the absence"
+    assert floor == 2, "the floor treats the sequence as removed on purpose"

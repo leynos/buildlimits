@@ -83,9 +83,10 @@ def test_an_unavailable_boot_identity_is_reported_as_unknown(
 
     monkeypatch.setattr(outcome_store_clock, "BOOT_ID_PATH", _Unreadable())
 
-    assert outcome_store_clock.system_boot_id() is None, (
-        "an unreadable boot identity is unknown, not an empty string"
-    )
+    reading = outcome_store_clock.system_boot_id()
+
+    assert reading.value is None, "no identity is invented"
+    assert reading.state == "unreadable", "the failed read is named as unreadable"
 
 
 def test_an_unavailable_boot_clock_is_reported_as_unknown(
@@ -103,9 +104,10 @@ def test_an_unavailable_boot_clock_is_reported_as_unknown(
     monkeypatch.setattr(time, "CLOCK_BOOTTIME", 1, raising=False)
     monkeypatch.setattr(time, "clock_gettime", refuse)
 
-    assert outcome_store_clock.system_boottime() is None, (
-        "an unavailable clock is unknown, not zero"
-    )
+    reading = outcome_store_clock.system_boottime()
+
+    assert reading.value is None, "no reading is invented"
+    assert reading.state == "unreadable", "the failed read is named as unreadable"
 
 
 def test_a_platform_without_a_boot_clock_reads_no_time(
@@ -118,9 +120,10 @@ def test_a_platform_without_a_boot_clock_reads_no_time(
 
     monkeypatch.setattr(time, "CLOCK_BOOTTIME", None, raising=False)
 
-    assert outcome_store_clock.system_boottime() is None, (
-        "an absent boot clock is unknown, not zero"
-    )
+    reading = outcome_store_clock.system_boottime()
+
+    assert reading.value is None, "no reading is invented"
+    assert reading.state == "unavailable", "the absent clock is named"
 
 
 def test_the_host_boot_identity_and_boot_clock_are_readable() -> None:
@@ -130,5 +133,7 @@ def test_the_host_boot_identity_and_boot_clock_are_readable() -> None:
     identity = outcome_store_clock.system_boot_id()
     boottime = outcome_store_clock.system_boottime()
 
-    assert isinstance(identity, str) and identity, "the host names its boot"
-    assert boottime is not None and boottime >= 0, "the boot clock has advanced"
+    assert identity.state == "recorded", "the host names its boot"
+    assert isinstance(identity.value, str) and identity.value, "with a value"
+    assert boottime.state == "recorded", "the boot clock is readable"
+    assert boottime.value is not None and boottime.value >= 0, "and has advanced"

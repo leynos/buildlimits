@@ -74,6 +74,7 @@ def guarded(
             clock_skew=skew,
             suppress_age=skew and not selected.dry_run,
             clock_baseline_unreadable=baseline.state == "unreadable",
+            clock_boot_state=reading.boot_state,
         ),
         reading=reading,
     )

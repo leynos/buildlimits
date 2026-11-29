@@ -88,3 +88,21 @@ def test_a_cleanup_failure_keeps_the_reason_that_stopped_the_run(
     assert report.maintenance.markers_cleared is False, (
         "the cleanup fault is still recorded"
     )
+
+
+def test_markers_are_kept_when_no_floor_record_is_durable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A floor that could not be installed leaves its records for a retry."""
+    files = marked_sealed_source(tmp_path, 1)
+    monkeypatch.setattr(outcome_archive_state, "write_floor", refuse)
+    monkeypatch.setattr(
+        outcome_archive_state, "write_floor_after_failure", lambda *_a, **_k: False
+    )
+
+    report = retain(tmp_path, policy(1_000_000, max_age_days=0, max_bytes=1))
+
+    assert report.reason == "state_write_failed", "the state fault is reported"
+    assert (files.archive_dir / "segment-000000000001.jsonl.removed").exists(), (
+        "the marker is kept while no floor record is durable"
+    )

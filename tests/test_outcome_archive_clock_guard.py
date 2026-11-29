@@ -15,12 +15,14 @@ from outcome_archive_helpers import NOW, document, layout, policy
 from outcome_sealed_helpers import sealed_source, sealed_source_exists
 from outcome_test_helpers import attributed_record
 
+from buildlimits import outcome_archive_clock_guard
 from buildlimits.outcome_archive import RunOptions, run_archive, run_retain
 from buildlimits.outcome_archive_clock_guard import ClockReading, is_skewed
 from buildlimits.outcome_archive_clock_state import (
     read_baseline,
 )
 from buildlimits.outcome_segments import CLOCK_BASELINE_NAME
+from buildlimits.outcome_store_clock import BootReading
 
 if typ.TYPE_CHECKING:
     import pytest
@@ -115,8 +117,8 @@ def retain(
         RunOptions(
             now=reading.wall,
             dry_run=dry_run,
-            boot_id=lambda: reading.boot_id,
-            boottime=lambda: reading.boottime,
+            boot_id=lambda: BootReading(reading.boot_id, "recorded"),
+            boottime=lambda: BootReading(reading.boottime, "recorded"),
         ),
     )
 
@@ -219,6 +221,31 @@ def test_a_reboot_applies_no_guard_and_records_a_new_baseline(tmp_path: Path) ->
     )
 
 
+def test_an_unavailable_boot_source_is_named_in_the_report(tmp_path: Path) -> None:
+    """A source the platform does not publish is reported, not hidden."""
+    reading = outcome_archive_clock_guard.observe(
+        wall=NOW,
+        boot_id=BootReading(None, "unavailable"),
+        boottime=BootReading(BOOTTIME, "recorded"),
+    )
+    sealed_source(tmp_path, 1, (FRESH,))
+
+    report = run_retain(
+        layout(tmp_path),
+        no_age(),
+        RunOptions(
+            now=NOW,
+            boot_id=lambda: BootReading(None, "unavailable"),
+            boottime=lambda: BootReading(BOOTTIME, "recorded"),
+        ),
+    )
+
+    assert reading.boot_state == "unavailable", "the reading names the state"
+    assert report.clock_boot_state == "unavailable", (
+        "the report names the source that applied no guard"
+    )
+
+
 def test_a_retained_dry_run_reports_the_decision_without_withholding(
     tmp_path: Path,
 ) -> None:
@@ -250,7 +277,11 @@ def test_an_archive_run_shares_the_same_clock_guard(tmp_path: Path) -> None:
     run_archive(
         layout(tmp_path),
         no_age(),
-        RunOptions(now=NOW, boot_id=lambda: BOOT, boottime=lambda: BOOTTIME),
+        RunOptions(
+            now=NOW,
+            boot_id=lambda: BootReading(BOOT, "recorded"),
+            boottime=lambda: BootReading(BOOTTIME, "recorded"),
+        ),
     )
     sealed_source(tmp_path, 2, (EXPIRED,))
 
@@ -259,8 +290,8 @@ def test_an_archive_run_shares_the_same_clock_guard(tmp_path: Path) -> None:
         policy(1_000_000, max_age_days=30, max_bytes=0),
         RunOptions(
             now=NOW + dt.timedelta(days=2),
-            boot_id=lambda: BOOT,
-            boottime=lambda: BOOTTIME + 0.5 * DAY,
+            boot_id=lambda: BootReading(BOOT, "recorded"),
+            boottime=lambda: BootReading(BOOTTIME + 0.5 * DAY, "recorded"),
         ),
     )
 

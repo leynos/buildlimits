@@ -11,7 +11,12 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits.outcome_archive_context import ignore_retry
-from buildlimits.outcome_store_clock import system_boot_id, system_boottime
+from buildlimits.outcome_store_clock import (
+    BootReading,
+    BootState,
+    system_boot_id,
+    system_boottime,
+)
 from buildlimits.utc_text import utc_now
 
 if typ.TYPE_CHECKING:
@@ -56,10 +61,10 @@ class RunOptions:
         Whether to plan without changing any file.
     clock : Callable[[], datetime]
         The clock for the run's start when ``now`` is None, and each finish.
-    boot_id : Callable[[], str | None]
-        The boot identifier this firing's clock reading belongs to.
-    boottime : Callable[[], float | None]
-        The ``CLOCK_BOOTTIME`` reading that follows suspended time.
+    boot_id : Callable[[], BootReading[str]]
+        The boot identifier source this firing's clock reading belongs to.
+    boottime : Callable[[], BootReading[float]]
+        The ``CLOCK_BOOTTIME`` source that follows suspended time.
     on_retry : Callable[[str, int, str], None]
         Receives each retried reading's operation, attempt and closed category.
     metrics : MetricsPort | None
@@ -72,8 +77,8 @@ class RunOptions:
     now: dt.datetime | None = None
     dry_run: bool = False
     clock: cabc.Callable[[], dt.datetime] = utc_now
-    boot_id: cabc.Callable[[], str | None] = system_boot_id
-    boottime: cabc.Callable[[], float | None] = system_boottime
+    boot_id: cabc.Callable[[], BootReading[str]] = system_boot_id
+    boottime: cabc.Callable[[], BootReading[float]] = system_boottime
     on_retry: cabc.Callable[[str, int, str], None] = ignore_retry
     metrics: MetricsPort | None = None
 
@@ -155,6 +160,10 @@ class RunReport:
         locked run withheld age eviction for it; an inspection only reports the
         decision.
     clock_baseline_unreadable : bool
+        Whether the persisted baseline could not be read.
+    clock_boot_state : BootState
+        How the firing's boot-clock sources answered. An unavailable or
+        unreadable source applies no guard and is named here.
         Whether the persisted baseline could not be read for an environmental
         reason, so no comparison was possible.
     started_at : datetime
@@ -219,6 +228,7 @@ class RunReport:
     operation: Operation = "archive"
     clock_skew: bool = False
     clock_baseline_unreadable: bool = False
+    clock_boot_state: BootState = "recorded"
     dry_run: bool = False
     active_bytes: int = 0
     retained_bytes: int = 0

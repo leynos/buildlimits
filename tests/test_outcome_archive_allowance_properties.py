@@ -26,7 +26,25 @@ NOW = dt.datetime(2026, 11, 19, tzinfo=dt.UTC)
 _ROWS = st.integers(min_value=0, max_value=6)
 _CAP = st.integers(min_value=0, max_value=6)
 _ALLOWANCE = st.integers(min_value=0, max_value=4_000)
+_TAIL = st.sampled_from(["terminated", "unterminated", "fragment"])
 _SETTINGS = settings(deadline=None)
+
+
+def _source(rows: int, tail: str) -> bytes:
+    """Build one document with the requested final-row state.
+
+    Returns
+    -------
+    bytes
+        A terminated document, one whose final newline is missing but whose
+        final row decodes, or one ending in an undecodable fragment.
+    """
+    source = document(records_at(NOW, rows))
+    if tail == "unterminated" and rows:
+        return source[:-1]
+    if tail == "fragment":
+        return source + b'{"torn'
+    return source
 
 
 def _write(source: bytes, trim: Trim) -> bytes:
@@ -43,19 +61,17 @@ def _write(source: bytes, trim: Trim) -> bytes:
 
 
 @_SETTINGS
-@given(rows=_ROWS, cap=_CAP, allowance=_ALLOWANCE, torn=st.booleans())
+@given(rows=_ROWS, cap=_CAP, allowance=_ALLOWANCE, tail=_TAIL)
 def test_a_composed_allowance_keeps_a_suffix_within_its_bound(
-    rows: int, cap: int, allowance: int, torn: bool
+    rows: int, cap: int, allowance: int, tail: str
 ) -> None:
     """The written document fits the allowance, or keeps no record at all.
 
-    A torn final byte is dropped by the reader, so it must not be counted
-    against the allowance; an unterminated final row is terminated by the
-    writer, so its restored newline must be.
+    An undecodable fragment is dropped by the reader, so it must not be
+    counted against the allowance; an unterminated final row is terminated by
+    the writer, so its restored newline must be.
     """
-    source = document(records_at(NOW, rows))
-    if torn and rows:
-        source = source[:-1]
+    source = _source(rows, tail)
     trim = Trim(records=cap, allowed_bytes=allowance, source_bytes=len(source))
 
     composed = composed_trim(LineStream(io.BytesIO(source)), trim, is_compressed=False)
@@ -67,12 +83,12 @@ def test_a_composed_allowance_keeps_a_suffix_within_its_bound(
 
 
 @_SETTINGS
-@given(rows=st.integers(min_value=1, max_value=6), cap=_CAP)
+@given(rows=st.integers(min_value=1, max_value=6), cap=_CAP, tail=_TAIL)
 def test_an_allowance_for_the_normalized_document_keeps_every_policy_row(
-    rows: int, cap: int
+    rows: int, cap: int, tail: str
 ) -> None:
-    """Exact fit keeps every row the count rule retains."""
-    source = document(records_at(NOW, rows))
+    """Exact fit keeps every row the count rule retains, in every tail state."""
+    source = _source(rows, tail)
     trim = Trim(records=cap, allowed_bytes=10**9, source_bytes=len(source))
     composed = composed_trim(LineStream(io.BytesIO(source)), trim, is_compressed=False)
     drops = measure_policy_drops(LineStream(io.BytesIO(source)), trim)
@@ -82,6 +98,6 @@ def test_an_allowance_for_the_normalized_document_keeps_every_policy_row(
 
     archived = _write(source, exact)
 
-    kept = source.splitlines(keepends=True)[0]
-    kept += b"".join(source.splitlines(keepends=True)[cap + 1 :])
-    assert archived == kept, "every policy-kept row survives an exact fit"
+    assert archived == document(records_at(NOW, rows)[cap:]), (
+        "every policy-kept row survives an exact fit, and no fragment does"
+    )

@@ -23,6 +23,7 @@ _EXPECTED_KEYS = {
     "status",
     "clock_skew",
     "clock_baseline_unreadable",
+    "clock_boot_state",
     "dry_run",
     "started_at",
     "finished_at",
@@ -74,6 +75,7 @@ def _report() -> RunReport:
         operation="retain",
         clock_skew=True,
         clock_baseline_unreadable=True,
+        clock_boot_state="unavailable",
         started_at=_NOW,
         finished_at=_LATER,
         dry_run=True,
@@ -116,6 +118,9 @@ def test_the_report_document_has_exactly_the_documented_fields() -> None:
     assert document["clock_skew"] is True, "the clock decision is published"
     assert document["clock_baseline_unreadable"] is True, (
         "a baseline read failure is published too"
+    )
+    assert document["clock_boot_state"] == "unavailable", (
+        "the boot-clock source state is published"
     )
     assert document["dry_run"] is True, "the dry-run marker is published"
     assert document["started_at"] == "2026-11-19T12:00:00Z", "UTC text, not a value"
@@ -184,6 +189,9 @@ def test_the_document_renders_the_integrity_and_state_fields() -> None:
     assert empty["clock_skew"] is False, "a fresh report has no clock decision"
     assert empty["clock_baseline_unreadable"] is False, (
         "a fresh report has no baseline fault"
+    )
+    assert empty["clock_boot_state"] == "recorded", (
+        "a fresh report's boot clock was recorded"
     )
 
 

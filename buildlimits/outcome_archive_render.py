@@ -100,6 +100,10 @@ def _write_maintenance(report: RunReport) -> None:
     be intact beside it.
     """
     maintenance = report.maintenance
+    # A failed record cleanup is independent of the state and baseline writes:
+    # both documents can be installed while the records still need retiring.
+    if not maintenance.markers_cleared:
+        print("removal records: not retired; the next firing retries")
     if maintenance.reason is None:
         # A report that never expected to install state, such as a dry run,
         # says so already; only a fault is printed.
@@ -108,8 +112,6 @@ def _write_maintenance(report: RunReport) -> None:
         print(f"state: not written ({maintenance.reason})")
     elif not maintenance.baseline_written:
         print(f"clock baseline: not written ({maintenance.reason})")
-    elif not maintenance.markers_cleared:
-        print("removal records: not retired; the next firing retries")
 
 
 def _write_clock(report: RunReport) -> None:
@@ -121,6 +123,8 @@ def _write_clock(report: RunReport) -> None:
     """
     if report.clock_baseline_unreadable:
         print("clock baseline: unreadable; no guard was applied")
+    if report.clock_boot_state != "recorded":
+        print(f"boot clock: {report.clock_boot_state}; no guard was applied")
     if not report.clock_skew:
         return
     if report.dry_run:

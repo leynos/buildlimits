@@ -149,6 +149,19 @@ maintenance pass is repaired rather than trusted.
       and the failed-eviction barrier, and retain transitions over generated
       lifecycles. The developer's guide and ADR 010 document the cancellation
       record.
+- [x] EP-6 (formal review round 6): the five inline findings and four
+      pre-merge rows are addressed. The floor's durability now gates record
+      retirement, the plain report prints a cleanup fault independently of the
+      other maintenance branches, and the withdrawal wording states the window
+      in which a leftover marker can still excuse a loss. Boot-clock sources
+      carry an explicit `recorded`/`unavailable`/`unreadable` state through the
+      reading, report, codec and renderer. The persistence step moved to
+      `outcome_archive_persist`, `write_report` was kept as the state writer's
+      name, and the guide's module ownership was corrected. The migration
+      guide documents `retain`, the new fields, `retention_run`,
+      `last-retain.json`, the clock guard and the retain timer step. Property
+      tests now cover all three final-row states, assert every eligible
+      narrow step survives, and cover a removal recorded after a cancellation.
 - [ ] EP-6 (remaining): hosted CI green, CodeRabbit confirmation, readiness,
       merge.
 

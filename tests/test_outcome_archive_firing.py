@@ -24,6 +24,7 @@ from buildlimits import (
 from buildlimits.outcome_archive import RunOptions, run_retain
 from buildlimits.outcome_archive_clock_state import BaselineRead
 from buildlimits.outcome_archive_report import Maintenance, RunReport
+from buildlimits.outcome_store_clock import BootReading
 
 if typ.TYPE_CHECKING:
     import pytest
@@ -144,7 +145,11 @@ def _archive_run_with_boot(store_layout: SegmentLayout) -> RunReport:
     return outcome_archive.run_archive(
         store_layout,
         policy(1_000_000),
-        options=RunOptions(now=NOW, boot_id=lambda: "boot", boottime=lambda: 100.0),
+        options=RunOptions(
+            now=NOW,
+            boot_id=lambda: BootReading("boot", "recorded"),
+            boottime=lambda: BootReading(100.0, "recorded"),
+        ),
     )
 
 
@@ -179,7 +184,11 @@ def _fault_after_the_lock(
     return outcome_archive.run_archive(
         store_layout,
         policy(1_000_000),
-        options=RunOptions(now=NOW, boot_id=lambda: "boot", boottime=lambda: 100.0),
+        options=RunOptions(
+            now=NOW,
+            boot_id=lambda: BootReading("boot", "recorded"),
+            boottime=lambda: BootReading(100.0, "recorded"),
+        ),
     )
 
 
@@ -206,7 +215,11 @@ def test_a_post_lock_fault_reports_the_locked_clock_decision(
 
     monkeypatch.setattr(outcome_archive_clock_state, "read_baseline", read_baseline)
     monkeypatch.setattr(outcome_archive_execute, "execute_locked", _out_of_space)
-    options = RunOptions(now=NOW, boot_id=lambda: "boot", boottime=lambda: 100.0)
+    options = RunOptions(
+        now=NOW,
+        boot_id=lambda: BootReading("boot", "recorded"),
+        boottime=lambda: BootReading(100.0, "recorded"),
+    )
 
     report = run_retain(store_layout, policy(1_000_000), options)
 

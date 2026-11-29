@@ -43,6 +43,7 @@ def report_dict(report: RunReport) -> dict[str, object]:
         "status": report.status,
         "clock_skew": report.clock_skew,
         "clock_baseline_unreadable": report.clock_baseline_unreadable,
+        "clock_boot_state": report.clock_boot_state,
         "dry_run": report.dry_run,
         "started_at": utc_text(report.started_at),
         "finished_at": utc_text(report.finished_at),

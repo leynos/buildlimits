@@ -222,14 +222,17 @@ def test_narrow_keeps_only_the_steps_that_can_still_run(
 
     narrowed = outcome_archive_pending.narrow(plan, done)
 
-    for entry, _policy in narrowed.trims:
-        assert entry.sequence not in removed, "a removed entry is not trimmed"
-        assert entry.sequence not in proven, "a proven-absent entry is not trimmed"
-        assert barrier is None or entry.sequence < barrier, "the barrier holds"
-    for entry in narrowed.deletes:
-        assert entry.sequence not in removed, "a removed entry is not deleted again"
-        assert entry.sequence not in proven, "a proven-absent entry is not deleted"
-        assert barrier is None or entry.sequence < barrier, "the barrier holds"
+    eligible = {
+        sequence
+        for sequence in sequences
+        if sequence not in removed | proven and (barrier is None or sequence < barrier)
+    }
+    assert {entry.sequence for entry, _policy in narrowed.trims} == eligible, (
+        "every eligible trim survives and no ineligible one does"
+    )
+    assert {entry.sequence for entry in narrowed.deletes} == eligible, (
+        "every eligible deletion survives and no ineligible one does"
+    )
 
 
 @settings(deadline=None)

@@ -63,16 +63,26 @@ def record_removal(directory: Path, sequence: int) -> None:
     sequence : int
         The sequence retention is removing.
 
-    Notes
-    -----
-    A marker that cannot be written propagates as `OSError` from the atomic
-    writer. The caller must not unlink before this succeeds, so the fault
-    stops the removal rather than losing the record.
+    Raises
+    ------
+    OSError
+        If the marker cannot be written, or a cancellation record left by an
+        earlier failed withdrawal cannot be removed. The caller must not unlink
+        before this succeeds, so the fault stops the removal rather than
+        losing the record.
     """
     atomic_write_json(
         directory / removed_marker_name(sequence),
         {"schema": 1, "sequence": sequence},
     )
+    try:
+        # A cancellation left by an earlier failed withdrawal would make this
+        # new marker inert, so it is removed once the marker is durable. A
+        # failure to remove it propagates: the marker would not be trusted.
+        remove_private_files(directory, [cancelled_removal_name(sequence)])
+    except OSError as error:
+        msg = "a superseded cancellation record could not be removed"
+        raise OSError(errno.EIO, msg) from error
 
 
 def removed_sequences(directory: Path) -> frozenset[int]:

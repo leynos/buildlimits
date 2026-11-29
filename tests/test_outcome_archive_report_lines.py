@@ -55,6 +55,25 @@ def test_a_failed_record_cleanup_is_named_in_the_plain_report(
     )
 
 
+def test_an_unavailable_boot_clock_is_named_in_the_plain_report(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A boot source that applied no guard is visible to a journal reader."""
+    report = RunReport(
+        status="ok",
+        started_at=_START,
+        finished_at=_START,
+        clock_boot_state="unavailable",
+    )
+
+    write_report(report, as_json=False)
+
+    output = capsys.readouterr().out
+    assert "boot clock: unavailable; no guard was applied" in output, (
+        "the boot-clock state is named"
+    )
+
+
 def test_a_truncated_gap_list_is_named_in_the_plain_report(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
