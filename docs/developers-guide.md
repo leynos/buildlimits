@@ -572,12 +572,12 @@ in the order the caller must carry them out:
   through `RUNNING`, `DRAINING` and, for a cached group that ended abnormally,
   `SERVER_DRAIN`.
 - `server_activity(active_compiles)` releases `SERVER_DRAIN` tokens, oldest
-  first, once the visible compiler trees fit within what the cached groups
-  still running or draining can own; a token covering work beyond that capacity
-  stays held. `server_release.releasable` holds the capacity rule:
-  `released = len(draining) - max(0, active_compiles - other_owners)`, where
-  `other_owners` counts cached `RUNNING` and `DRAINING` groups. Uncached groups
-  cover nothing.
+  first, for the surplus after attributing visible work to the cached groups
+  still running or draining; a token covering work beyond that capacity stays
+  held. `server_release.releasable` holds the capacity rule:
+  `released = max(0, len(draining) - max(0, active_compiles - other_owners))`,
+  where `other_owners` counts cached `RUNNING` and `DRAINING` groups. Uncached
+  groups cover nothing.
 - `health_failed()` refuses queued requests, terminates running groups and
   emits `Shutdown` once they have drained.
 - `begin_closing()` is the graceful stop. It sets `closing`: no token is

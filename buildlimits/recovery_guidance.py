@@ -33,6 +33,11 @@ GUIDANCE: dict[str, str] = {
         "the service is verified stopped and empty, and stopping sccache by "
         "hand does not release them."
     ),
+    "accounting": (
+        "The managed sccache service could not be verified stopped and empty. "
+        "Check the user manager and the service's control group, then re-run "
+        "build-limits-recover; tokens stay held until the proof succeeds."
+    ),
     "restarting": (
         "The managed sccache service could not be restarted, or its recovery "
         "barrier could not be removed, after its work was accounted for. "

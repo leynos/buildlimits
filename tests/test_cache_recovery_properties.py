@@ -135,11 +135,14 @@ def test_the_invariants_name_the_guards_they_protect() -> None:
     production module is a change this module would notice. It is a check on
     the contract's coverage, not on the search.
     """
-    assert GUIDANCE.keys() == {"quiescing", "stopping", "restarting"}, (
-        "the operator guidance covers exactly the phases that can fail"
-    )
-    assert "accounting" not in GUIDANCE, (
-        "accounting waits for proof rather than failing, so it needs no action"
+    assert GUIDANCE.keys() == {
+        "quiescing",
+        "stopping",
+        "accounting",
+        "restarting",
+    }, "the operator guidance covers exactly the phases that can fail"
+    assert "stopped and empty" in GUIDANCE["accounting"], (
+        "an accounting exhaustion names the proof the operator must restore"
     )
     assert sorted(CacheState().verbs) == [], "a fresh double has issued no verbs"
 

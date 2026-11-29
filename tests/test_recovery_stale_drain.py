@@ -192,16 +192,22 @@ def test_accounting_backs_off_a_manager_fault_but_waits_for_live_work(
     )
 
     cache.cache.manager_down = True
-    cache.machine.tick(3.0)
-    document = cache.machine.describe(3.0)
-    assert document["attempts"] == 1, "an unreadable manager is a failed attempt"
-    retry_in = typ.cast("float", document["retry_in"])
-    assert retry_in > 0, "the next read is delayed"
+    now = 3.0
+    for attempt in range(1, cache_recovery.RECOVERY_FAILURE_LIMIT + 1):
+        cache.machine.tick(now)
+        document = cache.machine.describe(now)
+        assert document["attempts"] == attempt, (
+            f"attempt {attempt} is recorded without raising"
+        )
+        retry_in = typ.cast("float", document["retry_in"])
+        assert retry_in > 0, "each failed read delays the next"
+        now += retry_in
+    assert document["pending"] is False, "the phase exhausted its attempts"
 
     cache.cache.manager_down = False
     cache.cache.active = False
-    cache.machine.tick(3.0 + cache_recovery.RECOVERY_RETRY_SECONDS)
-    cache.machine.tick(3.0 + cache_recovery.RECOVERY_RETRY_SECONDS + 1.0)
+    cache.machine.tick(now)
+    cache.machine.tick(now + 1.0)
     assert "start" in cache.cache.verbs, "the verified stop completes the transaction"
 
 
