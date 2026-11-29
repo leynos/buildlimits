@@ -1219,8 +1219,10 @@ inside the group, so an empty scope is the proof itself and the token comes
 back at once. Such a group therefore never waits for a server and every
 detached-only event -- the start-up stop, the drain release, the recovery
 transaction -- is absent in those modes. Trucker also starts background
-helpers; they inherit the group's control group, so the scope is not empty
-while one runs.
+helpers; those launched by the admitted wrapper inherit the group's control
+group, so the scope is not empty while one runs. A build-script stand-in runs
+later under Cargo, outside that group; a collection it starts is not covered by
+the compiler token.
 
 ### Requirements for kache mode
 

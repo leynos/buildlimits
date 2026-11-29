@@ -10,6 +10,7 @@ import subprocess
 
 import pytest
 import trucker_scope
+from trucker_host import _cargo_release
 from trucker_scope import state_from_stat
 
 
@@ -26,6 +27,24 @@ from trucker_scope import state_from_stat
 def test_state_follows_the_last_closing_parenthesis(stat: str, state: str) -> None:
     """A process name with spaces or ``)`` must not shift the state field."""
     assert state_from_stat(stat) == state, f"{stat!r} parsed as {state!r}"
+
+
+@pytest.mark.parametrize(
+    ("text", "release"),
+    [
+        ("cargo 1.100.0 (abc 2026-01-01)\n", (1, 100)),
+        ("cargo 1.99.0 (abc 2025-01-01)\n", (1, 99)),
+        ("cargo 1.100.0-nightly (abc 2026-01-01)\n", (1, 100)),
+        ("not a version\n", None),
+        ("", None),
+    ],
+    ids=["stable", "old", "nightly", "not-a-version", "empty"],
+)
+def test_cargo_release_parses_the_version_line(
+    text: str, release: tuple[int, int] | None
+) -> None:
+    """Cargo's version is validated before the pinned checks run."""
+    assert _cargo_release(text) == release, f"{text!r} parsed as {release!r}"
 
 
 def test_abort_scope_stops_the_unit_when_no_cgroup_was_recorded(

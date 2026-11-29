@@ -148,6 +148,15 @@ the helper out of the inherited cgroup. The scope therefore cannot empty while
 a helper runs, and a token returned for an empty scope covers every process the
 group started.
 
+That guarantee covers helpers launched by the admitted wrapper. Trucker also
+installs stand-ins for eligible third-party build scripts. Cargo runs a
+stand-in later as its own child, outside the compiler group, and a stand-in
+that misses may start a collection helper in Cargo's control group. That helper
+carries no admitted compilation, no compiler token covers it, and it belongs to
+the process tree of the build that started Cargo rather than to the compiler
+group whose store it collects. It may therefore outlive that group. The
+containment claim is limited to the wrapper's own helpers.
+
 The supervisor terminates a group's remaining processes when its leader exits,
 as it does for every group. That termination is what bounds a helper's life
 after a normal completion: a collection that is still running when the wrapper

@@ -9,11 +9,15 @@ compiler group's own scope, exactly as kache's does.
 That one fact gives the backend its shape. No accepted work can outlive the
 group, so a Trucker group returns its token when its scope empties and never
 enters ``SERVER_DRAIN``, the start-up quiesce or the recovery transaction.
-Trucker has no daemon for the supervisor to own, and its background helpers
-inherit the scope: a garbage-collection helper is started in a new Unix process
-group but not a new control group, and the restoration read-ahead helper is a
-plain child. Both therefore die with the scope, and a token cannot return while
-either still runs.
+Trucker has no daemon for the supervisor to own, and the helpers it starts
+from the admitted wrapper inherit the scope: a garbage-collection helper is
+started in a new Unix process group but not a new control group, and the
+restoration read-ahead helper is a plain child. Both therefore die with the
+scope, and a token cannot return while either still runs. Trucker also
+installs stand-ins for eligible third-party build scripts; Cargo runs those
+later outside the compiler group, so a collection they start belongs to
+Cargo's process tree rather than to the group and carries no admitted
+compilation.
 
 The store is ``$XDG_CACHE_HOME/trucker``, or ``$HOME/.cache/trucker`` when the
 variable is unset. The inspected release has no ``TRUCKER_CACHE_DIR`` or
@@ -123,8 +127,9 @@ class Trucker:
 
         The group's ``XDG_CACHE_HOME`` is the home health resolved, so the
         build writes the store that was checked. ``TRUCKER_CACHE_SIZE`` and
-        every other ``TRUCKER_*`` setting are forwarded unchanged; only the
-        other supported caches' operational variables are dropped.
+        every other public ``TRUCKER_*`` setting are forwarded unchanged; the
+        other supported caches' operational variables and Trucker's own
+        internal helper variables are dropped.
 
         Parameters
         ----------
@@ -154,6 +159,15 @@ class Trucker:
         composed_argv, composed = cache_paths.compose_client(
             self.executable, argv, env, drop_prefixes=("SCCACHE_", "KACHE_")
         )
+        # These are internal to Trucker's own helpers: a caller that leaked
+        # either one would make the launched wrapper act as a reader or a
+        # linker instead of a compiler. Public TRUCKER_* settings, including
+        # TRUCKER_CACHE_SIZE, are still forwarded.
+        composed = {
+            key: value
+            for key, value in composed.items()
+            if key not in INTERNAL_VARIABLES
+        }
         home = self._cache_home()
         if home is not None:
             # The group must write the store health checked; otherwise the

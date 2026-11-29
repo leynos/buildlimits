@@ -198,8 +198,13 @@ def _is_gc_helper(entry: Path, checked: set[str]) -> bool:
         argv = (entry / "cmdline").read_bytes().split(b"\0")
     except OSError:
         return False
+    if b"gc" not in argv:
+        # A freshly forked helper still carries its parent's command line
+        # until exec. Do not cache that negative observation: the same PID
+        # must be recognized once exec installs the gc argument vector.
+        return False
     checked.add(entry.name)
-    return b"gc" in argv
+    return True
 
 
 def watch_gc_helpers(

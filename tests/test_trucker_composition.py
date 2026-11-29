@@ -103,6 +103,21 @@ def test_trucker_groups_carry_no_other_cache_settings() -> None:
     )
 
 
+def test_trucker_groups_drop_internal_helper_variables() -> None:
+    """A leaked helper variable must not turn the wrapper into a reader."""
+    caller = {
+        "TRUCKER_READ": "a-file",
+        "TRUCKER_LINKER": "cc\n/w\n/s",
+        "TRUCKER_CACHE_SIZE": "200G",
+    }
+
+    _argv, env = Trucker(MANAGED, CACHE_HOME).compose(("/t/rustc",), caller)
+
+    assert "TRUCKER_READ" not in env, "a reader variable would suppress the compile"
+    assert "TRUCKER_LINKER" not in env, "a linker variable would replace the compile"
+    assert env["TRUCKER_CACHE_SIZE"] == "200G", "the public size setting is forwarded"
+
+
 def test_target_profile_and_nightly_flags_are_forwarded_unchanged() -> None:
     """Trucker sees the compiler's own arguments exactly as Cargo built them."""
     requested = (

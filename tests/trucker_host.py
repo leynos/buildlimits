@@ -17,6 +17,7 @@ before a build, so a compile is stored rather than passed through.
 import hashlib
 import os
 import platform
+import re
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv, no shell.
 import sys
@@ -141,6 +142,21 @@ def _release(version_output: str) -> tuple[int, int] | None:
         return None
 
 
+def _cargo_release(version_output: str) -> tuple[int, int] | None:
+    """Read the major and minor release from ``cargo --version`` output.
+
+    Returns
+    -------
+    tuple[int, int] | None
+        The release, or ``None`` when the output does not name one.
+    """
+    lines = version_output.splitlines()
+    match = re.search(r"\b(\d+)\.(\d+)", lines[0]) if lines else None
+    if match is None:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
 def _resolved_tool(name: str) -> str | None:
     """Resolve a Rust tool through rustup, or directly when rustup is absent.
 
@@ -193,5 +209,19 @@ def require_supported_toolchain() -> tuple[str, str]:
     if completed.returncode != 0 or release is None:
         pytest.skip(_MISSING_RUST_REASON)
     if release < MINIMUM_RELEASE:
+        pytest.skip(_MISSING_RUST_REASON)
+    # Cargo caches with Trucker too, so a compiler at 1.100 with a Cargo at
+    # 1.99 must skip rather than run the check against an unsupported pair.
+    cargo_version = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
+        [cargo, "--version"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=_VERSION_TIMEOUT_SECONDS,
+    )
+    cargo_release = _cargo_release(cargo_version.stdout)
+    if cargo_version.returncode != 0 or cargo_release is None:
+        pytest.skip(_MISSING_RUST_REASON)
+    if cargo_release < MINIMUM_RELEASE:
         pytest.skip(_MISSING_RUST_REASON)
     return rustc, cargo

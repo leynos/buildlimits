@@ -162,15 +162,14 @@ def wait_for_empty(line: str, timeout: float = 30.0) -> None:
     ------
     AssertionError
         If the scope still holds a process when the timeout expires.
-    """
+    OSError
+        If the scope's state cannot be read. An unreadable scope is not an
+        empty one, so the caller fails rather than treating it as success.
+    """  # ruff: ignore[docstring-extraneous-exception] - propagated from cgroups.is_populated.
     directory = scope_directory(line)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        try:
-            populated = cgroups.is_populated(directory)
-        except OSError:
-            return
-        if not populated:
+        if not cgroups.is_populated(directory):
             return
         time.sleep(0.05)
     message = f"the scope did not empty: {directory}"
@@ -289,13 +288,19 @@ def abort_scope(
         The unit name ``systemd-run`` was given, used when ``cgroup`` is
         ``None``.
     """
-    if cgroup:
-        terminate_scope(cgroup)
-    elif unit:
-        stop_unit(unit)
-    if process.poll() is None:
-        process.kill()
     try:
-        process.communicate(timeout=30)
-    except OSError, ValueError, subprocess.TimeoutExpired:
-        process.kill()
+        if cgroup:
+            terminate_scope(cgroup)
+        elif unit:
+            stop_unit(unit)
+    except OSError, subprocess.TimeoutExpired:
+        # Teardown must still reap the client when the unit is already gone or
+        # will not stop; the client cleanup below is the part it cannot skip.
+        pass
+    finally:
+        if process.poll() is None:
+            process.kill()
+        try:
+            process.communicate(timeout=30)
+        except OSError, ValueError, subprocess.TimeoutExpired:
+            process.kill()
