@@ -68,7 +68,7 @@ def test_a_composed_allowance_keeps_a_suffix_within_its_bound(
 
 @_SETTINGS
 @given(rows=st.integers(min_value=1, max_value=6), cap=_CAP)
-def test_an_allowance_for_the_normalised_document_keeps_every_policy_row(
+def test_an_allowance_for_the_normalized_document_keeps_every_policy_row(
     rows: int, cap: int
 ) -> None:
     """Exact fit keeps every row the count rule retains."""
