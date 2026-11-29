@@ -24,10 +24,43 @@ from buildlimits.cache_backend import (
 )
 
 if typ.TYPE_CHECKING:
-    from buildlimits.cache_recovery import CacheRecovery
+    import collections.abc as cabc
+
+    from buildlimits.admission_state import Counts
+    from buildlimits.cache_backend import DetachedCacheBackend
+    from buildlimits.cache_recovery import Phase
+    from buildlimits.recovery_starvation import RetainedDrainAge
 
 
-def account(machine: CacheRecovery, now: float) -> None:
+class AccountingPort(typ.Protocol):
+    """What the accounting phase needs from the transaction.
+
+    The protocol names the whole dependency surface of :func:`account`, so a
+    reader sees every read and command without opening ``CacheRecovery``.
+    """
+
+    counts: cabc.Callable[[], Counts]
+    drain_age: RetainedDrainAge
+    cache: DetachedCacheBackend
+
+    def expedite(self, now: float) -> None:
+        """Make the next phase step due at ``now``."""
+        ...
+
+    def record_fault(self, fault: str | None) -> None:
+        """Carry the last fault to status without spending an attempt."""
+        ...
+
+    def fail(self, now: float, fault: str) -> None:
+        """Record one failed action and back off."""
+        ...
+
+    def advance(self, phase: Phase, now: float) -> None:
+        """Record one successful action and move to the next phase."""
+        ...
+
+
+def account(machine: AccountingPort, now: float) -> None:
     """Advance the accounting phase by one observation.
 
     The token count may already be zero because the drain probe released every
@@ -37,7 +70,7 @@ def account(machine: CacheRecovery, now: float) -> None:
 
     Parameters
     ----------
-    machine : CacheRecovery
+    machine : AccountingPort
         The transaction whose phase, gauges, age and barrier are advanced.
     now : float
         Current monotonic time.

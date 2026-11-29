@@ -23,15 +23,45 @@ from buildlimits.recovery_reclaim import restart_fault
 from buildlimits.systemd import SystemdError
 
 if typ.TYPE_CHECKING:
-    from buildlimits.cache_recovery import CacheRecovery
+    import collections.abc as cabc
+
+    from buildlimits.admission_state import Counts
+    from buildlimits.cache_backend import DetachedCacheBackend
+    from buildlimits.recovery_barrier import RecoveryBarrier
+    from buildlimits.recovery_starvation import RetainedDrainAge
 
 
-def retire(machine: CacheRecovery, now: float) -> None:
+class RetirementPort(typ.Protocol):
+    """What retiring a lapsed transaction needs from it."""
+
+    counts: cabc.Callable[[], Counts]
+    drain_age: RetainedDrainAge
+    cache: DetachedCacheBackend
+    barrier: RecoveryBarrier
+
+    def release_cache(self) -> None:
+        """End the recovery hold and re-decide composition."""
+        ...
+
+    def record_fault(self, fault: str | None) -> None:
+        """Carry the last fault to status without spending an attempt."""
+        ...
+
+    def fail(self, now: float, fault: str) -> None:
+        """Record one failed action and back off."""
+        ...
+
+    def finish(self, now: float) -> None:
+        """End the transaction, leaving the cooldown before another."""
+        ...
+
+
+def retire(machine: RetirementPort, now: float) -> None:
     """End the transaction without a stop and restore composition.
 
     Parameters
     ----------
-    machine : CacheRecovery
+    machine : RetirementPort
         The transaction whose premise lapsed.
     now : float
         Current monotonic time.

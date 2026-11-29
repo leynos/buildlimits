@@ -86,11 +86,19 @@ def _combined(_report: int, directory: str) -> object:
     """Hold detached cached work until an independently verified empty service stop."""
     path = Path(directory)
     state = _FaultState()
+
+    def count_roots(_parent: int, members: cabc.Iterable[object]) -> int:
+        """Count every cgroup member except the server itself."""
+        return max(0, len(list(members)) - 1)
+
     supervisor = Supervisor(
         SupervisorConfig(cache_mode="sccache"),
         _manager(state, []),
         clock=lambda: state.now,
     )
+    typ.cast(
+        "sccache.ManagedSccache", supervisor.server.server
+    ).root_counter = count_roots
     pool = attach_pool(supervisor)
     fillers = []
     with (
@@ -102,14 +110,6 @@ def _combined(_report: int, directory: str) -> object:
         supervisor.listener = listener
         supervisor.selector.register(listener, selectors.EVENT_READ, "listener")
         patch.setattr(cgroups, "directory", lambda group: path / group.relative_to("/"))
-        # The server's own process is not a compiler tree; every other cgroup
-        # member is one. That makes the live load deterministic without a
-        # fixture /proc tree.
-        patch.setattr(
-            sccache,
-            "count_children",
-            lambda _parent, members: max(0, len(list(members)) - 1),
-        )
         client.connect(listener.getsockname())
         baseline = open_fds()
         try:

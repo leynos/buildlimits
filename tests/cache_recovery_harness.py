@@ -178,7 +178,6 @@ def harness_for(
             raise OSError(msg)
         return state.visible_roots if state.active else 0
 
-    monkeypatch.setattr(sccache, "count_children", count_roots)
     marker = tmp_path / "cache-recovery"
     state.marker = marker
     settings = SupervisorConfig(
@@ -194,6 +193,9 @@ def harness_for(
         socket_path=tmp_path / "supervisor.sock",
     )
     supervisor = Supervisor(settings, manager_for(state))
+    typ.cast(
+        "sccache.ManagedSccache", supervisor.server.server
+    ).root_counter = count_roots
     supervisor.pool = typ.cast(
         "TokenPool", FakePool(wake_fd=-1, capacity=settings.slots)
     )

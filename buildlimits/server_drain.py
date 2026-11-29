@@ -36,6 +36,8 @@ from buildlimits.journal import log
 from buildlimits.metrics import gauge_fields
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from buildlimits.admission import Effect
     from buildlimits.server_watch import ServerWatch
 
@@ -107,24 +109,34 @@ class DrainDecision:
         return len(self.releases)
 
 
-def drain_decision(watch: ServerWatch) -> DrainDecision:
-    """Read the cache and decide what its visible work releases.
+def drain_decision(
+    read: cabc.Callable[[], DrainObservation],
+    groups: cabc.Sequence[Group],
+) -> DrainDecision:
+    """Decide what one cache reading releases from a group snapshot.
 
     This function writes nothing: it reads the observation and the admission
     ledger, asks :func:`buildlimits.server_release.releasable`, and returns the
     decision for :func:`release_drained_tokens` to apply. A probe fault
     propagates unchanged so the command can record it.
 
+    Parameters
+    ----------
+    read : Callable[[], DrainObservation]
+        The cache probe, called once.
+    groups : Sequence[Group]
+        The admission ledger at the same instant as the reading.
+
     Returns
     -------
     DrainDecision
-        The reading, the selected release count and the retention reason.
+        The reading, the owner count and the selected releases.
     """
-    reading = watch.server.drain_observation()
-    groups = list(watch.admission.groups.values())
-    draining = [group for group in groups if group.state is GroupState.SERVER_DRAIN]
-    owners = server_release.owner_count(groups)
-    releases = tuple(server_release.releasable(groups, reading.active_compiles))
+    reading = read()
+    held = list(groups)
+    draining = [group for group in held if group.state is GroupState.SERVER_DRAIN]
+    owners = server_release.owner_count(held)
+    releases = tuple(server_release.releasable(held, reading.active_compiles))
     remaining = len(releases) < len(draining)
     return DrainDecision(reading, owners, releases, remaining)
 
@@ -155,10 +167,11 @@ def release_drained_tokens(watch: ServerWatch) -> list[Effect]:
         return []
     if watch.clock() < watch.drain.next_poll:
         return []
+    groups = list(watch.admission.groups.values())
     try:
         decision = watch.drain_metrics.call(
             "drain_probe",
-            lambda: drain_decision(watch),
+            lambda: drain_decision(watch.server.drain_observation, groups),
             pending=lambda decision: decision.reading.active_compiles > 0,
         )
     except CacheError as error:

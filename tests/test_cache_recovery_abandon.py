@@ -41,21 +41,34 @@ def _retire_scene(tmp_path: Path, *, barrier_written: bool) -> ScriptedCache:
         assert cache.cache.marker.exists(), "the scene holds a live barrier"
         now += 1.0
     cache.snapshot[0] = RETURNED
+    # Script a prior fault and a running age so the retirement must clear both.
+    cache.machine.record_fault("an earlier stop fault")
+    cache.machine.drain_age.observe(1, now=0.0)
     assert tick_phase(cache, now) == "idle", "returned work opens no stop"
     return cache
 
 
 @pytest.mark.parametrize("barrier_written", [False, True], ids=["before", "after"])
 def test_attribution_returning_the_last_token_retires_the_transaction(
-    tmp_path: Path, barrier_written: bool
+    tmp_path: Path,
+    barrier_written: bool,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A token that returned itself needs neither a stop nor a barrier."""
     cache = _retire_scene(tmp_path, barrier_written=barrier_written)
+    described = cache.machine.describe(STALE_SECONDS + 2.0)
 
     assert not cache.cache.marker.exists(), "no barrier outlives the transaction"
-    assert "stop" not in cache.cache.verbs, "a cache that owes no token is not stopped"
-    assert cache.machine.describe(STALE_SECONDS + 2.0)["last_fault"] is None, (
-        "a retirement is not a fault"
+    assert cache.cache.verbs == ["start"], "the unit is asked to start once"
+    assert cache.cache.marker_at_start is False, (
+        "the barrier is gone before the start is requested"
+    )
+    assert cache.machine.drain_age.since is None, "the retained age is reset"
+    assert cache.released == [True], "the recovery hold is released once"
+    assert described["attempts"] == 0, "a retirement spends no retry"
+    assert described["last_fault"] is None, "a retirement is not a fault"
+    assert "attribution returned every retained token" in capsys.readouterr().err, (
+        "the journal explains why the cache was not stopped"
     )
 
 
