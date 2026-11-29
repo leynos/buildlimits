@@ -1232,9 +1232,9 @@ result does not promise that a queued compile can start immediately; a
 Partial server-drain retention remains `ready` when capacity is available or
 `saturated` when all slots are occupied; it is not `draining`. Readiness
 failure is an operational signal; it never authorizes releasing tokens or
-stopping sccache. A retained token returns when the supervisor's own reading
-shows no cached group can still own the server work it covers, or when the
-recovery transaction verifies the stopped-and-empty service.
+stopping sccache. Attribution returns a surplus token once the visible work is
+covered by the cached groups that can still own it, and the recovery
+transaction returns the rest after verifying the stopped-and-empty service.
 
 Under `descriptors`, `open` is the sampled count of open descriptors, or `null`
 with a numeric `sampling_errno` when enumeration failed; the text summary says
@@ -1281,12 +1281,13 @@ exits with status 1 and `Restart=always` may start a fresh instance through the
 same start-up checks.
 
 Cancellation or signal termination of a cached build can also leave a token in
-the `SERVER_DRAIN` state while the supervisor stays healthy. The token returns
-once the server's visible compiler trees fit within what the cached groups
-still running or draining can own; on a busy host that is normally seconds
-after the orphaned compilation finishes. The slot stays held while the server
-shows more work than those groups can own, and the recovery transaction below
-is the fallback when that work never ends or cannot be measured.
+the `SERVER_DRAIN` state while the supervisor stays healthy. Attribution keeps
+enough tokens to cover the visible compiler trees beyond what the cached groups
+still running or draining can own, and returns the surplus; on a busy host the
+last token is normally released seconds after the orphaned compilation
+finishes. Tokens stay held for visible work beyond the groups' capacity, and
+the recovery transaction below is the fallback when that work never ends or
+cannot be measured.
 
 ## Restart the supervisor after an upgrade
 
@@ -1475,11 +1476,12 @@ page. A live reading whose extent cannot be read keeps the older wording
 below, because attribution cannot release anything without a count.
 
 Elapsed time, idle CPU and a missing compiler process are never proof of
-completion. A visible count is not a proof of completion either: it moves a
-token only when the visible compiler roots fit within the cached groups that
-are still running or draining. The strict stopped-and-empty accounting is still
-what completes a recovery transaction, and a visible count never stands in for
-it. The transaction performs it in four phases, at most one per supervisor tick:
+completion. A visible count is not a proof of completion either: it retains
+enough tokens to cover the visible roots beyond what the cached groups still
+running or draining can own, and returns any surplus. The strict
+stopped-and-empty accounting is still what completes a recovery transaction,
+and a visible count never stands in for it. The transaction performs it in four
+phases, at most one per supervisor tick:
 
 1. `quiescing` writes the restart barrier,
    `$XDG_RUNTIME_DIR/buildlimits/cache-recovery`, which the cache unit's
@@ -1611,7 +1613,7 @@ action line.
   recovery under way. Keep waiting while its attempts stay below eight.
 - `required recovery action:` is a real instruction when the work will not end
   on its own. It appears under the `manual` policy, for a faulted user manager,
-  for a stopped cache that is not empty, or after a transaction used its eight
+  for a stopped cache that is not empty, or after a phase used its eight
   attempts. Under `manual`, attribution can still return a readable live token;
   run the command if the work does not end. A refused restart keeps its
   `cache recovery last fault:` line.

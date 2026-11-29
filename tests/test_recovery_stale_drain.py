@@ -14,9 +14,11 @@ constant is a disagreement rather than a tidy update.
 
 import typing as typ
 
+from cache_recovery_helpers import gauges
 from cache_recovery_machines import scripted_machine, tick_phase
 from cache_recovery_scenarios import busy_supervisor, retained_counts
 
+from buildlimits import cache_recovery
 from buildlimits.admission_state import Counts
 from buildlimits.recovery_starvation import StarvationReading, starvation
 
@@ -170,6 +172,37 @@ def test_a_drain_cleared_during_accounting_starts_its_age_again(
     assert tick_phase(cache, later + STALE_LIMIT_SECONDS - 1.0) == "idle", (
         "the fresh drain is not yet stale"
     )
+
+
+def test_accounting_backs_off_a_manager_fault_but_waits_for_live_work(
+    tmp_path: Path,
+) -> None:
+    """A live stop is a wait; an unreadable manager is a delayed failed attempt."""
+    cache = scripted_machine(tmp_path, [gauges(queued=0)])
+    cache.machine.request("manual", 0.0)
+    cache.machine.tick(0.0)
+    cache.machine.tick(1.0)
+    assert cache.machine.describe(1.0)["phase"] == "accounting", (
+        "the stop is issued and the phase waits for its proof"
+    )
+
+    cache.machine.tick(2.0)
+    assert cache.machine.describe(2.0)["attempts"] == 0, (
+        "a live service is an ordinary accounting wait"
+    )
+
+    cache.cache.manager_down = True
+    cache.machine.tick(3.0)
+    document = cache.machine.describe(3.0)
+    assert document["attempts"] == 1, "an unreadable manager is a failed attempt"
+    retry_in = typ.cast("float", document["retry_in"])
+    assert retry_in > 0, "the next read is delayed"
+
+    cache.cache.manager_down = False
+    cache.cache.active = False
+    cache.machine.tick(3.0 + cache_recovery.RECOVERY_RETRY_SECONDS)
+    cache.machine.tick(3.0 + cache_recovery.RECOVERY_RETRY_SECONDS + 1.0)
+    assert "start" in cache.cache.verbs, "the verified stop completes the transaction"
 
 
 def _sub(root: Path, name: str) -> Path:

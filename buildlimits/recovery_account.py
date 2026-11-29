@@ -5,7 +5,9 @@ cache service is still live, so the token count alone no longer proves that
 the stop a recovery transaction issued has taken effect. This module owns the
 strict stopped-and-empty accounting that must succeed before the transaction
 clears its restart barrier. A live service is not a failed step: it is a
-reason to keep waiting, and the reason is carried to the status document.
+reason to keep waiting, and the reason is carried to the status document. A
+manager transport fault is a failed step, so it spends an attempt and delays
+the next read like every other bounded retry.
 
 The phase is bound into :class:`buildlimits.cache_recovery.CacheRecovery` as a
 method rather than defined there, so the stopped-empty proof lives beside the
@@ -15,7 +17,11 @@ repository's size ceiling. Every attribute it reads is declared by that class.
 
 import typing as typ
 
-from buildlimits.cache_backend import CacheError
+from buildlimits.cache_backend import (
+    CacheError,
+    LiveCacheWorkError,
+    StoppedPopulatedCacheError,
+)
 
 if typ.TYPE_CHECKING:
     from buildlimits.cache_recovery import CacheRecovery
@@ -44,7 +50,14 @@ def account(machine: CacheRecovery, now: float) -> None:
         return
     try:
         machine.cache.accounted_drain()
-    except CacheError as error:
+    except (LiveCacheWorkError, StoppedPopulatedCacheError) as error:
+        # The service is live or still emptying: an ordinary wait, not a
+        # failed read, so it neither spends an attempt nor delays the poll.
         machine._last_fault = ascii(str(error)[:400])[1:-1]
+        return
+    except CacheError as error:
+        # A manager transport fault is a failed attempt: back off, count it,
+        # and keep the reason visible in status.
+        machine._fail(now, ascii(str(error)[:400])[1:-1])
         return
     machine._advance("restarting", now)

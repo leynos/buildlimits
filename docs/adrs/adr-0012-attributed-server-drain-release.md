@@ -154,7 +154,7 @@ does not help hosts that continue to use sccache.
 | Needs sccache support    | No             | Yes                 | No                   |
 | Stops a healthy cache    | No             | No                  | Yes                  |
 | Returns a token in       | seconds        | immediately         | 300 s or less        |
-| Covers an invisible wait | Conservatively | Exactly             | Conservatively       |
+| Covers an invisible wait | No             | Exactly             | Conservatively       |
 
 _Table 1: Comparison of the considered release mechanisms._
 
