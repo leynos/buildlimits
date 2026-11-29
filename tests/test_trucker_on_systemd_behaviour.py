@@ -131,6 +131,13 @@ def _unified(path: Path) -> PurePosixPath | None:
         return None
 
 
+def _await_cgroup(path: Path, what: str) -> None:
+    """Wait until one process has written its control-group record."""
+    assert wait_for(lambda: _unified(path) is not None), (
+        f"the {what} never recorded its control group"
+    )
+
+
 @when("a Trucker build leaves a helper outliving the wrapper")
 def _helper_build(world: World) -> None:
     """Run a build whose wrapper starts a helper that ignores ``SIGTERM``."""
@@ -143,14 +150,8 @@ def _helper_build(world: World) -> None:
     world.read_pid("wrapper")
     # Both records are written after the identifiers, so the step must wait for
     # the cgroup files themselves before the later steps read them.
-    helper_cgroup = world.marker("helper.cgroup")
-    compiler_cgroup = world.marker("cgroup")
-    assert wait_for(lambda: _unified(helper_cgroup) is not None), (
-        "the helper never recorded its control group"
-    )
-    assert wait_for(lambda: _unified(compiler_cgroup) is not None), (
-        "the compiler never recorded its control group"
-    )
+    _await_cgroup(world.marker("helper.cgroup"), "helper")
+    _await_cgroup(world.marker("cgroup"), "compiler")
     exited = world.marker("wrapper-exited")
     assert wait_for(lambda: exited.exists() and bool(exited.read_text().strip())), (
         "the wrapper never recorded its own exit"
@@ -166,6 +167,7 @@ def _cancel(world: World) -> None:
     world.read_pid("leader")
     world.read_pid("background")
     world.read_pid("helper")
+    _await_cgroup(world.marker("helper.cgroup"), "helper")
     kill_group(process)
     process.wait(timeout=30)
 
