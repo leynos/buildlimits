@@ -165,10 +165,11 @@ therefore opportunistic under admission. An operator who needs the store cap
 enforced should run `trucker gc` from a timer; host provisioning owns that
 choice. Trucker selects the store from its own environment, not from
 `supervisor.toml`, so the timer must set `XDG_CACHE_HOME` to the same home the
-supervisor resolved: the configured `trucker_cache_home`, or the supervisor's
-`$XDG_CACHE_HOME`/`$HOME/.cache` when that key is unset. The token is still
-held until the scope is verified empty, so the termination does not make the
-accounting early.
+supervisor resolved -- the configured `trucker_cache_home`, or the supervisor's
+`$XDG_CACHE_HOME`/`$HOME/.cache` when that key is unset -- and
+`TRUCKER_CACHE_SIZE` to the same cap the builds use, when they set one. The
+token is still held until the scope is verified empty, so the termination does
+not make the accounting early.
 
 ### Composition
 
@@ -324,7 +325,7 @@ one, and compares each result with a direct build. It is opt-in through
   exited; the supervisor's ordinary termination may end it. The store cap is
   enforced only by collection that completes, so a host that depends on the cap
   should run `trucker gc` from a timer that sets `XDG_CACHE_HOME` to the
-  supervisor's resolved cache home.
+  supervisor's resolved cache home and `TRUCKER_CACHE_SIZE` to the intended cap.
 - **A cross-filesystem store compiles uncached.** Health cannot know a build's
   target directory. Trucker detects the mismatch per invocation, prints a
   notice and compiles through the compiler. This is upstream passthrough, not a

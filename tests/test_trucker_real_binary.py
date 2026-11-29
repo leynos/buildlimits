@@ -45,7 +45,7 @@ from trucker_scope import (
     end_scope,
     private_environment,
     process_alive,
-    slice_directory,
+    scope_slice,
     start_scope,
     terminate_scope,
     wait_for_empty,
@@ -258,7 +258,7 @@ def test_start_up_drains_a_surviving_real_trucker_scope(
             "the compiler must survive the client for the restart check"
         )
 
-        drained = startup.drain_slice(slice_directory(slice_unit), timeout=10.0)
+        drained = startup.drain_slice(scope_slice(record["cgroup"]), timeout=10.0)
         assert drained >= 1, "the start-up drain found no surviving scope"
 
     assert run.record is not None, "the compiler record was established above"

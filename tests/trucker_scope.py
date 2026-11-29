@@ -20,7 +20,9 @@ import time
 import typing as typ
 from pathlib import Path, PurePosixPath
 
-from buildlimits import cgroups, startup
+from harness_units import manager_env
+
+from buildlimits import cgroups
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -99,6 +101,7 @@ def start_scope(
     command.extend(argv)
     return subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
         command,
+        env=manager_env(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -132,25 +135,18 @@ def scope_directory(line: str) -> Path:
     return cgroups.directory(PurePosixPath(path))
 
 
-def slice_directory(slice_unit: str) -> Path:
-    """Map a slice unit name to its directory under this user manager.
+def scope_slice(line: str) -> Path:
+    """Return the slice directory that holds a recorded scope.
+
+    Resolving the slice from the scope's own control group avoids assuming
+    that the pytest process itself runs under the user-manager service.
 
     Returns
     -------
     Path
-        The slice's directory.
-
-    Raises
-    ------
-    RuntimeError
-        If the test is not running under a systemd user manager.
+        The parent directory of the scope's control group.
     """
-    own = cgroups.own_path()
-    if own is None:
-        msg = "the test must run under a systemd user manager"
-        raise RuntimeError(msg)
-    root = startup.user_manager_root(own)
-    return cgroups.directory(startup.slice_path(root, slice_unit))
+    return scope_directory(line).parent
 
 
 def terminate_scope(line: str) -> None:
@@ -264,6 +260,7 @@ def stop_unit(unit: str) -> None:
         check=False,
         capture_output=True,
         timeout=30,
+        env=manager_env(),
     )
 
 
