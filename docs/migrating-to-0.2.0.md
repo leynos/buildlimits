@@ -196,12 +196,16 @@ the first time, unless the pinned version or digest changes.
 
 ## What does not need to change
 
-Admission, FIFO order, token accounting, cache composition, recovery,
-cancellation and the supervisor's configuration are unchanged. The offline
+Admission, FIFO order, cache composition, cancellation and the supervisor's
+configuration are unchanged. Token accounting changes in one respect: a cached
+group's `SERVER_DRAIN` token now returns when attribution shows the visible
+work fits within what the other cached groups can own, without stopping the
+server (the "Drain release" row above and the
+[users' guide](users-guide.md#recover-a-retained-managed-cache)). The offline
 predictors read recorded outcomes and write report files of their own, so the
 prediction targets change nothing at all unless they are run. The journal
-change described above is the only change an operator sees without opting in;
-the segmented store and the archiver start only when the history budget is
+change and the drain release are the changes an operator sees without opting
+in; the segmented store and the archiver start only when the history budget is
 raised above its 12 MiB default or set to `0`, which disables the byte bound.
 
 Resetting recorded outcomes is unchanged while the store keeps its default

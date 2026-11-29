@@ -1499,9 +1499,9 @@ phases, at most one per supervisor tick:
    phase proves that the stop itself left nothing behind.
 4. `restarting` removes the barrier, then starts the cache again.
 
-If attribution returns every retained token before the stop is issued, the
-transaction ends without stopping the cache: it clears the barrier, restores
-composition and records
+For an automatic recovery transaction, if attribution returns every retained
+token before the stop is issued, the transaction ends without stopping the
+cache: it clears the barrier, restores composition and records
 `cache recovery: attribution returned every retained token; the cache was not
 stopped`.
 Nothing is left for the stop to prove, and the restart is avoided.

@@ -154,13 +154,18 @@ def test_a_refused_start_reports_and_stops_retrying(
     cache.cache.refuse = "start"
 
     assert tick_phase(cache, now) == "stopping", "a refused start is retried"
-    assert not cache.cache.marker.exists(), "the barrier is cleared before the start"
     assert cache.cache.marker_at_start is False, (
-        "the unit's own condition saw no barrier"
+        "the unit's own condition saw no barrier at the start"
     )
-    _exhausted(cache, now, metric_sink)
+    assert cache.cache.marker.exists(), (
+        "a failed retirement restores the barrier for a later stop"
+    )
+    now = _exhausted(cache, now, metric_sink)
 
     assert cache.cache.verbs.count("start") >= 1, "the start was requested"
+    assert not cache.cache.marker.exists(), (
+        "the final failed clear leaves no barrier behind"
+    )
 
 
 def test_describing_a_transaction_does_not_age_its_clock(tmp_path: Path) -> None:
@@ -173,6 +178,15 @@ def test_describing_a_transaction_does_not_age_its_clock(tmp_path: Path) -> None
     assert cache.machine.drain_age.since == pytest.approx(10.0), (
         "the query left the run alone"
     )
+
+
+def test_describing_a_transaction_does_not_start_its_clock(tmp_path: Path) -> None:
+    """A status query does not initialize an unstarted drain clock."""
+    cache = scripted_machine(tmp_path, [BUSY], roots=2)
+
+    cache.machine.describe(20.0)
+
+    assert cache.machine.drain_age.since is None, "the query did not start the run"
 
 
 def test_a_retained_token_keeps_the_transaction(

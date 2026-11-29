@@ -77,6 +77,13 @@ def retire(machine: RetirementPort, now: float) -> None:
         machine.fail(now, restart_fault(error, machine.barrier))
         if machine.exhausted():
             machine.finish(now)
+            return
+        # A later stop must not run without the barrier. The transaction stays
+        # open after a failed start, and a new drain can make it stop again.
+        try:
+            machine.barrier.write()
+        except OSError as restore_error:
+            machine.fail(now, f"cannot restore {machine.barrier.path}: {restore_error}")
         return
     machine.release_cache()
     # Retire the age here: a new drain may land before the next idle tick.
