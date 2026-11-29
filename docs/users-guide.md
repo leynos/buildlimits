@@ -1280,12 +1280,11 @@ same start-up checks.
 
 Cancellation or signal termination of a cached build can also leave a token in
 the `SERVER_DRAIN` state while the supervisor stays healthy. The token returns
-as soon as no visible compiler tree in the managed server can belong to the
-ended group; on a busy host that is normally seconds after the orphaned
-compilation finishes. The slot stays held only while the server still shows
-work beyond what the cached groups that are running or draining could own, and
-the recovery transaction below is the fallback when that work never ends or
-cannot be measured.
+once the server's visible compiler trees fit within what the cached groups
+still running or draining can own; on a busy host that is normally seconds
+after the orphaned compilation finishes. The slot stays held while the server
+shows more work than those groups can own, and the recovery transaction below
+is the fallback when that work never ends or cannot be measured.
 
 ## Restart the supervisor after an upgrade
 
@@ -1461,8 +1460,10 @@ g2 running (cached): cargo build in /home/owner/other, 30.0s
 Here one tree is the running group's own compilation and one is the ended
 group's orphan. When either ends, the count falls to the running groups'
 capacity and the retained token returns on the next one-second poll. The
-`cache recovery idle` line is the fallback: if the orphan never ends, the
-automatic transaction stops the cache at the stale limit and verifies it empty.
+`cache recovery idle` line is the fallback: if the orphan never ends, reaching
+the stale limit opens the automatic transaction. Its stop still waits for
+cached compiles to finish, and visible roots can delay it for the additional
+600-second roots grace before the cache is verified empty.
 
 Each prefix is one rendered line; the fault line is wrapped here to fit the
 page. A live reading whose extent cannot be read keeps the older wording
@@ -1587,9 +1588,9 @@ build-limits-status --json | jq '{held, drain_fault, drain_fault_kind, caching}'
 Read the `drain check failed` line, then the `cache recovery` line and any
 action line.
 
-- A live reading naming visible compiler roots is normal: the supervisor has
-  already returned every token the count did not cover, and the rest return as
-  the server's work ends. If a
+- A live reading naming visible compiler roots is normal: attribution has
+  already returned every token the visible work did not need to cover, and the
+  rest return as the server's work ends. If a
   `cache recovery idle: automatic recovery may start in Ns` line is present,
   the fallback transaction will open in at most `N` seconds without an
   operator. Keep waiting; do not escalate and do not run `build-limits-recover`

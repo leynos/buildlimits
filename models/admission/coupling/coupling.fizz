@@ -15,14 +15,14 @@
 # holding them here as well is what made the unsplit graph too large.
 #
 # The accounting probe is likewise coarse. A retained token is released once
-# no cached work moves, which is stricter than the real `server_activity`
-# rule: the code also releases work beyond what the running and draining
-# cached groups can own (ADR 012). Keeping the stricter premise here makes
-# this model a sound under-approximation of the code's releases; the retry
-# schedule, the stopped-populated service state and the faulted-manager probe
-# belong to the transaction model. L1 is not asserted here, so this model does
-# not claim to show that the release always happens; it claims only that the
-# tokens it does release are conserved.
+# no cached work moves. That is the model's own premise, not a transcription
+# of the code's attribution rule (ADR 012): the model has no compiler-root
+# count, so it can release where production retains a token for a visible
+# root. It checks token conservation for the releases it takes, not release
+# fidelity. The retry schedule, the stopped-populated service state and the
+# faulted-manager probe belong to the transaction model. L1 is not asserted
+# here, so this model does not claim to show that the release always happens;
+# it claims only that the tokens it does release are conserved.
 #
 # The one tracked request is kept because W2 judges its liveness and the queue
 # is the state it lives in. No W1 property reads its position, which is why the

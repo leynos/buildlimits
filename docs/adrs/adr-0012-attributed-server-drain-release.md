@@ -175,8 +175,10 @@ released = len(draining) - max(0, active_compiles - other_owners)
 server-drain tokens, oldest first, where `other_owners` counts cached groups in
 `RUNNING` or `DRAINING`. Equivalently, it compares `active_compiles` with the
 cached groups that can still own work and releases at most one token per group
-that cannot. Uncached groups cover nothing. The count is clamped at zero, so a
-server shared with clients the supervisor did not admit retains every token.
+that cannot. Uncached groups cover nothing. The release count is clamped at
+zero, so a server carrying more trees than every cached owner and draining
+token together can explain retains every token; extra clients below that
+threshold are still absorbed by the owners.
 
 `server_drain.drained_tokens` polls the observation once a second while a token
 waits. A successful reading that still leaves tokens held records a live-work
@@ -230,28 +232,36 @@ key on `drain_fault_kind`, `server_drain` and the recovery outlook.
 
 ## Known risks and limitations
 
-- The rule assumes the server shows at most one compiler tree per cached group
-  and starts an accepted request promptly. A request that has been accepted but
-  has not yet spawned its compiler is not visible; releasing during that window
-  can briefly admit one more compilation than the visible work covers. The
-  window is the server's argument hashing and cache lookup, and the server's
-  own jobserver pool is far larger than admission capacity, so it does not
-  queue admitted work behind its own limit.
+- The rule deliberately treats a live reading as sufficient to release. A
+  request that has been accepted but has not yet spawned its compiler is not
+  visible; releasing on a zero or owner-covered reading can therefore return a
+  token before that request starts, and the cache can run work admission no
+  longer accounts for. The window is the server's argument hashing and cache
+  lookup, and the server's own jobserver pool is far larger than admission
+  capacity, so it does not queue admitted work behind its own limit. This is
+  the trade-off issue #84 asks for: without a stop, the supervisor cannot prove
+  that an accepted request will not start.
 - The count attributes by capacity, not by identity. When a visible tree
   belongs to an ended group while an owner has no tree of its own, the reading
-  cannot tell them apart and may return the ended group's token early. On a
-  saturated host every owner normally has its own tree, which is the case the
-  rule targets; when capacity is spare, the early release has a free slot to
-  use. The admission property test models every running cached group as owning
-  a compile, so it does not explore this case; the regression test in
-  `tests/test_admission_server_drain.py` pins the saturated-host scene.
-- A server shared with clients the supervisor did not admit reports more trees
-  than the admitted groups can own, so the rule retains every token and falls
-  back to the stop. That is the conservative direction.
-- The coupling model in `models/admission/coupling` still assumes a release
-  only when nothing cached moves. It remains a sound under-approximation of the
-  code rather than a transcription of the new rule; the code's extra releases
-  are covered by the admission property test and the new regression tests.
+  cannot tell them apart and may return the ended group's token early. A
+  replacement admitted into the freed slot can then start while the orphan and
+  the owner both compile, so a spare slot does not make the release harmless.
+  On a saturated host every owner normally has its own tree, which is the case
+  the rule targets. The admission property test models every running cached
+  group as owning a compile, so it does not explore this case; the regression
+  test in `tests/test_admission_server_drain.py` pins the saturated-host scene.
+- A server shared with clients the supervisor did not admit can report more
+  trees than the admitted groups and retained tokens together can explain. When
+  the observed count reaches or exceeds `other_owners + len(draining)` the
+  release count is zero and the rule falls back to the stop; a smaller number
+  of extra trees below that threshold can still be absorbed by the owners.
+- The coupling model in `models/admission/coupling` releases once nothing
+  cached moves. That is its own coarse premise, not a transcription of the
+  attribution rule and not an under-approximation of it: without a root count,
+  the model can release where production retains a token for a visible root. It
+  checks token conservation for the releases it takes, not release fidelity;
+  the production rule is covered by the admission property test and the new
+  regression tests.
 - The rule cannot identify _which_ ended group a visible tree belongs to. It
   returns tokens in admission order, so a group whose work has finished may
   wait behind another group's still-running tree only when the totals require a

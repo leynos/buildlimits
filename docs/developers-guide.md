@@ -572,8 +572,9 @@ in the order the caller must carry them out:
   through `RUNNING`, `DRAINING` and, for a cached group that ended abnormally,
   `SERVER_DRAIN`.
 - `server_activity(active_compiles)` releases `SERVER_DRAIN` tokens, oldest
-  first, for each visible compiler tree that the cached groups still running or
-  draining cannot own. `server_release.releasable` holds the capacity rule:
+  first, once the visible compiler trees fit within what the cached groups
+  still running or draining can own; a token covering work beyond that capacity
+  stays held. `server_release.releasable` holds the capacity rule:
   `released = len(draining) - max(0, active_compiles - other_owners)`, where
   `other_owners` counts cached `RUNNING` and `DRAINING` groups. Uncached groups
   cover nothing.

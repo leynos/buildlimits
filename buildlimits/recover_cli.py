@@ -113,7 +113,7 @@ def main(
     still reports failure, because the tokens are still retained:
 
     >>> main([], lambda: idle | {"retained": True})
-    cache recovery idle; tokens stay held until the work ends or the cache is stopped
+    cache recovery idle; tokens stay held until work ends or the cache proves empty
     1
 
     A refusal to start is not an intervention, so it also exits non-zero:
@@ -277,5 +277,5 @@ def _summary(document: cabc.Mapping[str, object]) -> str:
     if fault := document.get("last_fault"):
         line += f"; last fault: {fault}"
     if document.get("retained"):
-        line += "; tokens stay held until the work ends or the cache is stopped"
+        line += "; tokens stay held until work ends or the cache proves empty"
     return line

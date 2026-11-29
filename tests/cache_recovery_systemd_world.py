@@ -74,8 +74,15 @@ class RecoveryWorld:
         ----------
         index : int
             The build's jobserver, in the order the builds were started.
+
+        Raises
+        ------
+        AssertionError
+            If the build index has no jobserver.
         """
-        assert index < len(self.holders), "the build has a jobserver"
+        if index >= len(self.holders):
+            msg = "the build has no jobserver"
+            raise AssertionError(msg)
         os.write(self.holders[index], b" ")
 
     def cache_active(self) -> bool:
