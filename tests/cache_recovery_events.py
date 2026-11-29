@@ -13,6 +13,8 @@ directory on the import path.
 
 import dataclasses as dc
 
+from buildlimits.recovery_clock import RunSince
+
 
 @dc.dataclass(slots=True)
 class Events:
@@ -48,28 +50,14 @@ class Events:
 
 
 @dc.dataclass(slots=True)
-class CalmClock:
+class CalmClock(RunSince):
     """When nothing cached last began to be quiet, as the model sees it.
 
     It starts no later than the production grace clock does (that waits for a
     stopping attempt), so a stop taken on the roots deadline must have at
-    least the grace elapsed on it.
-
-    Attributes
-    ----------
-    since : float or None
-        The instant of the first tick after which nothing cached was moving and
-        the manager was readable, unbroken since.
+    least the grace elapsed on it. It reuses the production run arithmetic so
+    the model and the machine cannot disagree about when a run restarts.
     """
-
-    since: float | None = None
-
-    def observe(self, *, is_calm: bool, now: float) -> None:
-        """Record one tick: break the run, or start it if none is running."""
-        if not is_calm:
-            self.since = None
-        elif self.since is None:
-            self.since = now
 
 
 @dc.dataclass(frozen=True, slots=True)

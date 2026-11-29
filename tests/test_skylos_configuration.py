@@ -39,10 +39,11 @@ EXPECTED_ENTRYPOINTS = {
     "buildlimits.cache_recovery.CacheRecovery.reclaim_after_accounting": (
         "buildlimits/cache_recovery.py"
     ),
-    "buildlimits.recovery_starvation.RetainedDrainAge.observe": (
+    "buildlimits.recovery_starvation.RetainedDrainAge.record": (
         "buildlimits/recovery_starvation.py"
     ),
     "buildlimits.recovery_clock.RunSince.reset": "buildlimits/recovery_clock.py",
+    "buildlimits.recovery_clock.RunSince.record_run": ("buildlimits/recovery_clock.py"),
     "buildlimits.outcome_replay.H2Report.as_dict": "buildlimits/outcome_replay.py",
     "buildlimits.outcome_replay.H3Report.as_dict": "buildlimits/outcome_replay.py",
     "buildlimits.metrics.NullSink.emit": "buildlimits/metrics.py",

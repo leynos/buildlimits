@@ -25,8 +25,8 @@ class RunSince:
         """Break the run."""
         self.since = None
 
-    def observe_run(self, *, is_running: bool, now: float) -> float:
-        """Record whether the run continues and return its elapsed time.
+    def record_run(self, *, is_running: bool, now: float) -> None:
+        """Record whether the run continues.
 
         Parameters
         ----------
@@ -34,15 +34,23 @@ class RunSince:
             Whether the condition that defines the run still holds.
         now : float
             Current monotonic time.
+        """
+        if not is_running:
+            self.since = None
+        elif self.since is None:
+            self.since = now
+
+    def elapsed(self, now: float) -> float:
+        """Read the elapsed time without recording an observation.
+
+        Parameters
+        ----------
+        now : float
+            Current monotonic time.
 
         Returns
         -------
         float
-            Seconds since the run began, or zero when it is not running.
+            Seconds since the run began, or zero when none is running.
         """
-        if not is_running:
-            self.since = None
-            return 0.0
-        if self.since is None:
-            self.since = now
-        return now - self.since
+        return 0.0 if self.since is None else now - self.since

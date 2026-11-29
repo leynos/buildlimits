@@ -212,9 +212,8 @@ def test_the_grace_clock_accrues_and_breaks() -> None:
     grace = VisibleRootsGrace()
     readings = [(True, 5.0, 0.0), (True, 605.0, 600.0), (False, 606.0, 0.0)]
     for is_visible, now, expected in readings:
-        assert grace.observe(is_visible=is_visible, now=now) == pytest.approx(
-            expected
-        ), f"at {now}"
+        grace.record(is_visible=is_visible, now=now)
+        assert grace.elapsed(now) == pytest.approx(expected), f"at {now}"
     assert grace.elapsed(700.0) == pytest.approx(0.0), "a broken run has no time"
 
 

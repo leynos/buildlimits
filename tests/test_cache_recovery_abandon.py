@@ -48,7 +48,7 @@ def _retire_scene(tmp_path: Path, *, barrier_written: bool) -> ScriptedCache:
     cache.snapshot[0] = RETURNED
     # Script a prior fault and a running age so the retirement must clear both.
     cache.machine.record_fault("an earlier stop fault")
-    cache.machine.drain_age.observe(1, now=0.0)
+    cache.machine.drain_age.record(1, now=0.0)
     assert tick_phase(cache, now) == "idle", "returned work opens no stop"
     return cache
 
@@ -161,6 +161,18 @@ def test_a_refused_start_reports_and_stops_retrying(
     _exhausted(cache, now, metric_sink)
 
     assert cache.cache.verbs.count("start") >= 1, "the start was requested"
+
+
+def test_describing_a_transaction_does_not_age_its_clock(tmp_path: Path) -> None:
+    """The status query reads the age without recording a reading."""
+    cache = scripted_machine(tmp_path, [BUSY], roots=2)
+    cache.machine.drain_age.record(1, now=10.0)
+
+    cache.machine.describe(20.0)
+
+    assert cache.machine.drain_age.since == pytest.approx(10.0), (
+        "the query left the run alone"
+    )
 
 
 def test_a_retained_token_keeps_the_transaction(

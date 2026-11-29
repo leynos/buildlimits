@@ -39,7 +39,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.admission import Effect
-    from buildlimits.server_watch import ServerWatch
+    from buildlimits.drain_ports import DrainCommandPort, DrainStatusPort
 
 
 DRAIN_FAILURE_LIMIT = 8
@@ -141,7 +141,7 @@ def drain_decision(
     return DrainDecision(reading, owners, releases, remaining)
 
 
-def release_drained_tokens(watch: ServerWatch) -> list[Effect]:
+def release_drained_tokens(watch: DrainCommandPort) -> list[Effect]:
     """Apply one drain reading and return the tokens it releases.
 
     A live server is read rather than refused. Its visible compiler trees are
@@ -181,7 +181,7 @@ def release_drained_tokens(watch: ServerWatch) -> list[Effect]:
     return _apply_decision(watch, decision)
 
 
-def _apply_decision(watch: ServerWatch, decision: DrainDecision) -> list[Effect]:
+def _apply_decision(watch: DrainCommandPort, decision: DrainDecision) -> list[Effect]:
     """Apply a decision's release, metrics, journal and retention state.
 
     A successful probe retires the retry budget a faulted manager spent. The
@@ -220,7 +220,7 @@ def _apply_decision(watch: ServerWatch, decision: DrainDecision) -> list[Effect]
     return effects
 
 
-def _retire_query_state(watch: ServerWatch) -> None:
+def _retire_query_state(watch: DrainCommandPort) -> None:
     """Forget a failed probe's retry budget after a successful reading."""
     watch.drain.attempts = 0
     watch.drain.action_kind = None
@@ -228,7 +228,7 @@ def _retire_query_state(watch: ServerWatch) -> None:
     watch.drain.next_poll = 0.0
 
 
-def _record_retention(watch: ServerWatch, decision: DrainDecision) -> None:
+def _record_retention(watch: DrainCommandPort, decision: DrainDecision) -> None:
     """Record why tokens remain held and carry the root count to the trigger.
 
     The decision is a success, so it does not count as a failed attempt. It
@@ -255,7 +255,7 @@ def _record_retention(watch: ServerWatch, decision: DrainDecision) -> None:
 
 
 def _journal_release(
-    watch: ServerWatch,
+    watch: DrainCommandPort,
     decision: DrainDecision,
     released: int,
 ) -> None:
@@ -271,7 +271,7 @@ def _journal_release(
         log(line)
 
 
-def _record_drain_fault(watch: ServerWatch, error: CacheError) -> None:
+def _record_drain_fault(watch: DrainCommandPort, error: CacheError) -> None:
     """Keep unknown work accounted for and deduplicate drain diagnostics."""
     kind = classify(error)
     retained = kind == "live_work"
@@ -295,7 +295,7 @@ def _record_drain_fault(watch: ServerWatch, error: CacheError) -> None:
         _journal_recovery_action(watch)
 
 
-def recovery_action(watch: ServerWatch) -> str | None:
+def recovery_action(watch: DrainStatusPort) -> str | None:
     """Return the guidance for the current fault, once its retries are spent.
 
     Read live rather than stored, because whether the operator is needed
@@ -315,7 +315,7 @@ def recovery_action(watch: ServerWatch) -> str | None:
     return MANDATORY_ACTIONS[watch.drain.action_kind]
 
 
-def recovery_action_is_fallback(watch: ServerWatch) -> bool:
+def recovery_action_is_fallback(watch: DrainStatusPort) -> bool:
     """Whether the operator command is only a fallback for the supervisor.
 
     Returns
@@ -328,7 +328,7 @@ def recovery_action_is_fallback(watch: ServerWatch) -> bool:
     return watch.drain.action_kind == "live_work" and watch.automatic_recovery_pending()
 
 
-def _journal_recovery_action(watch: ServerWatch) -> None:
+def _journal_recovery_action(watch: DrainStatusPort) -> None:
     """Journal the guidance once per wording, not once per retry."""
     action = recovery_action(watch)
     if action is None or action == watch.drain.journaled_action:
@@ -339,7 +339,7 @@ def _journal_recovery_action(watch: ServerWatch) -> None:
         log(f"{prefix}: {action}")
 
 
-def zero_visible_roots(watch: ServerWatch) -> bool:
+def zero_visible_roots(watch: DrainStatusPort) -> bool:
     """Whether the current live-work fault proved zero visible compiler roots.
 
     Returns
@@ -352,7 +352,7 @@ def zero_visible_roots(watch: ServerWatch) -> bool:
     return watch.drain.kind == "live_work" and watch.drain.fault_roots == 0
 
 
-def roots_are_visible(watch: ServerWatch) -> bool:
+def roots_are_visible(watch: DrainStatusPort) -> bool:
     """Whether the current live-work fault established a visible root.
 
     Returns
@@ -366,7 +366,7 @@ def roots_are_visible(watch: ServerWatch) -> bool:
     return watch.drain.kind == "live_work" and roots is not None and roots > 0
 
 
-def _clear_drain_fault(watch: ServerWatch) -> None:
+def _clear_drain_fault(watch: DrainCommandPort) -> None:
     """End the query fault only after a successful check or no waiting work."""
     watch.drain.fault = None
     watch.drain.kind = None
@@ -377,7 +377,7 @@ def _clear_drain_fault(watch: ServerWatch) -> None:
     watch.drain.fault_roots = None
 
 
-def _load_state(watch: ServerWatch, *, unknown: bool) -> None:
+def _load_state(watch: DrainCommandPort, *, unknown: bool) -> None:
     """Emit one transition per change in server-load readability."""
     if unknown != watch.drain.load_unknown:
         watch.drain.load_unknown = unknown

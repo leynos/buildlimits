@@ -154,12 +154,17 @@ class RetainedDrainAge(RunSince):
     Examples
     --------
     >>> age = RetainedDrainAge()
-    >>> age.observe(1, now=10.0), age.observe(2, now=25.0), age.observe(0, now=30.0)
-    (0.0, 15.0, 0.0)
+    >>> age.record(1, now=10.0)
+    >>> age.record(2, now=25.0)
+    >>> age.age(25.0)
+    15.0
+    >>> age.record(0, now=30.0)
+    >>> age.age(30.0)
+    0.0
     """
 
-    def observe(self, server_drain: int, *, now: float) -> float:
-        """Record one reading of the retained count and return the age.
+    def record(self, server_drain: int, *, now: float) -> None:
+        """Record one reading of the retained count.
 
         Parameters
         ----------
@@ -167,14 +172,12 @@ class RetainedDrainAge(RunSince):
             Tokens currently awaiting server accounting.
         now : float
             Current monotonic time.
-
-        Returns
-        -------
-        float
-            Seconds since the count last rose from zero, or zero when nothing
-            is retained.
         """
-        return self.observe_run(is_running=server_drain != 0, now=now)
+        self.record_run(is_running=server_drain != 0, now=now)
+
+    # The shared query under this policy's name; the arithmetic stays in
+    # ``RunSince`` so the two clocks cannot drift apart.
+    age: typ.ClassVar = RunSince.elapsed
 
 
 def proof(reading: StarvationReading) -> str | None:

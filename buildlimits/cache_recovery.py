@@ -34,7 +34,6 @@ from buildlimits.recovery_reclaim import (
 )
 from buildlimits.recovery_stop import request_stop as stop_cache
 from buildlimits.systemd import SystemdError
-from buildlimits.timing import seconds_since
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -141,7 +140,7 @@ class CacheRecovery:
             The phase, failures, faults, retry, cooldown, roots delay and outlook.
         """
         outlook = recovery_outlook.outlook(
-            self._reading(now, seconds_since(self.drain_age.since, now)),
+            self._reading(now, self.drain_age.age(now)),
             is_idle=self._phase == "idle",
             has_attempts_left=self._attempts < RECOVERY_FAILURE_LIMIT,
         )
@@ -251,7 +250,8 @@ class CacheRecovery:
 
     def _starved(self, now: float) -> None:
         """Open the automatic transaction only for live-cache starvation."""
-        age = self.drain_age.observe(self.counts().server_drain, now=now)
+        self.drain_age.record(self.counts().server_drain, now=now)
+        age = self.drain_age.age(now)
         reading = self._reading(now, age)
         reason = recovery_starvation.starvation(reading)
         if reason is not None:

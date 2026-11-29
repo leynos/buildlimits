@@ -227,7 +227,7 @@ that claim, and every counterexample report names the assumptions in force.
 
 F3a is new since this document was accepted, and is stated beside the drain
 probe it qualifies. `recovery_roots.roots_verdict` returns `waiting` while a
-root is visible and the grace has not run, and `VisibleRootsGrace.observe`
+root is visible and the grace has not run, and `VisibleRootsGrace.record`
 restarts the clock whenever a reading does not establish that roots are
 visible, so an unreadable root count at every attempt would keep the grace from
 ever expiring. The model assumes that reading is eventually available; the
@@ -753,7 +753,7 @@ it means.
 
 F3a (`unknown root readings are finite`) is stated beside the drain probe,
 because `recovery_roots.stop_verdict` reaches `deadline` only once
-`VisibleRootsGrace.observe` has seen roots as visible on consecutive attempts,
+`VisibleRootsGrace.record` has seen roots as visible on consecutive attempts,
 and an unreadable count is neither visible nor proven zero. Configuration
 `head-unknown-roots`, with F3a dropped, is expected to fail L1; that is H4's "a
 grace that cannot expire" clause made checkable. W1 does not depend on F3a,
@@ -1271,9 +1271,9 @@ and readiness) and the `status*` and metrics modules are entirely of that kind.
   `refusal(fault_kind)`. For a `live_work` fault `refusal` returns the empty
   string, so the added term is true, and the remaining conjunction is the old
   one in a different order. The one place that must still mutate state —
-  `RetainedDrainAge.observe` — is called once in `_starved` before the reading
-  is built, exactly as before; `describe` builds a reading without observing.
-  `_starved` now reads the counts port twice, once for `observe` and once inside
+  `RetainedDrainAge.record` — is called once in `_starved` before the reading
+  is built, exactly as before; `describe` builds a reading without recording.
+  `_starved` now reads the counts port twice, once for `record` and once inside
   `_reading`, where it used to snapshot once; admission is mutated only on the
   supervisor's single event loop, so both reads name the same snapshot within
   one tick and no W1 action can fall between them.

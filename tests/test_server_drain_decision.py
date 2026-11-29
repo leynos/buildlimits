@@ -68,6 +68,18 @@ def test_a_retention_decision_writes_nothing() -> None:
     assert admission.tokens_held() == 1, "the decision did not release the token"
 
 
+def test_a_decision_does_not_age_the_clock() -> None:
+    """The read-only decision records no drain age."""
+    watch, _ = _read_only_watch(FakeServer(load=1))
+    watch.drain_age.record(1, now=0.0)
+
+    _decide(watch)
+
+    assert watch.drain_age.since == pytest.approx(0.0), (
+        "the decision left the clock alone"
+    )
+
+
 def test_a_probe_fault_propagates_without_recording() -> None:
     """An unreadable cache raises for the command to classify and back off."""
     error = SccacheError("injected transport refusal")

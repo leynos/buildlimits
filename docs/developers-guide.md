@@ -382,7 +382,7 @@ Each module owns one decision. This table is the single module inventory.
 | `sccache`, `sccache_cgroup`, `server_watch`                                        | The managed cache's reachability, control-group reads and accounting; `SERVER_DRAIN` release                                                                                                           |
 | `cache_backend`, `cache_backends`, `cache_modes`                                   | The backend protocols, the composition root that turns a mode into adapters, and the vocabulary                                                                                                        |
 | `kache`, `kache_guard`, `compiler_argv`                                            | The in-scope cache's composition and health; stray-process reports; leading cache-layer removal                                                                                                        |
-| `server_drain`, `server_release`                                                   | The `SERVER_DRAIN` lifecycle and the attribution rule that selects the groups a visible-work reading releases                                                                                          |
+| `server_drain`, `drain_ports`, `server_release`                                    | The `SERVER_DRAIN` lifecycle, the narrow ports its command reads, and the attribution rule that selects the groups a visible-work reading releases                                                     |
 | `cache_recovery`, `recovery_*`                                                     | The recovery transaction, its barrier, reclamation, strict accounting proof, trigger and guidance                                                                                                      |
 | `cache_quiesce`                                                                    | Start-up stop of a live managed cache under the barrier, before the strict accounting                                                                                                                  |
 | `bus_properties`, `systemd`                                                        | Validated public-bus fallback for unit queries; transient scopes and unit jobs through `busctl`                                                                                                        |
@@ -724,10 +724,13 @@ and asks `server_release.releasable` which groups the reading covers, writing
 nothing; `DrainDecision` carries those groups, so the command applies exactly
 that selection through `Admission.release_drained`, `DrainMetrics`, the journal
 and `ServerWatch.drain`, the explicit `DrainState` that carries the retention,
-retry and guidance fields. A reading that still leaves tokens held records the
-live-work fault with its root count for the trigger; a failed reading records
-its own kind and backs off. A release journals the observed roots and owners,
-and emits `server_drain_released`.
+retry and guidance fields. The command and its status predicates take the
+`DrainCommandPort` and `DrainStatusPort` protocols from
+`buildlimits.drain_ports`, which name the reader, admission, metric, journal,
+clock, age, mode and state members they use. A reading that still leaves tokens
+held records the live-work fault with its root count for the trigger; a failed
+reading records its own kind and backs off. A release journals the observed
+roots and owners, and emits `server_drain_released`.
 
 `in_scope_work` is the capability the object-holding paths read. `Supervisor`
 projects it once into `Admission(cache_detached=...)`, and the `SERVER_DRAIN`
@@ -876,20 +879,21 @@ The staleness proof is a retained drain held without a break for
 phase, because admission holds no clock. `RetainedDrainAge` and
 `recovery_roots.VisibleRootsGrace` both derive from `recovery_clock.RunSince`,
 which owns the shared arithmetic: `since` records the start, `reset()` breaks
-the run, and `observe_run(is_running=..., now=...)` returns the elapsed time
-and starts or breaks the run. Each subclass keeps only its own predicate:
-`RetainedDrainAge.observe(server_drain, *, now)` reports a run while the count
-is non-zero, and `VisibleRootsGrace.observe(*, is_visible, now)` while an
-automatic stop has established a visible root. A shared clock means the two
-policies cannot drift apart, and a partial release that restarts one cannot
-silently keep the other's start. The accounting observation retires the age
-when a transaction releases the drain, so a drain that returns before the next
-idle tick starts its own clock. A partial release also restarts the age for the
-groups that remain: the trigger cannot identify which token the reading
-returned, so a newer drain never inherits an older one's staleness proof. The
-age is sound for the remaining token: attribution has already returned
-everything below the cached groups' capacity, so a token still held after the
-stale limit is covering work no owner can explain.
+the run, `record_run(is_running=..., now=...)` starts or breaks it, and
+`elapsed(now)` reads it without writing. Each subclass keeps only its own
+predicate and name: `RetainedDrainAge.record(server_drain, *, now)` records a
+run while the count is non-zero and `RetainedDrainAge.age(now)` reads it;
+`VisibleRootsGrace.record(*, is_visible, now)` records a run while an automatic
+stop has established a visible root, and `elapsed(now)` reads it. A shared
+clock means the two policies cannot drift apart, and a partial release that
+restarts one cannot silently keep the other's start. The accounting observation
+retires the age when a transaction releases the drain, so a drain that returns
+before the next idle tick starts its own clock. A partial release also restarts
+the age for the groups that remain: the trigger cannot identify which token the
+reading returned, so a newer drain never inherits an older one's staleness
+proof. The age is sound for the remaining token: attribution has already
+returned everything below the cached groups' capacity, so a token still held
+after the stale limit is covering work no owner can explain.
 `recovery_starvation.refusal` decides whether a transaction may open at all,
 and refuses only on a faulted manager transport. `blocked` decides whether the
 stop must wait, and adds the cached-moving clause. Opening early is safe
@@ -906,7 +910,7 @@ one of those refuses, `0.0` when `starvation` acts on that reading, and
 otherwise the later of the cooldown and the stale remainder. `starvation` and
 `opens_in` share the helper so a countdown cannot promise an opening the
 trigger would not perform; `blocked` gates the stop, not the opening, and so
-has no part in it. `timing.seconds_since` reads the drain's start without
+has no part in it. `RetainedDrainAge.age(now)` reads the drain's start without
 recording it, so describing the machine between ticks moves nothing.
 `CacheRecovery.describe` adds `automatic`, `opens_in` and `pending` from
 `recovery_outlook.outlook`, and `status_render` prints the idle line from

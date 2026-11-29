@@ -80,7 +80,7 @@ def retire(machine: RetirementPort, now: float) -> None:
         return
     machine.release_cache()
     # Retire the age here: a new drain may land before the next idle tick.
-    machine.drain_age.observe(0, now=now)
+    machine.drain_age.record(0, now=now)
     machine.record_fault(None)
     with contextlib.suppress(OSError):
         log(
