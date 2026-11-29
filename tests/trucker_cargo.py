@@ -12,6 +12,8 @@ the project's file-length limit: that module owns the pinned binary and the
 toolchain, and this one owns the Cargo fixture and the store log.
 """
 
+import contextlib
+import fcntl
 import os
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv, no shell.
 import time
@@ -51,6 +53,38 @@ SETTLE_SECONDS = 1.2
 def settle() -> None:
     """Age a fixture's sources past Trucker's one-second settling rule."""
     time.sleep(SETTLE_SECONDS)
+
+
+@contextlib.contextmanager
+def hold_collection(cache_home: Path) -> cabc.Generator[None]:
+    """Hold Trucker's collection lock for the fixture's lifetime.
+
+    Trucker starts a collection after every miss, and the collection evicts
+    the least recently used entries while the store's filesystem is below its
+    free-space floor. A host near full would then remove the entry this
+    fixture expects to restore, so the check would report a cache miss that
+    the cache never had the chance to serve. Trucker's own trigger leaves the
+    store to a run that already holds the lock, which is what this holds.
+
+    Parameters
+    ----------
+    cache_home : Path
+        The fixture's private XDG cache home.
+
+    Yields
+    ------
+    None
+        While the collection lock is held.
+    """
+    # ``trucker`` appends its own directory to the XDG cache home.
+    store = cache_home / "trucker"
+    store.mkdir(parents=True, exist_ok=True)
+    with (store / "gc.lock").open("a", encoding="ascii") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def make_repository(root: Path) -> Path:

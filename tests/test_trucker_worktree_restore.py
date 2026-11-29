@@ -17,6 +17,11 @@ The sequence is the one a stale cache would fail:
 A direct build of the same source states is the oracle: with the same edit it
 prints the same value, so a stale reuse cannot pass as success. The
 supervisor's admission metrics must name ``trucker`` throughout.
+
+The fixture holds Trucker's collection lock. Trucker evicts entries while its
+store's filesystem is below its free-space floor, so a host near full would
+remove the entry this sequence expects to restore and report a cache miss the
+cache never had the chance to serve.
 """
 
 import os
@@ -33,6 +38,7 @@ from trucker_cargo import (
     build_offline,
     cargo_environment,
     fixture_outcomes,
+    hold_collection,
     make_repository,
     run_fixture,
     set_value,
@@ -222,10 +228,11 @@ def test_real_trucker_restores_a_fresh_worktree_and_keeps_edits_distinct(
         cargo_home.mkdir()
         env = cargo_environment(harness, rustc, cargo, cargo_home)
 
-        _cold_and_restored(repository, fresh, cargo, env, cache_home)
-        _edited_worktrees(repository, fresh, cargo, env, cache_home)
-        _direct_oracle(repository, direct, cargo, env)
-        _assert_admitted(harness)
+        with hold_collection(cache_home):
+            _cold_and_restored(repository, fresh, cargo, env, cache_home)
+            _edited_worktrees(repository, fresh, cargo, env, cache_home)
+            _direct_oracle(repository, direct, cargo, env)
+            _assert_admitted(harness)
     finally:
         harness.close()
 

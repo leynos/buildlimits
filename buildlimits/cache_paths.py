@@ -51,16 +51,17 @@ def is_writable(directory: Path) -> bool:
     ...     is_writable(Path(directory))
     True
     """
-    probe = directory
-    while not probe.exists() and probe != probe.parent:
-        if probe.is_symlink():
-            # A dangling symlink cannot be created through, however writable
-            # its textual parent is.
-            return False
-        probe = probe.parent
     try:
+        probe = directory
+        while not probe.exists() and probe != probe.parent:
+            if probe.is_symlink():
+                # A dangling symlink cannot be created through, however
+                # writable its textual parent is.
+                return False
+            probe = probe.parent
         return probe.is_dir() and os.access(probe, os.W_OK | os.X_OK)
     except OSError:
+        # An ancestor the supervisor cannot search is not a writable store.
         return False
 
 

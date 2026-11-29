@@ -326,6 +326,12 @@ one, and compares each result with a direct build. It is opt-in through
   enforced only by collection that completes, so a host that depends on the cap
   should run `trucker gc` from a timer that sets `XDG_CACHE_HOME` to the
   supervisor's resolved cache home and `TRUCKER_CACHE_SIZE` to the intended cap.
+- **Collection evicts while the filesystem is nearly full.** A collection
+  removes the least recently used entries while less than a tenth of the
+  store's filesystem is free, whatever the store's own size. On a host near
+  full, a just-stored entry can be collected before the next build restores it.
+  The worktree acceptance fixture holds Trucker's collection lock so it
+  measures restore rather than host free space.
 - **A cross-filesystem store compiles uncached.** Health cannot know a build's
   target directory. Trucker detects the mismatch per invocation, prints a
   notice and compiles through the compiler. This is upstream passthrough, not a

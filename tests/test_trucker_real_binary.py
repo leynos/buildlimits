@@ -33,6 +33,7 @@ from trucker_host import (
     trucker_host_marks,
 )
 from trucker_probe import (
+    CollectionIdentity,
     cargo_arguments,
     create_store_entries,
     wait_for_compiler,
@@ -200,7 +201,12 @@ def test_real_trucker_keeps_compiler_and_gc_helper_in_the_scope(
     """The miss compiler and the collection helper both stay in the scope."""
     stop = threading.Event()
     sightings: dict[int, str] = {}
-    watcher = watch_gc_helpers(stop, sightings, cgroup_of)
+    watcher = watch_gc_helpers(
+        stop,
+        sightings,
+        cgroup_of,
+        CollectionIdentity(Path(trucker_binary()).resolve(), tmp_path / "cache"),
+    )
     try:
         with _running_scope(
             tmp_path,
