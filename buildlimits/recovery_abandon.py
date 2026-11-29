@@ -51,6 +51,10 @@ class RetirementPort(typ.Protocol):
         """Record one failed action and back off."""
         ...
 
+    def exhausted(self) -> bool:
+        """Whether the failed attempts have reached the give-up limit."""
+        ...
+
     def finish(self, now: float) -> None:
         """End the transaction, leaving the cooldown before another."""
         ...
@@ -71,6 +75,8 @@ def retire(machine: RetirementPort, now: float) -> None:
         machine.cache.start()
     except (OSError, SystemdError) as error:
         machine.fail(now, restart_fault(error, machine.barrier))
+        if machine.exhausted():
+            machine.finish(now)
         return
     machine.release_cache()
     # Retire the age here: a new drain may land before the next idle tick.

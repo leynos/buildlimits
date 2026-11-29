@@ -135,6 +135,7 @@ class ScriptedCache:
     roots: list[int | None]
     kind: list[str | None]
     released: list[bool]
+    held: list[float]
 
 
 def scripted_machine(
@@ -171,6 +172,7 @@ def scripted_machine(
     roots_cell = [roots]
     kind_cell = [kind]
     released: list[bool] = []
+    held: list[float] = []
     machine = cache_recovery.CacheRecovery(
         "starved",
         sccache_module.ManagedSccache(
@@ -183,9 +185,12 @@ def scripted_machine(
         roots_are_visible=lambda: (
             (roots_cell[0] or 0) > 0 and kind_cell[0] == "live_work"
         ),
+        hold_cache=held.append,
         release_cache=lambda: released.append(True),
     )
-    return ScriptedCache(machine, state, snapshot, roots_cell, kind_cell, released)
+    return ScriptedCache(
+        machine, state, snapshot, roots_cell, kind_cell, released, held
+    )
 
 
 def tick_phase(cache: ScriptedCache, now: float) -> object:

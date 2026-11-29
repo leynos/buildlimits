@@ -207,7 +207,10 @@ clears the barrier, queues a start (a no-op while the unit still runs),
 releases the recovery hold and finishes the transaction without stopping a
 cache that no longer owes a token. The strict proof is not taken for that
 episode because no token remains for it to cover, and the journal records the
-retirement.
+retirement. A barrier that cannot be cleared or a start the manager refuses is
+retried with the transaction's bounded backoff; at the same failure limit the
+transaction ends with one `recovery_failures` record and the fault visible in
+status, rather than renewing its hold for ever.
 
 The recovery transaction's accounting phase no longer treats a zero token count
 as sufficient. It calls `ManagedSccache.accounted_drain` itself and advances

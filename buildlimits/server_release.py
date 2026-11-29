@@ -68,7 +68,11 @@ def owner_count(groups: cabc.Iterable[Group]) -> int:
 
 
 def releasable(groups: cabc.Iterable[Group], active_compiles: int) -> list[Group]:
-    """Select the server-drain groups whose work no other owner covers.
+    """Select the server-drain groups one reading's capacity can spare.
+
+    The server cannot attribute a visible tree to a group, so the rule compares
+    the total visible work with the groups that may own it; it selects the
+    oldest drain tokens only when the totals leave a surplus.
 
     Parameters
     ----------

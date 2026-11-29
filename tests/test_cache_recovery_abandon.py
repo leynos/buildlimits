@@ -11,14 +11,19 @@ disagreement.
 import typing as typ
 
 import pytest
+from cache_recovery_barrier_helpers import unremovable_barrier
 from cache_recovery_helpers import gauges
 from cache_recovery_machines import scripted_machine, tick_phase
 from cache_recovery_scenarios import retained_counts
+
+from buildlimits import cache_recovery
+from buildlimits.metrics import Metrics
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from cache_recovery_machines import ScriptedCache
+    from conftest import RecordingSink
 
 STALE_SECONDS = 300.0
 BUSY = retained_counts(cached_moving=3)
@@ -70,6 +75,92 @@ def test_attribution_returning_the_last_token_retires_the_transaction(
     assert "attribution returned every retained token" in capsys.readouterr().err, (
         "the journal explains why the cache was not stopped"
     )
+
+
+def _failure_records(sink: RecordingSink) -> list[dict[str, str]]:
+    """Select the recovery-failure counter records."""
+    return [
+        record
+        for record in sink.records
+        if record.get("BUILD_LIMITS_EVENT") == "cache_recovery"
+        and "BUILD_LIMITS_RECOVERY_FAILURES" in record
+    ]
+
+
+def _drive_to_idle(cache: ScriptedCache, now: float) -> float:
+    """Retry the failed retirement until the give-up limit ends it."""
+    for _ in range(cache_recovery.RECOVERY_FAILURE_LIMIT + 1):
+        now += cache_recovery.RECOVERY_MAX_RETRY_SECONDS
+        if tick_phase(cache, now) == "idle":
+            return now
+    return now
+
+
+def _failure_scene(
+    tmp_path: Path, metric_sink: RecordingSink
+) -> tuple[ScriptedCache, float]:
+    """Open a written-barrier transaction that is about to lose its token."""
+    cache = scripted_machine(tmp_path, [BUSY], roots=2)
+    cache.machine.metrics = Metrics(metric_sink)
+    _open_stale(cache)
+    assert tick_phase(cache, STALE_SECONDS + 1.0) == "stopping", (
+        "the scene holds a written barrier"
+    )
+    cache.snapshot[0] = RETURNED
+    return cache, STALE_SECONDS + 2.0
+
+
+def _exhausted(cache: ScriptedCache, now: float, metric_sink: RecordingSink) -> float:
+    """Drive the failed retirement to its give-up limit and check the report."""
+    now = _drive_to_idle(cache, now)
+    assert cache.machine.describe(now)["phase"] == "idle", (
+        "the transaction gives up at the failure limit"
+    )
+    failures = _failure_records(metric_sink)
+    assert len(failures) == 1, "the faulted ending counts one failure"
+    assert failures[0]["BUILD_LIMITS_PHASE"] == "stopping", (
+        "the failure is attributed to the phase that could not retire"
+    )
+    return now
+
+
+def test_a_barrier_that_cannot_be_cleared_reports_and_stops_retrying(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    metric_sink: RecordingSink,
+) -> None:
+    """A retirement that cannot clear its barrier ends at the retry limit."""
+    cache, now = _failure_scene(tmp_path, metric_sink)
+    unremovable_barrier(monkeypatch, cache.cache.marker)
+
+    assert tick_phase(cache, now) == "stopping", "a failed clear is retried"
+    assert cache.cache.marker.exists(), "the unremovable barrier stays"
+    assert "start" not in cache.cache.verbs, "no start follows a failed clear"
+    held = len(cache.held)
+    now = _exhausted(cache, now, metric_sink)
+
+    assert len(cache.held) > held, "the retries renewed the cache hold"
+    idle_holds = len(cache.held)
+    assert tick_phase(cache, now + 1.0) == "idle", "a finished transaction stays idle"
+    assert len(cache.held) == idle_holds, "an idle transaction renews no hold"
+
+
+def test_a_refused_start_reports_and_stops_retrying(
+    tmp_path: Path,
+    metric_sink: RecordingSink,
+) -> None:
+    """A start the manager refuses ends the retirement at the retry limit."""
+    cache, now = _failure_scene(tmp_path, metric_sink)
+    cache.cache.refuse = "start"
+
+    assert tick_phase(cache, now) == "stopping", "a refused start is retried"
+    assert not cache.cache.marker.exists(), "the barrier is cleared before the start"
+    assert cache.cache.marker_at_start is False, (
+        "the unit's own condition saw no barrier"
+    )
+    _exhausted(cache, now, metric_sink)
+
+    assert cache.cache.verbs.count("start") >= 1, "the start was requested"
 
 
 def test_a_retained_token_keeps_the_transaction(

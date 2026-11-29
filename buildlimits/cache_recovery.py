@@ -4,9 +4,8 @@ An interrupted cached compilation can leave accepted work inside the managed
 sccache server after its compiler scope has emptied. Admission holds that
 token while the server shows work no other cached group can own; attribution
 returns it when that work ends, and this module is the fallback for work that
-never ends or cannot be measured. It drives the intervention as bounded,
-retried steps: write the restart barrier, stop the cache, wait for the
-accounting, then clear the barrier and start the cache.
+never ends or cannot be measured. It drives bounded, retried steps: write the
+barrier, stop the cache, wait for accounting, then clear it and start the cache.
 
 Only the two middle steps can fail, and neither releases a token. Time
 authorizes one thing only: an automatic stop whose visible roots outlast
@@ -326,11 +325,7 @@ class CacheRecovery:
     _account: typ.ClassVar = recovery_account.account
 
     def _try_start(self, now: float) -> None:
-        """Clear the barrier, restart the cache, and give up after the limit.
-
-        A barrier that cannot be removed would leave the start skipped by the
-        unit's own condition, so it is a failed step like any other.
-        """
+        """Clear the barrier, restart the cache, and give up after the limit."""
         # Released only once the start is accepted: a refused start leaves the
         # server stopped, and a compiler composed then would start an
         # unaccountable server of its own.
@@ -339,10 +334,7 @@ class CacheRecovery:
             self.cache.start()
         except (OSError, SystemdError) as error:
             self.fail(now, restart_fault(error, self.barrier))
-            if self._attempts >= RECOVERY_FAILURE_LIMIT:
-                self.metrics.emit(
-                    "cache_recovery", phase=self._phase, recovery_failures=1
-                )
+            if self.exhausted():
                 self.finish(now)
             return
         self.release_cache()
@@ -358,21 +350,29 @@ class CacheRecovery:
         self._next_action = now
         self.metrics.emit("cache_recovery", **gauge_fields(self.counts()), phase=phase)
 
+    def exhausted(self) -> bool:
+        """Whether the failed attempts have reached the give-up limit.
+
+        Returns
+        -------
+        bool
+            Whether to end the transaction instead of retrying.
+        """
+        return self._attempts >= RECOVERY_FAILURE_LIMIT
+
     def finish(self, now: float) -> None:
         """End the transaction, leaving the cooldown before another may start.
 
-        A restart that could not be issued still ends it: accounting is
-        complete and the tokens have returned, so withholding progress would
-        only hide the fault.
-
-        ``recovery_completions`` counts the transactions that ended; a faulted
-        one shares its transaction with a ``recovery_failures`` record.
+        A restart that could not be issued still ends it, and a faulted ending
+        counts one ``recovery_failures`` record beside its completion.
         """
+        faulted = self._last_fault is not None
+        if faulted:
+            self.metrics.emit("cache_recovery", phase=self._phase, recovery_failures=1)
         self._phase = "idle"
         self._attempts = 0
         self._next_action = 0.0
         self._roots_grace.reset()
-        faulted = self._last_fault is not None
         self._cooling = now + recovery_starvation.cooldown_after(faulted=faulted)
         self.metrics.emit(
             "cache_recovery",
