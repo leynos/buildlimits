@@ -36,7 +36,8 @@ GUIDANCE: dict[str, str] = {
     "accounting": (
         "The managed sccache service could not be verified stopped and empty. "
         "Check the user manager and the service's control group, then re-run "
-        "build-limits-recover; tokens stay held until the proof succeeds."
+        "build-limits-recover; the restart barrier stays in place until the "
+        "proof succeeds."
     ),
     "restarting": (
         "The managed sccache service could not be restarted, or its recovery "
