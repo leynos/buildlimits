@@ -34,6 +34,7 @@ Examples
 ''
 """
 
+import dataclasses as dc
 import typing as typ
 
 if typ.TYPE_CHECKING:
@@ -44,6 +45,33 @@ class CacheError(Exception):
     """A cache backend cannot be used, or its state cannot be determined."""
 
 
+@dc.dataclass(frozen=True, slots=True)
+class DrainObservation:
+    """What one probe of a detached cache's work established.
+
+    The two fields answer different questions and are deliberately not
+    collapsed into one number. A live server reports the compiler trees it is
+    visibly running, which admission can attribute to the groups still able to
+    own them. Only a stopped-and-empty service proves that an accepted request
+    can no longer start a compilation, because that wait happens before any
+    process exists to be counted.
+
+    Attributes
+    ----------
+    active_compiles : int
+        Visible compiler-root trees in the server's control group. Each tree
+        is work the server runs for one client, including a client that has
+        already gone.
+    is_verified_empty : bool
+        Whether the service is verified stopped with an empty control group.
+        This is the one reading that accounts for accepted work no process can
+        show.
+    """
+
+    active_compiles: int
+    is_verified_empty: bool
+
+
 class LiveCacheWorkError(CacheError):
     """A successful manager query observes a live cache with unaccounted work.
 
@@ -52,8 +80,9 @@ class LiveCacheWorkError(CacheError):
     roots : int or None
         Visible compiler-root trees at the moment of the query, or None when
         the count could not be established. The count corroborates starvation
-        in the automatic recovery trigger; it never authorizes token release,
-        because the dangerous wait sits before any compiler exists.
+        in the automatic recovery trigger. A successful live read answers with
+        a :class:`DrainObservation` instead; this error reports only work that
+        could not be measured.
     """
 
     def __init__(self, message: str, *, roots: int | None = None) -> None:
@@ -200,6 +229,30 @@ class DetachedCacheBackend(CacheBackend, typ.Protocol):
         -------
         int
             Zero only when the backend has provably no detached work left.
+        """
+        ...
+
+    def drain_observation(self) -> DrainObservation:
+        """Report visible work, or prove the service stopped and empty.
+
+        Unlike :meth:`accounted_drain`, a live service answers with the work it
+        is visibly running instead of refusing. Admission uses that count to
+        attribute server work to the groups that can still own it, so a token
+        held for an ended group returns once its compilation is no longer
+        visible rather than only after a stop.
+
+        Returns
+        -------
+        DrainObservation
+            The visible compiler-root trees and whether the stopped-and-empty
+            proof holds.
+
+        Raises
+        ------
+        CacheError
+            If the unit, its control group or its processes cannot be read. A
+            caller must then retain every token: an unknown load is not a zero
+            load.
         """
         ...
 

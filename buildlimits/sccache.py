@@ -11,6 +11,7 @@ supervisor's decisions:
   covered by a held token.
 """
 
+import collections.abc as cabc
 import dataclasses as dc
 import socket
 import typing as typ
@@ -19,6 +20,7 @@ from buildlimits import sccache_cgroup
 from buildlimits.bus_properties import BusQueryError, control_unit
 from buildlimits.cache_backend import (
     CacheError,
+    DrainObservation,
     LiveCacheWorkError,
     StartupAccountingError,
     StoppedPopulatedCacheError,
@@ -28,8 +30,9 @@ from buildlimits.proc_trees import count_children
 from buildlimits.systemd import SystemdError, UserManager
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     from pathlib import Path
+
+type RootCounter = cabc.Callable[[int, cabc.Sequence[int]], int]
 
 # ``SccacheError`` is the same class object as ``CacheError``, not a subclass:
 # the cache backend seam names the exception for what it is, so every backend
@@ -68,12 +71,18 @@ class ManagedSccache:
         The client that composes a cached group. It is the configured
         command, which may be an absolute path or a name resolved on the
         build's ``PATH``.
+    root_counter : RootCounter or None
+        Counts the child trees rooted at the server's own processes. ``None``
+        reads :func:`buildlimits.proc_trees.count_children` at call time, so a
+        caller that owns the adapter can inject a scripted counter while the
+        module default remains the production one.
     """
 
     unit: str
     socket_path: Path
     manager: UserManager = dc.field(default_factory=UserManager)
     executable: str = "sccache"
+    root_counter: RootCounter | None = dc.field(default=None, kw_only=True)
     name: str = dc.field(init=False, default="sccache")
     in_scope_work: bool = dc.field(init=False, default=False)
 
@@ -214,10 +223,61 @@ class ManagedSccache:
                 if snapshot is None
                 else snapshot
             )
-            return sccache_cgroup.visible_roots(properties, counter=count_children)
+            return sccache_cgroup.visible_roots(
+                properties, counter=self._root_counter()
+            )
         except (SystemdError, OSError, ValueError) as error:
             msg = f"cannot read {self.unit}'s load: {error}"
             raise SccacheError(msg) from error
+
+    def _root_counter(self) -> RootCounter:
+        """Resolve the counter for one reading.
+
+        Returns
+        -------
+        RootCounter
+            The injected counter, or the module default read now so a test
+            that replaces it affects this instance too.
+        """
+        return count_children if self.root_counter is None else self.root_counter
+
+    def drain_observation(self) -> DrainObservation:
+        """Report visible server work, or prove the service stopped and empty.
+
+        A live service is read rather than refused: admission attributes its
+        visible compiler trees to the cached groups that can still own them.
+        A stopped service still has to pass the strict stopped-and-empty
+        proof, because a stopped unit whose control group holds a process may
+        leave accepted work behind.
+
+        Returns
+        -------
+        DrainObservation
+            The visible compiler-root trees and whether the stopped-and-empty
+            proof holds.
+
+        Raises
+        ------
+        CacheError
+            If the unit, its control group or its processes cannot be read.
+            ``StoppedPopulatedCacheError`` keeps its own identity for the
+            stopped-but-populated state.
+        """
+        try:
+            properties = self.manager.show(
+                self.unit, "MainPID", "ControlGroup", "ActiveState"
+            )
+            sccache_cgroup.require_drain_properties(properties)
+            if int(properties["MainPID"]) != 0:
+                return DrainObservation(
+                    sccache_cgroup.live_roots(properties, counter=self._root_counter()),
+                    is_verified_empty=False,
+                )
+            self._verify_stopped(properties)
+        except (SystemdError, OSError, ValueError) as error:
+            msg = f"cannot read {self.unit}'s drain state: {error}"
+            raise SccacheError(msg) from error
+        return DrainObservation(0, is_verified_empty=True)
 
     def accounted_drain(self) -> int:
         """Verify that potentially detached server work can no longer start.

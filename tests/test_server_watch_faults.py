@@ -11,13 +11,14 @@ import functools
 import typing as typ
 from pathlib import Path
 
-from test_server_watch import FakeServer, _draining, _scripted, _watch
+from test_ports import FakeRunner
+from test_server_watch import FakeServer, _draining, _watch
 
-from buildlimits import sccache as sccache_module
 from buildlimits import sccache_cgroup
 from buildlimits.proc_trees import count_children
 from buildlimits.sccache import LiveCacheWorkError, ManagedSccache, SccacheError
 from buildlimits.server_watch import ServerWatch
+from buildlimits.systemd import UserManager
 
 if typ.TYPE_CHECKING:
     import pytest
@@ -46,7 +47,7 @@ _POSITIVE_ROOTS = LiveCacheWorkError(
 def _spend_the_fault_budget(watch: ServerWatch) -> None:
     """Exhaust the retry limit, which is when a recovery action is installed."""
     for _ in range(8):
-        watch.drained_tokens()
+        watch.release_drained_tokens()
 
 
 def test_a_changed_fault_kind_replaces_the_recovery_action(
@@ -69,14 +70,14 @@ def test_a_changed_fault_kind_replaces_the_recovery_action(
 
     # One more observation of the same kind neither logs nor rewrites.
     now[0] = 30.0
-    watch.drained_tokens()
+    watch.release_drained_tokens()
     assert watch.recovery_action == live_action, "the same kind keeps its action"
     assert not capsys.readouterr().err, "a repeated observation is not re-logged"
 
     # The cause changes to a manager transport fault.
     now[0] = 60.0
     server.load = SccacheError("injected transport refusal")
-    watch.drained_tokens()
+    watch.release_drained_tokens()
     manager_action = watch.recovery_action
     assert manager_action is not None, "the manager fault installs its own guidance"
     assert manager_action != live_action, "stale live-work guidance is replaced"
@@ -90,7 +91,7 @@ def test_a_changed_fault_kind_replaces_the_recovery_action(
     # And back again: the kind that returns must replace the manager guidance.
     now[0] = 90.0
     server.load = _ZERO_ROOTS
-    watch.drained_tokens()
+    watch.release_drained_tokens()
     assert watch.recovery_action == live_action, (
         "returning to live work restores live-work guidance"
     )
@@ -108,7 +109,7 @@ def test_only_a_proven_zero_root_count_answers_the_trigger() -> None:
         (SccacheError("injected transport refusal"), False),
     ]:
         watch = _watch(FakeServer(load=error), _draining(b"a"))
-        watch.drained_tokens()
+        watch.release_drained_tokens()
         assert watch.zero_visible_roots is expected, f"{error!r} must answer {expected}"
 
 
@@ -125,7 +126,7 @@ def test_only_an_established_positive_count_shows_visible_roots() -> None:
         (SccacheError("injected transport refusal"), False),
     ]:
         watch = _watch(FakeServer(load=error), _draining(b"a"))
-        watch.drained_tokens()
+        watch.release_drained_tokens()
         assert watch.roots_are_visible is expected, f"{error!r} must answer {expected}"
 
 
@@ -133,15 +134,39 @@ def test_a_cleared_fault_clears_the_root_proof() -> None:
     """The proof cannot outlive the fault whose reading produced it."""
     server = FakeServer(load=_ZERO_ROOTS, stopped=True)
     watch = _watch(server, _draining(b"a"))
-    watch.drained_tokens()
+    watch.release_drained_tokens()
     assert watch.zero_visible_roots is True, "the fault established the proof"
 
     server.load = 0
-    watch.drained_tokens()
+    watch.release_drained_tokens()
     assert watch.recovery_action is None, "the success cleared the fault"
     assert watch.zero_visible_roots is False, (
         "a cleared fault leaves no root proof behind"
     )
+
+
+def test_a_readable_live_retention_names_the_operator_command() -> None:
+    """A live retention with no pending recovery keeps the mandatory guidance."""
+    watch = _watch(FakeServer(load=1), _draining(b"a"))
+    watch.release_drained_tokens()
+    assert "build-limits-recover" in (watch.recovery_action or ""), (
+        "with no automatic recovery pending, the operator command is named"
+    )
+
+
+def test_a_readable_live_retention_is_a_fallback_while_recovery_pends() -> None:
+    """The same retention reads as a fallback while the trigger will act."""
+    server = FakeServer(load=1)
+    watch = ServerWatch(
+        typ.cast("DetachedCacheBackend", server),
+        _draining(b"a"),
+        "sccache",
+        typ.cast("CacheBackend", server),
+        automatic_recovery_pending=lambda: True,
+    )
+    watch.release_drained_tokens()
+    assert watch.recovery_action_is_fallback, "the supervisor will recover itself"
+    assert "pending" in (watch.recovery_action or ""), "the guidance says to wait"
 
 
 def _procfs(root: Path, stat_texts: dict[int, str]) -> None:
@@ -170,22 +195,23 @@ def _scripted_live_cache(
     _procfs(proc, stats)
     monkeypatch.setattr(sccache_cgroup.cgroups, "directory", lambda _path: tmp_path)
     wired = functools.partial(count_children, proc=proc)
-    monkeypatch.setattr(sccache_module, "count_children", wired, raising=True)
-    return _scripted({
-        "MainPID": "4242",
-        "ControlGroup": "/fixture.service",
-        "ActiveState": "active",
-    })
+    text = "MainPID=4242\nControlGroup=/fixture.service\nActiveState=active\n"
+    return ManagedSccache(
+        "fixture.service",
+        Path("/fixture/socket"),
+        UserManager(FakeRunner(stdout=text)),
+        root_counter=wired,
+    )
 
 
-def test_the_real_cgroup_reading_reaches_the_root_proof(
+def test_the_real_cgroup_reader_releases_an_idle_live_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A live idle fixture cache proves zero roots through the real reader.
+    """A live fixture cache with no compiler child covers no retained work.
 
-    The scripted faults above pin the classification; here the diagnostic
-    itself runs, so a change that stopped counting roots or stopped carrying
-    the count into the proof fails here rather than only in the fake.
+    The scripted faults above pin the classification; here the real reader
+    runs, so a change that stopped counting roots or that failed to release
+    when none are visible fails here rather than only in the fake.
     """
     # The server is the only member, so it has no children to count.
     server = _scripted_live_cache(
@@ -196,23 +222,20 @@ def test_the_real_cgroup_reading_reaches_the_root_proof(
     )
     watch = ServerWatch(server, _draining(b"a"), "sccache", server)
 
-    watch.drained_tokens()
-
-    assert watch.drain_fault_kind == "live_work", "the live cache is a live-work fault"
-    assert watch.zero_visible_roots is True, (
-        "the diagnostic's own reading reaches the proof"
-    )
+    assert watch.release_drained_tokens(), "the real reader found no work to cover"
+    assert watch.drain_fault_kind is None, "an idle live cache is no fault"
+    assert watch.admission.tokens_held() == 0, "the token returns"
 
 
-def test_the_real_reader_withdraws_the_proof_for_a_visible_child(
+def test_the_real_reader_retains_for_a_visible_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The same path refuses the proof when the server has a compiler child.
+    """The same path keeps the token when the server has a compiler child.
 
-    A guard against the proof passing because the reader always answers zero:
-    with one compiler child in the fixture tree, the count must be one and the
-    proof must be withheld. The child's parent field is what places it in the
-    server's tree.
+    A guard against the reader always answering zero: with one compiler child
+    in the fixture tree, the count must be one, the token must stay held, and
+    the zero-root proof must be withheld. The child's parent field is what
+    places it in the server's tree.
     """
     server = _scripted_live_cache(
         tmp_path,
@@ -225,12 +248,16 @@ def test_the_real_reader_withdraws_the_proof_for_a_visible_child(
     )
     watch = ServerWatch(server, _draining(b"a"), "sccache", server)
 
-    watch.drained_tokens()
+    watch.release_drained_tokens()
 
     assert watch.drain_fault_kind == "live_work", "the fault kind is still live work"
     assert watch.zero_visible_roots is False, (
         "a visible compiler child withdraws the zero-root proof"
     )
+    assert watch.roots_are_visible is True, (
+        "the real reader's count reaches the trigger's positive proof"
+    )
+    assert watch.admission.tokens_held() == 1, "the visible work keeps the token"
 
 
 def test_a_pending_automatic_recovery_makes_the_command_a_fallback(
@@ -259,7 +286,7 @@ def test_a_pending_automatic_recovery_makes_the_command_a_fallback(
     assert not watch.recovery_action_is_fallback, "recovery can no longer happen"
     assert "pending" not in (watch.recovery_action or ""), "the order is back"
     now[0] = 30.0
-    watch.drained_tokens()
+    watch.release_drained_tokens()
     assert "drain requires operator action" in capsys.readouterr().err, (
         "the journal gives the mandatory wording once the fallback ends"
     )

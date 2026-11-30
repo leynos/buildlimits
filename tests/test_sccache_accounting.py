@@ -8,8 +8,10 @@ import pytest
 from cache_recovery_helpers import fixture_cgroup
 
 from buildlimits import sccache
+from buildlimits.cache_backend import DrainObservation
 from buildlimits.proc_trees import count_children
 from buildlimits.sccache import (
+    LiveCacheWorkError,
     ManagedSccache,
     SccacheError,
     StoppedPopulatedCacheError,
@@ -20,7 +22,11 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
-def _server(properties: dict[str, str]) -> ManagedSccache:
+def _server(
+    properties: dict[str, str],
+    *,
+    root_counter: cabc.Callable[[int, cabc.Sequence[int]], int] | None = None,
+) -> ManagedSccache:
     """Provide fixed manager properties without invoking an external command."""
 
     def runner(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -29,7 +35,10 @@ def _server(properties: dict[str, str]) -> ManagedSccache:
         return subprocess.CompletedProcess(list(argv), 0, text, "")
 
     return ManagedSccache(
-        "fixture.service", Path("/fixture/socket"), UserManager(runner)
+        "fixture.service",
+        Path("/fixture/socket"),
+        UserManager(runner),
+        root_counter=root_counter,
     )
 
 
@@ -118,6 +127,59 @@ def test_a_stopped_but_populated_service_is_a_distinct_fault_kind(
     assert not isinstance(caught.value, sccache.LiveCacheWorkError), (
         "a stopped service is not live work"
     )
+
+
+def test_drain_reading_reports_a_verified_empty_stop() -> None:
+    """The strict stopped-and-empty proof is a drain reading with zero work."""
+    server = _server({"MainPID": "0", "ControlGroup": "", "ActiveState": "inactive"})
+    assert server.drain_observation() == DrainObservation(0, is_verified_empty=True), (
+        "the stopped-empty proof is a reading with no work"
+    )
+
+
+@pytest.mark.parametrize(
+    "state", ["active", "activating", "deactivating", "", "unknown"]
+)
+def test_drain_reading_refuses_a_transient_zero_pid_state(state: str) -> None:
+    """A transient unit state cannot answer as a verified stopped service."""
+    server = _server({"MainPID": "0", "ControlGroup": "", "ActiveState": state})
+    with pytest.raises(SccacheError, match="verified stopped"):
+        server.drain_observation()
+
+
+def test_drain_reading_keeps_the_stopped_populated_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stopped service with surviving processes is not a manager fault."""
+    server = _stopped_server(tmp_path, monkeypatch, "4242\n")
+    with pytest.raises(StoppedPopulatedCacheError):
+        server.drain_observation()
+
+
+def test_drain_reading_counts_live_work_without_a_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A live service answers with its visible trees instead of refusing."""
+    fixture_cgroup(tmp_path, monkeypatch, "4242\n")
+    server = _server(
+        {
+            "MainPID": "4242",
+            "ControlGroup": "/fixture.service",
+            "ActiveState": "active",
+        },
+        root_counter=lambda _parent, _members: 2,
+    )
+    assert server.drain_observation() == DrainObservation(2, is_verified_empty=False), (
+        "a live service reports its visible trees without a stop"
+    )
+
+
+def test_drain_reading_reports_unreadable_live_roots_as_live_work() -> None:
+    """A manager answer that cannot be counted keeps the live-work guidance."""
+    server = _server({"MainPID": "4242", "ControlGroup": "", "ActiveState": "active"})
+    with pytest.raises(LiveCacheWorkError) as caught:
+        server.drain_observation()
+    assert caught.value.roots is None, "an unknown count is never a zero count"
 
 
 def test_live_server_with_zero_visible_children_retains_unknown_work() -> None:

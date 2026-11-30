@@ -6,6 +6,12 @@
 - **Status:** Accepted
 - **Created:** 2026-10-18
 - **Accepted:** 2026-10-18; see [Acceptance](#acceptance)
+- **Amended:** 2026-11-29 by
+  [ADR 012](../adrs/adr-0012-attributed-server-drain-release.md). The release
+  rule in S3 is relaxed: a live reading may release a token when the visible
+  work fits within what the other cached groups can own, and a partial reading
+  can release some of several draining tokens. The models remain coarse
+  abstractions with release-fidelity exclusions.
 - **Baseline:** `main` at `7445bf0` (PR #12), which carries the fixes for
   incidents 1, 2 and 4 (PR #9), for incident 3 (PR #10), and for the stale-path
   automatic stop that PR #10 left waiting for zero visible roots (PR #12)[^1].
@@ -114,14 +120,18 @@ returns effects, and one `selectors` loop in `Supervisor` carries them out,
 with only the pool's blocking reads on a second thread, reported through a pipe
 (developer's guide §3 and §6). Each tick reaps leaders and notices emptied
 scopes, then polls the server once a second: the drain probe,
-`ServerWatch.drained_tokens`, runs before `CacheRecovery.tick`, which advances
-at most one phase step (`supervisor_polling._poll_server`). Only
-`ManagedSccache.accounted_drain`, on a verified stopped-and-empty service, lets
-`Admission.server_activity` release a `SERVER_DRAIN` token. A running
-transaction denies composition through `ServerWatch.hold_cache` and writes the
-restart barrier before it stops the cache. Every supervisor decision is
-therefore a pure transition over small state, executed atomically between
-observations of the outside world, which suits model checking.
+`ServerWatch.release_drained_tokens`, runs before `CacheRecovery.tick`, which
+advances at most one phase step (`supervisor_polling._poll_server`). Only
+`ManagedSccache.drain_observation`, on a live service, lets
+`server_drain.drain_decision` attribute visible work to the cached groups that
+can still own it, and `Admission.release_drained` releases the surplus tokens;
+a token stays held for a visible tree no other cached group can cover.
+`accounted_drain`, on a verified stopped-and-empty service, releases what a
+transaction's stop has accounted for. A running transaction denies composition
+through `ServerWatch.hold_cache` and writes the restart barrier before it stops
+the cache. Every supervisor decision is therefore a pure transition over small
+state, executed atomically between observations of the outside world, which
+suits model checking.
 
 ## Goals and non-goals
 
@@ -217,7 +227,7 @@ that claim, and every counterexample report names the assumptions in force.
 
 F3a is new since this document was accepted, and is stated beside the drain
 probe it qualifies. `recovery_roots.roots_verdict` returns `waiting` while a
-root is visible and the grace has not run, and `VisibleRootsGrace.observe`
+root is visible and the grace has not run, and `VisibleRootsGrace.record`
 restarts the clock whenever a reading does not establish that roots are
 visible, so an unreadable root count at every attempt would keep the grace from
 ever expiring. The model assumes that reading is eventually available; the
@@ -226,27 +236,29 @@ and that is H4's "a grace that cannot expire" clause made checkable.
 
 ### 3. Properties
 
-Safety properties hold in every reachable state or transition; liveness
-properties hold under F1 to F7, and those that depend on the visible-roots
-grace also under F3a. Table 3 lists them.
+Safety properties hold in every reachable state or transition of the model's
+premises; liveness properties hold under F1 to F7, and those that depend on the
+visible-roots grace also under F3a. The model abstracts orphan ownership, so S6
+names the attributed-release exception that ADR 012 introduced. Table 3 lists
+them.
 
-| ID  | Property                             | Statement                                                                                                                                                               |
-| --- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S1  | Stop safety                          | A stop is issued only with no cached group running or draining and a readable manager                                                                                   |
-| S2  | Token conservation                   | Tokens sum to capacity; held tokens partition into running, draining and server-drain groups; waiting requests hold none; a token returns once, after its scope empties |
-| S3  | Accounted release                    | A `SERVER_DRAIN` token is released only on a reading of a stopped, empty service                                                                                        |
-| S4  | Barrier ordering                     | A start is issued only with the barrier absent; the barrier stands from stop to restart                                                                                 |
-| S5  | Composition                          | No group is composed with the cache under a hold or after a negative reachability reading                                                                               |
-| S6  | Server work coverage                 | Live server work never exceeds the tokens held by cached groups (ADR 011[^7])                                                                                           |
-| S7  | Unhealthy quiescence                 | Nothing launches while the supervisor is unhealthy                                                                                                                      |
-| S8  | Explainable retention                | A retained token with a waiting request and no transaction always has a reason in status                                                                                |
-| S9  | Fault persistence                    | A refused restart's fault stays in status until a later transaction ends cleanly                                                                                        |
-| L1  | Retained drains do not starve demand | Under the `starved` policy, always eventually no token is in `SERVER_DRAIN` or nothing waits for one: `GF (server_drain = 0 ∨ ¬queue_waiting)` (RC5)                    |
-| L2  | Queue progress                       | The tracked request, unless cancelled or refused by a health failure, is eventually admitted                                                                            |
-| L3  | Transactions complete                | Every opened transaction eventually returns to idle                                                                                                                     |
-| L4a | Refusal justified                    | A request refused at once is refused only on a faulted manager transport                                                                                                |
-| L4b | Operator requests complete           | An accepted operator request eventually ends in a completed transaction or accounted tokens                                                                             |
-| R1  | Proportionate rest                   | After a clean ending the trigger is eligible within the settle units                                                                                                    |
+| ID  | Property                             | Statement                                                                                                                                                                                                                                          |
+| --- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1  | Stop safety                          | A stop is issued only with no cached group running or draining and a readable manager                                                                                                                                                              |
+| S2  | Token conservation                   | Tokens sum to capacity; held tokens partition into running, draining and server-drain groups; waiting requests hold none; a token returns once, after its scope empties                                                                            |
+| S3  | Accounted release                    | A `SERVER_DRAIN` token is released only while more tokens are draining than there are visible trees beyond what other cached groups can cover, or on a stopped-and-empty accounting (ADR 012)                                                      |
+| S4  | Barrier ordering                     | A start is issued only with the barrier absent; the barrier stands from stop to restart                                                                                                                                                            |
+| S5  | Composition                          | No group is composed with the cache under a hold or after a negative reachability reading                                                                                                                                                          |
+| S6  | Server work coverage                 | Live server work never exceeds the tokens held by cached groups (ADR 011[^7]), except while an attributed release under ADR 012 leaves an orphan visible; the model assumes each running owner has its own tree and does not model orphan identity |
+| S7  | Unhealthy quiescence                 | Nothing launches while the supervisor is unhealthy                                                                                                                                                                                                 |
+| S8  | Explainable retention                | A retained token with a waiting request and no transaction always has a reason in status                                                                                                                                                           |
+| S9  | Fault persistence                    | A refused restart's fault stays in status until a later transaction ends cleanly                                                                                                                                                                   |
+| L1  | Retained drains do not starve demand | Under the `starved` policy, always eventually no token is in `SERVER_DRAIN` or nothing waits for one: `GF (server_drain = 0 ∨ ¬queue_waiting)` (RC5)                                                                                               |
+| L2  | Queue progress                       | The tracked request, unless cancelled or refused by a health failure, is eventually admitted                                                                                                                                                       |
+| L3  | Transactions complete                | Every opened transaction eventually returns to idle                                                                                                                                                                                                |
+| L4a | Refusal justified                    | A request refused at once is refused only on a faulted manager transport                                                                                                                                                                           |
+| L4b | Operator requests complete           | An accepted operator request eventually ends in a completed transaction or accounted tokens                                                                                                                                                        |
+| R1  | Proportionate rest                   | After a clean ending the trigger is eligible within the settle units                                                                                                                                                                               |
 
 _Table 3: Safety (S), liveness (L) and bounded-response (R) properties._
 
@@ -408,7 +420,7 @@ one event-loop callback or one ordered tick sub-step.
 | Cancel          | `Admission.cancel`                          | Connection callback           |
 | LeaderExits     | `Groups.reap`, `Admission.leader_exited`    | `SIGCHLD` callback            |
 | ScopeEmpties    | `Groups.advance`, `Admission.group_emptied` | Tick, before the server poll  |
-| DrainProbe      | `ServerWatch.drained_tokens`                | Server poll, first            |
+| DrainProbe      | `ServerWatch.release_drained_tokens`        | Server poll, first            |
 | RecoveryStep    | `CacheRecovery.tick`, one `_step`           | Server poll, after DrainProbe |
 | OperatorRequest | `CacheRecovery.request`                     | Connection callback           |
 | CacheRefresh    | `ServerWatch.refresh_cache_mode`            | Cache poll                    |
@@ -741,7 +753,7 @@ it means.
 
 F3a (`unknown root readings are finite`) is stated beside the drain probe,
 because `recovery_roots.stop_verdict` reaches `deadline` only once
-`VisibleRootsGrace.observe` has seen roots as visible on consecutive attempts,
+`VisibleRootsGrace.record` has seen roots as visible on consecutive attempts,
 and an unreadable count is neither visible nor proven zero. Configuration
 `head-unknown-roots`, with F3a dropped, is expected to fail L1; that is H4's "a
 grace that cannot expire" clause made checkable. W1 does not depend on F3a,
@@ -1259,9 +1271,9 @@ and readiness) and the `status*` and metrics modules are entirely of that kind.
   `refusal(fault_kind)`. For a `live_work` fault `refusal` returns the empty
   string, so the added term is true, and the remaining conjunction is the old
   one in a different order. The one place that must still mutate state —
-  `RetainedDrainAge.observe` — is called once in `_starved` before the reading
-  is built, exactly as before; `describe` builds a reading without observing.
-  `_starved` now reads the counts port twice, once for `observe` and once inside
+  `RetainedDrainAge.record` — is called once in `_starved` before the reading
+  is built, exactly as before; `describe` builds a reading without recording.
+  `_starved` now reads the counts port twice, once for `record` and once inside
   `_reading`, where it used to snapshot once; admission is mutated only on the
   supervisor's single event loop, so both reads name the same snapshot within
   one tick and no W1 action can fall between them.

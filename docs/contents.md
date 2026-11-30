@@ -67,6 +67,10 @@
 - [ADR 011: cache-outcome admission time and label-loss accounting](adrs/adr-0011-cache-outcome-admission-time-and-label-loss-accounting.md)
   records the version 3 store fields, the bounded observer/store/snapshot
   diagnostics, and the quiet-point and overflow repairs behind issue #68.
+- [ADR 012: attributed server-drain release](adrs/adr-0012-attributed-server-drain-release.md)
+  records why a live managed cache releases a retained token by attribution,
+  how the rule relates to the stopped-and-empty proof, and why cancel-at-source
+  was rejected for issue #84.
 
 ## Conventions
 

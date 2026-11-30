@@ -6,6 +6,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from admission_drain_helpers import release_for
 from cache_recovery_harness import hold_drained_group, queue_request
 
 from buildlimits import status, status_cli
@@ -71,8 +72,11 @@ def _assert_blocked_status_and_cli(
     assert blocked["healthy"] is True, "the supervisor process remains healthy"
     assert blocked["held"] == blocked["capacity"] == 1, "every slot stays held"
     assert blocked["drain_fault_kind"] == "live_work", "the live cache owns the fault"
-    assert "visible compiler roots=0" in str(blocked["drain_fault"]), (
-        "the live service has no visible compiler roots"
+    assert "1 visible compiler root(s)" in str(blocked["drain_fault"]), (
+        "the live service names the work that keeps the token"
+    )
+    assert "beyond the 0 cached group(s)" in str(blocked["drain_fault"]), (
+        "no other cached group can own the visible work"
     )
     assert admission == query_snapshot, "the blocked admission fields stay stable"
 
@@ -202,6 +206,10 @@ def test_starved_policy_keeps_a_progressing_drain_ready(
     if exhausted:
         harness.cache.refuse = "stop"
 
+    # Only the retained drain's age can open the transaction: the live server
+    # shows its own compiler root, so the zero-root proof cannot hold.
+    harness.tick()
+    harness.advance(300.0)
     harness.tick()
     if exhausted:
         harness.tick()
@@ -247,6 +255,9 @@ def test_declining_server_load_releases_oldest_drain_first(
     supervisor = harness.supervisor
     _fill_with_drains(harness, tokens=(b"A", b"B"))
     queue_request(supervisor)
+    # Both retained groups have their own compiler visible, so nothing returns
+    # before the load declines.
+    harness.cache.visible_roots = 2
     harness.tick()
 
     draining = _status(harness)
@@ -259,7 +270,7 @@ def test_declining_server_load_releases_oldest_drain_first(
         == 0
     ), "the automatic drain remains ready"
 
-    first = supervisor.admission.server_activity(active_compiles=1)
+    first = release_for(supervisor.admission, active_compiles=1)
     supervisor._apply(first)
     assert _returned_token_effects(first) == [ReturnToken(b"A")], (
         "the oldest token returns when one compile remains"
@@ -269,7 +280,7 @@ def test_declining_server_load_releases_oldest_drain_first(
     assert partial_admission["state"] == "ready", "partial retention leaves capacity"
     assert partial_admission["server_drain"] == 1, "one drain token remains accounted"
 
-    last = supervisor.admission.server_activity(active_compiles=0)
+    last = release_for(supervisor.admission, active_compiles=0)
     supervisor._apply(last)
     assert _returned_token_effects(last) == [ReturnToken(b"B")], (
         "the remaining token returns after the load reaches zero"

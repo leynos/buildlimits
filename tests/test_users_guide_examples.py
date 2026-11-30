@@ -7,6 +7,7 @@ from pathlib import Path
 from outcome_retention_helpers import ROHGA_MAX_BYTES
 
 from buildlimits import config, outcome_archive_cli
+from buildlimits.drain_guidance import PENDING_LIVE_WORK_ACTION
 from buildlimits.journal_policy import ROUTINE_LINES_VARIABLE
 from buildlimits.outcome_archive_render import write_report
 from buildlimits.outcome_archive_report import RunReport
@@ -14,6 +15,7 @@ from buildlimits.outcome_record_encode import header_floor_bytes
 from buildlimits.outcome_record_format import MAX_COMPACT_BYTES
 from buildlimits.outcome_retention import policy_from_settings
 from buildlimits.predict import benchmark_cli, dataset_cli
+from buildlimits.status_render import render
 
 if typ.TYPE_CHECKING:
     import pytest
@@ -35,6 +37,7 @@ RETAIN_REPORT = "buildlimits-outcome-retain-report"
 RETAIN_CLOCK_SKEW = "buildlimits-outcome-retain-clock-skew"
 RETAIN_UNFINISHED_TRIM = "buildlimits-outcome-retain-unfinished-trim"
 RETENTION_EXAMPLE = "buildlimits-cache-outcomes-retention"
+RECOVERY_STATUS = "buildlimits-recovery-status"
 
 
 def _marked_example(identifier: str, language: str) -> str:
@@ -254,6 +257,91 @@ def test_the_archive_command_example_uses_subcommands_the_parser_accepts() -> No
     _assert_parser_accepts_every(
         ARCHIVE_COMMANDS, [("inspect",), ("run", "--dry-run"), ("run",)]
     )
+
+
+def _joined_example_lines(body: str) -> list[str]:
+    """Join the plaintext example's wrapped rows into one line per status row."""
+    prefixes = (
+        "capacity ",
+        "drain ",
+        "fallback ",
+        "cache ",
+        "waiting ",
+        "g1 ",
+        "g2 ",
+    )
+    lines: list[str] = []
+    for line in body.splitlines():
+        if line.startswith(prefixes):
+            lines.append(line)
+        else:
+            lines[-1] += f" {line}"
+    return lines
+
+
+def _documented_recovery_state() -> dict[str, object]:
+    """Build the supervisor status the guide's retained-drain sample shows."""
+    return {
+        "capacity": 4,
+        "held": 2,
+        "healthy": True,
+        "caching": True,
+        "cache_mode": "sccache",
+        "drain_fault_kind": "live_work",
+        "drain_fault": (
+            "retained detached work: 2 visible compiler root(s) in the live "
+            "sccache server, beyond the 1 cached group(s) that may own them"
+        ),
+        "recovery_action": PENDING_LIVE_WORK_ACTION,
+        "recovery_action_is_fallback": True,
+        "cache_recovery": {
+            "phase": "idle",
+            "automatic": True,
+            "pending": True,
+            "opens_in": 212.0,
+            "attempts": 0,
+            "retry_in": 0.0,
+            "cooling_for": 0.0,
+        },
+        "queued": [
+            {
+                "label": "cargo check",
+                "directory": "/home/owner/project",
+                "waiting_seconds": 9.0,
+            }
+        ],
+        "groups": [
+            {
+                "group": "g1",
+                "state": "server-drain",
+                "cached": True,
+                "label": "cargo check",
+                "directory": "/home/owner/project",
+                "running_seconds": 88.0,
+            },
+            {
+                "group": "g2",
+                "state": "running",
+                "cached": True,
+                "label": "cargo build",
+                "directory": "/home/owner/other",
+                "running_seconds": 30.0,
+            },
+        ],
+    }
+
+
+def test_the_recovery_status_example_names_the_attribution_evidence() -> None:
+    """The guide sample is the renderer's own output for the documented state."""
+    lines = _joined_example_lines(_marked_example(RECOVERY_STATUS, "plaintext"))
+    assert lines == render(_documented_recovery_state()).splitlines(), (
+        "the guide reproduces the renderer's own lines"
+    )
+    assert lines[0].startswith("capacity 4, held 2, healthy, caching"), (
+        "the sample starts with the capacity headline"
+    )
+    assert "2 visible compiler root(s)" in lines[2], "the root count is shown"
+    assert "1 cached group(s)" in lines[2], "the owners are named"
 
 
 def test_the_retain_service_runs_the_operation_the_command_accepts() -> None:

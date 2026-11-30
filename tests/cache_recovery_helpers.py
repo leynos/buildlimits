@@ -37,8 +37,6 @@ if typ.TYPE_CHECKING:
 
     import pytest
 
-    from buildlimits.cache_recovery import CacheRecovery
-
 OWN_CGROUP = PurePosixPath(
     "/user.slice/user-1000.slice/user@1000.service/app.slice/s.service"
 )
@@ -152,6 +150,15 @@ class CacheState:
     refuse: str | None = None
     marker_at_stop: bool | None = None
     marker_at_start: bool | None = None
+    # The visible compiler trees the supervisor's root counter reports while
+    # the service is live. One keeps a drained token retained under the
+    # attribution rule, which is the scene every recovery test starts from.
+    visible_roots: int = 1
+    # Whether the root count cannot be read, so the watch reports live work
+    # with an unknown count and counts the probe as a failed attempt.
+    roots_unreadable: bool = False
+    # The mutable gauge cell a machine-level test drives, when it has one.
+    snapshot: list[Counts] | None = None
     calls: list[list[str]] = dc.field(default_factory=list)
 
     @property
@@ -333,45 +340,6 @@ def gauges(
 # The backoff between retries is 30 s times the attempt count, so a step well
 # past the limit lets a loop drive every attempt without sleeping.
 MACHINE_STEP_SECONDS = 1000.0
-
-
-def settle_transaction(
-    machine: CacheRecovery,
-    snapshot: list[Counts],
-    *,
-    ticks: int = 12,
-    start: float = 0.0,
-) -> float:
-    """Drive a transaction to its end by granting the accounting proof.
-
-    The accounted reading is substituted the moment the machine reaches the
-    accounting phase, which is what the supervisor's own drain probe does once
-    it has verified a stopped and empty service: the only thing that advances
-    the transaction past that phase is scripted here, never awaited.
-
-    Parameters
-    ----------
-    machine : CacheRecovery
-        The transaction under test.
-    snapshot : list[Counts]
-        The one-element gauge cell the machine reads.
-    ticks : int
-        How many steps to drive.
-    start : float
-        The instant the drive starts from.
-
-    Returns
-    -------
-    float
-        The instant the transaction last ticked at.
-    """
-    now = start
-    for _ in range(ticks):
-        now += MACHINE_STEP_SECONDS
-        if machine.describe(now)["phase"] == "accounting":
-            snapshot[0] = gauges()
-        machine.tick(now)
-    return now
 
 
 def fixture_cgroup(

@@ -2,9 +2,9 @@
 
 The command asks the supervisor to stop the managed sccache service under the
 restart barrier, verify the service is stopped and empty, and then release the
-tokens that were waiting on it. It never releases a token itself: the existing
-drain probe remains the only authority that does, and it still demands that
-verified stopped-and-empty snapshot.
+tokens that were waiting on it. It never releases a token itself: the drain
+probe's attribution and the transaction's accounting remain the authorities,
+and the transaction still demands the verified stopped-and-empty snapshot.
 
 Its exit status is meant to be tested by scripts, so the meaning of each value
 is fixed:
@@ -23,7 +23,7 @@ transaction may open while a compiler that uses the managed cache is running or
 draining, but it does not stop the cache until that compiler has finished. A
 compiler composed without the cache does not hold the stop.
 Stopping sccache by hand does not release a token either: only the supervisor's
-own accounting does.
+own reading and accounting do.
 """
 
 import dataclasses
@@ -113,7 +113,7 @@ def main(
     still reports failure, because the tokens are still retained:
 
     >>> main([], lambda: idle | {"retained": True})
-    cache recovery idle; tokens are held until the cache is verified stopped and empty
+    cache recovery idle; tokens stay held until attribution or the cache proves empty
     1
 
     A refusal to start is not an intervention, so it also exits non-zero:
@@ -277,5 +277,5 @@ def _summary(document: cabc.Mapping[str, object]) -> str:
     if fault := document.get("last_fault"):
         line += f"; last fault: {fault}"
     if document.get("retained"):
-        line += "; tokens are held until the cache is verified stopped and empty"
+        line += "; tokens stay held until attribution or the cache proves empty"
     return line

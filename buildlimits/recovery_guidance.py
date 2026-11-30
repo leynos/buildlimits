@@ -29,8 +29,15 @@ GUIDANCE: dict[str, str] = {
     "stopping": (
         "The managed sccache service could not be stopped. Check the systemd "
         "user manager and the unit's state, then re-run build-limits-recover; "
-        "tokens remain held until the service is verified stopped and empty, "
-        "and stopping sccache by hand does not release them."
+        "any tokens still retained stay held until attribution covers the "
+        "visible work with other cached groups or the service is verified "
+        "stopped and empty, and stopping sccache by hand does not release them."
+    ),
+    "accounting": (
+        "The managed sccache service could not be verified stopped and empty. "
+        "Check the user manager and the service's control group, then re-run "
+        "build-limits-recover; the restart barrier stays in place until the "
+        "proof succeeds."
     ),
     "restarting": (
         "The managed sccache service could not be restarted, or its recovery "

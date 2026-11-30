@@ -10,9 +10,10 @@ the RFC's invariants checkable without devices, sockets or processes:
 - a token returns only after its group's control group is empty, and exactly
   once;
 - a group composed with a detached cache that ends abnormally keeps its token
-  until the cache's live compilations fit within the server-drain tokens that
-  remain after its return, while a group whose cache keeps its work inside the
-  scope returns its token as soon as the scope empties;
+  while the cache's visible compilations exceed what the cached groups still
+  running or draining can own, and releases it once they do not; a group whose
+  cache keeps its work inside the scope returns its token as soon as the scope
+  empties;
 - an unhealthy supervisor admits nothing and drains everything;
 - a closing supervisor launches nothing but lets running groups finish, then
   refuses what waits so that its requesters can try again.
@@ -22,8 +23,8 @@ unchanged, as the jobserver protocol requires.
 """
 
 import collections
+import collections.abc as cabc
 import dataclasses as dc
-import typing as typ
 
 from buildlimits.admission_state import Counts, Gauges, Group, GroupState
 from buildlimits.effects import (
@@ -40,9 +41,6 @@ from buildlimits.effects import (
     Shutdown,
     Terminate,
 )
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
 
 __all__ = [
     "Admission",
@@ -81,14 +79,10 @@ class Admission(Gauges):
         Whether the supervisor is winding down: it launches and terminates
         nothing, and queues what arrives while a group still runs.
     cache_allowed : Callable[[], bool]
-        Whether composition with the server is permitted at all right now.
-        Defaults to always true, so an admission state that is not wired to a
-        server keeps the plain reading of ``cached``; the supervisor installs
-        its watch's predicate so that a recovery which has taken the cache out
-        of service cannot be raced by a launch composed from a stale
-        ``cached`` value. It is consulted where the launch decision is made
-        rather than where the token is requested, because that is the last
-        point at which the answer is still current.
+        Whether composition with the server is permitted now. Defaults to
+        always true so an unwired admission keeps the plain ``cached``
+        reading; the supervisor installs its watch's predicate so a recovery
+        cannot be raced by a launch composed from a stale value.
 
     Examples
     --------
@@ -284,32 +278,37 @@ class Admission(Gauges):
         del self.groups[group_id]
         return [ReturnToken(group.token), *effects, *self._maybe_shutdown()]
 
-    def server_activity(self, active_compiles: int) -> list[Effect]:
-        """Release server-drain tokens that the server's load no longer needs.
+    def release_drained(self, groups: cabc.Sequence[Group]) -> list[Effect]:
+        """Release exactly the server-drain groups a decision selected.
 
-        Oldest first, a token returns only if the server's live compilations
-        still fit within the server-drain tokens that remain. Running and
-        draining cached tokens never count: ``group_emptied`` returns them
-        without another poll.
+        :func:`buildlimits.server_drain.drain_decision` asks
+        :func:`buildlimits.server_release.releasable` which groups the reading
+        covers; this method carries out that answer without recomputing it.
 
         Parameters
         ----------
-        active_compiles : int
-            Compilations currently running in the detached cache.
+        groups : Sequence[Group]
+            The selected server-drain groups, oldest first. A group that is no
+            longer the same object is left alone: the decision and the command
+            run on one synchronous snapshot.
 
         Returns
         -------
         list[Effect]
             The returns of every token that can now be released.
+
+        Examples
+        --------
+        >>> admission = Admission(cached=True)
+        >>> group = Group("g1", 1, b"a", True, GroupState.SERVER_DRAIN)
+        >>> admission.groups["g1"] = group
+        >>> admission.release_drained([group])
+        [ReturnToken(token=b'a')]
         """
-        draining = [
-            group
-            for group in self.groups.values()
-            if group.state is GroupState.SERVER_DRAIN
-        ]
-        releasable = max(0, len(draining) - active_compiles)
         effects: list[Effect] = []
-        for group in draining[:releasable]:
+        for group in groups:
+            if self.groups.get(group.group_id) is not group:
+                continue
             del self.groups[group.group_id]
             effects.append(ReturnToken(group.token))
         return effects + self._maybe_shutdown()

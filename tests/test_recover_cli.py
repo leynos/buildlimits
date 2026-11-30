@@ -251,7 +251,7 @@ RENDERED: dict[str, tuple[dict[str, object], int, list[str]]] = {
     "retained": (
         _RETAINED,
         1,
-        ["cache recovery idle", "tokens are held until the cache is verified"],
+        ["cache recovery idle", "tokens stay held until attribution"],
     ),
     "working": (
         _WORKING,

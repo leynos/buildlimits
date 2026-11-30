@@ -11,6 +11,7 @@ literal so a change to the production constant is a disagreement.
 import typing as typ
 
 import pytest
+from cache_recovery_harness import hold_drained_group, queue_request
 from cache_recovery_scenarios import (
     busy_supervisor,
     idle_lines,
@@ -24,14 +25,20 @@ from buildlimits.status_render import render
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-    from cache_recovery_harness import Harness
+    from cache_recovery_harness import Harness, HarnessFactory
     from syrupy.assertion import SnapshotAssertion
 
 COUNTDOWN = "cache recovery idle: automatic recovery may start in {}s"
 
 
 def _exhaust_drain_retries(harness: Harness) -> None:
-    """Fail the drain probe until the supervisor names a recovery action."""
+    """Fail the drain probe until the supervisor names a recovery action.
+
+    The scene's fault is live work whose extent cannot be read: the manager
+    answers, but the process tree does not, which is the reading that keeps
+    the operator guidance rather than releasing by attribution.
+    """
+    harness.cache.roots_unreadable = True
     for _ in range(8):
         harness.tick()
     assert harness.supervisor.server.drain_attempts >= 8, "the probe gave up"
@@ -73,6 +80,60 @@ def test_the_countdown_ends_at_the_limit(
             assert recovery["opens_in"] == left, "one second is left"
 
 
+def test_a_partial_release_restarts_the_stale_proof(
+    recovery_harnesses: HarnessFactory, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A released older drain cannot lend its age to the groups that remain."""
+    harness = recovery_harnesses.build(mode="starved", slots=2)
+    supervisor = harness.supervisor
+    hold_drained_group(supervisor, "g1")
+    hold_drained_group(supervisor, "g2")
+    supervisor.admission.groups["g1"].token = b"a"
+    supervisor.admission.groups["g2"].token = b"b"
+    queue_request(supervisor)
+    harness.cache.visible_roots = 2
+    harness.tick()
+    harness.advance(100.0)
+    harness.cache.visible_roots = 1
+    harness.tick()
+
+    assert status_recovery(harness)["opens_in"] == pytest.approx(300.0), (
+        "the remaining group's age starts at the release"
+    )
+    assert (
+        "attribution: 1 visible compiler root(s), 0 cached group(s) may own them"
+        in capsys.readouterr().err
+    ), "the journal names the capacity decision, not a proven completion"
+
+
+def test_a_complete_release_restarts_the_stale_proof(
+    recovery_harnesses: HarnessFactory,
+) -> None:
+    """A drain that arrives after a full release starts its own age."""
+    harness = recovery_harnesses.build(mode="starved", slots=3)
+    supervisor = harness.supervisor
+    hold_drained_group(supervisor, "g1")
+    supervisor.admission.groups["g1"].token = b"a"
+    queue_request(supervisor)
+    harness.cache.visible_roots = 1
+    harness.tick()
+    harness.advance(100.0)
+    harness.cache.visible_roots = 0
+    # Apply the release without a recovery tick: the idle observation would
+    # reset the age itself and hide whether the release branch does.
+    supervisor._apply(supervisor.server.release_drained_tokens())
+    assert supervisor.admission.counts().server_drain == 0, "the drain returned"
+
+    hold_drained_group(supervisor, "g2")
+    supervisor.admission.groups["g2"].token = b"b"
+    harness.cache.visible_roots = 1
+    harness.tick()
+
+    assert status_recovery(harness)["opens_in"] == pytest.approx(300.0), (
+        "the new drain does not inherit the released drain's age"
+    )
+
+
 def test_the_recovery_action_says_recovery_is_automatic(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -96,7 +157,7 @@ def test_the_recovery_action_says_recovery_is_automatic(
 def test_a_manual_policy_keeps_the_mandatory_action(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Nothing recovers by itself under ``manual``, so the operator must act."""
+    """An unreadable count under ``manual`` leaves the operator the only way out."""
     with busy_supervisor(tmp_path, monkeypatch) as harness:
         harness.supervisor.recovery.policy = "manual"
         _exhaust_drain_retries(harness)
@@ -107,7 +168,8 @@ def test_a_manual_policy_keeps_the_mandatory_action(
         assert "pending" not in str(document["recovery_action"]), "mandatory text"
         assert document["recovery_action_is_fallback"] is False, "not a fallback"
         assert any(
-            line.startswith("required recovery action: Run build-limits-recover")
+            line.startswith("required recovery action: Attribution returns a token")
+            and "build-limits-recover" in line
             for line in status_lines(harness)
         ), "the mandatory wording stays"
         assert not idle_lines(harness), "no countdown without the policy"
@@ -246,7 +308,7 @@ def test_a_manager_fault_during_the_cooldown_shows_no_countdown(
         harness.tick()
         monkeypatch.setattr(harness.supervisor.recovery, "_cooling", harness.now + 60.0)
         assert idle_lines(harness), "a healthy retained drain counts down the cooldown"
-        harness.supervisor.server.drain_fault_kind = "manager"
+        harness.supervisor.server.drain.kind = "manager"
         assert status_recovery(harness)["cooling_for"] == pytest.approx(60.0), (
             "the cooldown itself is still reported"
         )

@@ -32,7 +32,7 @@ import typing as typ
 from pathlib import PurePosixPath
 
 from buildlimits import cgroups
-from buildlimits.cache_backend import StoppedPopulatedCacheError
+from buildlimits.cache_backend import LiveCacheWorkError, StoppedPopulatedCacheError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -67,7 +67,12 @@ def members(control_group: str) -> list[int]:
 
 
 def visible_roots(properties: cabc.Mapping[str, str], *, counter: Counter) -> int:
-    """Count visible trees without authorizing detached-work token release.
+    """Count visible compiler trees in the server's control group.
+
+    A successful count feeds the live drain reading, which admission
+    attributes to the cached groups that can still own it. It is not itself a
+    proof that no accepted request can start work; that proof needs the
+    stopped-and-empty accounting.
 
     Parameters
     ----------
@@ -94,6 +99,55 @@ def visible_roots(properties: cabc.Mapping[str, str], *, counter: Counter) -> in
     group_members = members(control_group)
     _verify_membership(main_pid, group_members)
     return counter(main_pid, group_members) if main_pid else 0
+
+
+def require_drain_properties(properties: cabc.Mapping[str, str]) -> None:
+    """Require the manager snapshot a drain reading depends on.
+
+    Raises
+    ------
+    ValueError
+        If any of ``MainPID``, ``ControlGroup`` or ``ActiveState`` is absent.
+    """
+    if not {"MainPID", "ControlGroup", "ActiveState"} <= properties.keys():
+        msg = "manager omitted required drain properties"
+        raise ValueError(msg)
+
+
+def live_roots(properties: cabc.Mapping[str, str], *, counter: Counter) -> int:
+    """Count the live server's compiler trees, or classify the failure.
+
+    The manager query succeeded, so a root count that cannot be read is not a
+    transport fault. Reporting it as live work with an unknown count keeps the
+    operator guidance on the cache, where the unreadable control group
+    belongs, and never releases a token.
+
+    Parameters
+    ----------
+    properties : Mapping[str, str]
+        A complete ``MainPID`` and ``ControlGroup`` snapshot.
+    counter : Callable[[int, Sequence[int]], int]
+        Counts the child trees rooted at the server's processes.
+
+    Returns
+    -------
+    int
+        Visible compiler-root trees.
+
+    Raises
+    ------
+    LiveCacheWorkError
+        If the live server's control group or process trees cannot be read,
+        with an unknown root count.
+    """
+    try:
+        return visible_roots(properties, counter=counter)
+    except (OSError, ValueError) as error:
+        msg = (
+            "live sccache service may retain detached requests; "
+            f"visible compiler roots=unknown; {error}"
+        )
+        raise LiveCacheWorkError(msg, roots=None) from error
 
 
 def verify_stopped_service(properties: cabc.Mapping[str, str]) -> None:

@@ -3,6 +3,7 @@
 import pytest
 from pytest_bdd import given, scenarios, then, when
 
+from buildlimits import server_release
 from buildlimits.admission import (
     Admission,
     Effect,
@@ -93,13 +94,21 @@ def _killed(world: World) -> None:
 @when("the sccache server reports one live compilation")
 def _busy(world: World) -> None:
     """Report one live compilation from the sccache server."""
-    world.effects.extend(world.admission.server_activity(1))
+    world.effects.extend(
+        world.admission.release_drained(
+            server_release.releasable(world.admission.groups.values(), 1)
+        )
+    )
 
 
 @when("the sccache server reports no live compilations")
 def _idle(world: World) -> None:
     """Report no live compilations from the sccache server."""
-    world.effects.extend(world.admission.server_activity(0))
+    world.effects.extend(
+        world.admission.release_drained(
+            server_release.releasable(world.admission.groups.values(), 0)
+        )
+    )
 
 
 @when("the pool fails")

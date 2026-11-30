@@ -10,6 +10,7 @@ the reading's own moment, so nothing downstream has to reconstruct either.
 import datetime as dt
 import typing as typ
 
+from admission_drain_helpers import release_for
 from differential_trace_test_helpers import CompletingStatistics, cached_entry
 from outcome_shell_test_support import (
     OutcomeWorld,
@@ -121,7 +122,7 @@ def _run_group(
     shell.emptied(GroupEnding(launch.group_id, True, True))
     # A detached cache keeps the group's token in server drain until the server
     # reports no live compilation, so the quiet gate needs that cleared too.
-    world.admission.server_activity(active_compiles=0)
+    release_for(world.admission, 0)
     return launch.group_id
 
 

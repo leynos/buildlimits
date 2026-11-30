@@ -13,11 +13,12 @@ opening policy, to keep both modules inside the size ceiling.
 
 import dataclasses
 
+from buildlimits.recovery_clock import RunSince
 from buildlimits.recovery_starvation import RECOVERY_ROOTS_GRACE_SECONDS
 
 
 @dataclasses.dataclass(slots=True)
-class VisibleRootsGrace:
+class VisibleRootsGrace(RunSince):
     """Measure how long roots have stayed visible with nothing cached moving.
 
     The clock starts at the first stop attempt of an automatic transaction
@@ -29,18 +30,17 @@ class VisibleRootsGrace:
     Examples
     --------
     >>> grace = VisibleRootsGrace()
-    >>> grace.observe(is_visible=True, now=10.0)
-    0.0
-    >>> grace.observe(is_visible=True, now=25.0)
+    >>> grace.record(is_visible=True, now=10.0)
+    >>> grace.record(is_visible=True, now=25.0)
+    >>> grace.elapsed(25.0)
     15.0
-    >>> grace.observe(is_visible=False, now=30.0)
+    >>> grace.record(is_visible=False, now=30.0)
+    >>> grace.elapsed(30.0)
     0.0
     """
 
-    since: float | None = None
-
-    def observe(self, *, is_visible: bool, now: float) -> float:
-        """Record one stop attempt's reading and return the elapsed time.
+    def record(self, *, is_visible: bool, now: float) -> None:
+        """Record one stop attempt's reading.
 
         Parameters
         ----------
@@ -48,38 +48,8 @@ class VisibleRootsGrace:
             Whether the attempt needed the zero-root proof and lacked it.
         now : float
             Current monotonic time.
-
-        Returns
-        -------
-        float
-            Seconds since the first such attempt of this unbroken run, or zero
-            when the reading breaks the run.
         """
-        if not is_visible:
-            self.since = None
-            return 0.0
-        if self.since is None:
-            self.since = now
-        return now - self.since
-
-    def elapsed(self, now: float) -> float:
-        """Read the elapsed time without recording an observation.
-
-        Parameters
-        ----------
-        now : float
-            Current monotonic time.
-
-        Returns
-        -------
-        float
-            Seconds since the run began, or zero when none is running.
-        """
-        return 0.0 if self.since is None else now - self.since
-
-    def reset(self) -> None:
-        """Break the run, as a blocked stop or a transaction boundary does."""
-        self.since = None
+        self.record_run(is_running=bool(is_visible), now=now)
 
 
 def roots_verdict(
@@ -158,9 +128,8 @@ def stop_verdict(grace: VisibleRootsGrace, evidence: RootsEvidence, now: float) 
         The :func:`roots_verdict` for this attempt. The clock runs only while
         an automatic stop has established that roots are visible.
     """
-    waited = grace.observe(
-        is_visible=evidence.is_automatic and evidence.is_visible, now=now
-    )
+    grace.record(is_visible=evidence.is_automatic and evidence.is_visible, now=now)
+    waited = grace.elapsed(now)
     return roots_verdict(
         is_automatic=evidence.is_automatic,
         zero_visible_roots=evidence.is_zero,
