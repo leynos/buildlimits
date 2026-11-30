@@ -224,8 +224,9 @@ processes; only the replay can say which.
 What each signal asks an operator to do:
 
 - `without a key` — the recorder could not build the salted cache identity.
-  Check that the store salt is available; rows keep being produced and the
-  count falling is the sign of recovery.
+  Check that the store salt is available. These counts only ever grow, and a
+  restart begins them at zero, so recovery shows as the count no longer
+  increasing while outcomes keep arriving.
 - `without a label time` — no wall-clock moment could date the reading. Check
   the system clock and the statistics query; a sustained count means labels are
   being observed but cannot be placed in time.
