@@ -23,7 +23,7 @@ from outcome_archive_helpers import (
 )
 
 from buildlimits import outcome_archive_retain, outcome_segment_inventory
-from buildlimits.outcome_archive import inspect_store
+from buildlimits.outcome_archive import RunOptions, inspect_store
 from buildlimits.outcome_archive_exit import EXIT_TEMPFAIL, exit_status
 
 if typ.TYPE_CHECKING:
@@ -168,6 +168,7 @@ def test_an_inspection_changes_no_file(tmp_path: Path) -> None:
     report = inspect_store(
         layout(tmp_path),
         policy(segment_bytes=1_000_000, max_age_days=30),
+        options=RunOptions(now=NOW),
     )
 
     assert report.dry_run, "the report says nothing was changed"

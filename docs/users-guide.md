@@ -453,9 +453,11 @@ leaves `segment-NNNNNNNNNNNN.jsonl.removed` in `cache-outcomes.archive/` until
 the retention floor covers it. If the unlink fails, the run withdraws the
 marker, or writes `segment-NNNNNNNNNNNN.jsonl.removed.cancelled` when the
 marker itself cannot be removed; a cancelled record makes the leftover marker
-inert. If a `.removed` record remains for a sequence the store still holds, the
-last firing reported `markers_cleared: false`, and the next firing retries the
-retirement. Do not remove these files by hand.
+inert. A `.removed` record can remain after an interruption that stopped
+between publishing the marker and unlinking the source, even when the previous
+report says `markers_cleared: true`; the record is then the evidence the next
+firing reconciles. If it remains for a sequence the store still holds, the next
+firing retries the retirement. Do not remove these files by hand.
 
 The operation needs temporary disk space beside the sealed directory for the
 temporary it writes, so `cache_outcomes_archive_headroom_bytes` covers both
@@ -852,12 +854,16 @@ force, and what history it currently retains.
   any other reason, such as an archive the process may no longer inspect,
   proves neither outcome, so the failure is reported without advancing the
   floor.
-- `last-run.json` is the full report of the most recent archive firing, and
-  `last-retain.json` is the full report of the most recent retention-only
-  firing. Each has the shape the `--json` form prints, including its
-  `operation` key, and neither replaces the other. `clock-baseline.json`
-  records the boot identifier, wall time and `CLOCK_BOOTTIME` of the most
-  recent locked firing, which the clock guard compares the next firing with.
+- `last-run.json` is the full report of the most recent archive firing that
+  installed its state, and `last-retain.json` is the same for the most recent
+  retention-only firing. They are the latest _persisted_ reports, not a log of
+  every firing: a run that could not install its state leaves the previous
+  document in place, so check the command's output or the journal for a failure
+  that was never persisted. Each has the shape the `--json` form prints,
+  including its `operation` key, and neither replaces the other.
+  `clock-baseline.json` records the boot identifier, wall time and
+  `CLOCK_BOOTTIME` of the most recent locked firing, which the clock guard
+  compares the next firing with.
 
 `limits` describes the policy: `max_age_days`, `max_age_seconds`, `max_bytes`,
 `max_records` (`null` when count is unbounded), `headroom_bytes`,
@@ -919,13 +925,17 @@ its own attempt, so a deletion the run completed is not later reported as a
 missing sequence when the fault was transient. A retry that still cannot replace
 `retention.json` falls back to `retention-pending.json`, which every later
 read merges with the primary record; only when both records refuse the write is
-the completed deletion later reported as a gap. A dry run, a deferred run and a
-run that could not start install no state and report `state_written` as false.
-A run that published archives and then could not measure the result reports
-`retained` as `null` and `reason` as `unreadable`, and still lists the actions
-it performed, so the evictions it did are not hidden by the missing total. Its
-completed deletions are recorded in the floor as well, so a failed measurement
-does not leave permanent gaps unless no state record can be written.
+the completed deletion later reported as a gap. When `install_state` cannot
+install the floor, it keeps the removal marker the completed deletion
+published: the gap reader excludes a sequence that marker explains, and the
+marker stays as recovery evidence until a later firing installs the floor. A
+dry run, a deferred run and a run that could not start install no state and
+report `state_written` as false. A run that published archives and then could
+not measure the result reports `retained` as `null` and `reason` as
+`unreadable`, and still lists the actions it performed, so the evictions it did
+are not hidden by the missing total. Its completed deletions are recorded in
+the floor as well, so a failed measurement does not leave permanent gaps unless
+no state record can be written.
 
 ### Compare offline hit predictors
 

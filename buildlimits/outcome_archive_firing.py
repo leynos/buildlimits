@@ -156,23 +156,23 @@ def _comparison(
     previous: clock_guard.ClockReading | None,
     current: clock_guard.ClockReading,
 ) -> ClockComparison:
-    """Return whether the two readings carry the fields a comparison needs.
+    """Return whether the two readings can be compared for skew.
 
     A baseline this code wrote can still hold a null boot identity or boot
-    time, because a platform may not publish them. The guard then applies no
+    time, because a platform may not publish them, and a different boot
+    identity restarted both clocks. In either case the guard applies no
     policy, and the report must say so rather than presenting the pair as a
     completed comparison with no skew.
 
     Returns
     -------
     ClockComparison
-        ``compared`` when both readings carry a boot identity and boot time,
-        ``not_comparable`` otherwise.
+        ``compared`` when both readings carry a matching boot identity and a
+        boot time, ``not_comparable`` when they do not, and ``no_baseline``
+        when no baseline exists yet.
     """
     if previous is None:
         return "no_baseline"
-    if previous.boot_id is None or previous.boottime is None:
-        return "not_comparable"
-    if current.boot_id is None or current.boottime is None:
+    if clock_guard.comparable_pair(previous, current) is None:
         return "not_comparable"
     return "compared"

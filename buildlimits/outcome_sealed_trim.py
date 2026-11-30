@@ -12,11 +12,12 @@ Working memory stays bounded by one row and one chunk whatever the source size,
 and nothing here touches the active file the writer owns.
 """
 
+import dataclasses as dc
 import hashlib
 import os
 import typing as typ
 
-from buildlimits import outcome_segment_sidecar, outcome_segments
+from buildlimits import outcome_segments
 from buildlimits.outcome_archive_allowance import composed_trim
 from buildlimits.outcome_archive_context import ActionResult
 from buildlimits.outcome_archive_encode import discard, read_source_facts
@@ -37,17 +38,15 @@ from buildlimits.outcome_archive_rows import (
 from buildlimits.outcome_archive_trim import Trim, TrimWalk
 from buildlimits.outcome_archive_verify import ArchiveFacts, OutputFaultError
 from buildlimits.outcome_record_stream import LineStream, StreamFaultError
+from buildlimits.outcome_sealed_metadata import (
+    sealed_at_of,
+    write_sealed_metadata,
+)
 from buildlimits.outcome_segment_removed import (
     record_removal,
     withdraw_if_survived,
 )
-from buildlimits.outcome_store_documents import (
-    SealedRows,
-    sealed_metadata_document,
-    write_metadata,
-)
 from buildlimits.outcome_store_io import fsync_directory
-from buildlimits.utc_text import optional_utc_moment
 
 if typ.TYPE_CHECKING:
     import datetime as dt
@@ -59,9 +58,7 @@ if typ.TYPE_CHECKING:
 __all__ = [
     "build_sealed_temp",
     "remove_sealed_files",
-    "sealed_at_of",
     "trim_sealed_source",
-    "write_sealed_metadata",
 ]
 
 
@@ -133,69 +130,6 @@ def _verified_facts(temporary: Path, written: ArchiveFacts) -> ArchiveFacts:
     return scanned
 
 
-def write_sealed_metadata(
-    context: ArchiveContext,
-    sequence: int,
-    facts: ArchiveFacts,
-    *,
-    sealed_at: dt.datetime | None = None,
-) -> None:
-    """Describe one rewritten sealed source and install its metadata durably.
-
-    Parameters
-    ----------
-    context : ArchiveContext
-        The run's layout, policy and moment.
-    sequence : int
-        The sealed sequence being described.
-    facts : ArchiveFacts
-        The verified facts of the published source.
-    sealed_at : datetime | None
-        The moment the source was first sealed, preserved across a rewrite, or
-        None to record the run's own moment.
-    """
-    document = sealed_metadata_document(
-        sequence=sequence,
-        salt_id=facts.salt_id,
-        rows=SealedRows(
-            record_count=facts.record_count,
-            first_observed_at=facts.first_observed_at,
-            last_observed_at=facts.last_observed_at,
-        ),
-        sealed_at=context.now if sealed_at is None else sealed_at,
-    )
-    write_metadata(
-        context.layout.sealed_dir / outcome_segments.sealed_meta_name(sequence),
-        document,
-    )
-
-
-def sealed_at_of(context: ArchiveContext, sequence: int) -> dt.datetime | None:
-    """Read the moment one sealed source was first sealed, when it is known.
-
-    An in-place trim only drops expired or excess rows, so the source's age is
-    not reset by the rewrite. A metadata document that cannot be read leaves
-    the seal time unknown, and the caller records the run's own moment.
-
-    Returns
-    -------
-    datetime | None
-        The recorded seal time, or None when it cannot be trusted.
-    """
-    path = context.layout.sealed_dir / outcome_segments.sealed_meta_name(sequence)
-    document = outcome_segment_sidecar.read_mapping(path)
-    if document is None:
-        return None
-    try:
-        return optional_utc_moment(
-            document.get("sealed_at"),
-            label="sealed_at",
-            message="sealed_at must be text",
-        )
-    except TypeError, ValueError:
-        return None
-
-
 def remove_sealed_files(directory: Path, sequence: int) -> None:
     """Remove one sealed source, its metadata and any unfinished marker.
 
@@ -253,9 +187,11 @@ def trim_sealed_source(
     ValueError
         If the entry is not a sealed source. An archive is recompressed by
         ``outcome_archive_files.recompress_archive``.
-    OSError
-        If a file cannot be written or removed. A removal marker whose source
-        survives the fault is withdrawn first.
+
+    Notes
+    -----
+    `OSError` propagates if a file cannot be written or removed. A removal
+    marker whose source survives the fault is withdrawn first.
     """
     if entry.state != "sealed":
         msg = "only a sealed source can be trimmed in place"
@@ -264,32 +200,84 @@ def trim_sealed_source(
     temporary, facts = build_sealed_temp(context, entry, trim)
     try:
         if facts.record_count == 0:
-            # The removal is recorded before the unlink, so a process that
-            # stops before the run installs its floor leaves evidence that
-            # retention removed the sequence rather than losing it.
-            record_removal(context.layout.archive_dir, entry.sequence)
-            try:
-                remove_sealed_files(context.layout.sealed_dir, entry.sequence)
-            except OSError:
-                withdraw_if_survived(
-                    context.layout.archive_dir, entry.sequence, entry.path
-                )
-                raise
-            return ActionResult("deleted", entry.sequence)
-        begin_sealed_replacement(context.layout.sealed_dir, entry.sequence)
-        temporary.replace(entry.path)
-        fsync_directory(entry.path.parent)
-        write_sealed_metadata(context, entry.sequence, facts, sealed_at=sealed_at)
+            return _discard_trimmed_source(context, entry)
+        _publish_trimmed_source(context, entry, _Prepared(temporary, facts, sealed_at))
     finally:
         discard(temporary)
-    # Only now does the metadata describe the source that is published. Until
-    # this point the marker keeps the previous document untrusted, so a process
-    # that stops anywhere above is repaired from the source rather than
-    # believed.
-    end_sealed_replacement(context.layout.sealed_dir, entry.sequence)
     return ActionResult(
         "trimmed", entry.sequence, facts.logical_bytes, facts.logical_bytes
     )
+
+
+def _discard_trimmed_source(
+    context: ArchiveContext, entry: SegmentEntry
+) -> ActionResult:
+    """Remove a source whose trim kept no records.
+
+    The removal is recorded before the unlink, so a process that stops before
+    the run installs its floor leaves evidence that retention removed the
+    sequence rather than losing it.
+
+    Returns
+    -------
+    ActionResult
+        The deletion result.
+
+    Raises
+    ------
+    OSError
+        If the source cannot be removed; its removal marker is withdrawn when
+        the source survives.
+    """
+    record_removal(context.layout.archive_dir, entry.sequence)
+    try:
+        remove_sealed_files(context.layout.sealed_dir, entry.sequence)
+    except OSError:
+        withdraw_if_survived(context.layout.archive_dir, entry.sequence, entry.path)
+        raise
+    return ActionResult("deleted", entry.sequence)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _Prepared:
+    """The verified output and preserved facts one trim publishes.
+
+    Attributes
+    ----------
+    temporary : Path
+        The verified temporary beside the source.
+    facts : ArchiveFacts
+        The facts the temporary actually holds.
+    sealed_at : datetime | None
+        The seal time the source keeps across the rewrite, or None when the
+        recorded metadata cannot be trusted.
+    """
+
+    temporary: Path
+    facts: ArchiveFacts
+    sealed_at: dt.datetime | None
+
+
+def _publish_trimmed_source(
+    context: ArchiveContext,
+    entry: SegmentEntry,
+    prepared: _Prepared,
+) -> None:
+    """Publish one verified temporary under the sealed rewrite's marker.
+
+    The four steps are kept together because their order is the contract:
+    marker, rename, metadata, marker removal. Only after the last step does
+    the metadata describe the source that is published; until then the marker
+    keeps the previous document untrusted, so a process that stops anywhere
+    inside is repaired from the source rather than believed.
+    """
+    begin_sealed_replacement(context.layout.sealed_dir, entry.sequence)
+    prepared.temporary.replace(entry.path)
+    fsync_directory(entry.path.parent)
+    write_sealed_metadata(
+        context, entry.sequence, prepared.facts, sealed_at=prepared.sealed_at
+    )
+    end_sealed_replacement(context.layout.sealed_dir, entry.sequence)
 
 
 def _write_temp(source_path: Path, descriptor: int, trim: Trim) -> ArchiveFacts:

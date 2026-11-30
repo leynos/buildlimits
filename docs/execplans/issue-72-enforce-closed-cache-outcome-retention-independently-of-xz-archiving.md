@@ -179,6 +179,23 @@ maintenance pass is repaired rather than trusted.
       the migration timer step, the users' guide records/diagnostics/reasons
       and the repository-layout entry were updated, and an inspection
       read-only regression test was added.
+- [x] EP-6 (formal review round 8): the seven inline findings and two
+      pre-merge rows are addressed. `ArchiveContext` documents one
+      `clock_decision`; a failed baseline write keeps an unsettled
+      classification; `clock_comparison` has a `no_baseline` state and treats a
+      reboot as not comparable; `last-run.json` and `last-retain.json` are
+      described as the latest persisted reports; the users' guide explains a
+      marker left by an interruption and the marker kept when the floor write
+      fails. The five `tool.duplication_gate.unit` tables became `allow`
+      entries, the inspection test pins its clock, and the migration timer
+      guidance no longer orders the timers. `retain` is split into a read
+      value, a pure narrowing step and pass control; `_measure` is separate
+      from `_build_report`; the baseline write is an explicit step outside the
+      fault handler; and the sealed trim's marker/rename/metadata/removal
+      sequence lives in one publish function, with metadata helpers in
+      `outcome_sealed_metadata`. The archive fault tests still inject faults at
+      the documented module seams; replacing those seams with injected ports is
+      proposed as a follow-up rather than folded into this retention change.
 - [ ] EP-6 (remaining): hosted CI green, CodeRabbit confirmation, readiness,
       merge.
 

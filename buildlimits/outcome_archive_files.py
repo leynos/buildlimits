@@ -33,11 +33,11 @@ from buildlimits.outcome_archive_replace import (
     end_sealed_replacement,
 )
 from buildlimits.outcome_archive_trim import Trim
-from buildlimits.outcome_sealed_trim import (
-    remove_sealed_files,
+from buildlimits.outcome_sealed_metadata import (
     sealed_at_of,
     write_sealed_metadata,
 )
+from buildlimits.outcome_sealed_trim import remove_sealed_files
 from buildlimits.outcome_segment_removed import (
     record_removal,
     withdraw_if_survived,

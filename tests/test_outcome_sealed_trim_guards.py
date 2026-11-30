@@ -92,7 +92,7 @@ def test_a_sealed_source_without_metadata_uses_the_runs_seal_time(
 ) -> None:
     """An unreadable seal time falls back to the run's own moment."""
     from buildlimits.outcome_archive_context import ArchiveContext
-    from buildlimits.outcome_sealed_trim import sealed_at_of
+    from buildlimits.outcome_sealed_metadata import sealed_at_of
 
     context = ArchiveContext(
         layout=layout(tmp_path),

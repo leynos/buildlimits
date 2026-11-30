@@ -10,6 +10,7 @@ are bounded; a run that still finds work reports an unsettled result so the
 next firing retries.
 """
 
+import dataclasses as dc
 import typing as typ
 
 from buildlimits import outcome_archive_pending, outcome_segment_inventory
@@ -88,17 +89,70 @@ def retain(run: ArchiveRun, outcome: RunOutcome) -> bool:
         discovered is still pending, or a pass could not confirm what it saw,
         so the caller reports a retryable result rather than success.
     """
-    applied = outcome_archive_pending.applied_trims(run, outcome)
-    removed = outcome_archive_pending.removed(outcome)
+    progress = _Progress(
+        applied=outcome_archive_pending.applied_trims(run, outcome),
+        removed=outcome_archive_pending.removed(outcome),
+    )
+    return _run_passes(run, outcome, progress)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _Readings:
+    """The store values one follow-up pass decides from.
+
+    Attributes
+    ----------
+    plan : Plan
+        The plan built from the reread store.
+    proven_absent : frozenset[int]
+        Sequences whose files the probe confirmed gone.
+    retention_deferred : bool
+        Whether the plan's trims and deletes wait for the store to settle.
+    """
+
+    plan: Plan
+    proven_absent: frozenset[int]
+    retention_deferred: bool
+
+
+@dc.dataclass(slots=True)
+class _Progress:
+    """The work this run has already applied or removed.
+
+    Attributes
+    ----------
+    applied : AppliedTrims
+        The trims the performed plan applied, with their measurements.
+    removed : set[int]
+        Sequences this run removed whole.
+    """
+
+    applied: AppliedTrims
+    removed: set[int]
+
+
+def _run_passes(
+    run: ArchiveRun,
+    outcome: RunOutcome,
+    progress: _Progress,
+) -> bool:
+    """Run the bounded follow-up passes.
+
+    Returns
+    -------
+    bool
+        Whether the passes settled the store.
+    """
     for attempt in range(_MAX_RETAIN_PASSES):
         try:
-            pending = _pending_work(run, outcome, applied, removed)
+            readings = _read_store(run)
         except _InventoryChangedError:
             # The store moved while this pass read it. Spend another bounded
             # pass on a fresh pair of reads rather than acting on a plan that
             # counted neither the sealed source nor its active rows.
             run.context.on_retry("retain", attempt + 1, "inventory_changed")
             continue
+        pending = _narrowed(readings, run, outcome, progress)
         if pending is None:
             return True
         failures = len(outcome.failures)
@@ -115,39 +169,60 @@ def retain(run: ArchiveRun, outcome: RunOutcome) -> bool:
             # and report the store settled with its budget unmet. The plan is
             # rebuilt from the store as the quarantine left it instead.
             continue
-        applied.update(outcome_archive_pending.measured(pending.trims))
-        removed.update(entry.sequence for entry in pending.deletes)
+        progress.applied.update(outcome_archive_pending.measured(pending.trims))
+        progress.removed.update(entry.sequence for entry in pending.deletes)
     try:
         # The last pass may have finished the last operation, so a check made
         # without mutating anything distinguishes a settled store from one
         # that merely ran out of passes.
-        return _pending_work(run, outcome, applied, removed) is None
+        readings = _read_store(run)
     except _InventoryChangedError:
         return False
+    return _narrowed(readings, run, outcome, progress) is None
 
 
-def _pending_work(
+def _read_store(run: ArchiveRun) -> _Readings:
+    """Read the store and probe the entries one follow-up pass decides from.
+
+    Returns
+    -------
+    _Readings
+        The values the narrowing step consumes.
+
+    Notes
+    -----
+    `_InventoryChangedError` propagates from ``_replan`` when a seal changed
+    the inventory across the active-file read.
+    """
+    follow_up = _replan(run)
+    return _Readings(
+        plan=follow_up,
+        proven_absent=_proven_absent(follow_up),
+        retention_deferred=follow_up.retention_deferred,
+    )
+
+
+def _narrowed(
+    readings: _Readings,
     run: ArchiveRun,
     outcome: RunOutcome,
-    applied: AppliedTrims,
-    removed: set[int],
+    progress: _Progress,
 ) -> Plan | None:
-    """Plan the current store and narrow it to work this run has not done.
+    """Narrow the read plan to work this run has not done.
 
     Returns
     -------
     Plan or None
         None when the store plans no further work.
     """
-    follow_up = _replan(run)
     narrowed = outcome_archive_pending.narrow(
-        follow_up,
+        readings.plan,
         outcome_archive_pending.Done(
             failed={sequence for sequence, _reason in outcome.failures},
             blocked=outcome_archive_pending.failed_eviction(run, outcome),
-            applied=applied,
-            removed=removed,
-            proven_absent=_proven_absent(follow_up),
+            applied=progress.applied,
+            removed=progress.removed,
+            proven_absent=readings.proven_absent,
         ),
     )
     if outcome_archive_pending.has_work(narrowed):
@@ -156,7 +231,7 @@ def _pending_work(
     # run: no action repairs it. Returning the empty plan keeps the run
     # retryable instead of claiming success over a budget it could not
     # measure, while a store with nothing pending reports settled.
-    return narrowed if follow_up.retention_deferred else None
+    return narrowed if readings.retention_deferred else None
 
 
 def _proven_absent(plan: Plan) -> frozenset[int]:

@@ -42,6 +42,8 @@ __all__ = [
     "BASELINE_SCHEMA",
     "SKEW_SECONDS",
     "ClockReading",
+    "ComparablePair",
+    "comparable_pair",
     "is_skewed",
     "observe",
 ]
@@ -161,14 +163,53 @@ def is_skewed(previous: ClockReading | None, current: ClockReading) -> bool:
     >>> is_skewed(base, jumped)
     True
     """
-    if previous is None:
+    comparable = comparable_pair(previous, current)
+    if comparable is None or current.boottime is None:
+        # comparable_pair already refused a missing boot time; the explicit
+        # check keeps the arithmetic below narrowed for the type checker.
         return False
-    if previous.boot_id is None or current.boot_id is None:
-        return False
-    if previous.boot_id != current.boot_id:
-        return False
-    if previous.boottime is None or current.boottime is None:
-        return False
-    wall_elapsed = (current.wall - previous.wall).total_seconds()
-    boot_elapsed = current.boottime - previous.boottime
+    wall_elapsed = (current.wall - comparable.wall).total_seconds()
+    boot_elapsed = current.boottime - comparable.boottime
     return abs(wall_elapsed - boot_elapsed) > SKEW_SECONDS
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ComparablePair:
+    """The baseline fields a skew comparison reads.
+
+    Attributes
+    ----------
+    wall : datetime
+        The baseline's wall time.
+    boottime : float
+        The baseline's ``CLOCK_BOOTTIME`` reading.
+    """
+
+    wall: dt.datetime
+    boottime: float
+
+
+def comparable_pair(
+    previous: ClockReading | None, current: ClockReading
+) -> ComparablePair | None:
+    """Return the baseline fields when the pair can be compared, or None.
+
+    Both readings need a boot identity and a boot time, and the identities must
+    match: a reboot restarted both clocks, so the pair describes different
+    machines rather than one clock that moved.
+
+    Returns
+    -------
+    ComparablePair or None
+        The baseline fields when both readings carry a matching comparable
+        pair, and None otherwise.
+    """
+    if previous is None:
+        return None
+    if previous.boot_id is None or current.boot_id is None:
+        return None
+    if previous.boot_id != current.boot_id:
+        return None
+    if previous.boottime is None or current.boottime is None:
+        return None
+    return ComparablePair(wall=previous.wall, boottime=previous.boottime)

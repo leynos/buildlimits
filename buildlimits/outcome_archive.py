@@ -18,6 +18,7 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits import (
+    outcome_archive_clock_guard,
     outcome_archive_events,
     outcome_archive_evict,
     outcome_archive_execute,
@@ -39,6 +40,8 @@ from buildlimits.outcome_archive_report import (
 from buildlimits.outcome_archive_report_builders import unfinished_report
 
 if typ.TYPE_CHECKING:
+    import datetime as dt
+
     from buildlimits.outcome_retention import RetentionPolicy
     from buildlimits.outcome_segments import SegmentLayout
 
@@ -184,17 +187,16 @@ def _attempt_run(context: ArchiveContext, selected: RunOptions) -> RunReport:
             # acquired the lock.
             locked = outcome_archive_firing.guarded(context, selected, started)
             report_context = locked.context
-            try:
-                return outcome_archive_execute.execute_locked(
-                    locked.context, started, locked.reading
-                )
-            except BaseException:
-                # The fault is reported by the handlers below; the baseline is
-                # still recorded, and its result belongs in that report.
+            result = _execute_or_fault(locked.context, started, locked.reading)
+            if isinstance(result, BaseException):
+                # The fault is reported by the handlers below. The baseline is
+                # recorded as an explicit step, outside the fault path, and its
+                # result is carried into that report.
                 baseline_written = outcome_archive_firing.record_quietly(
                     locked.context.layout, locked.reading
                 )
-                raise
+                raise result
+            return result
     except outcome_archive_lock.ArchiveBusyError:
         # Raised before the lock is held, so no locked decision exists.
         return unfinished_report(BUSY, context, dry_run=selected.dry_run)
@@ -227,3 +229,27 @@ def _attempt_run(context: ArchiveContext, selected: RunOptions) -> RunReport:
             dry_run=selected.dry_run,
             baseline_written=baseline_written,
         )
+
+
+def _execute_or_fault(
+    context: ArchiveContext,
+    started: dt.datetime,
+    reading: outcome_archive_clock_guard.ClockReading,
+) -> RunReport | BaseException:
+    """Run the locked attempt, returning its report or the fault it raised.
+
+    Returning the fault as a value lets the caller record the baseline in an
+    explicit step before the failure report is built, instead of doing that
+    work inside an exception handler.
+
+    Returns
+    -------
+    RunReport or BaseException
+        The completed report, or the fault that stopped the attempt.
+    """
+    try:
+        return outcome_archive_execute.execute_locked(context, started, reading)
+    except BaseException as error:  # ruff: ignore[blind-except] - the caller classifies and re-raises it.
+        # Every fault is classified by the caller's handlers, so it is
+        # returned as a value rather than swallowed.
+        return error

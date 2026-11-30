@@ -110,25 +110,14 @@ class ArchiveContext:
     operation : Operation
         Which maintenance operation this run performs. A retention-only run
         never compresses a sealed source.
-    clock_skew : bool
-        Whether this run's clock reading was judged to have jumped. A locked
-        run withholds age eviction for its own plan; an inspection reports the
-        decision without changing its plan.
-    suppress_age : bool
-        Whether the age bound is withheld from this run's plans and their
-        follow-up passes. This is the guard's effect, and it is separate from
-        ``clock_skew`` so an inspection can report the decision without acting
+    clock_decision : ClockDecision
+        The decision this run made about the wall clock. Its ``skew`` field
+        records whether the reading was judged to have jumped, its
+        ``suppress_age`` field whether the age bound is withheld from this
+        run's plans and follow-up passes, and its ``baseline_unreadable``,
+        ``boot_state`` and ``comparison`` fields describe the baseline and
+        boot-clock sources. An inspection reports the decision without acting
         on it.
-    clock_baseline_unreadable : bool
-        Whether the persisted baseline could not be read.
-    clock_boot_state : BootState
-        How this firing's boot-clock sources answered; a source that is
-        unavailable or unreadable applies no guard.
-    clock_comparison : ClockComparison
-        Whether the baseline and this reading could be compared at all.
-        Whether the persisted clock baseline could not be read for an
-        environmental reason. The guard applies no comparison, and the report
-        names the fault rather than presenting the baseline as absent.
     clock : Callable[[], datetime]
         The UTC clock read for the report's finish time, so a test can pin
         the whole report instead of only its start.

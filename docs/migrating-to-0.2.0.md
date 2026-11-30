@@ -275,12 +275,14 @@ The JSON record names the kind of result each failed run produced, and a run
 that reported no exploration time of its own carries the time the harness
 waited for it under a separate field rather than as the checker's duration.
 
-The outcome archiver writes its latest result beside its archives: `run` writes
-`last-run.json` and `retain` writes `last-retain.json`, and both publish a
-metric event with the same fields (`archive_run` and `retention_run`
-respectively). Both operations withhold age eviction for one firing after the
-wall clock jumps by more than a day relative to `CLOCK_BOOTTIME`, and report
-the decision as `clock_skew`.
+The outcome archiver writes its latest persisted result beside its archives:
+`run` writes `last-run.json` and `retain` writes `last-retain.json`, and both
+publish a metric event with the same fields (`archive_run` and `retention_run`
+respectively). A firing that cannot install its state leaves the previous
+document in place, so check the command's output or the journal for a failure
+that was never persisted. Both operations withhold age eviction for one firing
+after the wall clock jumps by more than a day relative to `CLOCK_BOOTTIME`, and
+report the decision as `clock_skew`.
 
 ## Rollback
 

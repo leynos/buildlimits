@@ -7,6 +7,7 @@ writes the state, and measures the result. It never decides whether a run may
 start, so the lock and process-status contract stay in one place.
 """
 
+import dataclasses as dc
 import typing as typ
 
 from buildlimits import (
@@ -201,7 +202,8 @@ def _execute(
             outcome,
             outcome_segment_removed.removed_sequences(layout.archive_dir),
         )
-        return floor, _report(run, outcome, floor)
+        measured = _measure(run, floor)
+        return floor, _build_report(run, outcome, measured)
     except UnknownActiveHistoryError:
         return unmeasured_after_work(run, outcome, "unreadable")
     except OSError as error:
@@ -212,48 +214,78 @@ def _execute(
         )
 
 
-def _report(
+@dc.dataclass(frozen=True, slots=True)
+class _Measured:
+    """One settled store version read for the report.
+
+    Attributes
+    ----------
+    inventory : Inventory
+        The final inventory.
+    active : ActiveHistory
+        The final active-file history.
+    settled : bool
+        Whether the pair describes one version of the store.
+    """
+
+    inventory: Inventory
+    active: ActiveHistory
+    settled: bool
+
+
+def _measure(run: outcome_archive_run.ArchiveRun, floor: int) -> _Measured:
+    """Read one settled store version for the report.
+
+    Returns
+    -------
+    _Measured
+        The final readings and whether they describe one store version.
+    """
+    cutoff = (
+        None
+        if run.context.clock_decision.suppress_age
+        else run.context.policy.cutoff(run.started_at)
+    )
+    inventory, active, settled = outcome_segment_inventory.settled_snapshot(
+        run.context.layout,
+        floor,
+        cutoff=cutoff,
+        on_retry=run.context.on_retry,
+    )
+    return _Measured(inventory=inventory, active=active, settled=settled)
+
+
+def _build_report(
     run: outcome_archive_run.ArchiveRun,
     outcome: outcome_archive_run.RunOutcome,
-    floor: int,
+    measured: _Measured,
 ) -> RunReport:
-    """Measure the settled store and build the report that describes it.
+    """Build the report from one measured store version.
 
-    The read and the retention decision stay here, in the orchestration that
-    owns the store; the report builder receives their results as values.
+    The values are read by ``_measure``; this function only classifies them.
 
     Returns
     -------
     RunReport
         The completed run's report, before it is persisted.
     """
-    layout = run.context.layout
-    cutoff = (
-        None
-        if run.context.clock_decision.suppress_age
-        else run.context.policy.cutoff(run.started_at)
-    )
-    final, final_active, snapshot_settled = outcome_segment_inventory.settled_snapshot(
-        layout,
-        floor,
-        cutoff=cutoff,
-        on_retry=run.context.on_retry,
-    )
-    if not snapshot_settled:
+    if not measured.settled:
         # The writer kept sealing across every reading, so the report cannot
         # bind rows to one version of the store. Report it as retryable rather
         # than recording an undercount as success.
         outcome.retention_unsettled = True
-    elif outcome_archive_settled.retention_owes_work(final, final_active, run):
+    elif outcome_archive_settled.retention_owes_work(
+        measured.inventory, measured.active, run
+    ):
         # The writer can append or seal between the last retention pass and
         # this read. The report must not claim the store is within its bounds
         # when the next firing still has history to evict.
         outcome.retention_unsettled = True
     settled = SettledStore(
-        inventory=final,
-        active=final_active,
+        inventory=measured.inventory,
+        active=measured.active,
         retention_unsettled=outcome.retention_unsettled,
-        is_settled=snapshot_settled,
+        is_settled=measured.settled,
     )
     return outcome_archive_settled.settled_report(run, outcome, settled)
 

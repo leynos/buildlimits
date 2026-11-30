@@ -214,6 +214,9 @@ def test_a_reboot_applies_no_guard_and_records_a_new_baseline(tmp_path: Path) ->
     )
 
     assert rebooted.clock_skew is False, "no guard is invented after a reboot"
+    assert rebooted.clock_comparison == "not_comparable", (
+        "a different boot identity cannot be compared"
+    )
     assert not sealed_source_exists(tmp_path, 1), "age eviction runs normally"
     recorded = read_baseline(layout(tmp_path)).reading
     assert recorded is not None and recorded.boot_id == "boot-two", (

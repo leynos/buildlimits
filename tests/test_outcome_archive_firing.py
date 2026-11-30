@@ -113,6 +113,30 @@ def test_a_failed_baseline_write_marks_only_the_baseline_flag(
     )
 
 
+def test_a_failed_baseline_write_keeps_an_unsettled_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A retryable classification outranks the baseline fault."""
+    store_layout = layout(tmp_path)
+    reading = _failing_baseline(monkeypatch)
+
+    unsettled = outcome_archive_firing.record(
+        store_layout,
+        reading,
+        _report(
+            status="unsettled",
+            maintenance=Maintenance(state_written=False, reason="unsettled"),
+        ),
+    )
+
+    assert unsettled.status == "unsettled", "the status is not replaced"
+    assert unsettled.reason is None, "no run-level reason is invented"
+    assert unsettled.maintenance.reason == "unsettled", "the cause is kept"
+    assert unsettled.maintenance.baseline_written is False, (
+        "the baseline flag records its own failure beside it"
+    )
+
+
 def test_the_persisted_report_names_a_failed_baseline_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -235,7 +235,10 @@ def maintenance_fault(
     RunReport
         The report, failed only when this fault is the only one.
     """
-    if report.reason is not None:
+    if report.reason is not None or report.maintenance.reason is not None:
+        # The run already carries a classification, such as an unsettled
+        # result whose maintenance reason says so. This fault only adds its
+        # own flag; it does not overwrite the status or the reason.
         return dc.replace(report, maintenance=maintenance)
     return dc.replace(
         report,
