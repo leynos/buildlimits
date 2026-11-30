@@ -168,3 +168,36 @@ def test_idle_minutes_emit_no_summary() -> None:
         telemetry.flush(float(minute) * READING_SUMMARY_SECONDS)
 
     assert _reading_events(metrics) == [], "no counters means no journal noise"
+
+
+def test_the_offered_counts_emit_exact_values(metric_sink) -> None:
+    """The offer metric carries counts, and only when one of them is non-zero.
+
+    Three inputs pin the contract: an uncorrelated-only batch, a
+    repeated-only batch, and a batch that offered neither. The last must be
+    silent, so a healthy recorder publishes nothing.
+    """
+    telemetry = OutcomeTelemetry(Metrics(metric_sink))
+
+    telemetry.offer(uncorrelated=1, repeated=0)
+    telemetry.offer(uncorrelated=0, repeated=1)
+    telemetry.offer(uncorrelated=0, repeated=0)
+
+    offers = [
+        record
+        for record in metric_sink.records
+        if record["BUILD_LIMITS_EVENT"] == "outcome_offers"
+    ]
+    assert len(offers) == 2, "the both-zero offer emits nothing"
+    assert offers[0]["BUILD_LIMITS_OFFERED_UNCORRELATED_ROWS"] == "1", (
+        "the uncorrelated-only offer states its count"
+    )
+    assert offers[0]["BUILD_LIMITS_OFFERED_REPEATED_ATTEMPTS"] == "0", (
+        "and a zero repeat count"
+    )
+    assert offers[1]["BUILD_LIMITS_OFFERED_UNCORRELATED_ROWS"] == "0", (
+        "the repeated-only offer states a zero uncorrelated count"
+    )
+    assert offers[1]["BUILD_LIMITS_OFFERED_REPEATED_ATTEMPTS"] == "1", (
+        "and its repeat count"
+    )
