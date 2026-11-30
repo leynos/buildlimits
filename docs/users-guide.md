@@ -188,11 +188,66 @@ are not stored.
 The status command adds a `cache outcomes recording` line while recording is
 enabled; once a reading or outcome has closed, that line also names the last
 reason, which is the first thing to check when nothing is being attributed. If
-recording stops after an internal failure, the line reports that and keeps the
-last reason when one was recorded. If a single status read cannot build the
-outcome snapshot, the line reads `cache outcomes status unavailable`; recording
-continues and a later read may recover, so this is not a recorder failure. For
-history and reading or store failures, query:
+an outcome was produced but could not become a store row, the line names how
+many were omitted and splits them by the recorded cause: `without a key` when
+the launch had no salted identity, and `without a label time` when no
+wall-clock moment could date it. Those are the production signals for timing
+evidence: nothing is dropped silently, and no attempt token, generation or path
+appears in the line.
+
+The same line reports two correlation counts about the rows the supervisor
+_offered_ to the store writer: rows `offered without a correlation pair`, for
+which the recorder could not establish an attempt identity, and rows
+`offered repeating an attempt identity`, whose identity this process offered
+more than once. A row the writer then refuses is counted separately in
+`store_discarded`, so the two counts describe the offer, not a completed write.
+Neither count names an attempt, a generation or a path.
+
+Both counts are process-local: they describe what this supervisor offered since
+it started, not the history the store holds. Rows already in the store never
+increment them, and a restart begins both at zero.
+
+The authoritative counts come from the replay, and they are printed with the
+labels `duplicate attempts`, `conflicting attempts` and `uncorrelated labels` by
+`build-limits-predict-dataset` and by the benchmark report
+(`make predict-benchmark`). The dataset command reads the active store file
+only by default, so a repeat split between an archived segment and the active
+file is not counted there: pass `--history` to read the archived and sealed
+segments as well, or `--all-salts` to read every salt domain in append order.
+The benchmark does not extract a snapshot of its own: it reuses
+`build/predict/history.jsonl` when that file already exists, so run
+`make predict-dataset` first to refresh it before reading the report, or newer
+offers will be missing from the comparison. A repeated attempt this process
+counted may be an idempotent retry, a contradiction, or two rows from different
+processes; only the replay can say which.
+
+What each signal asks an operator to do:
+
+- `without a key` — the recorder could not build the salted cache identity.
+  Check that the store salt is available; rows keep being produced and the
+  count falling is the sign of recovery.
+- `without a label time` — no wall-clock moment could date the reading. Check
+  the system clock and the statistics query; a sustained count means labels are
+  being observed but cannot be placed in time.
+- `offered without a correlation pair` — the recorder wrote a row with no
+  correlation evidence. The counter checks for an attempt and a supervisor
+  generation together, not for a single attributable launch: a row states no
+  group when its launch payload carries no supervisor generation, which the
+  current shell always supplies, so a sustained count means the correlation
+  evidence is not reaching the recorder. The count resets when the supervisor
+  restarts.
+- `offered repeating an attempt identity` — this process offered one attempt
+  twice. That is expected after a retried append, and it also resets on
+  restart. Read the replay report's duplicate and conflict counts before
+  treating it as a fault.
+- `cache outcome recorder disabled during initialization` — construction
+  failed, so recording is off until the supervisor restarts. The last reason is
+  kept for the next status read. If recording stops after an internal failure,
+  the line reports that and keeps the last reason when one was recorded. If a
+  single status read cannot build the outcome snapshot, the line reads
+  `cache outcomes status unavailable`; recording continues and a later read may
+  recover, so this is not a recorder failure. For history and reading or store
+  failures, query:
 
 ```bash
 build-limits-metrics --since 1d --max-records 100000
@@ -792,30 +847,50 @@ server produced their rows. A history written before the field existed reports
 `by generation: unavailable` rather than a measured zero, since no later reader
 can recover evidence that was never written.
 
-An outcome row records the UTC wall-clock moment the supervisor admitted the
-compilation. That time is read where admission is decided, not derived from the
-later label time; a row without one, including every row written before the
-version 2 store, remains unscorable. The store format is version 4 and the
-snapshot format is version 4. Version 1 to 3 documents still load, with the
-newer evidence reported as `unrecorded` or absent rather than guessed, and a
-version 1 or 2 snapshot loads with its events' label times treated as
-unverified. A version 3 or later snapshot event states
-`label_observed_verified`; one that omits it, or sets it to a non-boolean, is
-refused. A history whose rows predate the admission field reports
-`insufficient admission times`. Recording new rows is not by itself enough
-either: a row is scored only when it also proves when its label became known,
-which the version 3 store states and no earlier version does. Admission
-coverage alone cannot make a history scorable.
+An outcome row records three separate moments, never one reused as another:
+
+- the UTC decision moment, read where admission is decided rather than derived
+  from the later label time;
+- the UTC completion moment, when the launch's group completion was handled;
+- the label-availability moment, when the observer accepted the reading that
+  justifies the row's label.
+
+The availability moment is the row's own `observed_at`, and
+`label_time_provenance` states whether that time is proof. The current recorder
+writes `verified` because it dates every row at the reading that produced the
+label. A row without the marker predates it, proves nothing about when its
+label became known, and is withheld: the historical observation time is a lower
+bound, never a release time. The snapshot states the same fact as
+`label_observed_verified`, and a version 3 or later event that omits it, or
+sets it to a non-boolean, is refused.
+
+The row also carries a bounded attempt identifier and the supervisor generation
+that wrote it. The pair names one invocation: an exact repeated append is an
+idempotent duplicate and a contradictory pair is excluded, rather than resolved
+by picking a winner. Neither token contains a path, argument, process
+identifier or host name.
+
+Availability is the only label-release boundary. The benchmark releases a label
+to a prediction only when it became available strictly earlier than that
+prediction's decision; a decision at exactly the availability instant does not
+see it. A completion time is retained for provenance and is never used instead.
+
+The store format is version 5 and the snapshot format is version 7. Version 1
+to 6 documents still load, with the newer evidence reported as `unrecorded` or
+absent rather than guessed. A history whose rows predate the availability
+marker reports `insufficient label-availability times` until new rows are
+recorded, and one whose rows predate the admission field reports
+`insufficient admission times`.
 
 A hit or miss label is dated when the statistics reading that produced it
 returned, not when the compilation finished. sccache exposes no label before
 that reading, so the recorded time is the earliest moment the label could have
-been known, and the benchmark never releases it earlier than that. The version
-3 store row states `label_time_provenance: "verified"`, because the recorder
-that wrote it is the one that dates every row at its reading. A version 1 or 2
-row cannot prove which code dated it, so the dataset command marks every one of
-its label times unverified. The benchmark withholds an unverified label rather
-than scoring it, and reports the count as `unverified_label_time` in both the
+been known, and the benchmark never releases it earlier than that. The current
+store row states `label_time_provenance: "verified"`, because the recorder that
+wrote it is the one that dates every row at its reading. A version 1 or 2 row
+cannot prove which code dated it, so the dataset command marks every one of its
+label times unverified. The benchmark withholds an unverified label rather than
+scoring it, and reports the count as `unverified_label_time` in both the
 command's output and `results.md`. A snapshot's own event carries the same
 marker, so a store history recorded by the current release is scored, and an
 older one is withheld until new rows replace it.
@@ -871,17 +946,20 @@ produces the status `insufficient data`, with the counts that were seen and the
 number of labels withheld for an unverified time. A snapshot that holds no
 usable admission time produces `insufficient admission times` instead: its
 records cannot show what was knowable before each decision, so no prediction is
-reported. A snapshot that carries admission times is also refused when its
-recorded observation times run backwards, because the store stamps each record
-when it appends it: a later position with an earlier stamp means the clock
-stepped back, and the recorded times can no longer order real moments. The
-history is then reported as unreadable rather than scored. A history with a
-handful of usable admission times, below the configured held-out minimum,
-produces `insufficient held-out evidence` rather than a verdict. The report
-never pads the history with synthetic rows to reach a threshold, and a negative
-comparison is printed as found rather than explained away. Both commands exit
-with status 0 on success, 1 when the snapshot or store cannot be read or the
-output cannot be written, and 2 on invalid usage or an unreadable configuration.
+reported. A snapshot that records decisions but no verified label-availability
+time produces `insufficient label-availability times`: the decision is
+trustworthy, but nothing proves when the label became knowable, and more labels
+alone do not establish that. A snapshot whose verified availability times run
+backwards is refused, because the recorder stamps each row when it accepts the
+reading: a later position with an earlier stamp means the clock stepped back,
+and the recorded times can no longer order real moments. The history is then
+reported as unreadable rather than scored. A history with a handful of usable
+admission times, below the configured held-out minimum, produces
+`insufficient held-out evidence` rather than a verdict. The report never pads
+the history with synthetic rows to reach a threshold, and a negative comparison
+is printed as found rather than explained away. Both commands exit with status
+0 on success, 1 when the snapshot or store cannot be read or the output cannot
+be written, and 2 on invalid usage or an unreadable configuration.
 
 ### Adapter environment
 

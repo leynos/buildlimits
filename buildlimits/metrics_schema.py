@@ -35,6 +35,7 @@ EVENTS = frozenset({
     "cache_outcome",
     "outcome_reading",
     "outcome_store",
+    "outcome_offers",
     "archive_run",
 })
 OUTCOMES = frozenset({
@@ -250,6 +251,8 @@ COUNTERS = frozenset({
     "window_groups",
     "store_records",
     "store_discarded",
+    "offered_uncorrelated_rows",
+    "offered_repeated_attempts",
     "child_samples",
     "child_samples_taken",
     "child_sample_failures",

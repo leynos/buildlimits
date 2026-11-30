@@ -144,6 +144,22 @@ class OutcomeTelemetry:
             store_discarded=discarded,
         )
 
+    def offer(self, *, uncorrelated: int, repeated: int) -> None:
+        """Publish the correlation outcome of one published record batch.
+
+        The labels are counts, never identities: no attempt, generation, path
+        or cache key reaches the metric. A batch that offered neither an
+        uncorrelated nor a repeated row emits nothing, so a healthy recorder
+        stays quiet.
+        """
+        if not uncorrelated and not repeated:
+            return
+        self._metrics.emit(
+            "outcome_offers",
+            offered_uncorrelated_rows=uncorrelated,
+            offered_repeated_attempts=repeated,
+        )
+
     def selection(self, *, is_quiet: bool) -> None:
         """Trace one due quiet-point decision without adding identifiers."""
         if self._tracer is None:
