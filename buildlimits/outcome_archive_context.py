@@ -11,6 +11,39 @@ import typing as typ
 from buildlimits.retry_notice import ignore_retry
 from buildlimits.utc_text import utc_now
 
+type ClockComparison = typ.Literal["compared", "not_comparable", "no_baseline"]
+"""Whether a firing's baseline and reading could be compared."""
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ClockDecision:
+    """What one firing decided about the wall clock.
+
+    Attributes
+    ----------
+    skew : bool
+        Whether the reading was judged to have jumped.
+    suppress_age : bool
+        Whether the run withholds the age bound. True exactly when ``skew``
+        for a locked run, so an inspection can report the decision without
+        acting on it.
+    baseline_unreadable : bool
+        Whether the persisted baseline could not be read.
+    boot_state : BootState
+        How the firing's boot-clock sources answered.
+    comparison : ClockComparison
+        ``compared`` when both readings carry the fields a comparison needs,
+        ``not_comparable`` when a recorded baseline lacks one, and
+        ``no_baseline`` when no baseline exists yet.
+    """
+
+    skew: bool = False
+    suppress_age: bool = False
+    baseline_unreadable: bool = False
+    boot_state: BootState = "recorded"
+    comparison: ClockComparison = "compared"
+
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import datetime as dt
@@ -91,6 +124,8 @@ class ArchiveContext:
     clock_boot_state : BootState
         How this firing's boot-clock sources answered; a source that is
         unavailable or unreadable applies no guard.
+    clock_comparison : ClockComparison
+        Whether the baseline and this reading could be compared at all.
         Whether the persisted clock baseline could not be read for an
         environmental reason. The guard applies no comparison, and the report
         names the fault rather than presenting the baseline as absent.
@@ -110,13 +145,32 @@ class ArchiveContext:
     preset: int
     now: dt.datetime
     operation: Operation = "archive"
-    clock_skew: bool = False
-    suppress_age: bool = False
-    clock_baseline_unreadable: bool = False
-    clock_boot_state: BootState = "recorded"
+    clock_decision: ClockDecision = ClockDecision()
     clock: cabc.Callable[[], dt.datetime] = utc_now
     quarantine_token: cabc.Callable[[], str] = _required_token
     on_retry: cabc.Callable[[str, int, str], None] = ignore_retry
+
+    @property
+    def compresses(self) -> bool:
+        """Whether this operation may publish XZ archives.
+
+        Returns
+        -------
+        bool
+            True for an archive firing, False for a retention-only firing.
+        """
+        return self.operation == "archive"
+
+    @property
+    def trims_sealed(self) -> bool:
+        """Whether this operation rewrites sealed sources in place.
+
+        Returns
+        -------
+        bool
+            True for a retention-only firing, False for an archive firing.
+        """
+        return self.operation == "retain"
 
 
 @dc.dataclass(frozen=True, slots=True)

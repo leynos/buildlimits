@@ -63,7 +63,7 @@ def reconcile_duplicate(
     ActionResult
         Whether the pair was reconciled, re-archived or quarantined.
     """
-    rearchive = context.operation != "retain"
+    rearchive = context.compresses
     try:
         source = read_source_facts(sealed.path)
     except SegmentFaultError as fault:

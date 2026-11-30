@@ -26,6 +26,9 @@ if typ.TYPE_CHECKING:
 
 _STATE_SCHEMA = 1
 
+_REPORT_FILES = {"archive": "last_run_file", "retain": "last_retain_file"}
+"""The report file each operation owns."""
+
 __all__ = [
     "contiguous_floor",
     "retention_floor",
@@ -142,11 +145,7 @@ def write_report(layout: SegmentLayout, report: RunReport) -> None:
         The completed run's report. A filesystem failure propagates as
         ``OSError``.
     """
-    destination = (
-        layout.last_retain_file
-        if report.operation == "retain"
-        else layout.last_run_file
-    )
+    destination = getattr(layout, _REPORT_FILES[report.operation])
     outcome_archive_fs.atomic_write_json(
         destination, outcome_archive_codec.report_dict(report)
     )

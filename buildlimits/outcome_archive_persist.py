@@ -18,7 +18,7 @@ if typ.TYPE_CHECKING:
     from buildlimits.outcome_archive_report import RunReport
     from buildlimits.outcome_segments import SegmentLayout
 
-__all__ = ["install_state"]
+__all__ = ["PersistenceOutcome", "classify_persistence", "install_state"]
 
 
 def install_state(context: ArchiveContext, floor: int, report: RunReport) -> RunReport:
@@ -48,6 +48,8 @@ def install_state(context: ArchiveContext, floor: int, report: RunReport) -> Run
     state_written = True
     floor_durable = True
     try:
+        # The floor is installed first: retiring the removal records it
+        # explains can then run before the report that names the outcome.
         outcome_archive_state.write_floor(layout, floor, report)
     except OSError:
         # The archives and their evictions are real even when the state could
@@ -57,57 +59,94 @@ def install_state(context: ArchiveContext, floor: int, report: RunReport) -> Run
             layout, floor, report
         )
         state_written = False
-    report = _retire_records(
-        layout, report, covered_floor=floor if floor_durable else None
+    cleanup_failed = not _retire_records(
+        layout, covered_floor=floor if floor_durable else None
     )
-    if not state_written:
-        report = _state_write_failed(report)
+    outcome = PersistenceOutcome(
+        state_written=state_written,
+        floor_durable=floor_durable,
+        cleanup_failed=cleanup_failed,
+    )
+    report = classify_persistence(report, outcome)
     try:
         outcome_archive_state.write_report(layout, report)
     except OSError:
         outcome_archive_state.write_floor_after_failure(layout, floor, report)
+        report = classify_persistence(report, dc.replace(outcome, state_written=False))
+    return report
+
+
+@dc.dataclass(frozen=True, slots=True)
+class PersistenceOutcome:
+    """What the three persistence steps achieved.
+
+    Attributes
+    ----------
+    state_written : bool
+        Whether the floor's primary record was installed and the report may be.
+    floor_durable : bool
+        Whether either floor record now holds the floor.
+    cleanup_failed : bool
+        Whether the removal-record retirement failed.
+    """
+
+    state_written: bool
+    floor_durable: bool
+    cleanup_failed: bool
+
+
+def classify_persistence(report: RunReport, outcome: PersistenceOutcome) -> RunReport:
+    """Return the report that describes one persistence attempt.
+
+    The classification is pure: the caller performs the writes and passes the
+    outcome, so the report's flags and reasons can be tested without a
+    filesystem.
+
+    Returns
+    -------
+    RunReport
+        The report, carrying each failed step and the primary reason.
+    """
+    if not outcome.floor_durable or outcome.cleanup_failed:
+        report = maintenance_fault(
+            report,
+            maintenance=dc.replace(report.maintenance, markers_cleared=False),
+            reason="marker_cleanup_failed",
+        )
+    if not outcome.state_written:
         report = _state_write_failed(report)
     return report
 
 
 def _retire_records(
     layout: SegmentLayout,
-    report: RunReport,
     *,
     covered_floor: int | None,
-) -> RunReport:
-    """Retire the removal records a durable floor explains, reporting a fault.
+) -> bool:
+    """Retire the removal records a durable floor explains.
 
     The state is already installed here, so a failure to retire the records is
     not turned into a retry of the whole run: the records are left for the next
-    firing and the report says they were not retired. An existing run-level
-    reason is kept, because the fault that stopped the run is the more useful
-    one.
+    firing and the report says they were not retired.
 
     Parameters
     ----------
     layout : SegmentLayout
         The store's segment layout.
-    report : RunReport
-        The completed run's report.
     covered_floor : int | None
         The floor a durable record holds, or None when neither the primary nor
         the pending record could be installed.
 
     Returns
     -------
-    RunReport
-        The report, marked failed when record retirement is the only fault.
+    bool
+        True when the records were retired or nothing needed retiring.
     """
     try:
         _clear_removal_markers(layout, covered_floor)
     except OSError:
-        return maintenance_fault(
-            report,
-            maintenance=dc.replace(report.maintenance, markers_cleared=False),
-            reason="marker_cleanup_failed",
-        )
-    return report
+        return False
+    return covered_floor is not None
 
 
 def _clear_removal_markers(layout: SegmentLayout, covered_floor: int | None) -> None:

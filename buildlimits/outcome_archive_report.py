@@ -10,7 +10,7 @@ live in ``outcome_archive_report_builders``.
 import dataclasses as dc
 import typing as typ
 
-from buildlimits.outcome_archive_context import ignore_retry
+from buildlimits.outcome_archive_context import ClockComparison, ignore_retry
 from buildlimits.outcome_store_clock import (
     BootReading,
     BootState,
@@ -164,6 +164,10 @@ class RunReport:
     clock_boot_state : BootState
         How the firing's boot-clock sources answered. An unavailable or
         unreadable source applies no guard and is named here.
+    clock_comparison : ClockComparison
+        ``not_comparable`` when a recorded baseline or this reading lacks a
+        boot identity or boot time, so the age guard did not run;
+        ``no_baseline`` before a store has recorded one.
         Whether the persisted baseline could not be read for an environmental
         reason, so no comparison was possible.
     started_at : datetime
@@ -229,6 +233,7 @@ class RunReport:
     clock_skew: bool = False
     clock_baseline_unreadable: bool = False
     clock_boot_state: BootState = "recorded"
+    clock_comparison: ClockComparison = "compared"
     dry_run: bool = False
     active_bytes: int = 0
     retained_bytes: int = 0

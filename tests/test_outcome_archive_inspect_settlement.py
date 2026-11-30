@@ -139,3 +139,39 @@ def test_inspection_reports_unsettled_when_no_snapshot_holds(
     assert report.budget_bytes == 15_000_000_000, (
         "the report budget matches the reported limits"
     )
+
+
+def _snapshot(root: Path) -> dict[str, tuple[int, int, bytes]]:
+    """Return every file's mode, modification time and bytes.
+
+    Returns
+    -------
+    dict[str, tuple[int, int, bytes]]
+        The snapshot keyed by path relative to ``root``.
+    """
+    return {
+        str(path.relative_to(root)): (
+            path.stat().st_mode,
+            path.stat().st_mtime_ns,
+            path.read_bytes(),
+        )
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def test_an_inspection_changes_no_file(tmp_path: Path) -> None:
+    """An inspection is read-only, including the state files it reads."""
+    store_with_archive(tmp_path, 1)
+    before = _snapshot(tmp_path)
+
+    report = inspect_store(
+        layout(tmp_path),
+        policy(segment_bytes=1_000_000, max_age_days=30),
+    )
+
+    assert report.dry_run, "the report says nothing was changed"
+    assert report.status == "ok", "the store is readable"
+    assert _snapshot(tmp_path) == before, (
+        "no file, timestamp or byte changed during the inspection"
+    )

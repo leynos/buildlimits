@@ -245,6 +245,53 @@ def test_a_post_lock_fault_reports_a_failed_baseline_write(
     assert report.reason == "no_headroom", "the operational reason is preserved"
 
 
+def test_a_recorded_baseline_without_a_boot_time_is_not_comparable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A baseline this code wrote can still lack the fields a guard needs.
+
+    The report must distinguish that from a completed comparison with no skew,
+    so an operator knows the age bound did not run.
+    """
+    store_layout = layout(tmp_path)
+    baseline = outcome_archive_clock_guard.ClockReading(
+        boot_id="boot", wall=NOW - dt.timedelta(hours=1), boottime=None
+    )
+    monkeypatch.setattr(
+        outcome_archive_clock_state,
+        "read_baseline",
+        lambda _layout: BaselineRead(baseline, "recorded"),
+    )
+
+    report = outcome_archive.run_archive(
+        store_layout,
+        policy(1_000_000),
+        options=RunOptions(
+            now=NOW,
+            boot_id=lambda: BootReading("boot", "recorded"),
+            boottime=lambda: BootReading(100.0, "recorded"),
+        ),
+    )
+
+    assert report.clock_skew is False, "no skew is invented"
+    assert report.clock_comparison == "not_comparable", (
+        "the report says the age guard did not run"
+    )
+
+
+def test_a_pair_is_compared_once_a_baseline_exists(
+    tmp_path: Path,
+) -> None:
+    """A first firing has no baseline; the next one compares against it."""
+    store_layout = layout(tmp_path)
+
+    first = _archive_run_with_boot(store_layout)
+    second = _archive_run_with_boot(store_layout)
+
+    assert first.clock_comparison == "no_baseline", "no baseline yet"
+    assert second.clock_comparison == "compared", "the pair was compared"
+
+
 def test_a_busy_lock_reports_the_pre_lock_decision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

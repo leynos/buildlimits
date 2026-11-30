@@ -162,6 +162,23 @@ maintenance pass is repaired rather than trusted.
       `last-retain.json`, the clock guard and the retain timer step. Property
       tests now cover all three final-row states, assert every eligible
       narrow step survives, and cover a removal recorded after a cancellation.
+- [x] EP-6 (main advanced): main moved to 597111d, so the branch was merged
+      with it (fec69c7) and the three conflicting documents were reconciled by
+      hand: the module tables keep both branches' rows, and the migration
+      table keeps main's drain-release row beside the retain subcommand.
+- [x] EP-6 (formal review round 7): the five inline findings and four
+      pre-merge rows are addressed. A recorded baseline that lacks a boot field
+      reports `clock_comparison: not_comparable`, distinct from a fresh store's
+      `no_baseline` and from a completed comparison. A floor that is not
+      durable marks `markers_cleared` false and the plain report warns. State
+      and baseline write faults print independently. The clock decision is a
+      `ClockDecision` value inside `ArchiveContext`. `_prepare` split into
+      `_prepare_store` and `_remove_abandoned_maintenance`. Persistence and its
+      classification are separate pure and effectful halves, and the operation
+      branches were confined to properties and lookup tables. The retain row,
+      the migration timer step, the users' guide records/diagnostics/reasons
+      and the repository-layout entry were updated, and an inspection
+      read-only regression test was added.
 - [ ] EP-6 (remaining): hosted CI green, CodeRabbit confirmation, readiness,
       merge.
 

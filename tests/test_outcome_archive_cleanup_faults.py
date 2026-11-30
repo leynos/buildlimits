@@ -22,6 +22,7 @@ from outcome_sealed_helpers import marked_sealed_source, sealed_source
 from outcome_test_helpers import records_at
 
 from buildlimits import outcome_archive_state, outcome_segment_removed
+from buildlimits.outcome_archive_render import write_report
 
 if typ.TYPE_CHECKING:
     import pytest
@@ -91,7 +92,9 @@ def test_a_cleanup_failure_keeps_the_reason_that_stopped_the_run(
 
 
 def test_markers_are_kept_when_no_floor_record_is_durable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A floor that could not be installed leaves its records for a retry."""
     files = marked_sealed_source(tmp_path, 1)
@@ -103,6 +106,15 @@ def test_markers_are_kept_when_no_floor_record_is_durable(
     report = retain(tmp_path, policy(1_000_000, max_age_days=0, max_bytes=1))
 
     assert report.reason == "state_write_failed", "the state fault is reported"
+    assert report.maintenance.markers_cleared is False, (
+        "the records are reported as not retired"
+    )
     assert (files.archive_dir / "segment-000000000001.jsonl.removed").exists(), (
         "the marker is kept while no floor record is durable"
+    )
+
+    write_report(report, as_json=False)
+    output = capsys.readouterr().out
+    assert "removal records: not retired; the next firing retries" in output, (
+        "the plain report warns that retirement must be retried"
     )

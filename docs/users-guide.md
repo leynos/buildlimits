@@ -448,6 +448,15 @@ line:
 unfinished sealed trim: 3
 ```
 
+Retention records each removal before it unlinks anything. A completed removal
+leaves `segment-NNNNNNNNNNNN.jsonl.removed` in `cache-outcomes.archive/` until
+the retention floor covers it. If the unlink fails, the run withdraws the
+marker, or writes `segment-NNNNNNNNNNNN.jsonl.removed.cancelled` when the
+marker itself cannot be removed; a cancelled record makes the leftover marker
+inert. If a `.removed` record remains for a sequence the store still holds, the
+last firing reported `markers_cleared: false`, and the next firing retries the
+retirement. Do not remove these files by hand.
+
 The operation needs temporary disk space beside the sealed directory for the
 temporary it writes, so `cache_outcomes_archive_headroom_bytes` covers both
 operations. The pass refuses to start when the filesystem cannot hold one
@@ -546,10 +555,16 @@ The plain `cutoff:` line then reads `withheld by clock skew` rather than
 claiming age eviction is disabled, and the JSON carries `"clock_skew": true`.
 The firing records its own reading, so the next undisturbed firing applies the
 real age bound. A reboot, a missing baseline or a damaged one applies no guard,
-because a fresh boot and a fresh store have nothing to compare. `inspect` and
-`--dry-run` report the decision without acting on it and never replace the
-baseline, so a preview shows the age eviction a real run would perform on a
-quiet clock.
+because a fresh boot and a fresh store have nothing to compare. A recorded
+baseline that lacks a boot identity or a boot time is reported separately:
+`clock_boot_state` names a boot-clock source that is `unavailable` or
+`unreadable`, and `clock_comparison` is `not_comparable` when the pair lacks a
+field the comparison needs. The plain report then prints
+`boot clock: unavailable; no guard was applied` or
+`clock comparison: not comparable; no guard was applied`; no age guard applies
+in either case, and the capacity bounds still do. `inspect` and `--dry-run`
+report the decision without acting on it and never replace the baseline, so a
+preview shows the age eviction a real run would perform on a quiet clock.
 
 Retention is one policy shared by the writer, the archiver and the read-only
 history view. Whichever bound is reached first evicts the oldest history:
@@ -700,7 +715,10 @@ The writer and archiver keep their state beside the store:
 - `cache-outcomes.archive/` holds `segment-NNNNNNNNNNNN.jsonl.xz` archives
   with `.jsonl.xz.json` sidecars, plus `retention.json`,
   `retention-pending.json`, `last-run.json`, `last-retain.json`,
-  `clock-baseline.json`, `archive.lock` and `quarantine/`.
+  `clock-baseline.json`, `archive.lock` and `quarantine/`. It also holds the
+  removal records `segment-NNNNNNNNNNNN.jsonl.removed` and
+  `segment-NNNNNNNNNNNN.jsonl.removed.cancelled`: a run creates one before it
+  unlinks removed history and clears it once the floor explains the deletion.
 
 The archiver refuses a store whose directories, or any directory above them,
 are symlinks, are not directories, or are writable by another user; such a run
@@ -862,6 +880,21 @@ are readable from the same document. Retained counts are not the recorder's
 cumulative `attributed` and `readings` counters, and neither is a journal
 reader's `--max-records` query cap.
 
+A `plan:` line gives one firing's counts: `archive` sealed sources to compress,
+`reconcile` duplicate pairs to settle, `heal` sidecars to repair,
+`sealed repair` sealed sources whose metadata will be re-derived from the file,
+`stale marker` rewrite markers whose source is gone, `orphan` sidecars with no
+archive, and `trim` and `delete` evictions. A `retention: deferred` line means
+trims and deletes are decided after the first pass has settled the store.
+
+`failures` entries and quarantined actions use closed reasons.
+`unverified_plain` means a sealed rewrite's temporary did not scan back to the
+bytes written: the source is left in place, the failure is reported, and the
+next firing retries. `corrupt`, `truncated_xz`, `bad_xz`, `version_mismatch`,
+`trailing_data` and `line_too_long` name faults in the bytes themselves; a run
+quarantines the affected file under `quarantine/` rather than rewriting it, and
+an operator may inspect or remove it once the cause is understood.
+
 `evictions` counts the trims and deletions a run performed under `age`, `bytes`,
 `records`, `age_and_bytes`, `age_and_records`, `bytes_and_records` and
 `age_and_bytes_and_records`; every key is always present, and only the bounds
@@ -872,7 +905,12 @@ and `sealed_replacing` identify history that could not be processed.
 installed, with `state_write_failed` when they were not: archives and evictions
 already published stay in place, and the next firing rewrites the state from
 what is on disk. A clock baseline that could not be recorded is reported beside
-it as `baseline_written: false` with `clock_baseline_failed`. The store is
+it as `baseline_written: false` with `clock_baseline_failed`. A cleanup that
+could not retire the removal records reports `markers_cleared: false` with
+`marker_cleanup_failed`; the plain report says
+`removal records: not retired; the next firing retries`, and the next firing
+retries the retirement. The same flag is set when neither floor record could be
+installed, because the records then have no durable explanation. The store is
 intact, and the effect depends on whether an earlier baseline exists: a failed
 update leaves the earlier reading in place, so the next firing still compares
 against it, while a failed first write leaves no baseline at all, and a missing

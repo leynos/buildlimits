@@ -24,6 +24,7 @@ _EXPECTED_KEYS = {
     "clock_skew",
     "clock_baseline_unreadable",
     "clock_boot_state",
+    "clock_comparison",
     "dry_run",
     "started_at",
     "finished_at",
@@ -76,6 +77,7 @@ def _report() -> RunReport:
         clock_skew=True,
         clock_baseline_unreadable=True,
         clock_boot_state="unavailable",
+        clock_comparison="not_comparable",
         started_at=_NOW,
         finished_at=_LATER,
         dry_run=True,
@@ -121,6 +123,9 @@ def test_the_report_document_has_exactly_the_documented_fields() -> None:
     )
     assert document["clock_boot_state"] == "unavailable", (
         "the boot-clock source state is published"
+    )
+    assert document["clock_comparison"] == "not_comparable", (
+        "the comparison outcome is published"
     )
     assert document["dry_run"] is True, "the dry-run marker is published"
     assert document["started_at"] == "2026-11-19T12:00:00Z", "UTC text, not a value"
@@ -192,6 +197,9 @@ def test_the_document_renders_the_integrity_and_state_fields() -> None:
     )
     assert empty["clock_boot_state"] == "recorded", (
         "a fresh report's boot clock was recorded"
+    )
+    assert empty["clock_comparison"] == "compared", (
+        "a fresh report's pair is comparable"
     )
 
 

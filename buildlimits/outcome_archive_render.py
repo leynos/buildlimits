@@ -37,8 +37,9 @@ def write_report(report: RunReport, *, as_json: bool) -> None:
         return
     print(f"operation: {report.operation}")
     print(f"status: {report.status}")
-    if report.operation == "retain":
-        print("retain: sealed history is rewritten in place, never compressed")
+    note = _OPERATION_NOTES[report.operation]
+    if note is not None:
+        print(note)
     if report.reason is not None:
         print(f"reason: {report.reason}")
     print(f"started: {utc_text(report.started_at)}")
@@ -100,18 +101,20 @@ def _write_maintenance(report: RunReport) -> None:
     be intact beside it.
     """
     maintenance = report.maintenance
-    # A failed record cleanup is independent of the state and baseline writes:
-    # both documents can be installed while the records still need retiring.
+    # Each maintenance step can fail independently: the report can carry no
+    # state write and no baseline write at once, and a record cleanup can fail
+    # beside either. A dry run has every flag set and prints nothing here.
+    cause = "" if maintenance.reason is None else f" ({maintenance.reason})"
     if not maintenance.markers_cleared:
         print("removal records: not retired; the next firing retries")
-    if maintenance.reason is None:
-        # A report that never expected to install state, such as a dry run,
-        # says so already; only a fault is printed.
+    if report.dry_run:
+        # An inspection never installs state or records a baseline, so its
+        # false flags describe the design rather than a fault.
         return
     if not maintenance.state_written:
-        print(f"state: not written ({maintenance.reason})")
-    elif not maintenance.baseline_written:
-        print(f"clock baseline: not written ({maintenance.reason})")
+        print(f"state: not written{cause}")
+    if not maintenance.baseline_written:
+        print(f"clock baseline: not written{cause}")
 
 
 def _write_clock(report: RunReport) -> None:
@@ -125,6 +128,8 @@ def _write_clock(report: RunReport) -> None:
         print("clock baseline: unreadable; no guard was applied")
     if report.clock_boot_state != "recorded":
         print(f"boot clock: {report.clock_boot_state}; no guard was applied")
+    if report.clock_comparison == "not_comparable":
+        print("clock comparison: not comparable; no guard was applied")
     if not report.clock_skew:
         return
     if report.dry_run:
@@ -232,3 +237,10 @@ def _print_sequences(label: str, sequences: tuple[int, ...]) -> None:
     if sequences:
         joined = ", ".join(str(sequence) for sequence in sequences)
         print(f"{label}: {joined}")
+
+
+_OPERATION_NOTES = {
+    "archive": None,
+    "retain": "retain: sealed history is rewritten in place, never compressed",
+}
+"""The note each operation adds to the plain report, if any."""

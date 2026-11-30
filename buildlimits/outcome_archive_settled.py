@@ -52,9 +52,10 @@ def settled_report(
             retention_unsettled=settled.retention_unsettled,
         ),
         operation=run.context.operation,
-        clock_skew=run.context.clock_skew,
-        clock_baseline_unreadable=run.context.clock_baseline_unreadable,
-        clock_boot_state=run.context.clock_boot_state,
+        clock_skew=run.context.clock_decision.skew,
+        clock_baseline_unreadable=run.context.clock_decision.baseline_unreadable,
+        clock_boot_state=run.context.clock_decision.boot_state,
+        clock_comparison=run.context.clock_decision.comparison,
         started_at=run.started_at,
         finished_at=run.context.clock(),
         **settled_fields(run, inventory, active, is_settled=settled.is_settled),
@@ -124,10 +125,10 @@ def retention_owes_work(
             now=run.started_at,
             active=active,
             operation=run.context.operation,
-            suppress_age=run.context.suppress_age,
+            suppress_age=run.context.clock_decision.suppress_age,
         ),
     )
     owed = bool(pending.trims or pending.deletes or pending.retention_deferred)
-    if run.context.operation == "retain":
+    if run.context.trims_sealed:
         owed = owed or bool(pending.sealed_repairs or pending.stale_sealed_markers)
     return owed

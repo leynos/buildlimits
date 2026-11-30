@@ -35,21 +35,21 @@ behaviour is described under
 
 ## What changes
 
-| Area           | In 0.1.0                                      | In 0.2.0                                                                                          |
-| -------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Wheel contents | `buildlimits`                                 | `buildlimits` (unchanged)                                                                         |
-| Source tree    | `buildlimits/`, `tests/`                      | Adds `modelcheck/` and `models/`                                                                  |
-| Make targets   | Build, test, lint, release                    | Adds `fizzbee`, `model-fidelity`, `model-check` and `outcome-archive-bench`                       |
+| Area           | In 0.1.0                                      | In 0.2.0                                                                                                                             |
+| -------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Wheel contents | `buildlimits`                                 | `buildlimits` (unchanged)                                                                                                            |
+| Source tree    | `buildlimits/`, `tests/`                      | Adds `modelcheck/` and `models/`                                                                                                     |
+| Make targets   | Build, test, lint, release                    | Adds `fizzbee`, `model-fidelity`, `model-check` and `outcome-archive-bench`                                                          |
 | Command line   | `build-limits-*` scripts                      | Adds `python -m modelcheck check` and `drift`, and `build-limits-outcome-archive` with its `run`, `retain` and `inspect` subcommands |
-| Configuration  | Supervisor keys as documented                 | Adds optional `cache_outcomes_max_*` and `cache_outcomes_archive_*` keys                          |
-| Store layout   | One active `cache-outcomes.jsonl`             | Adds sealed and archive segments when archiving is enabled                                        |
-| Dependencies   | Runtime and development set                   | Unchanged; the checker is an external pinned binary                                               |
-| CI             | Pull-request and release                      | Adds a fidelity job per pull request and a nightly run                                            |
-| Journal lines  | One line per admission and per finish         | Routine lines only when requested                                                                 |
-| Drain release  | A token after verified stopped-and-empty only | Attribution from the live compiler-tree count, with the stop proof kept for start-up and recovery |
-| Drain progress | One `drain_progress` record per drain success | Repeated successes summarized                                                                     |
-| Journal switch | None                                          | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                                 |
-| Prediction     | None                                          | Adds opt-in `predict-dataset` and `predict-benchmark`                                             |
+| Configuration  | Supervisor keys as documented                 | Adds optional `cache_outcomes_max_*` and `cache_outcomes_archive_*` keys                                                             |
+| Store layout   | One active `cache-outcomes.jsonl`             | Adds sealed and archive segments when archiving is enabled                                                                           |
+| Dependencies   | Runtime and development set                   | Unchanged; the checker is an external pinned binary                                                                                  |
+| CI             | Pull-request and release                      | Adds a fidelity job per pull request and a nightly run                                                                               |
+| Journal lines  | One line per admission and per finish         | Routine lines only when requested                                                                                                    |
+| Drain release  | A token after verified stopped-and-empty only | Attribution from the live compiler-tree count, with the stop proof kept for start-up and recovery                                    |
+| Drain progress | One `drain_progress` record per drain success | Repeated successes summarized                                                                                                        |
+| Journal switch | None                                          | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                                                                    |
+| Prediction     | None                                          | Adds opt-in `predict-dataset` and `predict-benchmark`                                                                                |
 
 _Table 1: What 0.2.0 adds._
 
@@ -200,16 +200,16 @@ the first time, unless the pinned version or digest changes.
    changes admission or token accounting, and a host that writes none of the
    retention keys keeps its single-file store.
 
-9. Optionally provision the retention-only timer after the archive timer. It
-   runs `build-limits-outcome-archive retain`, which applies the same
+9. Optionally provision the retention-only timer. It runs
+   `build-limits-outcome-archive retain`, which applies the same
    `cache_outcomes_max_*` bounds without compressing sealed history, so a host
-   that wants the bounds enforced without paying for XZ can run it instead. It
-   takes the same archive lock, so the two timers cannot interleave, and a
-   firing that cannot take the lock reports `busy`. The service and timer are
-   described under
+   that wants the bounds enforced without paying for XZ can run it on its own.
+   The archive timer and the retention timer are independently optional: they
+   need only the shared recording and retention configuration, and neither
+   requires the other's service or report. They take the same archive lock, so
+   the two timers cannot interleave, and a firing that cannot take the lock
+   reports `busy`. The service and timer are described under
    [Enforce retention without archiving](users-guide.md#enforce-retention-without-archiving).
-   Provision it after the archive timer, because the archive service's state
-   and report are the ones a later archive firing reads.
 
 ## What does not need to change
 

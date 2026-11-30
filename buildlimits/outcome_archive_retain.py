@@ -209,7 +209,9 @@ def _replan(run: ArchiveRun) -> Plan:
     # would make a capacity bound plan against a smaller active total and leave
     # the store over its byte or record bound.
     cutoff = (
-        None if run.context.suppress_age else run.context.policy.cutoff(run.context.now)
+        None
+        if run.context.clock_decision.suppress_age
+        else run.context.policy.cutoff(run.context.now)
     )
     active = active_history(
         layout.active,
@@ -226,7 +228,7 @@ def _replan(run: ArchiveRun) -> Plan:
             now=run.context.now,
             active=active,
             operation=run.context.operation,
-            suppress_age=run.context.suppress_age,
+            suppress_age=run.context.clock_decision.suppress_age,
         ),
     )
 

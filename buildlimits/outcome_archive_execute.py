@@ -40,6 +40,7 @@ if typ.TYPE_CHECKING:
     from buildlimits.outcome_archive_plan import Plan
     from buildlimits.outcome_archive_report import RunReport
     from buildlimits.outcome_segment_inventory import Inventory
+    from buildlimits.outcome_segments import SegmentLayout
 
 __all__ = ["execute_locked", "inspect"]
 
@@ -122,7 +123,11 @@ def _plan(
         act on the plan.
     """
     layout = context.layout
-    cutoff = None if context.suppress_age else context.policy.cutoff(context.now)
+    cutoff = (
+        None
+        if context.clock_decision.suppress_age
+        else context.policy.cutoff(context.now)
+    )
     floor = outcome_segment_state.read_retention_floor(layout)
     inventory, active, settled = outcome_segment_inventory.settled_snapshot(
         layout, floor.sequence, cutoff=cutoff, on_retry=context.on_retry
@@ -135,7 +140,7 @@ def _plan(
                 now=context.now,
                 active=active,
                 operation=context.operation,
-                suppress_age=context.suppress_age,
+                suppress_age=context.clock_decision.suppress_age,
             ),
         ),
         active,
@@ -185,7 +190,7 @@ def _execute(
     tuple[int | None, RunReport]
         The recorded floor, when measured, and the report.
     """
-    _prepare(run.context)
+    _prepare_store(run.context)
     outcome = outcome_archive_run.RunOutcome()
     try:
         _perform(run, outcome)
@@ -224,7 +229,9 @@ def _report(
     """
     layout = run.context.layout
     cutoff = (
-        None if run.context.suppress_age else run.context.policy.cutoff(run.started_at)
+        None
+        if run.context.clock_decision.suppress_age
+        else run.context.policy.cutoff(run.started_at)
     )
     final, final_active, snapshot_settled = outcome_segment_inventory.settled_snapshot(
         layout,
@@ -251,16 +258,35 @@ def _report(
     return outcome_archive_settled.settled_report(run, outcome, settled)
 
 
-def _prepare(context: ArchiveContext) -> None:
-    """Create the directories and prove the headroom a run needs.
+def _prepare_store(context: ArchiveContext) -> None:
+    """Create the state directory, remove abandoned work and prove headroom.
 
-    An in-place sealed rewrite keeps its temporary in the sealed directory, so
-    the pass first removes only the temporaries maintenance itself abandoned
-    there. The writer publishes its metadata through the same directory, and
-    its own temporaries must survive.
+    The pass deletes every temporary this code abandoned in the archive
+    directory, every maintenance temporary in the sealed directory, and the
+    removal records a surviving sequence disproves. The writer's own metadata
+    temporaries are never touched: they do not carry the maintenance prefix.
+    A sealed directory that exists also needs room, because an in-place
+    rewrite keeps its temporary beside the source it replaces.
     """
     layout = context.layout
     outcome_archive_fs.ensure_private_directory(layout.archive_dir)
+    _remove_abandoned_maintenance(layout)
+    outcome_archive_lock.require_headroom(
+        layout.archive_dir, context.policy.headroom_bytes
+    )
+    if layout.sealed_dir.is_dir():
+        outcome_archive_lock.require_headroom(
+            layout.sealed_dir, context.policy.headroom_bytes
+        )
+
+
+def _remove_abandoned_maintenance(layout: SegmentLayout) -> None:
+    """Delete abandoned temporaries and disproved removal records.
+
+    Only names maintenance itself wrote are removed: the archive directory's
+    ``.tmp`` files, the sealed directory's ``.retain-*.tmp`` files, and a
+    removal record whose sequence the store still holds.
+    """
     outcome_archive_cleanup.remove_stale_temps(layout.archive_dir)
     outcome_archive_cleanup.remove_maintenance_files(
         layout.sealed_dir, outcome_segments.SEALED_TEMP_PREFIX
@@ -268,16 +294,6 @@ def _prepare(context: ArchiveContext) -> None:
     # A process that stopped between a removal marker and its unlink leaves
     # the sequence present; the marker must not explain a later loss of it.
     outcome_segment_removed.clear_restored(layout)
-    outcome_archive_lock.require_headroom(
-        layout.archive_dir, context.policy.headroom_bytes
-    )
-    if context.operation == "retain" and layout.sealed_dir.is_dir():
-        # A sealed trim writes beside the source it replaces, so that
-        # filesystem needs room too. A store with no sealed directory has no
-        # source to rewrite.
-        outcome_archive_lock.require_headroom(
-            layout.sealed_dir, context.policy.headroom_bytes
-        )
 
 
 def _perform(

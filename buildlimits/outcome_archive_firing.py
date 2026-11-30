@@ -17,15 +17,16 @@ from buildlimits import (
     outcome_archive_clock_state as clock_state,
 )
 from buildlimits import outcome_archive_report_builders
+from buildlimits.outcome_archive_context import ClockDecision
 
 if typ.TYPE_CHECKING:
     import datetime as dt
 
-    from buildlimits.outcome_archive_context import ArchiveContext
+    from buildlimits.outcome_archive_context import ArchiveContext, ClockComparison
     from buildlimits.outcome_archive_report import RunOptions, RunReport
     from buildlimits.outcome_segments import SegmentLayout
 
-__all__ = ["Guarded", "guarded", "record", "record_quietly"]
+__all__ = ["Guarded", "classify_baseline", "guarded", "record", "record_quietly"]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -68,13 +69,17 @@ def guarded(
     )
     baseline = clock_state.read_baseline(context.layout)
     skew = clock_guard.is_skewed(baseline.reading, reading)
+    comparison = _comparison(baseline.reading, reading)
     return Guarded(
         context=dc.replace(
             context,
-            clock_skew=skew,
-            suppress_age=skew and not selected.dry_run,
-            clock_baseline_unreadable=baseline.state == "unreadable",
-            clock_boot_state=reading.boot_state,
+            clock_decision=ClockDecision(
+                skew=skew,
+                suppress_age=skew and not selected.dry_run,
+                baseline_unreadable=baseline.state == "unreadable",
+                boot_state=reading.boot_state,
+                comparison=comparison,
+            ),
         ),
         reading=reading,
     )
@@ -101,14 +106,30 @@ def record(
     try:
         clock_state.write_baseline(layout, reading)
     except OSError:
-        # The fault that stopped the run is the more useful reason, and the
-        # state flag belongs to that fault; only the baseline marker is added.
-        return outcome_archive_report_builders.maintenance_fault(
-            report,
-            maintenance=dc.replace(report.maintenance, baseline_written=False),
-            reason="clock_baseline_failed",
-        )
-    return report
+        return classify_baseline(report, written=False)
+    return classify_baseline(report, written=True)
+
+
+def classify_baseline(report: RunReport, *, written: bool) -> RunReport:
+    """Return the report that describes whether the baseline was recorded.
+
+    This is the pure half of :func:`record`: the write happens at the firing
+    boundary, and the classification can be tested without a filesystem.
+
+    Returns
+    -------
+    RunReport
+        The report, marked failed when a failed write is the only fault.
+    """
+    if written:
+        return report
+    # The fault that stopped the run is the more useful reason, and the state
+    # flag belongs to that fault; only the baseline marker is added.
+    return outcome_archive_report_builders.maintenance_fault(
+        report,
+        maintenance=dc.replace(report.maintenance, baseline_written=False),
+        reason="clock_baseline_failed",
+    )
 
 
 def record_quietly(layout: SegmentLayout, reading: clock_guard.ClockReading) -> bool:
@@ -129,3 +150,29 @@ def record_quietly(layout: SegmentLayout, reading: clock_guard.ClockReading) -> 
     except OSError:
         return False
     return True
+
+
+def _comparison(
+    previous: clock_guard.ClockReading | None,
+    current: clock_guard.ClockReading,
+) -> ClockComparison:
+    """Return whether the two readings carry the fields a comparison needs.
+
+    A baseline this code wrote can still hold a null boot identity or boot
+    time, because a platform may not publish them. The guard then applies no
+    policy, and the report must say so rather than presenting the pair as a
+    completed comparison with no skew.
+
+    Returns
+    -------
+    ClockComparison
+        ``compared`` when both readings carry a boot identity and boot time,
+        ``not_comparable`` otherwise.
+    """
+    if previous is None:
+        return "no_baseline"
+    if previous.boot_id is None or previous.boottime is None:
+        return "not_comparable"
+    if current.boot_id is None or current.boottime is None:
+        return "not_comparable"
+    return "compared"

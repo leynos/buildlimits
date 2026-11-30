@@ -16,6 +16,9 @@ if typ.TYPE_CHECKING:
 
 __all__ = ["publish_run"]
 
+_EVENTS = {"archive": "archive_run", "retain": "retention_run"}
+"""The metric event each operation publishes."""
+
 
 def publish_run(metrics: MetricsPort | None, report: RunReport) -> None:
     """Publish one run event, named for the operation that produced it.
@@ -42,7 +45,7 @@ def publish_run(metrics: MetricsPort | None, report: RunReport) -> None:
         return
     counts = collections.Counter(action.action for action in report.actions)
     elapsed = (report.finished_at - report.started_at).total_seconds()
-    event = "retention_run" if report.operation == "retain" else "archive_run"
+    event = _EVENTS[report.operation]
     metrics.emit(
         event,
         archive_status=report.status,
