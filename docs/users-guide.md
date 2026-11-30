@@ -205,7 +205,10 @@ Neither count names an attempt, a generation or a path.
 
 Both counts are process-local: they describe what this supervisor offered since
 it started, not the history the store holds. Rows already in the store never
-increment them, and a restart begins both at zero.
+increment them, and a restart begins both at zero. The repeat check remembers
+only the most recent 4,096 identities, so an identity evicted from that index
+is no longer detected as a repeat even though it remains in the store; the
+replay still sees it.
 
 The authoritative counts come from the replay, and they are printed with the
 labels `duplicate attempts`, `conflicting attempts` and `uncorrelated labels` by
@@ -230,7 +233,7 @@ What each signal asks an operator to do:
 - `without a label time` — no wall-clock moment could date the reading. Check
   the system clock and the statistics query; a sustained count means labels are
   being observed but cannot be placed in time.
-- `offered without a correlation pair` — the recorder wrote a row with no
+- `offered without a correlation pair` — the recorder offered a row with no
   correlation evidence. The counter checks for an attempt and a supervisor
   generation together, not for a single attributable launch: a row states no
   group when its launch payload carries no supervisor generation, which the
