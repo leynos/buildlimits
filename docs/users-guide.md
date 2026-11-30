@@ -207,8 +207,8 @@ Both counts are process-local: they describe what this supervisor offered since
 it started, not the history the store holds. Rows already in the store never
 increment them, and a restart begins both at zero. The repeat check remembers
 only the most recent 4,096 identities, so an identity evicted from that index
-is no longer detected as a repeat even though it remains in the store; the
-replay still sees it.
+is no longer detected as a repeat. If a matching row was stored and is included
+in the selected snapshot, replay can inspect it.
 
 The authoritative counts come from the replay, and they are printed with the
 labels `duplicate attempts`, `conflicting attempts` and `uncorrelated labels` by
