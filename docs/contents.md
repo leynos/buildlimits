@@ -71,6 +71,10 @@
   records why a live managed cache releases a retained token by attribution,
   how the rule relates to the stopped-and-empty proof, and why cancel-at-source
   was rejected for issue #84.
+- [ADR 013: cache-outcome timing and correlation](adrs/adr-0013-cache-outcome-timing-and-correlation.md)
+  records the version 5 timing and correlation fields, the decision and
+  availability boundaries, the attempt correlation identity, and the replay and
+  reporting contract behind issue #69.
 
 ## Conventions
 
@@ -108,6 +112,11 @@
   records the issue #68 measured label loss, the admission-time and diagnostics
   implementation, the controlled real-sccache evidence and the host
   before/after limits.
+
+- [Record authoritative admission and label-availability times ExecPlan](execplans/issue-69-record-authoritative-admission-and-label-availability-times-for-cache-prediction-replay.md)
+  records the issue #69 timing and correlation contract, its replay and
+  reporting integration, the controlled real-sccache evidence and the limits
+  that remain with issue #68.
 
 - [Roadmap](roadmap.md) sequences the delivery of accepted RFCs as phases,
   steps and tasks with dependencies and success criteria.
