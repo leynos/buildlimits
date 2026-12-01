@@ -1,31 +1,29 @@
 """Durable evidence that retention removed one sequence on purpose.
 
 The retention floor is installed once a run has completed, so a process that
-stops between an unlink and that write leaves no record of why the sequence
-went away. A removal marker is published before the unlink and cleared once a
-floor covers it, so the gap scan and the next run's floor can both read the
-deletion from the store itself.
+stops between an unlink and that write would leave no record of why the
+sequence went away. Publishing the record must therefore be atomic with the
+removal itself: the segment's file is renamed to the record's name, so the
+live name disappears exactly when the evidence appears.
 
-A marker names a sequence, not the bytes that used to be there, so it stays
-small however large the removed segment was. A marker whose sequence is still
-present proves nothing: the unlink may have been the step that failed, and the
-floor derivation ignores it.
+That atomic step is what makes recovery safe. A record can never describe a
+sequence the store still holds, because a failed rename leaves the file where
+it was and publishes nothing. There is no withdrawal step that could fail and
+leave a trusted record behind: the failing case has no record to leave. A
+record that survives a crash is enough for the next firing to read the absence
+as intentional until the recorded floor retires it.
 """
 
+import contextlib
 import errno
 import os
 import re
 import typing as typ
 
 from buildlimits.outcome_archive_dirs import open_private_chain_when_present
-from buildlimits.outcome_archive_fs import (
-    atomic_write_json,
-    is_proven_absent,
-    remove_private_files,
-)
+from buildlimits.outcome_archive_fs import remove_private_files
 from buildlimits.outcome_segments import (
     archive_name,
-    cancelled_removal_name,
     removed_marker_name,
     segment_name,
 )
@@ -36,57 +34,123 @@ if typ.TYPE_CHECKING:
     from buildlimits.outcome_segments import SegmentLayout
 
 _REMOVED_RE = re.compile(r"^segment-(\d{12})\.jsonl\.removed$")
-_CANCELLED_RE = re.compile(r"^segment-(\d{12})\.jsonl\.removed\.cancelled$")
 
 type HeldState = typ.Literal["held", "absent", "unknown"]
 
 __all__ = [
     "clear_covered",
-    "clear_restored",
+    "reconcile_removals",
     "record_removal",
     "removed_sequences",
-    "withdraw_if_survived",
-    "withdraw_removal",
 ]
 
 
-def record_removal(directory: Path, sequence: int) -> None:
-    """Publish the record that retention is removing one sequence.
+def record_removal(directory: Path, sequence: int, source: Path) -> None:
+    """Move one sequence's file into its durable removal record.
 
-    The marker is durable before any file is unlinked, so a process that stops
-    at any later point leaves an intent the next firing can read.
+    The rename is the removal and the record in one atomic step. A caller
+    that fails here still holds the sequence: the file never left its
+    directory, and no record exists to excuse a later loss of it. The record
+    is truncated afterwards, because its existence is the evidence and the
+    removal exists to reclaim the segment's bytes.
 
     Parameters
     ----------
     directory : Path
-        The private archive directory the marker lives in.
+        The private archive directory the record is published in.
     sequence : int
         The sequence retention is removing.
+    source : Path
+        The segment file the removal takes out of the live names.
+
+    Notes
+    -----
+    A directory that cannot be validated, or a rename or sync that fails,
+    propagates as `OSError`. The source stays where it was, no record is
+    published, and the caller reports the failed removal.
+    """
+    target = removed_marker_name(sequence)
+    source_descriptor = _open_directory(source.parent)
+    try:
+        archive_descriptor = _open_directory(directory)
+        try:
+            _move(
+                source.name,
+                target,
+                source_dir=source_descriptor,
+                target_dir=archive_descriptor,
+            )
+            os.fsync(source_descriptor)
+            os.fsync(archive_descriptor)
+            _release_record_space(archive_descriptor, target)
+        finally:
+            os.close(archive_descriptor)
+    finally:
+        os.close(source_descriptor)
+
+
+def _move(source: str, target: str, *, source_dir: int, target_dir: int) -> None:
+    """Rename one live segment name to its record name inside validated dirs.
+
+    Notes
+    -----
+    A rename that fails, such as one between two filesystems, propagates as
+    `OSError`. The source stays in place and no record is published.
+    """
+    os.rename(source, target, src_dir_fd=source_dir, dst_dir_fd=target_dir)
+
+
+def _open_directory(path: Path) -> int:
+    """Open one validated directory the rename works through.
+
+    Returns
+    -------
+    int
+        The directory descriptor, which the caller must close.
 
     Raises
     ------
     OSError
-        If the marker cannot be written, or a cancellation record left by an
-        earlier failed withdrawal cannot be removed. The caller must not unlink
-        before this succeeds, so the fault stops the removal rather than
-        losing the record.
+        If the directory is absent. A rename that cannot name both sides
+        publishes nothing, so the caller reports the failed removal.
     """
-    atomic_write_json(
-        directory / removed_marker_name(sequence),
-        {"schema": 1, "sequence": sequence},
-    )
+    descriptor = open_private_chain_when_present(path)
+    if descriptor is None:
+        msg = "a removal record needs its source and archive directories"
+        raise OSError(errno.ENOENT, msg)
+    return descriptor
+
+
+def _release_record_space(directory: int, name: str) -> None:
+    """Truncate a record so the removal reclaims the segment's bytes.
+
+    The record's existence is the evidence, never its content, so a record
+    that cannot be truncated remains valid and is retired by the next floor.
+    The open refuses to follow a link, and a failure is left for that later
+    retirement rather than turning a completed removal into a fault.
+
+    Parameters
+    ----------
+    directory : int
+        The archive directory's open descriptor.
+    name : str
+        The record's name inside that directory.
+    """
     try:
-        # A cancellation left by an earlier failed withdrawal would make this
-        # new marker inert, so it is removed once the marker is durable. A
-        # failure to remove it propagates: the marker would not be trusted.
-        remove_private_files(directory, [cancelled_removal_name(sequence)])
-    except OSError as error:
-        msg = "a superseded cancellation record could not be removed"
-        raise OSError(errno.EIO, msg) from error
+        descriptor = os.open(
+            name, os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory
+        )
+    except OSError:
+        return
+    try:
+        with contextlib.suppress(OSError):
+            os.ftruncate(descriptor, 0)
+    finally:
+        os.close(descriptor)
 
 
 def removed_sequences(directory: Path) -> frozenset[int]:
-    """Return the sequences a removal marker names.
+    """Return the sequences whose removal a record proves.
 
     Parameters
     ----------
@@ -96,42 +160,21 @@ def removed_sequences(directory: Path) -> frozenset[int]:
     Returns
     -------
     frozenset[int]
-        The sequences retention recorded as removed, whoever removed them.
+        The sequences retention removed, whoever performed the removal.
 
     Notes
     -----
     A directory that cannot be listed propagates ``OSError``: reporting no
-    markers for an unreadable store would turn its removals into gaps.
+    records for an unreadable store would turn its removals into gaps.
     """
-    descriptor = open_private_chain_when_present(directory)
-    if descriptor is None:
-        return frozenset()
-    sequences: set[int] = set()
-    cancelled: set[int] = set()
-    try:
-        with os.scandir(descriptor) as iterator:
-            for entry in iterator:
-                if match := _REMOVED_RE.fullmatch(entry.name):
-                    sequences.add(int(match.group(1)))
-                elif match := _CANCELLED_RE.fullmatch(entry.name):
-                    cancelled.add(int(match.group(1)))
-    finally:
-        os.close(descriptor)
-    # A cancellation record makes its marker inert even when the marker could
-    # not be unlinked, so the sequence is never recorded as intentionally
-    # removed on the strength of a withdrawal that did not complete.
-    return frozenset(sequences - cancelled)
+    return frozenset(sequence for sequence, _name in _records(directory))
 
 
 def clear_covered(directory: Path, floor: int) -> None:
     """Remove the records a recorded floor already explains.
 
-    A marker is only needed until a floor records the deletion; afterwards the
-    floor itself says the sequence was removed on purpose. Both forms are
-    selected by name, because a cancellation record makes its marker inert but
-    must still be retired with it. The selection is by sequence below the
-    floor rather than by ``removed_sequences``, which deliberately omits a
-    cancelled sequence and would leave its records behind.
+    A record is only needed until a floor records the removal; afterwards the
+    floor itself says the sequence was removed on purpose.
 
     Parameters
     ----------
@@ -151,7 +194,7 @@ def clear_covered(directory: Path, floor: int) -> None:
 
 
 def _records(directory: Path) -> list[tuple[int, str]]:
-    """List every removal marker and cancellation record by sequence.
+    """List every removal record by sequence.
 
     Returns
     -------
@@ -165,9 +208,7 @@ def _records(directory: Path) -> list[tuple[int, str]]:
     try:
         with os.scandir(descriptor) as iterator:
             for entry in iterator:
-                match = _REMOVED_RE.fullmatch(entry.name) or _CANCELLED_RE.fullmatch(
-                    entry.name
-                )
+                match = _REMOVED_RE.fullmatch(entry.name)
                 if match is not None:
                     records.append((int(match.group(1)), entry.name))
     finally:
@@ -175,79 +216,27 @@ def _records(directory: Path) -> list[tuple[int, str]]:
     return sorted(records)
 
 
-def withdraw_removal(directory: Path, sequence: int) -> None:
-    """Withdraw one removal marker whose unlink did not happen.
+def reconcile_removals(layout: SegmentLayout) -> None:
+    """Refuse a removal record whose sequence the store still holds.
 
-    A marker published before a failed unlink must not outlive the failure: it
-    would explain a later loss of a sequence the store still holds. Removing
-    the marker is the direct route; when that fails, a cancellation record is
-    written so the leftover marker is inert. A failure of both routes
-    propagates, and the maintenance run reports it rather than leaving a
-    marker that could excuse a loss.
-
-    Parameters
-    ----------
-    directory : Path
-        The private archive directory the marker lives in.
-    sequence : int
-        The sequence whose removal did not complete.
-
-    Notes
-    -----
-    `OSError` propagates from the cancellation write when neither route
-    succeeds; the maintenance run then reports the fault.
-    """
-    try:
-        remove_private_files(directory, [removed_marker_name(sequence)])
-    except OSError:
-        atomic_write_json(
-            directory / cancelled_removal_name(sequence),
-            {"schema": 1, "sequence": sequence},
-        )
-
-
-def withdraw_if_survived(directory: Path, sequence: int, path: Path) -> None:
-    """Withdraw a marker when the entry survived the unlink that failed.
-
-    An entry the fault removed is proven absent, so its marker stays and the
-    deletion is still recorded. An entry that is still there, or whose
-    presence cannot be proven either way, withdraws the marker: a surviving
-    sequence must not be excused by the record of a removal that did not
-    happen.
-
-    Parameters
-    ----------
-    directory : Path
-        The private archive directory the marker lives in.
-    sequence : int
-        The sequence whose removal failed.
-    path : Path
-        The entry the removal was unlinking.
-    """
-    if not is_proven_absent(path):
-        withdraw_removal(directory, sequence)
-
-
-def clear_restored(layout: SegmentLayout) -> None:
-    """Withdraw the markers whose sequence the store still holds.
-
-    A process can stop after publishing a marker and before its unlink, and a
-    failed unlink leaves the same pair. The next maintenance run reconciles the
-    two: a sequence that still has a sealed source or an archive was not
-    removed, so its marker is withdrawn or cancelled and cannot explain a
-    later loss.
+    A record published by the rename protocol cannot coexist with its
+    sequence: the rename moves the file out of the live names at the same
+    instant the record appears. A record that does coexist with a live copy
+    therefore contradicts the store. Trusting it could excuse a later loss of
+    that copy, and withdrawing it would discard the record of a real removal,
+    so the run reports the contradiction and leaves the store untouched.
 
     Parameters
     ----------
     layout : SegmentLayout
-        The store whose markers are reconciled.
+        The store whose records are reconciled.
 
     Raises
     ------
     OSError
-        If the records cannot be listed, a sequence's presence cannot be
-        inspected, or a withdrawal cannot be recorded. The run reports the
-        fault rather than trusting a marker it could not check.
+        If the records cannot be listed, a sequence cannot be inspected, or a
+        sequence a record names is still held. The run reports the fault
+        rather than reading a loss as an intentional removal.
     """
     for sequence in sorted(removed_sequences(layout.archive_dir)):
         states = (
@@ -255,12 +244,12 @@ def clear_restored(layout: SegmentLayout) -> None:
             _held_state(layout.archive_dir / archive_name(sequence)),
         )
         if "held" in states:
-            withdraw_removal(layout.archive_dir, sequence)
-        elif "unknown" in states:
-            # The marker cannot be trusted either way: withdrawing it might
-            # discard the record of a real removal, and keeping it might excuse
-            # a loss. Report the fault and leave the store for the next run.
-            msg = "a removal marker's sequence could not be inspected"
+            msg = "a removal record outlived the sequence it names"
+            raise OSError(errno.EIO, msg)
+        if "unknown" in states:
+            # The record cannot be trusted either way: the sequence's own
+            # names could not be inspected, so a later loss could be excused.
+            msg = "a removal record's sequence could not be inspected"
             raise OSError(errno.EIO, msg)
 
 

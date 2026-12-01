@@ -44,4 +44,10 @@ def test_a_retention_run_publishes_its_own_event(
     assert record["BUILD_LIMITS_ARCHIVE_STATUS"] == "ok", (
         "the shared payload carries the closed status"
     )
+    assert record["BUILD_LIMITS_MAINTENANCE_BASELINE_WRITTEN"] == "1", (
+        "the retention event carries the baseline step"
+    )
+    assert record["BUILD_LIMITS_MAINTENANCE_MARKERS_CLEARED"] == "1", (
+        "the retention event carries the cleanup step"
+    )
     assert report.operation == "retain", "and the report says the same"

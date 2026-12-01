@@ -113,8 +113,10 @@ class Maintenance:
     state_written : bool
         Whether ``retention.json`` and the operation's report were installed.
     baseline_written : bool
-        Whether this firing's clock baseline was recorded. A failure keeps the
-        store intact but may withhold age eviction once more than necessary.
+        Whether this firing's clock baseline was recorded. A failure leaves
+        only the baseline unrecorded, because the run's own work may already
+        have changed the store; it may withhold age eviction once more than
+        necessary.
     markers_cleared : bool
         Whether the removal records this run needed to retire were retired. A
         failure leaves the records for the next firing but is reported, because
@@ -168,8 +170,6 @@ class RunReport:
         ``not_comparable`` when a recorded baseline or this reading lacks a
         boot identity or boot time, so the age guard did not run;
         ``no_baseline`` before a store has recorded one.
-        Whether the persisted baseline could not be read for an environmental
-        reason, so no comparison was possible.
     started_at : datetime
         When the run began.
     finished_at : datetime

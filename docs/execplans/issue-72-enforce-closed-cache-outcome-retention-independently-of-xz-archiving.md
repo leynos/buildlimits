@@ -208,12 +208,29 @@ maintenance pass is repaired rather than trusted.
       ENOSPC test now retries and asserts the trim, the memory bounds carry
       their measured peaks, and the guide names `outcome_sealed_metadata` and
       its use by the file and trim modules.
+- [x] EP-6 (formal review round 10): the four remaining findings are
+      addressed. Removal recovery is now atomic: removing a sequence renames
+      its own file to `segment-NNNNNNNNNNNN.jsonl.removed`, so a failed rename
+      publishes nothing and no withdrawal step can leave a trusted record
+      behind. The cancelled-record route and its helpers were removed,
+      reconciliation refuses a record beside a live sequence, and fault and
+      restart tests cover a failed rename followed by loss and a later
+      completed removal. `archive_run` and `retention_run` publish
+      `maintenance_state_written`, `maintenance_baseline_written` and
+      `maintenance_markers_cleared` beside the primary reason, with combined
+      failure tests, a schema entry and an updated query snapshot. The
+      annotation-introspection and baseline-write docstrings were corrected,
+      and the removal-record documentation, ADR 010 and the migration guide
+      describe the atomic protocol. The generated lifecycle properties carry a
+      per-test 120-second timeout because they exceed the global 30-second
+      limit under xdist load.
 - [ ] EP-6 (remaining): hosted CI green, CodeRabbit confirmation, readiness,
       merge.
 
-Gate evidence at this point: `make check-fmt`, `make lint-python`,
-`make typecheck`, `make lint` (including dead code and duplication) and
-`make test` (5,039 passed, 89 skipped) all succeed.
+Gate evidence at this point: `make check-fmt`, `make lint` (including DF12
+pylint, Ambrleaks, dead code, duplication and action validation),
+`make typecheck`, `make markdownlint` (including spelling), `make nixie` and
+`make test` (5,300 passed, 89 skipped) all succeed.
 
 ## Surprises & discoveries
 
@@ -251,6 +268,13 @@ Gate evidence at this point: `make check-fmt`, `make lint-python`,
 - Record decision: `TrimWalk` in `outcome_archive_trim` owns the row-decision
   counters, so the archive writer and the plain writer cannot disagree about
   which rows a policy drops.
+- Record decision: publish a removal record by renaming the removed segment's
+  own file, so the deletion and its evidence are one atomic step. A failed
+  rename leaves the segment in place and publishes nothing, which removes the
+  window in which a failed withdrawal could leave a trusted marker beside a
+  live sequence. The earlier marker-plus-cancellation protocol and its
+  withdrawal helpers were removed; revision 2 of ADR 010 D49 records the
+  amendment.
 
 ## Verification plan
 

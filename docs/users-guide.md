@@ -508,16 +508,19 @@ verified source. A host with an aborted rewrite reports it on its own line:
 unfinished sealed trim: 3
 ```
 
-Retention records each removal before it unlinks anything. A completed removal
-leaves `segment-NNNNNNNNNNNN.jsonl.removed` in `cache-outcomes.archive/` until
-the retention floor covers it. If the unlink fails, the run withdraws the
-marker, or writes `segment-NNNNNNNNNNNN.jsonl.removed.cancelled` when the
-marker itself cannot be removed; a cancelled record makes the leftover marker
-inert. A `.removed` record can remain after an interruption that stopped
-between publishing the marker and unlinking the source, even when the previous
-report says `markers_cleared: true`; the record is then the evidence the next
-firing reconciles. If it remains for a sequence the store still holds, the next
-firing retries the retirement. Do not remove these files by hand.
+Retention records each removal in the same atomic step that performs it: the
+segment's own file is renamed to `segment-NNNNNNNNNNNN.jsonl.removed` in
+`cache-outcomes.archive/`, so the live name disappears exactly when the record
+appears. The record is then truncated, because its existence is the evidence,
+and it stays until the retention floor covers it. A record can remain after an
+interruption that stopped between the rename and the floor write; it is the
+evidence the next firing reads, and it is retired once the floor covers it. A
+removal whose rename fails leaves the segment where it was and publishes no
+record, so a later loss of that sequence is reported as a gap rather than read
+as an intentional removal: a record can never describe a sequence the store
+still holds. A record found beside a sequence the store still holds therefore
+stops the run with `reason: unreadable` for an operator to inspect. Do not
+remove these files by hand.
 
 The operation needs temporary disk space beside the sealed directory for the
 temporary it writes, so `cache_outcomes_archive_headroom_bytes` covers both
@@ -778,9 +781,9 @@ The writer and archiver keep their state beside the store:
   with `.jsonl.xz.json` sidecars, plus `retention.json`,
   `retention-pending.json`, `last-run.json`, `last-retain.json`,
   `clock-baseline.json`, `archive.lock` and `quarantine/`. It also holds the
-  removal records `segment-NNNNNNNNNNNN.jsonl.removed` and
-  `segment-NNNNNNNNNNNN.jsonl.removed.cancelled`: a run creates one before it
-  unlinks removed history and clears it once the floor explains the deletion.
+  removal records `segment-NNNNNNNNNNNN.jsonl.removed`: removing a sequence
+  renames its own file to this record in one atomic step, and the record is
+  cleared once the floor explains the deletion.
 
 The archiver refuses a store whose directories, or any directory above them,
 are symlinks, are not directories, or are writable by another user; such a run
@@ -2013,10 +2016,13 @@ data is inferred for an empty window.
 The archive command's `archive_run` record carries the firing's status and
 reason, its archived, trimmed, deleted and quarantined action counts, the
 closed cause each eviction served, the retained logical bytes, row count and
-unmeasured entries, the number of failed sequences and the elapsed time. A
-retention-only firing publishes `retention_run` with the same fields, its
-archived count measured as zero. Both are closed-vocabulary adapter records and
-name no path.
+unmeasured entries, the number of failed sequences, the elapsed time, and one
+boolean for each maintenance step: whether the state was written, whether the
+clock baseline was recorded, and whether the removal records were retired. The
+maintenance booleans are published separately from the reason, so a baseline or
+cleanup fault that follows another fault stays visible. A retention-only firing
+publishes `retention_run` with the same fields, its archived count measured as
+zero. Both are closed-vocabulary adapter records and name no path.
 
 The supervisor also writes OpenTelemetry `scope_placement` spans to the native
 journal. An adapter writes `adapter_restart_retry` only when it has to retry

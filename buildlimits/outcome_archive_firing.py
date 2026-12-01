@@ -92,10 +92,11 @@ def record(
 ) -> RunReport:
     """Record one firing's clock baseline, reporting a failed write.
 
-    A baseline that cannot be written leaves the store intact, but the next
-    firing may then withhold age eviction once more than necessary. The
-    failure is named rather than hidden, and an existing run-level reason is
-    kept because the fault that stopped the run is the more useful one.
+    A baseline that cannot be written is reported rather than hidden. The
+    failure describes only the missing baseline: this firing's own work may
+    already have changed the store, and the next firing may then withhold age
+    eviction once more than necessary. An existing run-level reason is kept
+    because the fault that stopped the run is the more useful one.
 
     Returns
     -------
@@ -138,7 +139,9 @@ def record_quietly(layout: SegmentLayout, reading: clock_guard.ClockReading) -> 
     The report the caller builds afterwards names the fault that stopped the
     run, so this write has no result to modify; its outcome is returned so the
     report can say whether the baseline was recorded. Failing to record it
-    leaves the store intact and can only make the next firing more cautious.
+    leaves only the baseline unrecorded, because the run's own work may
+    already have changed the store; it can only make the next firing more
+    cautious.
 
     Returns
     -------

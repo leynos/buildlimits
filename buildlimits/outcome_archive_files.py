@@ -38,10 +38,7 @@ from buildlimits.outcome_sealed_metadata import (
     write_sealed_metadata,
 )
 from buildlimits.outcome_sealed_trim import remove_sealed_files
-from buildlimits.outcome_segment_removed import (
-    record_removal,
-    withdraw_if_survived,
-)
+from buildlimits.outcome_segment_removed import record_removal
 from buildlimits.outcome_store_io import fsync_directory
 
 if typ.TYPE_CHECKING:
@@ -246,27 +243,20 @@ def delete_archive(context: ArchiveContext, entry: SegmentEntry) -> None:
     entry : SegmentEntry
         The archive to remove.
 
-    Raises
-    ------
-    OSError
-        If a file cannot be removed. A marker whose entry survives the fault is
-        withdrawn first, so it cannot explain a later loss.
+    Notes
+    -----
+    A rename or sidecar removal that fails propagates as `OSError`. A rename
+    that fails leaves the archive in place and publishes no record, so the
+    failed removal cannot excuse a later loss.
     """
-    # The removal record is durable before any unlink, so a process that stops
-    # before the run installs its floor still leaves evidence that retention
-    # removed this sequence rather than losing it.
-    record_removal(context.layout.archive_dir, entry.sequence)
-    try:
-        remove_private_files(
-            context.layout.archive_dir,
-            [
-                outcome_segments.archive_name(entry.sequence),
-                outcome_segments.sidecar_name(entry.sequence),
-            ],
-        )
-    except OSError:
-        withdraw_if_survived(context.layout.archive_dir, entry.sequence, entry.path)
-        raise
+    # The rename is the removal and its evidence in one atomic step, so a
+    # process that stops before the run installs its floor still leaves proof
+    # that retention removed this sequence rather than losing it.
+    record_removal(context.layout.archive_dir, entry.sequence, entry.path)
+    remove_private_files(
+        context.layout.archive_dir,
+        [outcome_segments.sidecar_name(entry.sequence)],
+    )
     end_replacement(context.layout.archive_dir, entry.sequence)
 
 
@@ -278,10 +268,11 @@ def delete_source(context: ArchiveContext, entry: SegmentEntry) -> None:
     The writer's metadata goes with it, exactly as it does after archival, so
     no sidecar outlives the rows it described.
 
-    The removal record is published before the unlink, because the retention
-    floor is installed only after the run completes. A process that stops in
-    between would otherwise leave a sequence the next firing cannot tell from
-    one that was lost.
+    The source's own file is renamed into the removal record, because the
+    retention floor is installed only after the run completes. A process that
+    stops in between would otherwise leave a sequence the next firing cannot
+    tell from one that was lost. A failed rename leaves the source in place
+    and publishes nothing.
 
     Parameters
     ----------
@@ -290,18 +281,13 @@ def delete_source(context: ArchiveContext, entry: SegmentEntry) -> None:
     entry : SegmentEntry
         The sealed source to remove.
 
-    Raises
-    ------
-    OSError
-        If a file cannot be removed. A marker whose entry survives the fault is
-        withdrawn first, so it cannot explain a later loss.
+    Notes
+    -----
+    A rename or companion removal that fails propagates as `OSError`. The
+    record published by the rename still explains the completed removal.
     """
-    record_removal(context.layout.archive_dir, entry.sequence)
-    try:
-        _remove_sealed_source(context, entry.sequence)
-    except OSError:
-        withdraw_if_survived(context.layout.archive_dir, entry.sequence, entry.path)
-        raise
+    record_removal(context.layout.archive_dir, entry.sequence, entry.path)
+    _remove_sealed_source(context, entry.sequence)
 
 
 def release_source(context: ArchiveContext, entry: SegmentEntry) -> None:

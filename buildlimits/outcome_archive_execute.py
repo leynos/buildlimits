@@ -80,8 +80,8 @@ def execute_locked(
 
     Every return records this firing's clock baseline, because the guard
     withholds age eviction only for the firing that met the jump. A failure to
-    record it is reported, but does not change the store: the next firing then
-    withholds age eviction once more than it needed to.
+    record it is reported and leaves the run's completed work untouched; the
+    next firing then withholds age eviction once more than it needed to.
 
     Returns
     -------
@@ -325,9 +325,10 @@ def _remove_abandoned_maintenance(layout: SegmentLayout) -> None:
     outcome_archive_cleanup.remove_maintenance_files(
         layout.sealed_dir, outcome_segments.SEALED_TEMP_PREFIX
     )
-    # A process that stopped between a removal marker and its unlink leaves
-    # the sequence present; the marker must not explain a later loss of it.
-    outcome_segment_removed.clear_restored(layout)
+    # The rename protocol cannot leave a record beside a sequence the store
+    # still holds. A record that does coexist with one contradicts the store,
+    # so the run reports it rather than trusting the record.
+    outcome_segment_removed.reconcile_removals(layout)
     _remove_removal_leftovers(layout)
 
 

@@ -8,8 +8,9 @@ never touched.
 
 The annotations name ``Path`` and ``cabc`` from the type-checking block. The
 3.14 baseline evaluates annotations lazily (PEP 649), so importing this module
-never resolves them, and a caller that introspects them does so through
-``typing.get_type_hints``, which resolves the module's own imports.
+never resolves them; the names exist only for the type checker, and a runtime
+introspector such as ``typing.get_type_hints`` cannot resolve them. The
+deferred evaluation is what keeps those imports optional.
 """
 
 import os

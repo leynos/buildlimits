@@ -101,15 +101,18 @@ def sealed_source_exists(root: Path, sequence: int) -> bool:
 
 
 def marked_sealed_source(root: Path, sequence: int) -> SegmentLayout:
-    """Write one sealed source and the marker a crash before its unlink leaves.
+    """Write one sealed source and remove it as retention would.
+
+    The removal record is published by renaming the source itself, so this
+    describes a crash after the removal and before the run installs its floor.
 
     Returns
     -------
     SegmentLayout
-        The layout the source and marker live in.
+        The layout the record lives in.
     """
-    sealed_source(root, sequence, ())
+    source = sealed_source(root, sequence, ())
     files = layout(root)
     ensure_private_directory(files.archive_dir)
-    record_removal(files.archive_dir, sequence)
+    record_removal(files.archive_dir, sequence, source)
     return files

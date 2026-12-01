@@ -118,18 +118,45 @@ def test_a_failed_older_delete_stops_before_a_newer_trim(
     )
 
 
-def test_a_deletion_whose_unlink_failed_keeps_no_removal_marker(
+def test_a_deletion_whose_rename_failed_keeps_no_removal_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An entry that survives its failed deletion must not keep a marker.
+    """An entry whose removal cannot be renamed must not keep a record.
 
-    The marker is published before any unlink, so a deletion that stops at the
-    first file would otherwise explain a later loss of a sequence that is
-    still present.
+    The rename is the deletion and its evidence in one atomic step, so a
+    deletion that fails before it leaves the archive present and publishes
+    nothing that could explain a later loss.
     """
     _expired_store(tmp_path, 2, seeded_bound=60)
     # The entry is archived first, so the deletion under test is the whole
     # archive rather than a source the same run never published.
+    run(tmp_path, policy(max_age_days=60))
+
+    monkeypatch.setattr(
+        outcome_archive_files,
+        "record_removal",
+        refuse_removal_without_unlinking,
+    )
+
+    report = run(tmp_path, policy(max_age_days=30))
+
+    assert (1, "unreadable") in report.failures, "the failed deletion is reported"
+    assert not (layout(tmp_path).archive_dir / removed_marker_name(1)).exists(), (
+        "the failed rename publishes no record"
+    )
+    assert archives(tmp_path), "the archive itself is untouched"
+
+
+def test_a_sidecar_fault_after_the_rename_still_records_the_deletion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fault after the archive's rename leaves the deletion recorded.
+
+    The archive is already its own record, so a companion that cannot be
+    removed is a later fault. The deletion counts, eviction continues, and
+    the floor advances over both sequences that really were removed.
+    """
+    _expired_store(tmp_path, 2, seeded_bound=60)
     run(tmp_path, policy(max_age_days=60))
 
     monkeypatch.setattr(
@@ -140,11 +167,14 @@ def test_a_deletion_whose_unlink_failed_keeps_no_removal_marker(
 
     report = run(tmp_path, policy(max_age_days=30))
 
-    assert (1, "unreadable") in report.failures, "the failed deletion is reported"
+    assert (1, "unreadable") in report.failures, "the companion fault is reported"
+    assert archives(tmp_path) == [], "both archives left the live names"
     assert not (layout(tmp_path).archive_dir / removed_marker_name(1)).exists(), (
-        "the surviving archive withdraws the marker"
+        "the recorded floor retires the archive's record"
     )
-    assert archives(tmp_path), "the archive itself is untouched"
+    assert read_retention_floor(layout(tmp_path)).sequence == 3, (
+        "the floor advances over every sequence that was really removed"
+    )
 
 
 def test_a_fault_after_removal_still_records_the_deletion(

@@ -474,7 +474,7 @@ Each module owns one decision. This table is the single module inventory.
 | `outcome_segment_sidecar`                                                          | One verified archive or sealed source's sidecar record, with strict validation                                                                                                                                                                                                                                                                    |
 | `outcome_segment_state`                                                            | Reading the advisory sequence counter and retention floor                                                                                                                                                                                                                                                                                         |
 | `outcome_segment_gaps`                                                             | Bounded enumeration of the sequences missing from retained history                                                                                                                                                                                                                                                                                |
-| `outcome_segment_removed`                                                          | The durable removal marker a crash-safe deletion publishes before its unlink, the cancellation record that makes a marker whose unlink failed inert, and the floor-driven cleanup that retires both                                                                                                                                               |
+| `outcome_segment_removed`                                                          | The atomic removal record: renaming the segment's own file makes the deletion and its evidence one step, with reconciliation of a contradicted record and the floor-driven cleanup that retires it                                                                                                                                                |
 | `outcome_sealed_scan`                                                              | Listing sealed sources and the writer metadata published beside them                                                                                                                                                                                                                                                                              |
 | `outcome_sealed_trim`                                                              | In-place plain rewrite of one sealed source under a prefix trim, including its marker protocol and metadata repair                                                                                                                                                                                                                                |
 | `outcome_sealed_metadata`                                                          | The seal time a sealed rewrite preserves (`sealed_at_of`) and the metadata document that describes the published bytes (`write_sealed_metadata`)                                                                                                                                                                                                  |
@@ -1538,27 +1538,25 @@ finds a stale marker, or a sealed source whose metadata predates its bytes,
 plans a repair step the same entry pass performs before the archive step.
 
 Retention removes a sequence in two ways: a trim that keeps no row, and a
-whole-entry deletion. Both publish a removal marker
-(`segment-NNNNNNNNNNNN.jsonl.removed`) through
-`outcome_segment_removed.record_removal` before unlinking any file, because the
-floor is installed only after the run completes. If the process stops in
-between, the next inventory reads the marker: `retained_gaps` treats the
+whole-entry deletion. Both record the removal in one atomic step:
+`outcome_segment_removed.record_removal` renames the segment's own file to
+`segment-NNNNNNNNNNNN.jsonl.removed`, then truncates the record, because its
+existence is the evidence and the removal exists to reclaim the bytes. The
+floor is installed only after the run completes, so a process that stops after
+the rename leaves the next inventory a record: `retained_gaps` treats the
 sequence as intentionally removed rather than missing, and the floor derivation
 counts it as deleted once the store no longer holds it, so the sequence cannot
-become a permanent gap. Markers below a recorded floor are cleared once the
-floor explains them. A marker whose sequence is still present is withdrawn
-instead: a removal whose unlink fails withdraws it as the fault propagates, and
-`clear_restored` reconciles one left by a process that stopped between the
-marker and its unlink. Withdrawal unlinks the marker, or, when that fails,
-writes `segment-NNNNNNNNNNNN.jsonl.removed.cancelled` through
-`outcome_segment_removed.withdraw_removal`. `removed_sequences` ignores a
-sequence that has a cancellation record, so the leftover marker is inert, and
-`clear_covered` removes both records once the sequence is below the recorded
-floor. If both withdrawal routes fail, the fault propagates and the marker
-remains: a later run withdraws it only while the sequence is still held, so a
-sequence that is lost before that run can be excused by the leftover marker
-until the floor covers it. The maintenance fault is what tells an operator the
-store's removal records are not trustworthy in that window.
+become a permanent gap. Records below a recorded floor are cleared once the
+floor explains them. Because the rename IS the removal, a record cannot coexist
+with a live copy: a failed rename leaves the segment in place and publishes
+nothing, so there is no withdrawal step whose failure could leave a trusted
+record behind. `reconcile_removals` refuses a record whose sequence the store
+still holds (or cannot inspect) and reports the contradiction, rather than
+trusting it or discarding the record of a real removal. A crash between the
+rename and the companion cleanup leaves the record and any leftover metadata;
+`_remove_removal_leftovers` retries the sealed cleanup for a recorded sequence
+whose source and archive are both absent, and the orphan-sidecar handling
+retires a leftover archive sidecar.
 
 A firing's clock reading is guarded across runs. `outcome_archive_clock_guard`
 reads the wall clock and `CLOCK_BOOTTIME` together with the boot identity, and
@@ -1689,10 +1687,14 @@ moving is visible in the journal rather than only in the final status.
 `outcome_archive_events.publish_run` publishes one record when
 `RunOptions.metrics` is set: an `archive` firing publishes `archive_run` and a
 `retain` firing publishes `retention_run`, both carrying the status, reason,
-action counts, failed sequences and elapsed seconds from the closed
-vocabularies. `outcome_archive_cli` builds the port from the native journal
-sink only when systemd supplies `JOURNAL_STREAM`, so a shell run stays silent
-and a test run never writes to the host journal.
+action counts, failed sequences, elapsed seconds and one boolean per
+maintenance step (`maintenance_state_written`, `maintenance_baseline_written`
+and `maintenance_markers_cleared`) from the closed vocabularies. The
+maintenance booleans are deliberately independent of the run-level reason: a
+baseline or cleanup fault can follow another fault, and the reason alone would
+hide it. `outcome_archive_cli` builds the port from the native journal sink
+only when systemd supplies `JOURNAL_STREAM`, so a shell run stays silent and a
+test run never writes to the host journal.
 
 `outcome_retention_report` is the single derivation every diagnostic surface
 uses. `RetentionLimits.of(policy)` describes the effective bounds, and

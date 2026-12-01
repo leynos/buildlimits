@@ -1,8 +1,9 @@
-"""Faults while retiring a removal record, and the reports they produce.
+"""Faults while publishing and retiring removal records.
 
-A record that cannot be withdrawn is cancelled; one that can be neither
-withdrawn nor cancelled stops the run; and a cleanup that fails after the floor
-is installed is reported without discarding the run's completed work.
+A removal whose rename fails publishes no record and stops the run; a cleanup
+that fails after the floor is installed is reported without discarding the
+run's completed work; and a record whose floor cannot be installed is kept for
+the next firing.
 """
 
 import datetime as dt
@@ -15,7 +16,6 @@ from outcome_archive_helpers import (
     layout,
     policy,
     refuse,
-    refuse_removal_without_unlinking,
     retain,
 )
 from outcome_sealed_helpers import marked_sealed_source, sealed_source
@@ -25,34 +25,38 @@ from buildlimits import outcome_archive_state, outcome_segment_removed
 from buildlimits.outcome_archive_fs import ensure_private_directory
 from buildlimits.outcome_archive_render import write_report
 from buildlimits.outcome_segment_removed import record_removal
-from buildlimits.outcome_segments import sealed_marker_name, sealed_meta_name
+from buildlimits.outcome_segments import (
+    removed_marker_name,
+    sealed_marker_name,
+    sealed_meta_name,
+    segment_name,
+)
 
 if typ.TYPE_CHECKING:
     import pytest
 
 
-def test_a_withdrawal_that_cannot_be_recorded_fails_the_run(
+def test_a_removal_whose_rename_fails_fails_the_run_without_a_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A marker that can be neither removed nor cancelled stops the run.
+    """A failed rename stops the run and publishes nothing.
 
-    Suppressing both failures would leave a marker that could excuse a later
-    loss of the sequence the store still holds.
+    The rename is the removal and its evidence, so a fault leaves the source
+    where it was. No record exists afterwards that could excuse a later loss.
     """
-    marked_sealed_source(tmp_path, 1)
-    monkeypatch.setattr(
-        outcome_segment_removed,
-        "remove_private_files",
-        refuse_removal_without_unlinking,
-    )
-    monkeypatch.setattr(
-        outcome_segment_removed, "atomic_write_json", refuse_removal_without_unlinking
-    )
+    sealed_source(tmp_path, 1, records_at(NOW - dt.timedelta(hours=1), 1))
+    monkeypatch.setattr(outcome_segment_removed, "_move", refuse)
 
-    report = retain(tmp_path, policy(1_000_000, max_age_days=0, max_bytes=0))
+    report = retain(tmp_path, policy(1_000_000, max_age_days=0, max_bytes=1))
 
-    assert report.status == "failed", "the maintenance fault stops the run"
-    assert report.reason == "unreadable", "the closed reason names the fault"
+    assert report.status == "corrupt", "the fault needs an operator"
+    assert report.failures == ((1, "unreadable"),), "the failed removal is reported"
+    assert not (layout(tmp_path).archive_dir / removed_marker_name(1)).exists(), (
+        "the failed removal leaves no record"
+    )
+    assert (layout(tmp_path).sealed_dir / segment_name(1)).exists(), (
+        "the source survives its failed removal"
+    )
 
 
 def test_a_cleanup_that_cannot_retire_records_is_reported_and_persisted(
@@ -127,14 +131,11 @@ def test_a_partial_removal_leaves_no_orphaned_sealed_files(
     tmp_path: Path,
 ) -> None:
     """Metadata and a marker outliving their removed source are cleaned up."""
-    from outcome_sealed_helpers import sealed_source
-
     sealed_source(tmp_path, 2, records_at(NOW - dt.timedelta(hours=1), 1))
     files = layout(tmp_path)
-    ensure_private_directory(files.sealed_dir)
     ensure_private_directory(files.archive_dir)
-    record_removal(files.archive_dir, 1)
-    (files.sealed_dir / sealed_meta_name(1)).write_text("{}", encoding="utf-8")
+    source = sealed_source(tmp_path, 1, records_at(NOW - dt.timedelta(hours=1), 1))
+    record_removal(files.archive_dir, 1, source)
     (files.sealed_dir / sealed_marker_name(1)).write_text("{}", encoding="utf-8")
 
     report = retain(tmp_path, policy(1_000_000, max_age_days=0, max_bytes=0))

@@ -594,25 +594,26 @@ that case.
   `last-retain.json` and publishes a `retention_run` metric record with the
   archive event's fields, so a dashboard can compare the two operations without
   learning a second vocabulary.
-- **D49, 2026-11-28.** A retention deletion is made crash-safe without a
-  transaction. Before any file of the sequence is unlinked, the run publishes
-  `segment-NNNNNNNNNNNN.jsonl.removed` in the archive directory, and the marker
-  is cleared once a recorded floor covers it. The floor is written after the
-  run, so a process that stops in between would otherwise leave a source-less
-  sequence that every later scan reports as a gap. The gap scan treats a marker
-  as evidence of an intentional removal, while the floor derivation counts the
-  sequence as deleted only when the store no longer holds it, so a marker left
-  by a failed unlink excuses nothing. That failed unlink withdraws its marker,
-  and the next maintenance run withdraws any marker whose sequence still has a
-  source or an archive, so a crash between the marker and its unlink cannot
-  make a later loss look intentional. When a marker cannot be unlinked after a
-  failed unlink, the run writes `segment-NNNNNNNNNNNN.jsonl.removed.cancelled`
-  so the leftover marker is inert: the gap scan ignores a cancelled sequence,
-  and the cleanup retires both records once the floor covers them. A failure of
-  both routes propagates as a maintenance fault, because a marker that cannot
-  be withdrawn or cancelled could otherwise excuse a loss it does not describe.
-  The retain operation, the marker protocol and the clock guard are described
-  in the
+- **D49, 2026-11-28; amended 2026-12-01.** A retention deletion is made
+  crash-safe without a transaction. Removing a sequence renames its own file to
+  `segment-NNNNNNNNNNNN.jsonl.removed` in the archive directory, so the live
+  name disappears exactly when the record appears, and the record is truncated
+  so the removal still reclaims the segment's bytes. The record is cleared once
+  a recorded floor covers it. The floor is written after the run, so a process
+  that stops in between would otherwise leave a source-less sequence that every
+  later scan reports as a gap; the gap scan treats a record as evidence of an
+  intentional removal, while the floor derivation counts the sequence as
+  deleted only when the store no longer holds it. The atomicity is what makes
+  recovery safe: a failed rename leaves the segment in place and publishes
+  nothing, so no withdrawal step exists whose failure could leave a trusted
+  record beside a sequence the store still holds. Earlier revisions published a
+  marker before the unlink, withdrew it on failure, and wrote a
+  `.removed.cancelled` record when withdrawal failed; a failure of both routes
+  could leave a trusted marker behind, which this decision removes by
+  construction. Reconciliation refuses a record whose sequence the store still
+  holds, or whose presence cannot be inspected, and reports the contradiction
+  for an operator instead of trusting it. The retain operation, the removal
+  protocol and the clock guard are described in the
   [developer's guide §9.1](../developers-guide.md#91-archived-cache-outcome-history).
 
 ## References

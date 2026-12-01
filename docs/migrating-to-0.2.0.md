@@ -17,8 +17,10 @@ The retention and archive keys are new and optional, and the report, state and
 metric additions are additive: `operation`, `clock_skew`,
 `clock_baseline_unreadable`, `clock_boot_state`, `sealed_replacing`,
 `baseline_written`, `markers_cleared`, `sealed_repair` and `stale_marker`, the
-`retention_run` event and the `last-retain.json` document. A reader that
-ignores the new fields sees the same values it did before.
+`maintenance_state_written`, `maintenance_baseline_written` and
+`maintenance_markers_cleared` event fields, the `retention_run` event and the
+`last-retain.json` document. A reader that ignores the new fields sees the same
+values it did before.
 
 The supervisor's journal does change. A plain line per admission and per clean
 finish is no longer written by default, and repeated drain successes are

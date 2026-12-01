@@ -11,6 +11,7 @@ import json
 import os
 import typing as typ
 
+import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from outcome_archive_helpers import NOW, policy, retain
@@ -72,8 +73,12 @@ def _generated(tmp_path: Path, history: tuple[int, int, int | None]) -> _Store:
     return _build(tmp_path / os.urandom(4).hex(), older, recent, choice)
 
 
+# The generated lifecycle drives the real writer and retention passes through
+# many store operations, so the global 30-second pytest timeout is too tight
+# when the suite runs under xdist on a loaded host.
 @given(history=_HISTORY, cap=_CAP)
 @_SETTINGS
+@pytest.mark.timeout(120)
 def test_a_generated_record_cap_settles_the_modelled_history(
     tmp_path: Path, history: tuple[int, int, int | None], cap: int
 ) -> None:
@@ -89,6 +94,7 @@ def test_a_generated_record_cap_settles_the_modelled_history(
 
 @given(history=_HISTORY, days=_DAYS)
 @_SETTINGS
+@pytest.mark.timeout(120)
 def test_a_generated_age_cutoff_settles_the_modelled_history(
     tmp_path: Path, history: tuple[int, int, int | None], days: int
 ) -> None:

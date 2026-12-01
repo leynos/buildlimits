@@ -3013,6 +3013,9 @@ reason = "Matching import, docstring and type-checking preludes: each module nam
 [[tool.duplication_gate.allow]]
 members = ["buildlimits/outcome_archive_clock_guard.py", "buildlimits/outcome_archive_clock_state.py", "buildlimits/outcome_record_time.py", "buildlimits/predict/diagnostics_codec.py", "buildlimits/predict/journal_codec.py", "buildlimits/predict/snapshot_codec.py", "buildlimits/utc_format.py"]
 reason = "Each parses one optional value and returns None for its absence; the two-line guard reads clearer beside the value it validates than behind a shared helper that would have to name every caller's error message."
+[[tool.duplication_gate.allow]]
+members = ["tests/test_outcome_sealed_trim_faults.py", "tests/test_outcome_retention_sealed.py", "tests/test_outcome_archive_cleanup_faults.py"]
+reason = "The three modules import the same shared outcome-store helpers; an import list cannot be factored into a helper without obscuring where each name comes from."
 [[tool.duplication_gate.unit]]
 unit = "buildlimits/outcome_archive_verify.py"
 reason = "Both spans are the same min/max update: one counts a source as it scans, the other writes a trimmed archive. They live in one module because they are the read and write halves of the same verification contract, and collecting the update behind a helper would add a call per row to the bounded-memory loop."

@@ -1,9 +1,9 @@
 """The durable record that retention removed one sequence.
 
-The record exists so a crash between an unlink and the retention floor write
-does not turn an intentional removal into a permanent gap. These tests pin
-that it is durable before the unlink, that a recorded floor clears it, and
-that a marker cannot excuse a sequence the store still holds.
+Publishing the record is atomic with the removal: the segment's own file is
+renamed to the record's name, so a record can never coexist with a live copy.
+These tests pin the atomic step, the crash recovery it makes safe, and the
+reconciliation that refuses a record contradicting the store.
 """
 
 import datetime as dt
@@ -13,7 +13,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from outcome_archive_helpers import refuse_removal_without_unlinking
+from outcome_archive_helpers import refuse, refuse_removal_without_unlinking
 from outcome_test_helpers import records_at
 from segment_test_helpers import document, store_layout, write_private
 
@@ -23,15 +23,13 @@ from buildlimits.outcome_archive_run import RunOutcome
 from buildlimits.outcome_segment_inventory import read_inventory
 from buildlimits.outcome_segment_removed import (
     clear_covered,
-    clear_restored,
+    reconcile_removals,
     record_removal,
     removed_sequences,
-    withdraw_removal,
 )
 from buildlimits.outcome_segment_state import RetentionFloor
 from buildlimits.outcome_segments import (
     archive_name,
-    cancelled_removal_name,
     removed_marker_name,
     segment_name,
 )
@@ -48,7 +46,7 @@ def _private_archive(root: Path) -> SegmentLayout:
     Returns
     -------
     SegmentLayout
-        The layout a marker is written into.
+        The layout a record is written into.
     """
     files = store_layout(root)
     ensure_private_directory(files.archive_dir)
@@ -72,13 +70,22 @@ def _sealed_source(root: Path, sequence: int) -> SegmentLayout:
     return files
 
 
+def _record_source(files: SegmentLayout, sequence: int) -> None:
+    """Remove one sealed source the way retention does, keeping its record."""
+    record_removal(
+        files.archive_dir,
+        sequence,
+        files.sealed_dir / segment_name(sequence),
+    )
+
+
 def _recomputed_floor(files: SegmentLayout) -> int:
     """Return the floor a run with no actions of its own would record.
 
     Returns
     -------
     int
-        The floor derived from the store's inventory and removal markers.
+        The floor derived from the store's inventory and removal records.
     """
     return outcome_archive_state.retention_floor(
         read_inventory(files, retention_floor=1),
@@ -88,41 +95,33 @@ def _recomputed_floor(files: SegmentLayout) -> int:
     )
 
 
-def _marked_archive(
-    root: Path, monkeypatch: pytest.MonkeyPatch, sequence: int = 1
-) -> SegmentLayout:
-    """Write one marker and make its unlink fail.
+def test_record_removal_moves_the_file_out_of_the_live_names(tmp_path: Path) -> None:
+    """The rename removes the sequence and publishes its record at once."""
+    files = _sealed_source(tmp_path, 1)
 
-    Returns
-    -------
-    SegmentLayout
-        The layout whose marker cannot be unlinked.
-    """
-    files = _private_archive(root)
-    record_removal(files.archive_dir, sequence)
-    monkeypatch.setattr(
-        outcome_segment_removed,
-        "remove_private_files",
-        refuse_removal_without_unlinking,
+    _record_source(files, 1)
+
+    assert not (files.sealed_dir / segment_name(1)).exists(), (
+        "the source left the live names"
     )
-    return files
-
-
-def test_a_recorded_removal_is_durable_before_any_floor_is_written(
-    tmp_path: Path,
-) -> None:
-    """The marker survives on its own, naming only the sequence."""
-    files = _private_archive(tmp_path)
-
-    record_removal(files.archive_dir, 3)
-
-    assert removed_sequences(files.archive_dir) == frozenset({3}), (
-        "the marker names the removed sequence"
+    assert (files.archive_dir / removed_marker_name(1)).exists(), (
+        "the record is durable on its own"
     )
-    assert (files.archive_dir / removed_marker_name(3)).exists(), (
-        "the record is a file, so it outlives the process"
+    assert removed_sequences(files.archive_dir) == frozenset({1}), (
+        "the record names the removed sequence"
     )
     assert not files.retention_file.exists(), "no floor was written yet"
+
+
+def test_a_record_truncates_the_bytes_the_removal_reclaimed(tmp_path: Path) -> None:
+    """The record's existence is the evidence; its content is not kept."""
+    files = _sealed_source(tmp_path, 1)
+
+    _record_source(files, 1)
+
+    record = files.archive_dir / removed_marker_name(1)
+    assert record.exists(), "the record exists"
+    assert record.stat().st_size == 0, "the segment's bytes were reclaimed"
 
 
 def test_a_recorded_removal_keeps_its_sequence_from_being_a_gap(
@@ -130,193 +129,104 @@ def test_a_recorded_removal_keeps_its_sequence_from_being_a_gap(
 ) -> None:
     """An intentional removal is not missing history."""
     files = _sealed_source(tmp_path, 2)
-    record_removal(files.archive_dir, 1)
+    _sealed_source(tmp_path, 1)
+    _record_source(files, 1)
 
     inventory = read_inventory(files, retention_floor=1)
 
     assert not inventory.gaps, "the recorded removal explains the absence"
 
 
-def test_a_marker_for_a_present_sequence_does_not_advance_the_floor(
+def test_a_recorded_removal_advances_the_floor_before_it_is_written(
     tmp_path: Path,
 ) -> None:
-    """A failed unlink leaves a marker that must not excuse a gap."""
-    files = _sealed_source(tmp_path, 1)
-    _sealed_source(tmp_path, 2)
-    record_removal(files.archive_dir, 1)
+    """A process that stops after the rename still leaves a real removal.
 
-    assert _recomputed_floor(files) == 1, "the held sequence is not removed"
+    The removal record is the segment's own file, renamed before the floor is
+    written, so a restart reads the absence as intentional.
+    """
+    files = _sealed_source(tmp_path, 2)
+    _sealed_source(tmp_path, 1)
+    _record_source(files, 1)
 
-
-def test_a_completed_run_clears_only_the_markers_a_floor_explains(
-    tmp_path: Path,
-) -> None:
-    """Markers at or above the floor still stand for unreported removals."""
-    files = _private_archive(tmp_path)
-    for sequence in (1, 2, 4):
-        record_removal(files.archive_dir, sequence)
-
-    clear_covered(files.archive_dir, 2)
-
-    assert removed_sequences(files.archive_dir) == frozenset({2, 4}), (
-        "the marker at the floor is kept, because the floor does not cover it"
+    assert _recomputed_floor(files) == 2, "the removal advances the floor"
+    assert removed_sequences(files.archive_dir) == frozenset({1}), (
+        "the record survives until a floor retires it"
     )
 
 
-def test_clearing_a_missing_directory_does_nothing(tmp_path: Path) -> None:
-    """A store that never wrote a marker has none to clear or withdraw."""
-    files = store_layout(tmp_path)
-
-    clear_covered(files.archive_dir, 2)
-    withdraw_removal(files.archive_dir, 2)
-
-    assert removed_sequences(files.archive_dir) == frozenset(), (
-        "an absent archive directory holds no markers"
-    )
-
-
-def test_a_temporary_beside_the_markers_is_not_a_removal(tmp_path: Path) -> None:
-    """Only a name this code writes is evidence of an intentional removal."""
-    files = _private_archive(tmp_path)
-    (files.archive_dir / f"{removed_marker_name(6)}.tmp").write_text(
-        "{}", encoding="utf-8"
-    )
-
-    assert removed_sequences(files.archive_dir) == frozenset(), (
-        "a temporary's name is not a marker"
-    )
-
-
-def test_a_run_outcome_without_deletions_leaves_the_floor_alone(
-    tmp_path: Path,
-) -> None:
-    """A run that removed nothing derives the floor it recorded."""
-    files = _private_archive(tmp_path)
-
-    assert _recomputed_floor(files) == 1, "no deletion and no marker advance it"
-
-
-@pytest.mark.parametrize("survivor", ["source", "archive"])
-def test_a_marker_whose_sequence_survived_is_withdrawn(
-    tmp_path: Path, survivor: str
-) -> None:
-    """A failed unlink must not leave a marker that explains a later loss."""
-    files = _private_archive(tmp_path)
-    if survivor == "source":
-        _sealed_source(tmp_path, 1)
-    else:
-        write_private(files.archive_dir / archive_name(1), b"not read by this test")
-    record_removal(files.archive_dir, 1)
-
-    clear_restored(files)
-
-    assert removed_sequences(files.archive_dir) == frozenset(), (
-        f"the present {survivor} withdraws its marker"
-    )
-
-
-def test_a_marker_for_an_absent_sequence_survives_reconciliation(
-    tmp_path: Path,
-) -> None:
-    """The marker is the only record of a removal that completed."""
-    files = _private_archive(tmp_path)
-    record_removal(files.archive_dir, 3)
-
-    clear_restored(files)
-
-    assert removed_sequences(files.archive_dir) == frozenset({3}), (
-        "an absent sequence keeps the record of its removal"
-    )
-
-
-def test_a_marker_that_cannot_be_unlinked_is_cancelled_instead(
+def test_a_failed_removal_publishes_no_record_and_leaves_a_later_loss_as_a_gap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A cancellation record makes a marker inert when its unlink fails.
+    """A removal whose rename fails cannot excuse a later loss.
 
-    The source is then lost for another reason; the leftover marker must not
-    turn that loss into an intentional removal.
+    The rename is the removal and its evidence, so a failure leaves the
+    sequence where it was and publishes nothing. There is no withdrawal step
+    that could fail and leave a trusted record behind; deleting the surviving
+    source afterwards must therefore be reported as a gap, and the floor must
+    not advance past it.
     """
     files = _sealed_source(tmp_path, 1)
     _sealed_source(tmp_path, 2)
-    record_removal(files.archive_dir, 1)
-    monkeypatch.setattr(
-        outcome_segment_removed,
-        "remove_private_files",
-        refuse_removal_without_unlinking,
-    )
+    with monkeypatch.context() as patched:
+        patched.setattr(outcome_segment_removed, "_move", refuse)
+        with pytest.raises(OSError, match="injected failure"):
+            _record_source(files, 1)
 
-    withdraw_removal(files.archive_dir, 1)
-
+    assert (files.sealed_dir / segment_name(1)).exists(), "the source survived"
     assert removed_sequences(files.archive_dir) == frozenset(), (
-        "the cancellation record makes the leftover marker inert"
+        "no record claims a removal that did not happen"
     )
     (files.sealed_dir / segment_name(1)).unlink()
+
     inventory = read_inventory(files, retention_floor=1)
     assert 1 in inventory.gaps, "the later loss is reported as a gap"
+    assert _recomputed_floor(files) == 1, "the floor does not pass the gap"
 
 
-def test_a_withdrawal_that_cannot_be_recorded_raises(
+def test_a_later_completed_removal_after_a_failed_one_is_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Both routes failing surfaces the fault instead of hiding it."""
-    files = _private_archive(tmp_path)
-    record_removal(files.archive_dir, 1)
-    monkeypatch.setattr(
-        outcome_segment_removed,
-        "remove_private_files",
-        refuse_removal_without_unlinking,
-    )
-    monkeypatch.setattr(
-        outcome_segment_removed, "atomic_write_json", refuse_removal_without_unlinking
-    )
+    """A failed removal leaves nothing to cancel when a real one follows."""
+    files = _sealed_source(tmp_path, 1)
+    _sealed_source(tmp_path, 2)
+    with monkeypatch.context() as patched:
+        patched.setattr(outcome_segment_removed, "_move", refuse)
+        with pytest.raises(OSError, match="injected failure"):
+            _record_source(files, 1)
 
-    with pytest.raises(OSError, match="injected removal failure"):
-        withdraw_removal(files.archive_dir, 1)
+    _record_source(files, 1)
 
-
-def test_a_cancelled_record_below_the_floor_is_removed_with_its_marker(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Cleanup selects by sequence, not by the marker's still-valid meaning.
-
-    ``removed_sequences`` omits a cancelled sequence, so a cleanup that asked
-    it which records to retire would leave both records behind for ever.
-    """
-    files = _marked_archive(tmp_path, monkeypatch)
-    withdraw_removal(files.archive_dir, 1)
-    assert (files.archive_dir / cancelled_removal_name(1)).exists(), (
-        "the cancellation record was written"
+    assert removed_sequences(files.archive_dir) == frozenset({1}), (
+        "the completed removal is recorded"
     )
-    assert (files.archive_dir / removed_marker_name(1)).exists(), (
-        "the marker survived its failed unlink"
+    assert not read_inventory(files, retention_floor=1).gaps, (
+        "the sequence is not lost history"
     )
-    monkeypatch.undo()
+    assert _recomputed_floor(files) == 2, "the floor treats it as removed"
 
     clear_covered(files.archive_dir, 2)
 
-    assert removed_sequences(files.archive_dir) == frozenset(), "the marker is gone"
-    assert not (files.archive_dir / cancelled_removal_name(1)).exists(), (
-        "the cancellation record is retired with its marker"
+    assert removed_sequences(files.archive_dir) == frozenset(), (
+        "the recorded floor retires the record"
     )
 
 
-def test_cleanup_propagates_a_removal_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A record the run cannot retire is a maintenance fault, not silence."""
-    files = _marked_archive(tmp_path, monkeypatch)
+def test_a_record_beside_a_live_copy_contradicts_the_store(tmp_path: Path) -> None:
+    """A record for a sequence the store still holds is reported, not trusted."""
+    files = _sealed_source(tmp_path, 1)
+    write_private(files.archive_dir / removed_marker_name(1), b"")
 
-    with pytest.raises(OSError, match="injected removal failure"):
-        clear_covered(files.archive_dir, 2)
+    with pytest.raises(OSError, match="outlived the sequence"):
+        reconcile_removals(files)
 
 
-def test_an_uninspectable_sequence_keeps_its_marker_and_reports(
+def test_an_uninspectable_sequence_keeps_its_record_and_reports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A stat failure is unknown, not an absent source."""
     files = _sealed_source(tmp_path, 1)
-    record_removal(files.archive_dir, 1)
+    write_private(files.archive_dir / removed_marker_name(1), b"")
     source = files.sealed_dir / segment_name(1)
     real_stat = Path.stat
     is_hidden = False
@@ -343,31 +253,109 @@ def test_an_uninspectable_sequence_keeps_its_marker_and_reports(
     )
 
     with pytest.raises(OSError, match="could not be inspected"):
-        clear_restored(files)
+        reconcile_removals(files)
 
     assert (files.archive_dir / removed_marker_name(1)).exists(), (
         "an unknown sequence keeps the record for the next run"
     )
 
 
-def test_a_removal_after_a_cancellation_is_recorded_again(
+def test_a_completed_run_clears_only_the_records_a_floor_explains(
+    tmp_path: Path,
+) -> None:
+    """Records at or above the floor still stand for unreported removals."""
+    files = _private_archive(tmp_path)
+    for sequence in (1, 2, 4):
+        write_private(files.archive_dir / removed_marker_name(sequence), b"")
+
+    clear_covered(files.archive_dir, 2)
+
+    assert removed_sequences(files.archive_dir) == frozenset({2, 4}), (
+        "the record at the floor is kept, because the floor does not cover it"
+    )
+
+
+def test_cleanup_propagates_a_removal_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A cancellation only voids the marker it answered, not later removals."""
-    files = _marked_archive(tmp_path, monkeypatch)
-    withdraw_removal(files.archive_dir, 1)
+    """A record the run cannot retire is a maintenance fault, not silence."""
+    files = _private_archive(tmp_path)
+    write_private(files.archive_dir / removed_marker_name(1), b"")
+    monkeypatch.setattr(
+        outcome_segment_removed,
+        "remove_private_files",
+        refuse_removal_without_unlinking,
+    )
+
+    with pytest.raises(OSError, match="injected removal failure"):
+        clear_covered(files.archive_dir, 2)
+
+
+def test_clearing_a_missing_directory_does_nothing(tmp_path: Path) -> None:
+    """A store that never wrote a record has none to clear or reconcile."""
+    files = store_layout(tmp_path)
+
+    clear_covered(files.archive_dir, 2)
+    reconcile_removals(files)
+
     assert removed_sequences(files.archive_dir) == frozenset(), (
-        "the first marker is inert"
+        "an absent archive directory holds no records"
     )
-    monkeypatch.undo()
 
-    record_removal(files.archive_dir, 1)
 
+def test_a_temporary_beside_the_records_is_not_a_removal(tmp_path: Path) -> None:
+    """Only a name this code writes is evidence of an intentional removal."""
+    files = _private_archive(tmp_path)
+    (files.archive_dir / f"{removed_marker_name(6)}.tmp").write_text(
+        "{}", encoding="utf-8"
+    )
+
+    assert removed_sequences(files.archive_dir) == frozenset(), (
+        "a temporary's name is not a record"
+    )
+
+
+def test_a_run_outcome_without_deletions_leaves_the_floor_alone(
+    tmp_path: Path,
+) -> None:
+    """A run that removed nothing derives the floor it recorded."""
+    files = _private_archive(tmp_path)
+
+    assert _recomputed_floor(files) == 1, "no deletion and no record advance it"
+
+
+def test_record_removal_refuses_a_source_that_is_already_absent(
+    tmp_path: Path,
+) -> None:
+    """A rename with nothing to move publishes no record and reports the fault."""
+    files = _private_archive(tmp_path)
+
+    with pytest.raises(OSError, match="needs its source and archive directories"):
+        record_removal(
+            files.archive_dir,
+            1,
+            files.sealed_dir / segment_name(1),
+        )
+
+    assert removed_sequences(files.archive_dir) == frozenset(), (
+        "an absent source cannot be recorded as a removal"
+    )
+
+
+def test_an_archive_removal_records_the_archive_itself(tmp_path: Path) -> None:
+    """An archived sequence is recorded by renaming its archive."""
+    files = _private_archive(tmp_path)
+    write_private(files.archive_dir / archive_name(1), b"compressed")
+
+    record_removal(
+        files.archive_dir,
+        1,
+        files.archive_dir / archive_name(1),
+    )
+
+    assert not (files.archive_dir / archive_name(1)).exists(), (
+        "the archive left the live names"
+    )
     assert removed_sequences(files.archive_dir) == frozenset({1}), (
-        "the later removal is reported"
+        "the record proves the removal"
     )
-    (files.sealed_dir / segment_name(1)).unlink(missing_ok=True)
-    inventory = read_inventory(files, retention_floor=1)
-    floor = _recomputed_floor(files)
-    assert 1 not in inventory.gaps, "the marker explains the absence"
-    assert floor == 2, "the floor treats the sequence as removed on purpose"

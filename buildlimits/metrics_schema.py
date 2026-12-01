@@ -279,7 +279,18 @@ COUNTERS = frozenset({
     "retained_records",
     "retained_unmeasured_entries",
 })
-BOOLEANS = frozenset({"reachable", "load_unknown", "fd_budget_known", "accept_paused"})
+BOOLEANS = frozenset({
+    "reachable",
+    "load_unknown",
+    "fd_budget_known",
+    "accept_paused",
+    # An archive or retention firing's maintenance steps. Each is published
+    # separately so a concurrent fault stays visible beside the primary
+    # reason that names what stopped the run.
+    "maintenance_state_written",
+    "maintenance_baseline_written",
+    "maintenance_markers_cleared",
+})
 # The counters that describe the whole supervisor rather than one request. They
 # belong on periodic ``gauges`` snapshots and rare transition events, not on
 # every per-request record, so producers and tests can assert the split.

@@ -49,7 +49,6 @@ __all__ = [
     "SEQUENCE_NAME",
     "SegmentLayout",
     "archive_name",
-    "cancelled_removal_name",
     "maintenance_prefix",
     "removed_marker_name",
     "replacing_name",
@@ -157,12 +156,13 @@ def sealed_meta_name(sequence: int) -> str:
 
 
 def removed_marker_name(sequence: int) -> str:
-    """Return the marker recording that retention removed one sequence.
+    """Return the name a removed sequence's file is moved to.
 
     The retention floor is written only after a run completes, so a process
-    that stops between an unlink and that write would leave the next firing
-    unable to tell an intentional removal from lost history. This marker is
-    published before the unlink and cleared once a floor covers it.
+    that stops after a removal and before that write would leave the next
+    firing unable to tell an intentional removal from lost history. Renaming
+    the segment's own file to this name makes the removal and its evidence one
+    atomic step. The record is cleared once a floor covers it.
 
     Returns
     -------
@@ -175,26 +175,6 @@ def removed_marker_name(sequence: int) -> str:
     'segment-000000000007.jsonl.removed'
     """
     return _named(sequence, ".removed")
-
-
-def cancelled_removal_name(sequence: int) -> str:
-    """Return the record that cancels a removal marker whose unlink failed.
-
-    A marker is withdrawn by unlinking it; when that fails, this record makes
-    the marker inert without needing to remove it, so a sequence the store
-    still holds cannot later be excused by the leftover marker.
-
-    Returns
-    -------
-    str
-        A zero-padded ``segment-<sequence>.jsonl.removed.cancelled`` name.
-
-    Examples
-    --------
-    >>> cancelled_removal_name(7)
-    'segment-000000000007.jsonl.removed.cancelled'
-    """
-    return _named(sequence, ".removed.cancelled")
 
 
 def sealed_marker_name(sequence: int) -> str:

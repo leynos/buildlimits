@@ -42,10 +42,7 @@ from buildlimits.outcome_sealed_metadata import (
     sealed_at_of,
     write_sealed_metadata,
 )
-from buildlimits.outcome_segment_removed import (
-    record_removal,
-    withdraw_if_survived,
-)
+from buildlimits.outcome_segment_removed import record_removal
 from buildlimits.outcome_store_io import fsync_directory
 
 if typ.TYPE_CHECKING:
@@ -214,27 +211,23 @@ def _discard_trimmed_source(
 ) -> ActionResult:
     """Remove a source whose trim kept no records.
 
-    The removal is recorded before the unlink, so a process that stops before
-    the run installs its floor leaves evidence that retention removed the
-    sequence rather than losing it.
+    The source's own file is renamed into the removal record, so a process
+    that stops before the run installs its floor leaves evidence that
+    retention removed the sequence rather than losing it. A failed rename
+    leaves the source in place and publishes nothing.
 
     Returns
     -------
     ActionResult
         The deletion result.
 
-    Raises
-    ------
-    OSError
-        If the source cannot be removed; its removal marker is withdrawn when
-        the source survives.
+    Notes
+    -----
+    A rename or companion removal that fails propagates as `OSError`. The
+    record still explains the completed removal when the rename succeeded.
     """
-    record_removal(context.layout.archive_dir, entry.sequence)
-    try:
-        remove_sealed_files(context.layout.sealed_dir, entry.sequence)
-    except OSError:
-        withdraw_if_survived(context.layout.archive_dir, entry.sequence, entry.path)
-        raise
+    record_removal(context.layout.archive_dir, entry.sequence, entry.path)
+    remove_sealed_files(context.layout.sealed_dir, entry.sequence)
     return ActionResult("deleted", entry.sequence)
 
 

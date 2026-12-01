@@ -27,6 +27,7 @@ import os
 import typing as typ
 from pathlib import Path
 
+import pytest
 from hypothesis import HealthCheck, event, example, given, settings
 from hypothesis import strategies as st
 from outcome_archive_helpers import NOW, policy, run, write
@@ -343,6 +344,11 @@ def _step(state: _Store, transition: tuple[str, int]) -> tuple[str, ...]:
     deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
+# A generated lifecycle drives the real writer and archiver through many store
+# operations, so it is CPU and I/O heavy. The global 30-second pytest timeout
+# is too tight when the suite runs under xdist on a loaded host, and the
+# Hypothesis deadline is already disabled for the same reason.
+@pytest.mark.timeout(120)
 def test_generated_lifecycles_settle_and_report_gaps(
     tmp_path: Path,
     history: tuple[int, int, int | None],

@@ -62,10 +62,11 @@ def test_a_removal_record_left_by_a_crash_is_not_reported_as_lost(
 ) -> None:
     """A sequence removed before the floor write is not missing history.
 
-    The removal record is published before the unlink, so a process that
-    stopped before installing its floor leaves the next firing evidence that
-    retention removed the sequence. Without it the store would report the gap
-    on every later firing, because the source it names no longer exists.
+    The removal record is the source's own file, renamed in the atomic step
+    that removes it, so a process that stopped before installing its floor
+    leaves the next firing evidence that retention removed the sequence.
+    Without it the store would report the gap on every later firing, because
+    the source it names no longer exists.
     """
     from buildlimits.outcome_archive_fs import ensure_private_directory
     from buildlimits.outcome_segment_removed import record_removal
@@ -75,8 +76,11 @@ def test_a_removal_record_left_by_a_crash_is_not_reported_as_lost(
     sealed_source(tmp_path, 2, records_at(NOW - dt.timedelta(hours=1), 1))
     crashed = layout(tmp_path)
     ensure_private_directory(crashed.archive_dir)
-    record_removal(crashed.archive_dir, 1)
-    (crashed.sealed_dir / segment_name(1)).unlink()
+    record_removal(
+        crashed.archive_dir,
+        1,
+        crashed.sealed_dir / segment_name(1),
+    )
     (crashed.sealed_dir / sealed_meta_name(1)).unlink()
 
     report = retain(tmp_path, policy(1_000_000))
