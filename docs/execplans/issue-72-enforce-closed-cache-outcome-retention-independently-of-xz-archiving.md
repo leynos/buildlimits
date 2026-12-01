@@ -224,13 +224,27 @@ maintenance pass is repaired rather than trusted.
       describe the atomic protocol. The generated lifecycle properties carry a
       per-test 120-second timeout because they exceed the global 30-second
       limit under xdist load.
+- [x] EP-6 (local review, round 11): `coderabbit review --agent` found 19
+      findings, all addressed. A compressed byte-only trim skips its
+      measurement pass; `run_retain`, `sealed_at_of` and `scan_sealed` gained
+      parameter sections; `write_report` matches on the operation instead of
+      using `getattr`; `sequence_set` is public; a cleanup fault keeps an
+      unsettled, no-headroom or corrupt classification; the removal-record
+      sync failure is documented and pinned; the allowance property asserts
+      the longest kept suffix; the busy-lock test reports a skewed pre-lock
+      decision; the clock fixtures moved to `outcome_clock_helpers`; the
+      duplicate truncation test was removed and the unterminated test now
+      writes the unterminated source; two shadowing test helpers were renamed
+      or reused; the missing-source case is parametrized; a guard test name
+      matches its assertions; and the users' guide gap-recovery wording
+      agrees with the record protocol.
 - [ ] EP-6 (remaining): hosted CI green, CodeRabbit confirmation, readiness,
       merge.
 
 Gate evidence at this point: `make check-fmt`, `make lint` (including DF12
 pylint, Ambrleaks, dead code, duplication and action validation),
 `make typecheck`, `make markdownlint` (including spelling), `make nixie` and
-`make test` (5,300 passed, 89 skipped) all succeed.
+`make test` (5,306 passed, 89 skipped) all succeed.
 
 ## Surprises & discoveries
 

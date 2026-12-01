@@ -65,21 +65,32 @@ def _write(source: bytes, trim: Trim) -> bytes:
 def test_a_composed_allowance_keeps_a_suffix_within_its_bound(
     rows: int, cap: int, allowance: int, tail: str
 ) -> None:
-    """The written document fits the allowance, or keeps no record at all.
+    """The written document fits the allowance and keeps the longest suffix.
 
     An undecodable fragment is dropped by the reader, so it must not be
     counted against the allowance; an unterminated final row is terminated by
-    the writer, so its restored newline must be.
+    the writer, so its restored newline must be. The archive is exactly a
+    suffix of the policy-kept rows, and the next-older row would not fit, so
+    an allowance that drops a fitting row fails here rather than passing on
+    size alone.
     """
     source = _source(rows, tail)
     trim = Trim(records=cap, allowed_bytes=allowance, source_bytes=len(source))
 
     composed = composed_trim(LineStream(io.BytesIO(source)), trim, is_compressed=False)
     archived = _write(source, composed)
+    kept = records_at(NOW, rows)[cap:]
+    suffixes = [document(kept[start:]) for start in range(len(kept) + 1)]
 
     assert len(archived) <= allowance or archived == document(()), (
         "the written document fits the allowance, or only its header does"
     )
+    assert archived in suffixes, "the archive keeps a suffix of the policy rows"
+    start = suffixes.index(archived)
+    if start:
+        assert len(suffixes[start - 1]) > allowance, (
+            "the next-older row did not fit, so dropping it was necessary"
+        )
 
 
 @_SETTINGS

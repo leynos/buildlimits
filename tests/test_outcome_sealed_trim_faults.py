@@ -79,11 +79,11 @@ def test_a_full_filesystem_leaves_the_source_for_the_next_firing(
     expired, fresh = straddling_rows()
     sealed_source(tmp_path, 1, (expired, fresh))
 
-    def refuse(*_args: object, **_kwargs: object) -> typ.NoReturn:
+    def refuse_temp(*_args: object, **_kwargs: object) -> typ.NoReturn:
         """Fail the temporary's creation as a full filesystem would."""
         raise OSError(errno.ENOSPC, "injected full filesystem")
 
-    monkeypatch.setattr(outcome_sealed_trim, "open_private_temp", refuse)
+    monkeypatch.setattr(outcome_sealed_trim, "open_private_temp", refuse_temp)
 
     report = retain(tmp_path, age_policy())
 

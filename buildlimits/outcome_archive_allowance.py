@@ -62,6 +62,13 @@ def composed_trim(stream: LineStream, trim: Trim, *, is_compressed: bool) -> Tri
     """
     if trim.allowed_bytes is None:
         return trim
+    composes = trim.before is not None or trim.records != 0
+    if is_compressed and not composes:
+        # A compressed byte-only trim discards everything this pass measures:
+        # the newline and torn-fragment adjustment applies only to a plain
+        # rewrite, and policy bytes count only when a count or age rule
+        # composes. Returning early avoids a full extra decompression.
+        return trim
     drops = measure_policy_drops(stream, trim)
     if not is_compressed:
         # The plain writer terminates every kept row, and the reader drops an
@@ -73,7 +80,6 @@ def composed_trim(stream: LineStream, trim: Trim, *, is_compressed: bool) -> Tri
         adjusted = trim.source_bytes + drops.restored_newline_bytes - drops.tail_bytes
         if adjusted != trim.source_bytes:
             trim = dc.replace(trim, source_bytes=max(adjusted, 0))
-    composes = trim.before is not None or trim.records != 0
     return dc.replace(trim, policy_bytes=drops.dropped_bytes if composes else 0)
 
 

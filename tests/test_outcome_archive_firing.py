@@ -316,13 +316,18 @@ def test_a_pair_is_compared_once_a_baseline_exists(
     assert second.clock_comparison == "compared", "the pair was compared"
 
 
-def test_a_busy_lock_reports_the_pre_lock_decision(
+def test_a_busy_lock_reports_the_skewed_pre_lock_decision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A run that never took the lock reports the only decision it made."""
+    """A run that never took the lock still reports the decision it made.
+
+    The baseline is three days ahead of the wall clock and level with the boot
+    clock, so the pre-lock decision is a skew. The report must carry that
+    decision rather than the value a default ``RunReport`` would hold.
+    """
     store_layout = layout(tmp_path)
     reading = outcome_archive_clock_guard.ClockReading(
-        boot_id="boot", wall=NOW, boottime=100.0
+        boot_id="boot", wall=NOW - dt.timedelta(days=3), boottime=100.0
     )
     monkeypatch.setattr(
         outcome_archive_clock_state,
@@ -339,7 +344,7 @@ def test_a_busy_lock_reports_the_pre_lock_decision(
     report = _archive_run_with_boot(store_layout)
 
     assert report.status == "busy", "the lock is still held by another firing"
-    assert report.clock_skew is False, "no locked decision exists to report"
+    assert report.clock_skew is True, "the pre-lock decision is carried"
 
 
 def test_a_reading_that_never_settles_reports_unsettled_and_records_the_baseline(

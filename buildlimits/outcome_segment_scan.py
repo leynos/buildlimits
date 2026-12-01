@@ -28,6 +28,7 @@ __all__ = [
     "SegmentEntry",
     "regular_files",
     "scan_archived",
+    "sequence_set",
 ]
 
 
@@ -99,7 +100,7 @@ def scan_archived(
     return entries, missing, corrupt, orphans
 
 
-def _sequence_set(files: list[tuple[Path, int]], pattern: re.Pattern[str]) -> set[int]:
+def sequence_set(files: list[tuple[Path, int]], pattern: re.Pattern[str]) -> set[int]:
     """Return every sequence a file in this listing names for ``pattern``.
 
     The sidecar and marker conventions differ only in their infix, so the walk
@@ -125,7 +126,7 @@ def _sidecar_sequences(files: list[tuple[Path, int]]) -> set[int]:
     set[int]
         Sequences with a sidecar entry, whether or not its archive exists.
     """
-    return _sequence_set(files, _SIDECAR_RE)
+    return sequence_set(files, _SIDECAR_RE)
 
 
 def _replacing_sequences(files: list[tuple[Path, int]]) -> set[int]:
@@ -140,7 +141,7 @@ def _replacing_sequences(files: list[tuple[Path, int]]) -> set[int]:
     set[int]
         Sequences a rewrite is still replacing.
     """
-    return _sequence_set(files, _REPLACING_RE)
+    return sequence_set(files, _REPLACING_RE)
 
 
 def _classify_archives(

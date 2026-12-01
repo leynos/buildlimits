@@ -184,6 +184,24 @@ def test_a_failed_removal_publishes_no_record_and_leaves_a_later_loss_as_a_gap(
     assert _recomputed_floor(files) == 1, "the floor does not pass the gap"
 
 
+def test_a_sync_failure_after_the_rename_keeps_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record already explains a removal whose sync failed."""
+    files = _sealed_source(tmp_path, 1)
+    monkeypatch.setattr(outcome_segment_removed, "_sync", refuse)
+
+    with pytest.raises(OSError, match="injected failure"):
+        _record_source(files, 1)
+
+    assert not (files.sealed_dir / segment_name(1)).exists(), (
+        "the rename removed the live name"
+    )
+    assert removed_sequences(files.archive_dir) == frozenset({1}), (
+        "the record still explains the completed removal"
+    )
+
+
 def test_a_later_completed_removal_after_a_failed_one_is_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -324,19 +342,33 @@ def test_a_run_outcome_without_deletions_leaves_the_floor_alone(
     assert _recomputed_floor(files) == 1, "no deletion and no record advance it"
 
 
+@pytest.mark.parametrize("case", ["missing-directory", "missing-source"])
 def test_record_removal_refuses_a_source_that_is_already_absent(
-    tmp_path: Path,
+    tmp_path: Path, case: str
 ) -> None:
-    """A rename with nothing to move publishes no record and reports the fault."""
+    """A rename with nothing to move publishes no record and reports the fault.
+
+    The source's directory may be absent, or the directory may exist with no
+    file to rename. Both leave the store without a record.
+    """
     files = _private_archive(tmp_path)
+    if case == "missing-source":
+        ensure_private_directory(files.sealed_dir)
 
-    with pytest.raises(OSError, match="needs its source and archive directories"):
-        record_removal(
-            files.archive_dir,
-            1,
-            files.sealed_dir / segment_name(1),
-        )
-
+    if case == "missing-directory":
+        with pytest.raises(OSError, match="needs its source and archive"):
+            record_removal(
+                files.archive_dir,
+                1,
+                files.sealed_dir / segment_name(1),
+            )
+    else:
+        with pytest.raises(FileNotFoundError):
+            record_removal(
+                files.archive_dir,
+                1,
+                files.sealed_dir / segment_name(1),
+            )
     assert removed_sequences(files.archive_dir) == frozenset(), (
         "an absent source cannot be recorded as a removal"
     )

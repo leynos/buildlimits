@@ -71,6 +71,13 @@ def sealed_at_of(context: ArchiveContext, sequence: int) -> dt.datetime | None:
     is no other verified source for the original seal time, so the rewrite
     time is the honest value.
 
+    Parameters
+    ----------
+    context : ArchiveContext
+        The run's layout and policy.
+    sequence : int
+        The sealed sequence whose metadata is read.
+
     Returns
     -------
     datetime | None

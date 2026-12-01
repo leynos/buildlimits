@@ -11,7 +11,7 @@ import typing as typ
 from pathlib import Path
 
 from outcome_archive_helpers import layout
-from test_outcome_archive_clock_guard import BOOTTIME, reading
+from outcome_clock_helpers import BOOTTIME, reading
 
 from buildlimits.outcome_archive_clock_state import (
     read_baseline,

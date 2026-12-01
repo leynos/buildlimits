@@ -11,9 +11,7 @@ import datetime as dt
 import typing as typ
 
 from outcome_archive_helpers import NOW, document, layout, policy
-from outcome_test_helpers import records_at
-from segment_test_helpers import write_private
-from test_outcome_archive_clock_guard import (
+from outcome_clock_helpers import (
     BOOTTIME,
     DAY,
     FRESH,
@@ -21,6 +19,8 @@ from test_outcome_archive_clock_guard import (
     reading,
     retain,
 )
+from outcome_test_helpers import records_at
+from segment_test_helpers import write_private
 
 from buildlimits.outcome_segments import segment_name
 

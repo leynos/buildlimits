@@ -12,6 +12,15 @@ import typing as typ
 from pathlib import Path
 
 from outcome_archive_helpers import NOW, document, layout, policy
+from outcome_clock_helpers import (
+    BOOT,
+    BOOTTIME,
+    DAY,
+    FRESH,
+    no_age,
+    reading,
+    retain,
+)
 from outcome_sealed_helpers import sealed_source, sealed_source_exists
 from outcome_test_helpers import attributed_record
 
@@ -28,25 +37,9 @@ if typ.TYPE_CHECKING:
     import pytest
 
     from buildlimits.outcome_archive_report import RunReport
-    from buildlimits.outcome_retention import RetentionPolicy
 
 CUTOFF = NOW - dt.timedelta(days=30)
-BOOT = "boot-one"
-BOOTTIME = 10_000.0
-DAY = 86_400.0
 EXPIRED = attributed_record(observed_at=CUTOFF - dt.timedelta(days=1))
-FRESH = attributed_record(observed_at=NOW)
-
-
-def reading(skew: dt.timedelta, boottime: float, boot: str = BOOT) -> ClockReading:
-    """Build one reading relative to the shared test moment.
-
-    Returns
-    -------
-    ClockReading
-        The reading the guard compares.
-    """
-    return ClockReading(boot_id=boot, wall=NOW + skew, boottime=boottime)
 
 
 def test_a_jump_of_more_than_a_day_is_detected_in_either_direction() -> None:
@@ -95,43 +88,6 @@ def test_a_damaged_boot_time_does_not_stop_a_firing(tmp_path: Path) -> None:
     assert recorded is not None and recorded.boottime == BOOTTIME, (
         "the firing replaces the damaged record"
     )
-
-
-def retain(
-    root: Path,
-    retention: RetentionPolicy,
-    *,
-    reading: ClockReading,
-    dry_run: bool = False,
-) -> RunReport:
-    """Run retention with the clock reading the test supplies.
-
-    Returns
-    -------
-    RunReport
-        The run report.
-    """
-    return run_retain(
-        layout(root),
-        retention,
-        RunOptions(
-            now=reading.wall,
-            dry_run=dry_run,
-            boot_id=lambda: BootReading(reading.boot_id, "recorded"),
-            boottime=lambda: BootReading(reading.boottime, "recorded"),
-        ),
-    )
-
-
-def no_age(retention_bytes: int = 0) -> RetentionPolicy:
-    """Return a policy that leaves age eviction out of the way.
-
-    Returns
-    -------
-    RetentionPolicy
-        The fixture policy.
-    """
-    return policy(1_000_000, max_age_days=0, max_bytes=retention_bytes)
 
 
 def _skewed_pair(root: Path) -> tuple[RunReport, RunReport]:

@@ -91,10 +91,10 @@ def _entry_in_state(
     )
 
 
-def test_a_sealed_source_without_metadata_uses_the_runs_seal_time(
+def test_an_absent_or_untrustworthy_seal_time_is_not_trusted(
     tmp_path: Path,
 ) -> None:
-    """An unreadable seal time falls back to the run's own moment."""
+    """A missing document and a non-text seal time both return None."""
     from buildlimits.outcome_archive_context import ArchiveContext
     from buildlimits.outcome_sealed_metadata import sealed_at_of
 

@@ -15,12 +15,12 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from outcome_archive_helpers import NOW, document, layout, policy
+from outcome_archive_helpers import NOW, document, layout, policy, retain
 from outcome_sealed_helpers import sealed_bytes, sealed_source, sealed_source_exists
 from outcome_test_helpers import attributed_record, records_at
 from segment_test_helpers import write_private
 
-from buildlimits.outcome_archive import RunOptions, run_archive, run_retain
+from buildlimits.outcome_archive import RunOptions, run_archive
 from buildlimits.outcome_segment_inventory import read_inventory
 from buildlimits.outcome_segments import (
     archive_name,
@@ -30,9 +30,7 @@ from buildlimits.outcome_segments import (
 )
 
 if typ.TYPE_CHECKING:
-    from buildlimits.outcome_archive_report import RunReport
     from buildlimits.outcome_record_format import StoreRecord
-    from buildlimits.outcome_retention import RetentionPolicy
 
 CUTOFF = NOW - dt.timedelta(days=30)
 """The cutoff a thirty-day policy applies at the shared test moment."""
@@ -66,23 +64,6 @@ def sealed_metadata_of(root: Path, sequence: int) -> dict[str, object]:
     """
     path = layout(root).sealed_dir / sealed_meta_name(sequence)
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def retain(
-    root: Path,
-    retention: RetentionPolicy,
-    *,
-    now: dt.datetime = NOW,
-    dry_run: bool = False,
-) -> RunReport:
-    """Run the retention-only operation once at a fixed moment.
-
-    Returns
-    -------
-    RunReport
-        The run report.
-    """
-    return run_retain(layout(root), retention, RunOptions(now=now, dry_run=dry_run))
 
 
 def refuse_compression(monkeypatch: pytest.MonkeyPatch) -> None:

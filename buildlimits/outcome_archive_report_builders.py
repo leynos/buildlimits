@@ -218,8 +218,10 @@ def maintenance_fault(
 
     A state document that was installed and a fault that followed it are
     separate facts: the flag describes what happened to the maintenance step,
-    while an existing run-level reason names the fault that stopped the run.
-    Only a report with no reason of its own is turned into a failure.
+    while an existing classification names the fault that stopped the run.
+    Only an ``ok`` report becomes a failure; an ``unsettled``, ``no_headroom``,
+    ``corrupt`` or already-failed report keeps its classification and gains
+    only the cleared flag.
 
     Parameters
     ----------
@@ -233,16 +235,32 @@ def maintenance_fault(
     Returns
     -------
     RunReport
-        The report, failed only when this fault is the only one.
+        The report, failed only when it was otherwise successful.
     """
-    if report.reason is not None or report.maintenance.reason is not None:
+    if _is_classified(report):
         # The run already carries a classification, such as an unsettled
-        # result whose maintenance reason says so. This fault only adds its
-        # own flag; it does not overwrite the status or the reason.
+        # result or a retryable space failure. This fault only adds its own
+        # flag; it does not overwrite the status or the reason.
         return dc.replace(report, maintenance=maintenance)
     return dc.replace(
         report,
         status="failed",
         reason=reason,
         maintenance=dc.replace(maintenance, reason=reason),
+    )
+
+
+def _is_classified(report: RunReport) -> bool:
+    """Whether the report already names a classification of its own.
+
+    Returns
+    -------
+    bool
+        True when the status, the run-level reason or the maintenance reason
+        already says what happened.
+    """
+    return (
+        report.status != "ok"
+        or report.reason is not None
+        or report.maintenance.reason is not None
     )

@@ -10,8 +10,8 @@ import typing as typ
 
 from buildlimits.outcome_segment_scan import (
     SegmentEntry,
-    _sequence_set,
     regular_files,
+    sequence_set,
 )
 from buildlimits.outcome_segment_sidecar import read_mapping
 
@@ -34,6 +34,11 @@ def scan_sealed(
     already have been replaced, so the counts, span and salt it describes may
     belong to bytes that no longer exist. Repair re-derives them.
 
+    Parameters
+    ----------
+    directory : Path
+        The sealed directory to scan, which may not exist yet.
+
     Returns
     -------
     tuple[list[SegmentEntry], dict[int, dict[str, object]], tuple[int, ...]]
@@ -55,7 +60,7 @@ def _marked_sequences(files: list[tuple[Path, int]]) -> set[int]:
     set[int]
         Sequences whose in-place rewrite is unfinished.
     """
-    return _sequence_set(files, _SEALED_REPLACING_RE)
+    return sequence_set(files, _SEALED_REPLACING_RE)
 
 
 def _sealed_documents(

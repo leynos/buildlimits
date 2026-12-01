@@ -48,11 +48,11 @@ __all__ = [
 def record_removal(directory: Path, sequence: int, source: Path) -> None:
     """Move one sequence's file into its durable removal record.
 
-    The rename is the removal and the record in one atomic step. A caller
-    that fails here still holds the sequence: the file never left its
-    directory, and no record exists to excuse a later loss of it. The record
-    is truncated afterwards, because its existence is the evidence and the
-    removal exists to reclaim the segment's bytes.
+    The rename is the removal and the record in one atomic step. A rename
+    that fails leaves the sequence where it was and publishes nothing, so no
+    record exists to excuse a later loss of it. The record is truncated
+    afterwards, because its existence is the evidence and the removal exists
+    to reclaim the segment's bytes.
 
     Parameters
     ----------
@@ -65,9 +65,12 @@ def record_removal(directory: Path, sequence: int, source: Path) -> None:
 
     Notes
     -----
-    A directory that cannot be validated, or a rename or sync that fails,
-    propagates as `OSError`. The source stays where it was, no record is
-    published, and the caller reports the failed removal.
+    A directory that cannot be validated or a rename that fails propagates as
+    `OSError`: the source stays where it was and no record is published. A
+    sync or truncation failure after the rename also propagates, but the
+    record already explains the removal; the record keeps its full bytes
+    until a floor retires it, and the caller's companion cleanup is retried
+    by the next firing.
     """
     target = removed_marker_name(sequence)
     source_descriptor = _open_directory(source.parent)
@@ -80,8 +83,8 @@ def record_removal(directory: Path, sequence: int, source: Path) -> None:
                 source_dir=source_descriptor,
                 target_dir=archive_descriptor,
             )
-            os.fsync(source_descriptor)
-            os.fsync(archive_descriptor)
+            _sync(source_descriptor)
+            _sync(archive_descriptor)
             _release_record_space(archive_descriptor, target)
         finally:
             os.close(archive_descriptor)
@@ -98,6 +101,17 @@ def _move(source: str, target: str, *, source_dir: int, target_dir: int) -> None
     `OSError`. The source stays in place and no record is published.
     """
     os.rename(source, target, src_dir_fd=source_dir, dst_dir_fd=target_dir)
+
+
+def _sync(descriptor: int) -> None:
+    """Make one directory's rename durable.
+
+    Notes
+    -----
+    A failure propagates as `OSError`. The record already exists and still
+    explains the removal; its bytes are retired by the next floor.
+    """
+    os.fsync(descriptor)
 
 
 def _open_directory(path: Path) -> int:

@@ -119,6 +119,15 @@ def run_retain(
     been archived yet. An existing archive that straddles a bound is still
     recompressed, because keeping it compressed is the published contract.
 
+    Parameters
+    ----------
+    layout : SegmentLayout
+        The store's segment layout.
+    policy : RetentionPolicy
+        The effective retention policy.
+    options : RunOptions | None
+        The caller's preset, time and dry-run choice.
+
     Returns
     -------
     RunReport
