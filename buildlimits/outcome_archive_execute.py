@@ -26,11 +26,13 @@ from buildlimits import (
     outcome_segments,
 )
 from buildlimits.outcome_archive_budget import UnknownActiveHistoryError
+from buildlimits.outcome_archive_fs import is_proven_absent
 from buildlimits.outcome_archive_history import SettledStore
 from buildlimits.outcome_archive_persist import install_state
 from buildlimits.outcome_archive_plan import PlanInputs, PlanSummary, plan_run
 from buildlimits.outcome_archive_report_builders import dry_report, unsettled_report
 from buildlimits.outcome_archive_unmeasured import unmeasured_after_work
+from buildlimits.outcome_sealed_trim import remove_sealed_files
 
 if typ.TYPE_CHECKING:
     import datetime as dt
@@ -326,6 +328,23 @@ def _remove_abandoned_maintenance(layout: SegmentLayout) -> None:
     # A process that stopped between a removal marker and its unlink leaves
     # the sequence present; the marker must not explain a later loss of it.
     outcome_segment_removed.clear_restored(layout)
+    _remove_removal_leftovers(layout)
+
+
+def _remove_removal_leftovers(layout: SegmentLayout) -> None:
+    """Remove sealed files a partial removal left behind.
+
+    ``remove_sealed_files`` unlinks the source, its metadata and its marker
+    through one descriptor. A fault part-way leaves some of them, and a later
+    unlink order cannot prevent that. A sequence with a removal record whose
+    source and archive are both proven absent is therefore retried here, so
+    the leftovers cannot outlive the removal they belong to.
+    """
+    for sequence in outcome_segment_removed.removed_sequences(layout.archive_dir):
+        source = layout.sealed_dir / outcome_segments.segment_name(sequence)
+        archive = layout.archive_dir / outcome_segments.archive_name(sequence)
+        if is_proven_absent(source) and is_proven_absent(archive):
+            remove_sealed_files(layout.sealed_dir, sequence)
 
 
 def _perform(

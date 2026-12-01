@@ -67,7 +67,9 @@ def sealed_at_of(context: ArchiveContext, sequence: int) -> dt.datetime | None:
 
     An in-place trim only drops expired or excess rows, so the source's age is
     not reset by the rewrite. A metadata document that cannot be read leaves
-    the seal time unknown, and the caller records the run's own moment.
+    the seal time unknown, and the caller records the run's own moment: there
+    is no other verified source for the original seal time, so the rewrite
+    time is the honest value.
 
     Returns
     -------

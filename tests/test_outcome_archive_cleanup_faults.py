@@ -22,7 +22,10 @@ from outcome_sealed_helpers import marked_sealed_source, sealed_source
 from outcome_test_helpers import records_at
 
 from buildlimits import outcome_archive_state, outcome_segment_removed
+from buildlimits.outcome_archive_fs import ensure_private_directory
 from buildlimits.outcome_archive_render import write_report
+from buildlimits.outcome_segment_removed import record_removal
+from buildlimits.outcome_segments import sealed_marker_name, sealed_meta_name
 
 if typ.TYPE_CHECKING:
     import pytest
@@ -117,4 +120,29 @@ def test_markers_are_kept_when_no_floor_record_is_durable(
     output = capsys.readouterr().out
     assert "removal records: not retired; the next firing retries" in output, (
         "the plain report warns that retirement must be retried"
+    )
+
+
+def test_a_partial_removal_leaves_no_orphaned_sealed_files(
+    tmp_path: Path,
+) -> None:
+    """Metadata and a marker outliving their removed source are cleaned up."""
+    from outcome_sealed_helpers import sealed_source
+
+    sealed_source(tmp_path, 2, records_at(NOW - dt.timedelta(hours=1), 1))
+    files = layout(tmp_path)
+    ensure_private_directory(files.sealed_dir)
+    ensure_private_directory(files.archive_dir)
+    record_removal(files.archive_dir, 1)
+    (files.sealed_dir / sealed_meta_name(1)).write_text("{}", encoding="utf-8")
+    (files.sealed_dir / sealed_marker_name(1)).write_text("{}", encoding="utf-8")
+
+    report = retain(tmp_path, policy(1_000_000, max_age_days=0, max_bytes=0))
+
+    assert report.status == "ok", "the maintenance pass completes"
+    assert not (files.sealed_dir / sealed_meta_name(1)).exists(), (
+        "the orphaned metadata is removed"
+    )
+    assert not (files.sealed_dir / sealed_marker_name(1)).exists(), (
+        "the orphaned marker is removed"
     )

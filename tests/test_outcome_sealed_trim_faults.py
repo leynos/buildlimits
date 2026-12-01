@@ -99,6 +99,21 @@ def test_a_full_filesystem_leaves_the_source_for_the_next_firing(
         "no marker is written before a verified temporary exists"
     )
 
+    monkeypatch.undo()
+    retried = retain(tmp_path, age_policy())
+
+    assert retried.status == "ok", "the next firing trims the straddler"
+    assert (layout(tmp_path).sealed_dir / segment_name(1)).read_bytes() == document((
+        fresh,
+    )), "the expired row is gone and the fresh row stays"
+    assert not (layout(tmp_path).sealed_dir / sealed_marker_name(1)).exists(), (
+        "the retry clears its marker"
+    )
+    metadata = json.loads(
+        (layout(tmp_path).sealed_dir / sealed_meta_name(1)).read_text(encoding="utf-8")
+    )
+    assert metadata["record_count"] == 1, "the metadata describes the trimmed source"
+
 
 def test_a_verification_failure_keeps_the_source_and_removes_the_temporary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

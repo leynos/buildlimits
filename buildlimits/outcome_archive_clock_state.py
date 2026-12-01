@@ -17,7 +17,7 @@ from buildlimits.outcome_archive_clock_guard import (
     ClockReading,
 )
 from buildlimits.outcome_archive_fs import atomic_write_json, ensure_private_directory
-from buildlimits.outcome_store_files import read_private_bytes
+from buildlimits.outcome_store_files import OversizedFileError, read_private_bytes
 from buildlimits.outcome_store_io import fsync_directory
 from buildlimits.utc_format import optional_utc_moment, utc_text
 
@@ -65,6 +65,10 @@ def read_baseline(layout: SegmentLayout) -> BaselineRead:
         raw = read_private_bytes(layout.clock_baseline_file, limit=_MAX_BASELINE_BYTES)
     except FileNotFoundError:
         return BaselineRead(reading=None, state="missing")
+    except OversizedFileError:
+        # This code never writes a baseline this large, so the content is not
+        # one this writer produced: it is damaged, not an unreadable file.
+        return BaselineRead(reading=None, state="damaged")
     except OSError:
         return BaselineRead(reading=None, state="unreadable")
     reading = _parse_baseline(raw)

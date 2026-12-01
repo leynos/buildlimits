@@ -2691,12 +2691,6 @@ members = ["tests/test_outcome_store_sealing.py", "tests/test_outcome_store_upgr
 reason = "Both restart cases build a small unexpired segmented store before asserting a different restart rule; the fixture shape is shared, the specification is not."
 
 
-[[tool.duplication_gate.unit]]
-unit = "buildlimits/outcome_archive_verify.py"
-reason = "Both spans are the same min/max update: one counts a source as it scans, the other writes a trimmed archive. They live in one module because they are the read and write halves of the same verification contract, and collecting the update behind a helper would add a call per row to the bounded-memory loop."
-
-# The timing work's structural duplication, recorded after the rebase onto the
-# issue #68 label-reading fix regenerated the families from a real scan.
 [[tool.duplication_gate.allow]]
 members = [
     "tests/outcome_shell_test_support.py",
@@ -3013,3 +3007,15 @@ reason = "Matching shell-suite preludes: both drive a cached group through the s
 [[tool.duplication_gate.allow]]
 members = ["tests/sccache_outcome_extraction.py", "tests/predict_store_helpers.py"]
 reason = "Matching store-to-snapshot import preludes: both modules write rows through the store and read the snapshot back, so both name the same builder, decoder, accounting scope and snapshot store. Sharing the prelude through a re-export module would hide which of those each module depends on, and one is the shared fixture while the other is the controlled run's assertion step."
+[[tool.duplication_gate.allow]]
+members = ["buildlimits/outcome_recorder_outputs.py", "buildlimits/supervisor_outcome_setup.py", "tests/outcome_shell_test_support.py", "tests/archive_seal_helpers.py", "buildlimits/outcome_recorder_effects.py", "tests/modelcheck_cases.py", "buildlimits/outcome_archive_execute.py", "buildlimits/outcome_shell_dependencies.py", "buildlimits/predict/dataset_report.py", "tests/outcome_store_helpers.py", "buildlimits/drain_ports.py", "buildlimits/outcome_store.py", "buildlimits/outcome_store_state.py", "buildlimits/predict/scoring.py", "buildlimits/server_watch.py", "tests/modelcheck_service_cases.py", "tests/test_outcome_archive_report_settlement.py", "tests/test_outcome_archive_run_faults.py", "buildlimits/cache_recovery.py", "buildlimits/outcome_archive_plan.py", "buildlimits/outcome_archive_report.py", "buildlimits/outcome_archive_report_builders.py", "buildlimits/outcome_archive_report_fields.py", "buildlimits/outcome_archive_state.py", "buildlimits/predict/ensemble_runs.py", "buildlimits/supervisor_wiring.py", "tests/test_group_drain_metrics.py", "tests/test_outcome_archive_clock.py", "buildlimits/groups.py", "buildlimits/outcome_archive_context.py", "buildlimits/outcome_archive_files.py", "buildlimits/outcome_archive_run.py", "buildlimits/predict/evaluation.py", "buildlimits/predict/harness.py", "buildlimits/predict/phases.py", "buildlimits/predict/report.py", "buildlimits/predict/snapshot_codec.py", "buildlimits/recovery_abandon.py", "buildlimits/recovery_account.py", "modelcheck/cli_outputs.py", "modelcheck/expectations.py", "modelcheck/records.py", "modelcheck/report.py", "tests/groups_helpers.py", "tests/outcome_append_helpers.py", "tests/outcome_sealing_helpers.py", "tests/predict_test_helpers.py", "tests/test_outcome_archive_interleaving.py", "tests/test_outcome_archive_settlement.py", "tests/test_recovery_roots_deadline.py", "buildlimits/group_recovery.py", "buildlimits/outcome_archive_encode.py", "buildlimits/outcome_archive_evict.py", "buildlimits/outcome_archive_firing.py", "buildlimits/outcome_archive_retention_plan.py", "buildlimits/outcome_history_files.py", "buildlimits/outcome_record_format.py", "buildlimits/predict/report_codec.py", "buildlimits/predict/snapshot_diagnostics_join.py", "tests/differential_trace_test_helpers.py", "tests/outcome_archive_helpers.py", "tests/outcome_store_fixture_helpers.py", "tests/test_outcome_totality.py", "tests/test_predict_evaluation.py", "tests/test_sccache_outcome_observer.py", "buildlimits/outcome_ports.py", "modelcheck/cli.py", "tests/sccache_outcome_extraction.py", "tests/test_kache_detached_events.py", "tests/test_stale_drain_status.py"]
+reason = "Matching import, docstring and type-checking preludes: each module names the symbols and wording its own signatures and call sites use, so a shared prelude module would publish names each one does not mean."
+[[tool.duplication_gate.allow]]
+members = ["buildlimits/outcome_archive_clock_guard.py", "buildlimits/outcome_archive_clock_state.py", "buildlimits/outcome_record_time.py", "buildlimits/predict/diagnostics_codec.py", "buildlimits/predict/journal_codec.py", "buildlimits/predict/snapshot_codec.py", "buildlimits/utc_format.py"]
+reason = "Each parses one optional value and returns None for its absence; the two-line guard reads clearer beside the value it validates than behind a shared helper that would have to name every caller's error message."
+[[tool.duplication_gate.unit]]
+unit = "buildlimits/outcome_archive_verify.py"
+reason = "Both spans are the same min/max update: one counts a source as it scans, the other writes a trimmed archive. They live in one module because they are the read and write halves of the same verification contract, and collecting the update behind a helper would add a call per row to the bounded-memory loop."
+
+# The timing work's structural duplication, recorded after the rebase onto the
+# issue #68 label-reading fix regenerated the families from a real scan.

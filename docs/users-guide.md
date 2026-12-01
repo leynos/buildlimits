@@ -499,8 +499,9 @@ inventory treats the source's counts, span and salt as unknown, so a process
 that stops anywhere in that sequence leaves work the next firing repairs from
 the file itself rather than metadata that may describe bytes already replaced.
 The metadata keeps the source's original seal time, so a rewrite does not make
-the history look younger. A host with an aborted rewrite reports it on its own
-line:
+the history look younger. If that metadata cannot be read, the rewrite records
+its own moment instead: the original seal time cannot be recovered from another
+verified source. A host with an aborted rewrite reports it on its own line:
 
 <!-- tested-example: buildlimits-outcome-retain-unfinished-trim -->
 ```text
@@ -922,7 +923,8 @@ force, and what history it currently retains.
   including its `operation` key, and neither replaces the other.
   `clock-baseline.json` records the boot identifier, wall time and
   `CLOCK_BOOTTIME` of the most recent locked firing, which the clock guard
-  compares the next firing with.
+  compares the next firing with. A record this code did not write, including
+  one larger than its read bound, is damaged and applies no guard.
 
 `limits` describes the policy: `max_age_days`, `max_age_seconds`, `max_bytes`,
 `max_records` (`null` when count is unbounded), `headroom_bytes`,

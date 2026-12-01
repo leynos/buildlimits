@@ -137,3 +137,17 @@ def test_the_host_boot_identity_and_boot_clock_are_readable() -> None:
     assert isinstance(identity.value, str) and identity.value, "with a value"
     assert boottime.state == "recorded", "the boot clock is readable"
     assert boottime.value is not None and boottime.value >= 0, "and has advanced"
+
+
+def test_an_oversized_baseline_is_damaged_not_unreadable(tmp_path: Path) -> None:
+    """A record beyond the reader's bound is content this code never writes."""
+    store_layout = layout(tmp_path)
+    store_layout.archive_dir.mkdir(parents=True)
+    (store_layout.archive_dir / CLOCK_BASELINE_NAME).write_bytes(b" " * 4097)
+
+    result = read_baseline(store_layout)
+
+    assert result.reading is None, "no reading can be used"
+    assert result.state == "damaged", (
+        "content beyond the writer's bound is damage, not an environmental fault"
+    )

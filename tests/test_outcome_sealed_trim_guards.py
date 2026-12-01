@@ -6,14 +6,18 @@ write. These tests pin those edges without repeating the fault protocol the
 rewrite's own module drives.
 """
 
+import datetime as dt
+import json
 import typing as typ
 from pathlib import Path
 
 import pytest
-from outcome_archive_helpers import NOW, age_policy, layout, retain
+from outcome_archive_helpers import NOW, age_policy, layout, records, retain
+from outcome_sealed_helpers import sealed_source
 from segment_test_helpers import document
 
 from buildlimits.outcome_segments import sealed_meta_name, segment_name
+from buildlimits.utc_text import utc_text
 
 if typ.TYPE_CHECKING:
     from buildlimits.outcome_segment_scan import SegmentEntry
@@ -128,3 +132,36 @@ def test_a_terminated_corrupt_row_is_quarantined(tmp_path: Path) -> None:
     assert [(action.action, action.reason) for action in report.actions] == [
         ("quarantined", "corrupt")
     ], "the unreadable source is quarantined"
+
+
+@pytest.mark.parametrize("sealed_at", ["absent", "numeric", "null"])
+def test_a_rewrite_with_untrustworthy_metadata_records_the_runs_moment(
+    tmp_path: Path, sealed_at: str
+) -> None:
+    """A seal time this code cannot trust is replaced by the rewrite's moment."""
+    expired = records(NOW - dt.timedelta(days=40), 1)[0]
+    fresh = records(NOW, 1)[0]
+    sealed_source(
+        tmp_path,
+        1,
+        (expired, fresh),
+        sealed_at=NOW - dt.timedelta(days=45),
+    )
+    metadata = layout(tmp_path).sealed_dir / sealed_meta_name(1)
+    if sealed_at == "absent":
+        metadata.unlink()
+    else:
+        value = 7 if sealed_at == "numeric" else None
+        metadata.write_text(
+            json.dumps({"schema": 1, "sequence": 1, "sealed_at": value}),
+            encoding="utf-8",
+        )
+
+    report = retain(tmp_path, age_policy())
+
+    assert report.status == "ok", "the rewrite completes"
+    written = json.loads(metadata.read_text(encoding="utf-8"))
+    assert written["sealed_at"] == utc_text(NOW), (
+        "an untrustworthy seal time cannot be recovered, so the rewrite moment is recorded"
+    )
+    assert written["record_count"] == 1, "the expired row was dropped"

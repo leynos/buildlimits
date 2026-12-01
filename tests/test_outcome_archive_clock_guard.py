@@ -249,6 +249,26 @@ def test_an_unavailable_boot_source_is_named_in_the_report(tmp_path: Path) -> No
     )
 
 
+def test_an_oversized_baseline_applies_no_guard(tmp_path: Path) -> None:
+    """A damaged record is replaced by the firing, not treated as unreadable."""
+    store_layout = layout(tmp_path)
+    store_layout.archive_dir.mkdir(parents=True)
+    (store_layout.archive_dir / CLOCK_BASELINE_NAME).write_bytes(b" " * 4097)
+    sealed_source(tmp_path, 1, (FRESH,))
+
+    report = run_retain(store_layout, no_age(), RunOptions(now=NOW))
+
+    assert report.status == "ok", "the damaged record does not stop the run"
+    assert report.clock_skew is False, "a record that is not ours is no jump"
+    assert report.clock_baseline_unreadable is False, (
+        "damage is not an environmental read failure"
+    )
+    recorded = read_baseline(store_layout).reading
+    assert recorded is not None and recorded.wall == NOW, (
+        "the firing replaces the damaged record"
+    )
+
+
 def test_a_retained_dry_run_reports_the_decision_without_withholding(
     tmp_path: Path,
 ) -> None:

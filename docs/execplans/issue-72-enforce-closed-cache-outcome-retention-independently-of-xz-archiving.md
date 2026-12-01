@@ -196,6 +196,18 @@ maintenance pass is repaired rather than trusted.
       `outcome_sealed_metadata`. The archive fault tests still inject faults at
       the documented module seams; replacing those seams with injected ports is
       proposed as a follow-up rather than folded into this retention change.
+- [x] EP-6 (main advanced again): main moved to c40dea4, merged as 37d932b;
+      the guide and `pyproject.toml` conflicts were resolved by keeping both
+      branches' rows and allow entries.
+- [x] EP-6 (formal review round 9): the three inline findings and two
+      pre-merge rows are addressed. An untrustworthy seal time records the
+      rewrite moment (documented and tested for absent, numeric and null
+      metadata). A partial removal's leftover metadata and marker are retried
+      by the next maintenance pass. An oversized clock baseline is classified
+      as damaged rather than unreadable, with state and firing tests. The
+      ENOSPC test now retries and asserts the trim, the memory bounds carry
+      their measured peaks, and the guide names `outcome_sealed_metadata` and
+      its use by the file and trim modules.
 - [ ] EP-6 (remaining): hosted CI green, CodeRabbit confirmation, readiness,
       merge.
 

@@ -20,8 +20,11 @@ from buildlimits.outcome_segments import SegmentLayout, sealed_meta_name, segmen
 from buildlimits.outcome_store_documents import sealed_metadata
 
 # An in-place trim streams one row at a time and holds no encoder dictionary,
-# so its peak is this package's bookkeeping plus one row. Measured well below
-# this bound at both sizes.
+# so its peak is this package's bookkeeping plus one row. The bounds are 24 MiB
+# and 4 MiB of growth, set well above the measured peaks (about 1.6 MiB at
+# 2,000 rows and 1.7 MiB at 8,000 on the development host) so a loaded host or
+# a wider row cannot make the check flaky while a source-sized allocation still
+# fails it.
 _RETAIN_BOUND = 24 * 1024 * 1024
 _RETAIN_GROWTH = 4 * 1024 * 1024
 
