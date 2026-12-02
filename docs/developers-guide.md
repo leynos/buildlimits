@@ -1533,9 +1533,13 @@ and `outcome_sealed_trim` use it. A trim that keeps no record removes the
 source instead of publishing a header-only segment. A maintenance temporary in
 the sealed directory carries the `retain-` prefix, and
 `outcome_archive_cleanup.remove_maintenance_files` removes only names with that
-prefix, so a concurrent seal's own temporary is never touched. A rewrite that
-finds a stale marker, or a sealed source whose metadata predates its bytes,
-plans a repair step the same entry pass performs before the archive step.
+prefix, so a concurrent seal's own temporary is never touched.
+`outcome_archive_lock.require_same_device` refuses a store whose sealed and
+archive directories sit on different filesystems: the removal record is
+published by renaming the sealed source into the archive directory, and a
+rename cannot cross filesystems. A rewrite that finds a stale marker, or a
+sealed source whose metadata predates its bytes, plans a repair step the same
+entry pass performs before the archive step.
 
 Retention removes a sequence in two ways: a trim that keeps no row, and a
 whole-entry deletion. Both record the removal in one atomic step:

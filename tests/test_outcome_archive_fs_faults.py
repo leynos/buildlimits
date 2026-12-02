@@ -12,6 +12,7 @@ import collections.abc as cabc
 import contextlib
 import errno
 import os
+import types
 from pathlib import Path
 from unittest import mock
 
@@ -21,6 +22,7 @@ from outcome_archive_helpers import refuse
 from buildlimits import (
     outcome_archive_dirs,
     outcome_archive_fs,
+    outcome_archive_lock,
 )
 from buildlimits.outcome_archive_cleanup import remove_stale_temps
 from buildlimits.outcome_archive_fs import (
@@ -232,3 +234,33 @@ def test_a_component_error_other_than_a_link_propagates(
         outcome_archive_dirs.require_private_chain(tmp_path)
 
     assert raised.value.errno == errno.EACCES, "the original failure is reported"
+
+
+def test_two_directories_on_one_filesystem_are_accepted(tmp_path: Path) -> None:
+    """The validation accepts the normal store layout."""
+    first = tmp_path / "sealed"
+    second = tmp_path / "archive"
+    first.mkdir()
+    second.mkdir()
+
+    outcome_archive_lock.require_same_device(first, second)
+
+
+def test_two_directories_on_different_filesystems_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store split across filesystems cannot record a sealed removal."""
+    first = tmp_path / "sealed"
+    second = tmp_path / "archive"
+    first.mkdir()
+    second.mkdir()
+    devices = {first: 1, second: 2}
+
+    def stat_with_device(self: Path, **_kwargs: object) -> object:
+        """Return the scripted device number for one store directory."""
+        return types.SimpleNamespace(st_dev=devices[self])
+
+    monkeypatch.setattr(Path, "stat", stat_with_device)
+
+    with pytest.raises(OSError, match="share one filesystem"):
+        outcome_archive_lock.require_same_device(first, second)

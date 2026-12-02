@@ -238,13 +238,23 @@ maintenance pass is repaired rather than trusted.
       or reused; the missing-source case is parametrized; a guard test name
       matches its assertions; and the users' guide gap-recovery wording
       agrees with the record protocol.
+- [x] EP-6 (formal review round 12): the cross-filesystem finding is
+      addressed. Removing a sealed source publishes its record by renaming the
+      source into the archive directory, so
+      `outcome_archive_lock.require_same_device` now refuses a store whose
+      sealed and archive directories sit on different devices before any work.
+      Unit tests cover same-device and split-device layouts, a run-level test
+      pins the refusal, and the users' guide, developers' guide and ADR 010
+      state the one-filesystem requirement. The guard lives in
+      `outcome_archive_lock`, which already owns the run preconditions, so
+      `outcome_archive_dirs` stays under the module-size limit.
 - [ ] EP-6 (remaining): hosted CI green, CodeRabbit confirmation, readiness,
       merge.
 
 Gate evidence at this point: `make check-fmt`, `make lint` (including DF12
 pylint, Ambrleaks, dead code, duplication and action validation),
 `make typecheck`, `make markdownlint` (including spelling), `make nixie` and
-`make test` (5,306 passed, 89 skipped) all succeed.
+`make test` (5,309 passed, 89 skipped) all succeed.
 
 ## Surprises & discoveries
 

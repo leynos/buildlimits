@@ -787,13 +787,16 @@ The writer and archiver keep their state beside the store:
 
 The archiver refuses a store whose directories, or any directory above them,
 are symlinks, are not directories, or are writable by another user; such a run
-exits 1 with `reason: unreadable` and prints no path. Keep the store in a real,
-private directory tree. A root-owned directory with the sticky bit set, such as
-`/tmp`, is accepted as an ancestor, but the store's own directories must be
-private and owned by the account that runs the archiver. The active file is
-inspected the same way: only an absent file counts as empty history. A path
-that exists but is not a regular file, or one that cannot be inspected, ends
-the run at exit 1 with `reason: unreadable` instead of being counted as an
+exits 1 with `reason: unreadable` and prints no path. The sealed and archive
+directories must also share one filesystem, because removing a sealed source
+publishes its record by renaming the source into the archive directory; a split
+store exits 1 with `reason: unreadable` before any work. Keep the store in a
+real, private directory tree. A root-owned directory with the sticky bit set,
+such as `/tmp`, is accepted as an ancestor, but the store's own directories
+must be private and owned by the account that runs the archiver. The active
+file is inspected the same way: only an absent file counts as empty history. A
+path that exists but is not a regular file, or one that cannot be inspected,
+ends the run at exit 1 with `reason: unreadable` instead of being counted as an
 empty store. A run with a record cap also exits 1 when the active file's rows
 cannot be decoded, because it cannot show that the store is within the cap.
 

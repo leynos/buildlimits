@@ -21,7 +21,11 @@ from outcome_archive_helpers import (
 from outcome_sealed_helpers import marked_sealed_source, sealed_source
 from outcome_test_helpers import records_at
 
-from buildlimits import outcome_archive_state, outcome_segment_removed
+from buildlimits import (
+    outcome_archive_lock,
+    outcome_archive_state,
+    outcome_segment_removed,
+)
 from buildlimits.outcome_archive_fs import ensure_private_directory
 from buildlimits.outcome_archive_render import write_report
 from buildlimits.outcome_segment_removed import record_removal
@@ -147,3 +151,20 @@ def test_a_partial_removal_leaves_no_orphaned_sealed_files(
     assert not (files.sealed_dir / sealed_marker_name(1)).exists(), (
         "the orphaned marker is removed"
     )
+
+
+def test_a_store_split_across_filesystems_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A split store is refused before a sealed removal can fail on it."""
+    sealed_source(tmp_path, 1, records_at(NOW - dt.timedelta(hours=1), 1))
+    monkeypatch.setattr(
+        outcome_archive_lock,
+        "require_same_device",
+        refuse,
+    )
+
+    report = retain(tmp_path, policy(1_000_000, max_age_days=0, max_bytes=1))
+
+    assert report.status == "failed", "the split layout stops the run"
+    assert report.reason == "unreadable", "the closed reason names the fault"

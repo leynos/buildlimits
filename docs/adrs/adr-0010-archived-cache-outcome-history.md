@@ -612,8 +612,11 @@ that case.
   could leave a trusted marker behind, which this decision removes by
   construction. Reconciliation refuses a record whose sequence the store still
   holds, or whose presence cannot be inspected, and reports the contradiction
-  for an operator instead of trusting it. The retain operation, the removal
-  protocol and the clock guard are described in the
+  for an operator instead of trusting it. Because the record is published by a
+  rename from the sealed directory into the archive directory,
+  `outcome_archive_lock.require_same_device` refuses a store whose directories
+  sit on different filesystems before any work. The retain operation, the
+  removal protocol and the clock guard are described in the
   [developer's guide §9.1](../developers-guide.md#91-archived-cache-outcome-history).
 
 ## References

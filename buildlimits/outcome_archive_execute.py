@@ -309,6 +309,7 @@ def _prepare_store(context: ArchiveContext) -> None:
         layout.archive_dir, context.policy.headroom_bytes
     )
     if layout.sealed_dir.is_dir():
+        outcome_archive_lock.require_same_device(layout.sealed_dir, layout.archive_dir)
         outcome_archive_lock.require_headroom(
             layout.sealed_dir, context.policy.headroom_bytes
         )
