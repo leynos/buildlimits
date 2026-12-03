@@ -5,6 +5,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from harness_config import BackendSettings
 from harness_units import manager_env
 from systemd_harness import Harness, HarnessOptions, kill_group, wait_for
 
@@ -24,7 +25,7 @@ class RecoveryWorld:
         """Create only fixture ownership; units start in the scenario."""
         self.harness = Harness(
             2,
-            cached=True,
+            backend=BackendSettings(cached=True),
             options=HarnessOptions(cache_recovery="manual"),
         )
         self.fifos: list[Path] = []

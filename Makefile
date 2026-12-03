@@ -73,7 +73,7 @@ FIZZ ?= .tools/fizzbee/fizz
 .PHONY: help all audit clean build build-release fizzbee lint lint-python fmt \
         check-fmt check-lock check-python-sources \
         markdownlint nixie spelling test test-systemd-user test-sccache-host \
-        test-kache-host typecheck dead-code duplication install-nose \
+        test-kache-host test-trucker-host typecheck dead-code duplication install-nose \
         lint-actions validate model-check model-fidelity predict-dataset \
         predict-benchmark outcome-archive-bench $(TOOLS) $(VENV_TOOLS)
 
@@ -234,6 +234,12 @@ test-sccache-host: build $(VENV_TOOLS) ## Run opt-in checks against a supported 
 
 test-kache-host: build $(VENV_TOOLS) ## Run opt-in checks against a supported kache
 	BUILD_LIMITS_KACHE_HOST_CHECK=1 $(UV_ENV) $(UV) run pytest -v -m kache_host_check tests
+
+# The pinned Trucker check includes real systemd scopes and a real Cargo
+# build, so it opts into the host-acceptance gate as well as its own marker.
+test-trucker-host: build $(VENV_TOOLS) ## Run opt-in checks against pinned Trucker
+	BUILD_LIMITS_TRUCKER_HOST_CHECK=1 BUILD_LIMITS_HOST_ACCEPTANCE=1 $(UV_ENV) \
+	  $(UV) run pytest -v -m trucker_host_check tests
 
 
 # The two model targets follow the plan's cost split. `model-fidelity` asks

@@ -18,6 +18,8 @@ Examples
 (False, True)
 >>> mode_name("kache"), mode_unavailable("kache")
 ('kache', 'unavailable')
+>>> is_detached_mode("trucker"), mode_unavailable("trucker")
+(False, 'unavailable')
 """
 
 import typing as typ
@@ -53,9 +55,9 @@ class ModeFacts(typ.NamedTuple):
 # was never configured, so it is treated as ``direct``.
 #
 # sccache is probed by connecting to its socket, so it reads as *unreachable*;
-# kache is probed through its own client, which also fails for a missing
-# executable or an unusable store, so it reads as *unavailable*. The word is
-# part of each row rather than derived, because it is the backend's own
+# kache and trucker are probed through their own clients, which also fail for a
+# missing executable or an unusable store, so they read as *unavailable*. The
+# word is part of each row rather than derived, because it is the backend's own
 # description of what its absence means.
 MODES = {
     "direct": ModeFacts("direct", in_scope_work=True, cached=False, unavailable=""),
@@ -64,6 +66,9 @@ MODES = {
     ),
     "kache": ModeFacts(
         "kache", in_scope_work=True, cached=True, unavailable="unavailable"
+    ),
+    "trucker": ModeFacts(
+        "trucker", in_scope_work=True, cached=True, unavailable="unavailable"
     ),
 }
 

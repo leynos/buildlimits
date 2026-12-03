@@ -23,6 +23,7 @@ from buildlimits.cache_modes import MODES
 from buildlimits.config import SupervisorConfig
 
 if typ.TYPE_CHECKING:
+    from buildlimits.cache_backend import CacheBackend
     from buildlimits.systemd import UserManager
 
 #: A manager no adapter under test acts on: selection only reads the settings.
@@ -42,8 +43,14 @@ MANAGER: typ.Final = typ.cast("UserManager", object())
             SupervisorConfig(cache_mode="kache", kache_executable="/managed/kache"),
             "/managed/kache",
         ),
+        (
+            SupervisorConfig(
+                cache_mode="trucker", trucker_executable="/managed/trucker"
+            ),
+            "/managed/trucker",
+        ),
     ],
-    ids=["sccache", "kache"],
+    ids=["sccache", "kache", "trucker"],
 )
 def test_the_configured_client_is_the_one_composed(
     configured: SupervisorConfig, expected: str
@@ -68,6 +75,17 @@ def test_direct_mode_selects_no_cache_and_still_builds_the_managed_adapter() -> 
     )
 
 
+def _composition(mode: str) -> CacheBackend:
+    """Return the adapter the composition root selects for one mode."""
+    settings = SupervisorConfig(cache_mode=mode)
+    if mode == "kache":
+        # kache mode requires the socket of its separately managed daemon.
+        settings = SupervisorConfig(
+            cache_mode=mode, kache_socket=Path("/run/kache/kache.sock")
+        )
+    return cache_backends.select(settings, MANAGER).composition
+
+
 @pytest.mark.parametrize("mode", sorted(MODES))
 def test_the_mode_table_and_the_selected_adapter_agree(mode: str) -> None:
     """The two statements of each mode's capability cannot drift apart.
@@ -77,12 +95,7 @@ def test_the_mode_table_and_the_selected_adapter_agree(mode: str) -> None:
     one rule while the machinery that decides when it comes back applied the
     opposite one, so every row is compared against the adapter it selects.
     """
-    settings = SupervisorConfig(cache_mode=mode)
-    if mode == "kache":
-        settings = SupervisorConfig(
-            cache_mode=mode, kache_socket=Path("/run/kache/kache.sock")
-        )
-    composition = cache_backends.select(settings, MANAGER).composition
+    composition = _composition(mode)
     expected = MODES[mode]
 
     assert composition.in_scope_work is expected.in_scope_work, (
@@ -90,6 +103,25 @@ def test_the_mode_table_and_the_selected_adapter_agree(mode: str) -> None:
     )
     assert composition.name == expected.name, (
         f"{mode}: MODES and the selected adapter disagree on name"
+    )
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("sccache", False),
+        ("kache", True),
+        ("trucker", False),
+        ("direct", False),
+    ],
+    ids=["sccache", "kache", "trucker", "direct"],
+)
+def test_only_kache_may_start_an_unowned_daemon(mode: str, expected: bool) -> None:
+    """The guard's capability belongs to the adapter that can start the daemon."""
+    composition = _composition(mode)
+
+    assert composition.may_start_unowned_daemon is expected, (
+        f"{mode}: the adapter's daemon-start capability is wrong"
     )
 
 
@@ -133,4 +165,27 @@ def test_the_configured_daemon_and_store_reach_a_kache_group() -> None:
     )
     assert env["KACHE_CACHE_DIR"] == "/var/cache/kache", (
         "the group writes the store health checked"
+    )
+
+
+def test_the_configured_cache_home_reaches_a_trucker_group() -> None:
+    """The group's XDG cache home is the one whose store health checks.
+
+    Trucker derives ``<home>/trucker`` from the environment, so a group left to
+    the requesting build's environment could write a store the supervisor
+    never checked.
+    """
+    built = cache_backends.select(
+        SupervisorConfig(
+            cache_mode="trucker", trucker_cache_home=Path("/var/cache/user")
+        ),
+        MANAGER,
+    )
+    _argv, env = built.composition.compose(("/t/rustc", "-vV"), {})
+
+    assert env["XDG_CACHE_HOME"] == "/var/cache/user", (
+        "the group's Trucker store is the one health checked"
+    )
+    assert "TRUCKER_CACHE_DIR" not in env, (
+        "the inspected Trucker release has no dedicated store variable"
     )

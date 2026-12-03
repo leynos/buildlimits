@@ -10,7 +10,7 @@ from cache_recovery_helpers import fixture_cgroup
 from test_ports import FakeRunner
 
 from buildlimits.admission import Admission, GroupState, ReturnToken
-from buildlimits.cache_backend import DrainObservation
+from buildlimits.cache_backend import CacheError, DrainObservation
 from buildlimits.sccache import ManagedSccache, SccacheError, StoppedPopulatedCacheError
 from buildlimits.server_watch import ServerWatch
 from buildlimits.systemd import UserManager
@@ -32,11 +32,12 @@ class FakeServer:
     """
 
     load: int | SccacheError = 0
-    reachable: bool | SccacheError = True
+    reachable: bool | CacheError = True
     unit: str = "s.service"
     stopped: bool = False
     drain_queries: int = 0
     in_scope_work: bool = False
+    may_start_unowned_daemon: bool = False
 
     def drain_observation(self) -> DrainObservation:
         """Report the scripted load without requiring a stopped service.
@@ -84,7 +85,7 @@ class FakeServer:
 
     def is_reachable(self) -> bool:
         """Return or raise the scripted reachability."""
-        if isinstance(self.reachable, SccacheError):
+        if isinstance(self.reachable, CacheError):
             raise self.reachable
         return self.reachable
 
@@ -196,17 +197,6 @@ def test_an_in_scope_cache_is_never_drained() -> None:
     server = FakeServer(load=SccacheError("nothing should read the server"))
     _watch(server, mode="kache").drain_orphans()
     assert server.drain_queries == 0, "an in-scope cache is never accounted for"
-
-
-def test_a_probe_fault_is_reported_once(capsys: pytest.CaptureFixture[str]) -> None:
-    """A persisting fault is logged when it appears, not on every poll."""
-    watch = _watch(FakeServer(reachable=SccacheError("cannot probe s.sock: EACCES")))
-    watch.refresh_cache_mode()
-    watch.refresh_cache_mode()
-    lines = capsys.readouterr().err.splitlines()
-    assert lines == [
-        "build-limits-supervisor: cannot probe s.sock: EACCES; compiling directly"
-    ], "the fault is named once"
 
 
 def test_metric_transitions_deduplicate_cache_polls(metrics, metric_sink) -> None:

@@ -9,7 +9,6 @@ it created.
 """
 
 import contextlib
-import dataclasses as dc
 import os
 import shutil
 import subprocess
@@ -21,7 +20,10 @@ from pathlib import Path
 
 from cache_outcome_harness import CacheOutcomeHarnessMixin
 from cached_unit_files import CachedUnits
+from harness_config import BackendSettings as BackendSettings
+from harness_config import HarnessOptions as HarnessOptions
 from harness_config import KacheSettings as KacheSettings
+from harness_config import TruckerSettings as TruckerSettings
 from harness_config import write_config
 from harness_processes import AdapterProcessOptions, start_adapter, wait_for
 from harness_processes import journal as journal
@@ -67,15 +69,8 @@ __all__ = [
 ]
 
 
-@dc.dataclass(frozen=True, slots=True)
-class HarnessOptions:
-    """Feature settings shared by the isolated systemd scenarios."""
-
-    cache_recovery: str = "starved"
-    cache_outcomes: str = "off"
-
-
 _DEFAULT_HARNESS_OPTIONS = HarnessOptions()
+_DEFAULT_BACKEND = BackendSettings()
 
 
 class Harness(
@@ -87,29 +82,22 @@ class Harness(
     ----------
     slots : int
         The pool's capacity.
-    cached : bool
-        Whether to compose compilers with the fake sccache server.
-    kache : KacheSettings | None
-        Whether to compose compilers with kache instead, pointing them at a
-        fake daemon this harness starts as its own unit. A setting that names
-        its own client and does not expect it to serve configures kache
-        without starting a daemon, so the scenario can observe the fallback.
+    backend : BackendSettings
+        The one cache backend to compose, or the default direct mode. A kache
+        setting may name its own client and expect it not to serve, which
+        configures kache without starting a daemon so the scenario can observe
+        the fallback.
     nofile : tuple[int, int] | None
         Optional supervisor soft/hard descriptor limit for pressure tests.
     options : HarnessOptions
         Optional cache-recovery and cache-outcome feature settings.
     """
 
-    # The constructor is the one keyword switchboard every scenario configures,
-    # so it names each backend and seam separately rather than hiding them in a
-    # settings object a reader would have to look up. `pyproject.toml` records
-    # the same choice for Ruff's copy of this check.
-    def __init__(  # pylint: disable=too-many-arguments
+    def __init__(
         self,
         slots: int,
         *,
-        cached: bool = False,
-        kache: KacheSettings | None = None,
+        backend: BackendSettings = _DEFAULT_BACKEND,
         nofile: tuple[int, int] | None = None,
         options: HarnessOptions = _DEFAULT_HARNESS_OPTIONS,
     ) -> None:
@@ -125,16 +113,21 @@ class Harness(
         self.sccache_unit = f"blt{tag}-sccache.service"
         self.kache_unit = f"blt{tag}-kache.service"
         self.slots = slots
-        self.cached = cached
-        self.kache = kache or KacheSettings()
+        self.cached = backend.cached
+        self.kache = backend.kache or KacheSettings()
         # A kache group is only composed when a daemon already answers on this
         # socket, so it is exported to the supervisor, to status and to each
         # group rather than left to kache's own default resolution.
         self.kache_socket = self.runtime / "kache.sock"
         self.kache_store = self.runtime / "kache-store"
+        self.trucker = backend.trucker or TruckerSettings()
+        # The cache home every Trucker group is given; the store is its
+        # ``trucker`` child and health checks that same path.
+        self.trucker_cache_home = self.runtime / "trucker-cache"
         self.nofile = nofile
         self.cache_recovery = options.cache_recovery
         self.cache_outcomes = options.cache_outcomes
+        self.cancel_grace_seconds = options.cancel_grace_seconds
         self.placement = Placement(self.parent_slice, nofile)
         self.cached_units: CachedUnits | None = None
         # Test seams for the cached supervisor unit: a directory of command
@@ -169,14 +162,14 @@ class Harness(
         The kache daemon is started *before* the supervisor and is owned by
         this harness alone, never by the supervisor: an admitted group must
         only ever be pointed at a daemon that is already answering. See ADR
-        006.
-
-        Raises
-        ------
-        RuntimeError
-            If a service does not come up; the message carries the
-            supervisor's journal when it is the one that failed.
+        006. A service that does not come up raises from the helper that
+        waits for it.
         """
+        self._start_services()
+        self._await_ready()
+
+    def _start_services(self) -> None:
+        """Start the owned daemon and the supervisor in their required order."""
         if self.kache.enabled and self.kache.serving:
             self._start_kache_daemon()
         script = (
@@ -188,14 +181,45 @@ class Harness(
             self._start_cached(argv)
         else:
             run_unit(self.unit, argv, self.unit_env, self.placement)
+
+    def _await_ready(self) -> None:
+        """Wait for admission, then for the cache state the scenario expects.
+
+        Raises
+        ------
+        RuntimeError
+            If a service does not come up; the message carries the
+            supervisor's journal when it is the one that failed.
+        """
         if not wait_for(self._listening):
             raise RuntimeError(self.journal())
-        wants_cache = self.cached or (self.kache.enabled and self.kache.serving)
-        if wants_cache and not wait_for(lambda: self.status()["caching"], timeout=20):
+        if self._wants_cache() and not wait_for(
+            lambda: self.status()["caching"], timeout=20
+        ):
             msg = "the isolated supervisor did not observe its ready cache"
             raise RuntimeError(msg)
-        if self.kache.enabled and not self.kache.serving:
-            self._await_kache_fallback()
+        self._await_cache_fallbacks()
+
+    def _wants_cache(self) -> bool:
+        """Report whether this scenario expects a serving cache.
+
+        Returns
+        -------
+        bool
+            Whether at least one configured cache is expected to serve.
+        """
+        if self.cached:
+            return True
+        if self.kache.enabled and self.kache.serving:
+            return True
+        return self.trucker.enabled and self.trucker.serving
+
+    def _await_cache_fallbacks(self) -> None:
+        """Wait for every configured cache that is expected to be unavailable."""
+        caches = (("kache", self.kache), ("trucker", self.trucker))
+        for name, settings in caches:
+            if settings.enabled and not settings.serving:
+                self._await_cache_fallback(name)
 
     def _start_cached(self, argv: list[str]) -> None:
         """Install owned cache composition once and wait for its ordered startup.

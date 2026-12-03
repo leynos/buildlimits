@@ -18,9 +18,11 @@
   order or cost of admission is gated behind recorded evidence and a model
   check, and none is proposed for immediate implementation. Everything here is
   specific to sccache: it reads that server's own outcome signals, and none of
-  it applies to `cache_mode = "kache"`, whose compile runs inside the group's
-  scope and whose backend has no managed server to record against. See
-  [ADR 006](../adrs/adr-0006-kache-cache-backend.md).
+  it applies to `cache_mode = "kache"` or `cache_mode = "trucker"`, whose
+  compiles run inside the group's scope and whose backends expose no
+  per-invocation hit/miss signal buildlimits can read. See
+  [ADR 006](../adrs/adr-0006-kache-cache-backend.md) and
+  [ADR 014](../adrs/adr-0014-trucker-cache-backend.md).
 
 ## Summary
 
@@ -137,6 +139,13 @@ support. ADR 007 records inspected reporting interfaces for 1.2.2, 2.0.0-rc.1,
 2.0.0 and 2.0.1, and separates those findings from unverified binary behaviour,
 cost and correlation. PR #43's execution pin remains 1.2.2 and 2.0.0-rc.1;
 later upstream releases do not widen it.
+
+Trucker has no equivalent trial contract yet.
+[ADR 014](../adrs/adr-0014-trucker-cache-backend.md) records that outcome
+recording is unsupported for it: its store log is a human-readable aggregate
+with no per-admission correlation, and the inspected release offers no JSON
+statistics document. A future observer must qualify its evidence as ADR 007
+requires rather than infer labels from that log.
 
 Structured `stats`/full reports expose event outcomes and timings, but neither
 a per-crate row nor an activity session identifies one buildlimits admission.

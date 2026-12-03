@@ -7,6 +7,7 @@ import threading
 import typing as typ
 
 import pytest
+from harness_config import BackendSettings
 from harness_units import unit_properties
 from systemd_harness import Harness, systemd_user_marks, wait_for
 
@@ -30,7 +31,7 @@ def _live_cache() -> cabc.Generator[tuple[Harness, CachedUnits, str]]:
     tuple[Harness, CachedUnits, str]
         The harness, the units it installed, and the cache's main process id.
     """
-    harness = Harness(1, cached=True)
+    harness = Harness(1, backend=BackendSettings(cached=True))
     try:
         harness.start()
         units = harness.cached_units

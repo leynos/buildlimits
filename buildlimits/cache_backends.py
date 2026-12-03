@@ -12,7 +12,8 @@ Two objects come out, because two callers need different things:
   on it -- the drain, quiesce and recovery paths -- and those paths are
   unreachable for an in-scope backend, so an unselected adapter is inert.
 
-See ``docs/adrs/adr-0006-kache-cache-backend.md``.
+See ``docs/adrs/adr-0006-kache-cache-backend.md`` and
+``docs/adrs/adr-0014-trucker-cache-backend.md``.
 """
 
 import dataclasses as dc
@@ -22,6 +23,7 @@ from buildlimits.cache_backend import CacheBackend, DirectCache
 from buildlimits.cache_modes import is_cache
 from buildlimits.kache import Kache
 from buildlimits.sccache import ManagedSccache
+from buildlimits.trucker import Trucker
 
 if typ.TYPE_CHECKING:
     from buildlimits.config import SupervisorConfig
@@ -84,4 +86,9 @@ def select(settings: SupervisorConfig, manager: UserManager) -> Backends:
             cache_dir=settings.kache_cache_dir,
         )
         return Backends(kache, managed)
+    if settings.cache_mode == "trucker":
+        trucker = Trucker(
+            settings.trucker_executable, cache_home=settings.trucker_cache_home
+        )
+        return Backends(trucker, managed)
     return Backends(managed, managed)

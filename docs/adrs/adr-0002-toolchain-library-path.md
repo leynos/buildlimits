@@ -223,3 +223,26 @@ matching `key_env_pattern`, either exclude it or expect the cache to miss once
 per affected key after the repair. The statement is recorded so that a future
 backend, or a kache version that moves composition server-side, is reviewed
 against it rather than assumed to inherit it.
+
+## Amendment, 2026-11-29: Trucker is unaffected too
+
+[ADR 014](adr-0014-trucker-cache-backend.md) adds Trucker, a second in-scope
+backend. It wraps the compiler inside the group's own scope, so the repaired
+path reaches the process that composes the key, as it does for kache.
+
+Trucker's key is built from the compiler invocation, the crate's sources, the
+output directory and the environment variables it reads. `LD_LIBRARY_PATH` is
+not in Trucker's fixed keyed set and is not normally named in dep-info, so
+changing it does not split a key. A restored crate does not read the variable
+from the entry; it is set by the group that restores it.
+
+The qualification is the one Rust itself imposes: a crate that declares
+`option_env!("LD_LIBRARY_PATH")`, or otherwise makes rustc record the variable
+as an `env-dep`, does have its current value hashed when Trucker selects an
+entry. The repair then changes the selection and can cost one miss for that
+crate. This is a property of the source, not of Trucker's configuration.
+
+There is no Trucker equivalent of the kache configuration that names additional
+key environment variables: the inspected release has no such setting. An
+operator adopting a later release that adds one must review it against this
+amendment rather than assume it inherits the statement.

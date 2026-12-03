@@ -43,7 +43,8 @@ behaviour is described under
 | Source tree    | `buildlimits/`, `tests/`                      | Adds `modelcheck/` and `models/`                                                                                                     |
 | Make targets   | Build, test, lint, release                    | Adds `fizzbee`, `model-fidelity`, `model-check` and `outcome-archive-bench`                                                          |
 | Command line   | `build-limits-*` scripts                      | Adds `python -m modelcheck check` and `drift`, and `build-limits-outcome-archive` with its `run`, `retain` and `inspect` subcommands |
-| Configuration  | Supervisor keys as documented                 | Adds optional `cache_outcomes_max_*` and `cache_outcomes_archive_*` keys                                                             |
+| Cache backends | `sccache` (managed) and `kache` (in-scope)    | Adds `cache_mode = "trucker"`, an in-scope backend that leaves no detached work                                                      |
+| Configuration  | Supervisor keys as documented                 | Adds optional `cache_outcomes_max_*`, `cache_outcomes_archive_*`, `trucker_executable` and `trucker_cache_home` keys                 |
 | Store layout   | One active `cache-outcomes.jsonl`             | Adds sealed and archive segments when archiving is enabled                                                                           |
 | Dependencies   | Runtime and development set                   | Unchanged; the checker is an external pinned binary                                                                                  |
 | CI             | Pull-request and release                      | Adds a fidelity job per pull request and a nightly run                                                                               |
@@ -67,6 +68,18 @@ than on the free text. The decision and its residual risks are recorded in
 [ADR 012](adrs/adr-0012-attributed-server-drain-release.md), with the operator
 procedure in the
 [users' guide](users-guide.md#recover-a-retained-managed-cache).
+
+Trucker is a second in-scope cache backend. `cache_mode = "trucker"` composes
+`Cargo -> build-limits-rustc -> admitted scope -> trucker -> compiler`, so a
+Trucker group returns its token when the scope empties and never enters
+`SERVER_DRAIN`, the start-up quiesce or the recovery transaction.
+`trucker_executable` names the client, default `trucker`, and
+`trucker_cache_home` pins the cache home whose `trucker` store health checks;
+when unset, the supervisor's `$XDG_CACHE_HOME` or `$HOME/.cache` is used and
+must be absolute. Trucker requires Rust and Cargo 1.100 or later. The decision
+is recorded in [ADR 014](adrs/adr-0014-trucker-cache-backend.md), with the
+operator requirements in the
+[users' guide](users-guide.md#requirements-for-trucker-mode).
 
 The source distribution includes `modelcheck/` and `models/`. That is
 deliberate: the model is verification apparatus that a maintainer reads, and

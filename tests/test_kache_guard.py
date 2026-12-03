@@ -11,6 +11,7 @@ mechanics: a covered process is never reported, an uncovered one always is,
 and a status query must not consume the journal line the next poll owes.
 """
 
+import dataclasses as dc
 import selectors
 import subprocess
 import typing as typ
@@ -27,6 +28,7 @@ from buildlimits.config import SupervisorConfig
 from buildlimits.groups import Groups, Running
 from buildlimits.kache import Kache
 from buildlimits.sccache import ManagedSccache
+from buildlimits.trucker import Trucker
 
 if typ.TYPE_CHECKING:
     from buildlimits.launch import HeldChild
@@ -41,6 +43,8 @@ def _backend(cache_mode: str, *, in_scope: bool = True) -> CacheBackend:
         if in_scope:
             return Kache("/managed/kache")
         return ManagedSccache("stand-in.service", Path("/stand-in.sock"))
+    if cache_mode == "trucker":
+        return Trucker("/managed/trucker", Path("/cache"))
     if cache_mode == "sccache":
         return ManagedSccache("stand-in.service", Path("/stand-in.sock"))
     return DirectCache()
@@ -223,21 +227,73 @@ def test_a_process_in_the_slice_itself_is_found(
     [
         ("kache", True, True),
         ("kache", False, False),
+        ("trucker", True, False),
         ("sccache", False, False),
         ("direct", True, False),
     ],
-    ids=["in-scope-cache", "in-scope-mode-detached-adapter", "detached", "no-cache"],
+    ids=[
+        "kache-in-scope",
+        "kache-mode-detached-adapter",
+        "trucker-in-scope",
+        "detached",
+        "no-cache",
+    ],
 )
-def test_the_guard_is_gated_on_the_capability_not_the_mode(
+def test_the_guard_reads_only_for_a_kache_that_composes_in_scope(
     selector: selectors.BaseSelector,
     cache_mode: str,
     in_scope: bool,
     expected: bool,
 ) -> None:
-    """Only a mode that is a cache *and* works in scope can leave a daemon behind."""
+    """The reading looks for kache, so only a kache backend can need it.
+
+    Trucker also works in scope, but its helpers inherit the scope that admits
+    them and it has no daemon start path, so reading the slice for kache
+    processes would report an unrelated process as this supervisor's fault.
+    """
     groups = _groups(selector, cache_mode, in_scope=in_scope)
     assert kache_guard.guarded(groups) is expected, (
-        "the read is skipped for every mode that cannot start a cache in a scope"
+        "the read is skipped for every backend that cannot start kache in a scope"
+    )
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _CapabilityBackend:
+    """A backend whose name and daemon-start capability are set independently."""
+
+    name: str
+    may_start_unowned_daemon: bool
+    in_scope_work: bool = True
+
+
+@pytest.mark.parametrize(
+    ("name", "capability", "expected"),
+    [
+        ("trucker", True, True),
+        ("kache", False, False),
+    ],
+    ids=["capability-with-another-name", "kache-name-without-capability"],
+)
+def test_the_guard_reads_the_capability_not_the_name(
+    selector: selectors.BaseSelector,
+    name: str,
+    capability: bool,
+    expected: bool,
+) -> None:
+    """A name alone must not decide whether the slice is read for strays."""
+    backend = typ.cast(
+        "CacheBackend", _CapabilityBackend(name, may_start_unowned_daemon=capability)
+    )
+    groups = Groups(
+        SupervisorConfig(cache_mode="direct"),
+        typ.cast("UserManager", object()),
+        selector,
+        lambda: 0.0,
+        backend,
+    )
+
+    assert kache_guard.guarded(groups) is expected, (
+        f"the guard must follow the capability, not the {name!r} name"
     )
 
 

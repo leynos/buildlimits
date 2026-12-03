@@ -13,9 +13,11 @@ terminate-on-leader-exit path; a stray process outside every scope is the
 operator's to remove, and status names it. Nothing here ever holds or returns
 a token.
 
-The executable test is kache's, because kache is the only in-scope cache the
-supervisor composes. A future in-scope backend needs its own test here, which
-is why the gate is a capability rather than a mode name.
+The executable test is kache's, because kache is the only in-scope cache with
+an unowned daemon that a client can start from inside a group. Trucker starts
+background helpers too, but it has no daemon start path and its helpers
+inherit the group's control group, so the scope that admits them already
+accounts for them; reporting them would report every legitimate compile.
 """
 
 import contextlib
@@ -24,7 +26,6 @@ import typing as typ
 from pathlib import Path
 
 from buildlimits import cgroups
-from buildlimits.cache_modes import is_cache
 from buildlimits.journal import log
 
 if typ.TYPE_CHECKING:
@@ -123,23 +124,28 @@ class Strays:
 
 
 def guarded(groups: Groups) -> bool:
-    """Report whether this configuration can start a cache process in a scope.
+    """Report whether this configuration can start an unowned daemon in a scope.
 
-    Only an in-scope cache is composed from inside an admitted group, so only
-    it can leave a daemon behind there. ``direct`` caches nothing and the
-    detached backend's work lives in its own service, so both skip the read.
+    The reading looks for kache executables, so it is taken only when an
+    in-scope backend reports that a client may start an unowned daemon. A
+    detached backend's daemon is the supervisor's own service, so it is not
+    this guard's subject. Trucker's helpers are also started inside a group,
+    but they inherit its control group and carry no unowned daemon, so there
+    is nothing for this guard to report; ``direct`` caches nothing. Reading the
+    slice for processes another mode cannot start would present an unrelated
+    kache process as a fault of this supervisor.
 
     Parameters
     ----------
     groups : Groups
-        The group registry holding the settings and the composed backend.
+        The group registry holding the composed backend.
 
     Returns
     -------
     bool
-        ``True`` when the slice must be read for stray cache processes.
+        ``True`` when the slice must be read for stray kache processes.
     """
-    return is_cache(groups.settings.cache_mode) and groups.backend.in_scope_work
+    return groups.backend.in_scope_work and groups.backend.may_start_unowned_daemon
 
 
 def refresh_guard(groups: Groups) -> None:

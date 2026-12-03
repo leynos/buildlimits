@@ -160,12 +160,12 @@ environment, whose actions are everything the supervisor only observes.
 
 The model is scoped to detached cache work, which after
 [ADR 006](../adrs/adr-0006-kache-cache-backend.md) is `cache_mode = "sccache"`
-alone. An in-scope backend such as `kache` runs the compiler inside the group's
-own scope, so it has no managed cache, no detached work, no drain and no
-recovery transaction; the state below -- the managed cache, its control group
-and its retained tokens -- does not exist there, and F3 is a claim about
-sccache only. Modelling the in-scope case would be a different model, not an
-extension of this one.
+alone. An in-scope backend such as `kache` or `trucker` runs the compiler
+inside the group's own scope, so it has no managed cache, no detached work, no
+drain and no recovery transaction; the state below -- the managed cache, its
+control group and its retained tokens -- does not exist there, and F3 is a
+claim about sccache only. Modelling the in-scope case would be a different
+model, not an extension of this one.
 
 Supervisor state is kept as identifier-free counts by group class, as `Counts`
 is, which keeps the state space small and matches the metrics:

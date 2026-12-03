@@ -75,7 +75,7 @@ def is_toolchain_query(
 
 
 def _normalized_argv(argv: cabc.Sequence[str | bytes]) -> tuple[str, ...] | None:
-    """Normalize OS argv and remove only caller sccache layers.
+    """Normalize OS argv and remove only caller cache layers.
 
     Returns
     -------
