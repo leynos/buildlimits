@@ -16,9 +16,21 @@ if typ.TYPE_CHECKING:
 
 __all__ = ["publish_run"]
 
+_EVENTS = {"archive": "archive_run", "retain": "retention_run"}
+"""The metric event each operation publishes."""
+
 
 def publish_run(metrics: MetricsPort | None, report: RunReport) -> None:
-    """Publish one ``archive_run`` event, when a caller supplied a port.
+    """Publish one run event, named for the operation that produced it.
+
+    An archive firing publishes ``archive_run``; a retention-only firing
+    publishes ``retention_run``. Both carry the same fields, so one dashboard
+    query can compare them, and ``archived`` stays a measured zero for a
+    retention-only run rather than the field disappearing. The three
+    maintenance flags are published on their own, because a run can meet one
+    fault after another: the primary reason names the fault that stopped the
+    run, while a baseline or cleanup failure beside it would otherwise be
+    absent from the event.
 
     Parameters
     ----------
@@ -37,8 +49,9 @@ def publish_run(metrics: MetricsPort | None, report: RunReport) -> None:
         return
     counts = collections.Counter(action.action for action in report.actions)
     elapsed = (report.finished_at - report.started_at).total_seconds()
+    event = _EVENTS[report.operation]
     metrics.emit(
-        "archive_run",
+        event,
         archive_status=report.status,
         archive_reason=report.reason or "none",
         archived=counts["archived"],
@@ -50,6 +63,9 @@ def publish_run(metrics: MetricsPort | None, report: RunReport) -> None:
         retained_logical_bytes=report.retained_bytes,
         retained_records=report.retained_records,
         retained_unmeasured_entries=report.unmeasured_entries,
+        maintenance_state_written=report.maintenance.state_written,
+        maintenance_baseline_written=report.maintenance.baseline_written,
+        maintenance_markers_cleared=report.maintenance.markers_cleared,
         **{
             f"evicted_{cause}": count
             for cause, count in _archive_evictions(report).items()

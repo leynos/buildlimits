@@ -1,19 +1,22 @@
-"""Settling the history an archive run leaves behind.
+"""Settling the history one maintenance run leaves behind.
 
 The writer never takes the archive lock, so it can seal a source after the run
 has planned and before the follow-up passes look again. Each pass re-reads the
-store, performs the archive, reconcile, heal and orphan work it discovers, then
-applies the retention the settled inventory plans. The passes are bounded; a
-run that still finds work reports an unsettled result so the next firing retries.
+store, performs the repair, archive, reconcile, heal and orphan work it
+discovers, then applies the retention the settled inventory plans. A
+retention-only run performs the same passes without an archive step, so what a
+seal leaves behind is measured and trimmed rather than compressed. The passes
+are bounded; a run that still finds work reports an unsettled result so the
+next firing retries.
 """
 
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import outcome_segment_inventory
+from buildlimits import outcome_archive_pending, outcome_segment_inventory
 from buildlimits.outcome_archive_active import active_history
-from buildlimits.outcome_archive_history import ActiveHistory
-from buildlimits.outcome_archive_plan import PlanSummary, plan_run
+from buildlimits.outcome_archive_fs import is_proven_absent
+from buildlimits.outcome_archive_plan import PlanInputs, PlanSummary, plan_run
 from buildlimits.outcome_archive_run import (
     ArchiveRun,
     RunOutcome,
@@ -22,19 +25,10 @@ from buildlimits.outcome_archive_run import (
 )
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-    import datetime as dt
-
+    from buildlimits.outcome_archive_pending import AppliedTrims
     from buildlimits.outcome_archive_plan import Plan
-    from buildlimits.outcome_archive_trim import Trim
-    from buildlimits.outcome_segment_inventory import Inventory, SegmentEntry
-    from buildlimits.outcome_segments import SegmentLayout
 
-    # A trim is only meaningful against the archive version it was planned
-    # for, so each applied trim carries that version's measurement.
-    type AppliedTrims = dict[int, tuple[Trim, int, int | None]]
-
-__all__ = ["retain", "settled_snapshot"]
+__all__ = ["retain"]
 
 # Follow-up planning passes one run may make after its plan is performed. The
 # first settles the sources this run archived, including a source the writer
@@ -48,11 +42,6 @@ __all__ = ["retain", "settled_snapshot"]
 # scan and the active-file read: the plan would count neither copy, so it is
 # abandoned and rebuilt from a fresh pair of reads.
 _MAX_RETAIN_PASSES = 3
-
-# Final-report readings retried when the writer moves a source out of the
-# active file between the inventory and active scans. Three readings cover a
-# seal on each attempt without making the report wait indefinitely.
-_SNAPSHOT_ATTEMPTS = 3
 
 
 class _InventoryChangedError(Exception):
@@ -100,17 +89,70 @@ def retain(run: ArchiveRun, outcome: RunOutcome) -> bool:
         discovered is still pending, or a pass could not confirm what it saw,
         so the caller reports a retryable result rather than success.
     """
-    applied = _applied_trims(run, outcome)
-    removed = _removed(outcome)
+    progress = _Progress(
+        applied=outcome_archive_pending.applied_trims(run, outcome),
+        removed=outcome_archive_pending.removed(outcome),
+    )
+    return _run_passes(run, outcome, progress)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _Readings:
+    """The store values one follow-up pass decides from.
+
+    Attributes
+    ----------
+    plan : Plan
+        The plan built from the reread store.
+    proven_absent : frozenset[int]
+        Sequences whose files the probe confirmed gone.
+    retention_deferred : bool
+        Whether the plan's trims and deletes wait for the store to settle.
+    """
+
+    plan: Plan
+    proven_absent: frozenset[int]
+    retention_deferred: bool
+
+
+@dc.dataclass(slots=True)
+class _Progress:
+    """The work this run has already applied or removed.
+
+    Attributes
+    ----------
+    applied : AppliedTrims
+        The trims the performed plan applied, with their measurements.
+    removed : set[int]
+        Sequences this run removed whole.
+    """
+
+    applied: AppliedTrims
+    removed: set[int]
+
+
+def _run_passes(
+    run: ArchiveRun,
+    outcome: RunOutcome,
+    progress: _Progress,
+) -> bool:
+    """Run the bounded follow-up passes.
+
+    Returns
+    -------
+    bool
+        Whether the passes settled the store.
+    """
     for attempt in range(_MAX_RETAIN_PASSES):
         try:
-            pending = _pending_work(run, outcome, applied, removed)
+            readings = _read_store(run)
         except _InventoryChangedError:
             # The store moved while this pass read it. Spend another bounded
             # pass on a fresh pair of reads rather than acting on a plan that
             # counted neither the sealed source nor its active rows.
             run.context.on_retry("retain", attempt + 1, "inventory_changed")
             continue
+        pending = _narrowed(readings, run, outcome, progress)
         if pending is None:
             return True
         failures = len(outcome.failures)
@@ -127,125 +169,91 @@ def retain(run: ArchiveRun, outcome: RunOutcome) -> bool:
             # and report the store settled with its budget unmet. The plan is
             # rebuilt from the store as the quarantine left it instead.
             continue
-        applied.update(_measured(pending.trims))
-        removed.update(entry.sequence for entry in pending.deletes)
+        progress.applied.update(outcome_archive_pending.measured(pending.trims))
+        progress.removed.update(entry.sequence for entry in pending.deletes)
     try:
         # The last pass may have finished the last operation, so a check made
         # without mutating anything distinguishes a settled store from one
         # that merely ran out of passes.
-        return _pending_work(run, outcome, applied, removed) is None
+        readings = _read_store(run)
     except _InventoryChangedError:
         return False
+    return _narrowed(readings, run, outcome, progress) is None
 
 
-def _pending_work(
+def _read_store(run: ArchiveRun) -> _Readings:
+    """Read the store and probe the entries one follow-up pass decides from.
+
+    Returns
+    -------
+    _Readings
+        The values the narrowing step consumes.
+
+    Notes
+    -----
+    `_InventoryChangedError` propagates from ``_replan`` when a seal changed
+    the inventory across the active-file read.
+    """
+    follow_up = _replan(run)
+    return _Readings(
+        plan=follow_up,
+        proven_absent=_proven_absent(follow_up),
+        retention_deferred=follow_up.retention_deferred,
+    )
+
+
+def _narrowed(
+    readings: _Readings,
     run: ArchiveRun,
     outcome: RunOutcome,
-    applied: AppliedTrims,
-    removed: set[int],
+    progress: _Progress,
 ) -> Plan | None:
-    """Plan the current store and narrow it to work this run has not done.
+    """Narrow the read plan to work this run has not done.
 
     Returns
     -------
     Plan or None
         None when the store plans no further work.
     """
-    follow_up = _replan(run)
-    failed = {sequence for sequence, _reason in outcome.failures}
-    blocked = _failed_eviction(run, outcome)
-    archive = tuple(
-        entry for entry in follow_up.archive if entry.sequence not in failed
+    narrowed = outcome_archive_pending.narrow(
+        readings.plan,
+        outcome_archive_pending.Done(
+            failed={sequence for sequence, _reason in outcome.failures},
+            blocked=outcome_archive_pending.failed_eviction(run, outcome),
+            applied=progress.applied,
+            removed=progress.removed,
+            proven_absent=readings.proven_absent,
+        ),
     )
-    reconcile = tuple(
-        pair for pair in follow_up.reconcile if pair[0].sequence not in failed
-    )
-    heal = tuple(entry for entry in follow_up.heal if entry.sequence not in failed)
-    orphans = tuple(
-        sequence for sequence in follow_up.orphans if sequence not in failed
-    )
-    # An eviction step that failed is not retried. The eviction order is
-    # oldest-first, so every step at or after that sequence is left for the
-    # next firing: trimming a newer archive would discard rows from history
-    # that survives while the entry the budget asked for is still present.
-    trims = tuple(
-        (entry, trim)
-        for entry, trim in follow_up.trims
-        if _evictable(entry.sequence, removed, blocked)
-        and entry.path.exists()
-        and not _already_applied(entry, trim, applied)
-    )
-    deletes = tuple(
-        entry
-        for entry in follow_up.deletes
-        if _evictable(entry.sequence, removed, blocked) and entry.path.exists()
-    )
-    narrowed = dc.replace(
-        follow_up,
-        archive=archive,
-        reconcile=reconcile,
-        heal=heal,
-        orphans=orphans,
-        trims=trims,
-        deletes=deletes,
-    )
-    if any((archive, reconcile, heal, orphans, trims, deletes)):
+    if outcome_archive_pending.has_work(narrowed):
         return narrowed
     # A deferred budget with nothing left to perform cannot settle in this
     # run: no action repairs it. Returning the empty plan keeps the run
     # retryable instead of claiming success over a budget it could not
     # measure, while a store with nothing pending reports settled.
-    return narrowed if follow_up.retention_deferred else None
+    return narrowed if readings.retention_deferred else None
 
 
-def _already_applied(entry: SegmentEntry, trim: Trim, applied: AppliedTrims) -> bool:
-    """Whether this trim already rewrote this version of the archive.
+def _proven_absent(plan: Plan) -> frozenset[int]:
+    """Probe the plan's entries for a confirmed absence.
 
-    A count trim and a byte allowance are relative to the document they
-    rewrite. Once applied, the sidecar describes the smaller archive, so the
-    same trim proposed for the same measurement is the rewrite this run has
-    already performed and repeating it would discard rows a later pass has not
-    accounted for. The same trim proposed for a differently measured archive -
-    the active file grew past the cap and the budget asks for the same number
-    of rows again - is a new decision; suppressing it would leave the store
-    over its bound while the run reported success.
+    The bookkeeping module decides which steps to keep; only the caller that
+    owns the store probes its files. A lookup that fails for any reason other
+    than absence leaves the step in place, so its failure is recorded.
 
     Returns
     -------
-    bool
-        True only when the recorded trim and archive measurement both match.
+    frozenset[int]
+        Sequences whose files are confirmed gone.
     """
-    return applied.get(entry.sequence) == (
-        trim,
-        entry.logical_bytes,
-        entry.record_count,
+    entries = [
+        *plan.sealed_repairs,
+        *(entry for entry, _trim in plan.trims),
+        *plan.deletes,
+    ]
+    return frozenset(
+        entry.sequence for entry in entries if is_proven_absent(entry.path)
     )
-
-
-def _evictable(sequence: int, removed: set[int], blocked: int | None) -> bool:
-    """Whether an eviction step for ``sequence`` may run in this pass.
-
-    Returns
-    -------
-    bool
-        False when the entry is already removed, or when an eviction at or
-        before this sequence failed and its newer steps must wait.
-    """
-    return sequence not in removed and (blocked is None or sequence < blocked)
-
-
-def _failed_eviction(run: ArchiveRun, outcome: RunOutcome) -> int | None:
-    """Return the oldest sequence whose planned eviction failed, if any.
-
-    Returns
-    -------
-    int or None
-        The barrier sequence, or None when no eviction step failed.
-    """
-    failed = {sequence for sequence, _reason in outcome.failures}
-    planned = [entry.sequence for entry, _trim in run.plan.trims]
-    planned.extend(entry.sequence for entry in run.plan.deletes)
-    return min((sequence for sequence in planned if sequence in failed), default=None)
 
 
 def _replan(run: ArchiveRun) -> Plan:
@@ -271,64 +279,33 @@ def _replan(run: ArchiveRun) -> Plan:
     """
     layout = run.context.layout
     inventory = outcome_segment_inventory.read_inventory(layout)
+    # A firing whose age bound is withheld counts every committed active row,
+    # exactly as its initial plan and final report do. Applying the cutoff here
+    # would make a capacity bound plan against a smaller active total and leave
+    # the store over its byte or record bound.
+    cutoff = (
+        None
+        if run.context.clock_decision.suppress_age
+        else run.context.policy.cutoff(run.context.now)
+    )
     active = active_history(
         layout.active,
-        cutoff=run.context.policy.cutoff(run.context.now),
+        cutoff=cutoff,
         on_retry=run.context.on_retry,
     )
     if outcome_segment_inventory.read_inventory(layout) != inventory:
         msg = "a source was sealed while the follow-up plan read the store"
         raise _InventoryChangedError(msg)
-    return plan_run(inventory, run.context.policy, now=run.context.now, active=active)
-
-
-def settled_snapshot(
-    layout: SegmentLayout,
-    floor: int | None,
-    *,
-    cutoff: dt.datetime | None = None,
-    on_retry: cabc.Callable[[str, int, str], None] | None = None,
-) -> tuple[Inventory, ActiveHistory, bool]:
-    """Read one inventory and active version for a plan or a report.
-
-    A seal between the inventory scan and the active-file read moves rows out
-    of the active file into a source the scan does not list, so the pair would
-    describe neither copy. Reading the inventory again after the active file
-    detects that move; the snapshot is accepted only when the two scans agree.
-    A seal after the second scan is harmless, because the active read and the
-    inventory then describe the store as it stood at that read.
-
-    Parameters
-    ----------
-    layout : SegmentLayout
-        The store's segment layout.
-    floor : int | None
-        The retention floor the inventory scan reports gaps from, or None when
-        the store has recorded none.
-    cutoff : datetime | None
-        The age cutoff to measure the active rows against, or None to count
-        the whole file. The returned history carries both figures either way.
-    on_retry : Callable[[str, int, str], None] | None
-        Receives each retried read's operation, attempt and category.
-
-    Returns
-    -------
-    tuple[Inventory, ActiveHistory, bool]
-        The last inventory and active readings, and whether they describe one
-        version of the store. A writer that keeps sealing across every attempt
-        leaves the caller to report an unsettled result so the timer retries.
-    """
-    inventory = outcome_segment_inventory.read_inventory(layout, retention_floor=floor)
-    active = ActiveHistory()
-    for attempt in range(_SNAPSHOT_ATTEMPTS):
-        active = active_history(layout.active, cutoff=cutoff, on_retry=on_retry)
-        after = outcome_segment_inventory.read_inventory(layout, retention_floor=floor)
-        if after == inventory:
-            return inventory, active, True
-        inventory = after
-        if on_retry is not None:
-            on_retry("snapshot", attempt + 1, "inventory_changed")
-    return inventory, active, False
+    return plan_run(
+        inventory,
+        run.context.policy,
+        PlanInputs(
+            now=run.context.now,
+            active=active,
+            operation=run.context.operation,
+            suppress_age=run.context.clock_decision.suppress_age,
+        ),
+    )
 
 
 def _follow_up_run(run: ArchiveRun, plan: Plan) -> ArchiveRun:
@@ -345,56 +322,3 @@ def _follow_up_run(run: ArchiveRun, plan: Plan) -> ArchiveRun:
         summary=PlanSummary.of(plan),
         started_at=run.started_at,
     )
-
-
-def _applied_trims(run: ArchiveRun, outcome: RunOutcome) -> AppliedTrims:
-    """Return the trims the performed plan applied, with the archive version.
-
-    The measurement is the one the performed plan saw, so a later plan that
-    proposes the same trim against a differently measured archive is known to
-    be making a new decision.
-
-    Returns
-    -------
-    AppliedTrims
-        The trim and source measurement of every applied trim, by sequence.
-    """
-    trimmed = {
-        action.sequence for action in outcome.actions if action.action == "trimmed"
-    }
-    return _measured(
-        (entry, trim) for entry, trim in run.plan.trims if entry.sequence in trimmed
-    )
-
-
-def _measured(trims: cabc.Iterable[tuple[SegmentEntry, Trim]]) -> AppliedTrims:
-    """Pair each trim with the archive version it was decided from.
-
-    A trim is only comparable with a later plan when it carries the
-    measurement it was planned against, so the trims a plan applied and the
-    trims a later plan proposes are both recorded through this one shape.
-
-    Returns
-    -------
-    AppliedTrims
-        The trim and source measurement of every given trim, by sequence.
-    """
-    return {
-        entry.sequence: (trim, entry.logical_bytes, entry.record_count)
-        for entry, trim in trims
-    }
-
-
-def _removed(outcome: RunOutcome) -> set[int]:
-    """Return the sequences this run removed, which no later pass can reuse.
-
-    Only a deletion removes an entry. A quarantined *source* leaves its
-    archive in place, and that archive is still eligible for the budget a
-    follow-up plan recomputes.
-
-    Returns
-    -------
-    set[int]
-        The sequences removed whole.
-    """
-    return {action.sequence for action in outcome.actions if action.action == "deleted"}

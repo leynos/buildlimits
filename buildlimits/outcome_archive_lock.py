@@ -1,12 +1,14 @@
-"""The archive lock and the disk-headroom guard for one archive run.
+"""The archive lock and the run guards for one archive run.
 
 The lock is a non-blocking exclusive ``flock`` held for the whole run, so a
-second timer firing reports busy instead of interleaving renames. The headroom
-guard refuses a run whose temporary files cannot fit, before any segment is
+second timer firing reports busy instead of interleaving renames. The guards
+refuse a run whose temporary files cannot fit, or whose sealed and archive
+directories cannot record a removal by rename, before any segment is
 rewritten.
 """
 
 import contextlib
+import errno
 import fcntl
 import os
 import typing as typ
@@ -26,6 +28,7 @@ __all__ = [
     "ArchiveLock",
     "NoHeadroomError",
     "require_headroom",
+    "require_same_device",
 ]
 
 
@@ -127,3 +130,29 @@ def require_headroom(directory: Path, required_bytes: int) -> None:
     if available < required_bytes:
         msg = "insufficient temporary disk headroom"
         raise NoHeadroomError(msg)
+
+
+def require_same_device(first: Path, second: Path) -> None:
+    """Refuse two store directories that live on different filesystems.
+
+    Removing a sealed source publishes its record by renaming the source into
+    the archive directory. A rename cannot cross filesystems, so a split store
+    would fail every whole-source eviction. The layout is refused before any
+    work rather than at the first removal.
+
+    Parameters
+    ----------
+    first : Path
+        One existing store directory.
+    second : Path
+        The other existing store directory.
+
+    Raises
+    ------
+    OSError
+        If either directory cannot be inspected, or the two live on different
+        devices (``EXDEV``).
+    """
+    if first.stat().st_dev != second.stat().st_dev:
+        msg = "the sealed and archive directories must share one filesystem"
+        raise OSError(errno.EXDEV, msg)

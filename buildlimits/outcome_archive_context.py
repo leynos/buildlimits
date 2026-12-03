@@ -11,12 +11,46 @@ import typing as typ
 from buildlimits.retry_notice import ignore_retry
 from buildlimits.utc_text import utc_now
 
+type ClockComparison = typ.Literal["compared", "not_comparable", "no_baseline"]
+"""Whether a firing's baseline and reading could be compared."""
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ClockDecision:
+    """What one firing decided about the wall clock.
+
+    Attributes
+    ----------
+    skew : bool
+        Whether the reading was judged to have jumped.
+    suppress_age : bool
+        Whether the run withholds the age bound. True exactly when ``skew``
+        for a locked run, so an inspection can report the decision without
+        acting on it.
+    baseline_unreadable : bool
+        Whether the persisted baseline could not be read.
+    boot_state : BootState
+        How the firing's boot-clock sources answered.
+    comparison : ClockComparison
+        ``compared`` when both readings carry the fields a comparison needs,
+        ``not_comparable`` when a recorded baseline lacks one, and
+        ``no_baseline`` when no baseline exists yet.
+    """
+
+    skew: bool = False
+    suppress_age: bool = False
+    baseline_unreadable: bool = False
+    boot_state: BootState = "recorded"
+    comparison: ClockComparison = "compared"
+
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import datetime as dt
 
     from buildlimits.outcome_retention import RetentionPolicy
     from buildlimits.outcome_segments import SegmentLayout
+    from buildlimits.outcome_store_clock import BootState
 
 type ActionName = typ.Literal[
     "archived",
@@ -28,10 +62,21 @@ type ActionName = typ.Literal[
     "quarantined",
 ]
 
+type Operation = typ.Literal["archive", "retain"]
+"""The maintenance operation one command performs.
+
+``archive`` compresses sealed sources and then applies retention; ``retain``
+applies the same retention policy without archiving sealed sources, rewriting a
+straddler in place instead. An existing archive is recompressed either way.
+Both share the policy, lock, floor and report vocabulary, so a timer can run
+either without learning a second set of rules.
+"""
+
 __all__ = [
     "ActionName",
     "ActionResult",
     "ArchiveContext",
+    "Operation",
     "ignore_retry",
 ]
 
@@ -62,6 +107,17 @@ class ArchiveContext:
         The XZ preset used for new and rewritten archives.
     now : datetime
         The run's caller-supplied UTC wall time.
+    operation : Operation
+        Which maintenance operation this run performs. A retention-only run
+        never compresses a sealed source.
+    clock_decision : ClockDecision
+        The decision this run made about the wall clock. Its ``skew`` field
+        records whether the reading was judged to have jumped, its
+        ``suppress_age`` field whether the age bound is withheld from this
+        run's plans and follow-up passes, and its ``baseline_unreadable``,
+        ``boot_state`` and ``comparison`` fields describe the baseline and
+        boot-clock sources. An inspection reports the decision without acting
+        on it.
     clock : Callable[[], datetime]
         The UTC clock read for the report's finish time, so a test can pin
         the whole report instead of only its start.
@@ -77,9 +133,33 @@ class ArchiveContext:
     policy: RetentionPolicy
     preset: int
     now: dt.datetime
+    operation: Operation = "archive"
+    clock_decision: ClockDecision = ClockDecision()
     clock: cabc.Callable[[], dt.datetime] = utc_now
     quarantine_token: cabc.Callable[[], str] = _required_token
     on_retry: cabc.Callable[[str, int, str], None] = ignore_retry
+
+    @property
+    def compresses(self) -> bool:
+        """Whether this operation may publish XZ archives.
+
+        Returns
+        -------
+        bool
+            True for an archive firing, False for a retention-only firing.
+        """
+        return self.operation == "archive"
+
+    @property
+    def trims_sealed(self) -> bool:
+        """Whether this operation rewrites sealed sources in place.
+
+        Returns
+        -------
+        bool
+            True for a retention-only firing, False for an archive firing.
+        """
+        return self.operation == "retain"
 
 
 @dc.dataclass(frozen=True, slots=True)

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from outcome_archive_helpers import NOW, layout, policy, records, write
 
-from buildlimits import outcome_archive_retain
+from buildlimits import outcome_segment_inventory
 from buildlimits.outcome_archive import RunOptions, inspect_store, run_archive
 from buildlimits.outcome_archive_lock import ArchiveLock
 
@@ -68,7 +68,7 @@ def test_an_unsettled_run_stamps_the_injected_clock(
     body whose finish time it could inherit; it must read the injected clock.
     """
     finished = NOW + dt.timedelta(seconds=5)
-    settle = outcome_archive_retain.settled_snapshot
+    settle = outcome_segment_inventory.settled_snapshot
 
     def report_unsettled(
         store_layout: SegmentLayout,
@@ -83,7 +83,7 @@ def test_an_unsettled_run_stamps_the_injected_clock(
         )
         return inventory, active, False
 
-    monkeypatch.setattr(outcome_archive_retain, "settled_snapshot", report_unsettled)
+    monkeypatch.setattr(outcome_segment_inventory, "settled_snapshot", report_unsettled)
 
     report = run_archive(
         layout(tmp_path),

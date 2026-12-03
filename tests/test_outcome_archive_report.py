@@ -1,6 +1,7 @@
 """The settled report builder maps values, and needs no store to do it."""
 
 import datetime as dt
+import typing as typ
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,8 @@ import pytest
 from buildlimits.outcome_archive_context import ArchiveContext
 from buildlimits.outcome_archive_history import ActiveHistory, SettledStore
 from buildlimits.outcome_archive_plan import Plan, PlanSummary
+from buildlimits.outcome_archive_report import Maintenance, RunReport
+from buildlimits.outcome_archive_report_builders import maintenance_fault
 from buildlimits.outcome_archive_run import ArchiveRun, RunOutcome
 from buildlimits.outcome_archive_settled import settled_report
 from buildlimits.outcome_retention import RetentionPolicy
@@ -84,3 +87,29 @@ def test_an_active_scan_failure_does_not_hide_a_space_fault(
     )
 
     assert report.status == expected, f"an active {reason} scan reports {expected}"
+
+
+@pytest.mark.parametrize(
+    "status",
+    ["unsettled", "no_headroom", "corrupt"],
+    ids=["unsettled", "no-headroom", "corrupt"],
+)
+def test_a_cleanup_fault_keeps_a_retryable_classification(
+    status: typ.Literal["unsettled", "no_headroom", "corrupt"],
+) -> None:
+    """A cleanup fault flags its step without rewriting another classification.
+
+    Only an otherwise successful report becomes a failure; a retryable or
+    corrupt result keeps the status and reason an operator already needs.
+    """
+    report = RunReport(status=status, started_at=_NOW, finished_at=_NOW)
+
+    faulted = maintenance_fault(
+        report,
+        maintenance=Maintenance(markers_cleared=False),
+        reason="marker_cleanup_failed",
+    )
+
+    assert faulted.status == status, "the classification is kept"
+    assert faulted.reason is None, "no new run-level reason is invented"
+    assert faulted.maintenance.markers_cleared is False, "the fault is recorded"

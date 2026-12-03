@@ -37,6 +37,7 @@ EVENTS = frozenset({
     "outcome_store",
     "outcome_offers",
     "archive_run",
+    "retention_run",
 })
 OUTCOMES = frozenset({
     "completed",
@@ -208,6 +209,13 @@ VOCABULARIES = {
         "no_headroom",
         "unreadable",
         "state_write_failed",
+        # A completed pass whose clock baseline could not be recorded. The
+        # store is intact; the next firing may withhold age eviction once more
+        # than it needed to.
+        "clock_baseline_failed",
+        # A completed pass whose removal records could not be retired. The
+        # store and its floor are intact; the next firing retries the cleanup.
+        "marker_cleanup_failed",
     }),
 }
 DURATIONS = frozenset({
@@ -271,7 +279,18 @@ COUNTERS = frozenset({
     "retained_records",
     "retained_unmeasured_entries",
 })
-BOOLEANS = frozenset({"reachable", "load_unknown", "fd_budget_known", "accept_paused"})
+BOOLEANS = frozenset({
+    "reachable",
+    "load_unknown",
+    "fd_budget_known",
+    "accept_paused",
+    # An archive or retention firing's maintenance steps. Each is published
+    # separately so a concurrent fault stays visible beside the primary
+    # reason that names what stopped the run.
+    "maintenance_state_written",
+    "maintenance_baseline_written",
+    "maintenance_markers_cleared",
+})
 # The counters that describe the whole supervisor rather than one request. They
 # belong on periodic ``gauges`` snapshots and rare transition events, not on
 # every per-request record, so producers and tests can assert the split.

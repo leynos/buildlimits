@@ -32,7 +32,7 @@ __all__ = [
     "write_deleted_floor",
     "write_floor",
     "write_floor_after_failure",
-    "write_state",
+    "write_report",
 ]
 
 
@@ -40,6 +40,7 @@ def retention_floor(
     inventory: Inventory,
     previous: outcome_segment_state.RetentionFloor,
     outcome: RunOutcome,
+    durable_removed: cabc.Iterable[int] = (),
 ) -> int:
     """Return the lowest sequence this history intentionally starts at.
 
@@ -61,6 +62,10 @@ def retention_floor(
         recorded one derives its baseline from the history it has.
     outcome : RunOutcome
         The actions this run performed.
+    durable_removed : Iterable[int]
+        Sequences a previous run recorded as removed before it stopped. Only a
+        sequence the inventory no longer holds counts, because a marker whose
+        unlink failed describes a removal that did not happen.
 
     Returns
     -------
@@ -68,9 +73,11 @@ def retention_floor(
         The retention floor to persist.
     """
     present = [entry.sequence for entry in inventory.effective]
+    held = set(present)
     deleted = {
         action.sequence for action in outcome.actions if action.action == "deleted"
     }
+    deleted.update(sequence for sequence in durable_removed if sequence not in held)
     floor = _floor_baseline(present, deleted, previous)
     # Only a contiguous deleted prefix advances the floor. A sequence that is
     # missing without a deletion may be a gap retention did not create, and
@@ -117,22 +124,31 @@ def _floor_baseline(
     return 1
 
 
-def write_state(layout: SegmentLayout, floor: int, report: RunReport) -> None:
-    """Persist the retention floor and the run report durably.
+def write_report(layout: SegmentLayout, report: RunReport) -> None:
+    """Persist one operation's report beside its retention floor.
+
+    The floor and the report are separate documents so a caller can install the
+    floor, finish maintenance that the floor makes possible, and only then
+    write the report that describes the result. A ``retain`` firing writes
+    ``last-retain.json`` and an archive firing writes ``last-run.json``, so a
+    timer can read either operation's latest result without the other's
+    history.
 
     Parameters
     ----------
     layout : SegmentLayout
         The store's segment layout.
-    floor : int
-        The retention floor to record.
     report : RunReport
         The completed run's report. A filesystem failure propagates as
-        ``OSError`` so the caller can report that no state was installed.
+        ``OSError``.
     """
-    write_floor(layout, floor, report)
+    match report.operation:
+        case "retain":
+            destination = layout.last_retain_file
+        case "archive":
+            destination = layout.last_run_file
     outcome_archive_fs.atomic_write_json(
-        layout.last_run_file, outcome_archive_codec.report_dict(report)
+        destination, outcome_archive_codec.report_dict(report)
     )
 
 
@@ -183,7 +199,7 @@ def write_floor(layout: SegmentLayout, floor: int, report: RunReport) -> None:
 
 def write_floor_after_failure(
     layout: SegmentLayout, floor: int, report: RunReport
-) -> None:
+) -> bool:
     """Give the retention floor a second attempt after the state write failed.
 
     The retention pass has already deleted every sequence the floor advances
@@ -207,8 +223,15 @@ def write_floor_after_failure(
         The retention floor to record.
     report : RunReport
         The measurements the floor document describes.
+
+    Returns
+    -------
+    bool
+        Whether a record now holds the floor. False means both the primary and
+        the pending record refused it, so a caller must not treat the deletions
+        as recorded.
     """
-    _keep_floor(layout, _floor_document(floor, report))
+    return _keep_floor(layout, _floor_document(floor, report))
 
 
 def contiguous_floor(start: int, deleted: cabc.Iterable[int]) -> int:
@@ -298,7 +321,7 @@ def write_deleted_floor(
     )
 
 
-def _keep_floor(layout: SegmentLayout, document: dict[str, object]) -> None:
+def _keep_floor(layout: SegmentLayout, document: dict[str, object]) -> bool:
     """Record a floor without raising when no record can be installed.
 
     The primary record is tried first because that is the document a reader
@@ -315,16 +338,24 @@ def _keep_floor(layout: SegmentLayout, document: dict[str, object]) -> None:
         The store's segment layout.
     document : dict[str, object]
         The floor document to install.
+
+    Returns
+    -------
+    bool
+        Whether either record now holds the floor.
     """
     try:
         outcome_archive_fs.atomic_write_json(layout.retention_file, document)
     except OSError:
-        with contextlib.suppress(OSError):
+        try:
             outcome_archive_fs.atomic_write_json(
                 layout.pending_retention_file, document
             )
-        return
+        except OSError:
+            return False
+        return True
     _clear_pending(layout)
+    return True
 
 
 def _clear_pending(layout: SegmentLayout) -> None:

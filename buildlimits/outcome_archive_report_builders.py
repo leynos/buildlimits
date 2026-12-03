@@ -7,6 +7,7 @@ clock is supplied at the boundary rather than read from a module default, so a
 caller decides what instant a finish time reports.
 """
 
+import dataclasses as dc
 import typing as typ
 
 from buildlimits.outcome_archive_report import Maintenance, RunReport, Unfinished
@@ -25,6 +26,7 @@ if typ.TYPE_CHECKING:
 __all__ = [
     "after_work_failure",
     "dry_report",
+    "maintenance_fault",
     "unfinished_report",
     "unsettled_report",
 ]
@@ -61,11 +63,16 @@ def dry_report(
                 else "corrupt"
             )
         ),
+        operation=run.context.operation,
+        clock_skew=run.context.clock_decision.skew,
+        clock_baseline_unreadable=run.context.clock_decision.baseline_unreadable,
+        clock_boot_state=run.context.clock_decision.boot_state,
+        clock_comparison=run.context.clock_decision.comparison,
         started_at=run.started_at,
         finished_at=clock(),
         dry_run=True,
         **settled_fields(run, inventory, active),
-        maintenance=Maintenance(state_written=False),
+        maintenance=Maintenance(state_written=False, baseline_written=False),
         # The reason the active file could not be counted is the reason the
         # inspection reports ``corrupt``; leaving it out would name the status
         # without the closed fault behind it.
@@ -96,28 +103,39 @@ def unsettled_report(
     limits = RetentionLimits.of(context.policy)
     return RunReport(
         status="unsettled",
+        operation=context.operation,
+        clock_skew=context.clock_decision.skew,
+        clock_baseline_unreadable=context.clock_decision.baseline_unreadable,
+        clock_boot_state=context.clock_decision.boot_state,
+        clock_comparison=context.clock_decision.comparison,
         started_at=started_at,
         finished_at=context.clock(),
         dry_run=dry_run,
         budget_bytes=limits.max_bytes,
         limits=limits,
-        maintenance=Maintenance(state_written=False, reason="unsettled"),
+        maintenance=Maintenance(
+            state_written=False,
+            baseline_written=not dry_run,
+            reason="unsettled",
+        ),
     )
 
 
 def unfinished_report(
-    started_at: dt.datetime,
     fault: Unfinished,
     context: ArchiveContext,
     *,
     dry_run: bool = False,
+    baseline_written: bool = False,
 ) -> RunReport:
     """Build a report for a run that could not start or complete.
 
     The effective limits are reported even when no run happened, so a caller
     that only reads the failure document still learns the policy in force. The
     dry-run marker is carried too: an inspection that could not start changed
-    no file, and its report must not read as a run that did.
+    no file, and its report must not read as a run that did. A locked fault may
+    still have recorded this firing's clock baseline before it was reported, so
+    the caller passes whether that write succeeded.
 
     Returns
     -------
@@ -127,12 +145,21 @@ def unfinished_report(
     limits = RetentionLimits.of(context.policy)
     return RunReport(
         status=fault.status,
-        started_at=started_at,
+        operation=context.operation,
+        clock_skew=context.clock_decision.skew,
+        clock_baseline_unreadable=context.clock_decision.baseline_unreadable,
+        clock_boot_state=context.clock_decision.boot_state,
+        clock_comparison=context.clock_decision.comparison,
+        started_at=context.now,
         finished_at=context.clock(),
         dry_run=dry_run,
         budget_bytes=limits.max_bytes,
         limits=limits,
-        maintenance=Maintenance(state_written=False, reason=fault.reason),
+        maintenance=Maintenance(
+            state_written=False,
+            baseline_written=baseline_written,
+            reason=fault.reason,
+        ),
         reason=fault.reason,
     )
 
@@ -166,6 +193,11 @@ def after_work_failure(
     """
     return RunReport(
         status="no_headroom" if reason == "no_headroom" else "failed",
+        operation=run.context.operation,
+        clock_skew=run.context.clock_decision.skew,
+        clock_baseline_unreadable=run.context.clock_decision.baseline_unreadable,
+        clock_boot_state=run.context.clock_decision.boot_state,
+        clock_comparison=run.context.clock_decision.comparison,
         started_at=run.started_at,
         finished_at=run.context.clock(),
         budget_bytes=run.context.policy.max_bytes,
@@ -176,4 +208,59 @@ def after_work_failure(
         limits=RetentionLimits.of(run.context.policy),
         maintenance=Maintenance(state_written=False, reason=reason),
         reason=reason,
+    )
+
+
+def maintenance_fault(
+    report: RunReport, *, maintenance: Maintenance, reason: str
+) -> RunReport:
+    """Record one maintenance fault without discarding a primary reason.
+
+    A state document that was installed and a fault that followed it are
+    separate facts: the flag describes what happened to the maintenance step,
+    while an existing classification names the fault that stopped the run.
+    Only an ``ok`` report becomes a failure; an ``unsettled``, ``no_headroom``,
+    ``corrupt`` or already-failed report keeps its classification and gains
+    only the cleared flag.
+
+    Parameters
+    ----------
+    report : RunReport
+        The report the fault belongs to.
+    maintenance : Maintenance
+        The maintenance state with the failed step's flag cleared.
+    reason : str
+        The closed reason for this fault.
+
+    Returns
+    -------
+    RunReport
+        The report, failed only when it was otherwise successful.
+    """
+    if _is_classified(report):
+        # The run already carries a classification, such as an unsettled
+        # result or a retryable space failure. This fault only adds its own
+        # flag; it does not overwrite the status or the reason.
+        return dc.replace(report, maintenance=maintenance)
+    return dc.replace(
+        report,
+        status="failed",
+        reason=reason,
+        maintenance=dc.replace(maintenance, reason=reason),
+    )
+
+
+def _is_classified(report: RunReport) -> bool:
+    """Whether the report already names a classification of its own.
+
+    Returns
+    -------
+    bool
+        True when the status, the run-level reason or the maintenance reason
+        already says what happened.
+    """
+    return (
+        report.status != "ok"
+        or report.reason is not None
+        or report.maintenance.reason is not None
     )

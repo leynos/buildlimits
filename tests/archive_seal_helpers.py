@@ -15,9 +15,9 @@ from archive_cli_helpers import sealed_measured_source
 from outcome_archive_helpers import NOW, records
 from segment_test_helpers import document, write_private
 
-from buildlimits import outcome_archive_files, outcome_archive_retain
+from buildlimits import outcome_archive_files, outcome_segment_inventory
 from buildlimits.outcome_segments import sealed_meta_name, segment_name
-from buildlimits.outcome_store_sealing import sealed_metadata
+from buildlimits.outcome_store_documents import sealed_metadata
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -156,7 +156,7 @@ def seal_five_rows_once(
     monkeypatch : pytest.MonkeyPatch
         The test's patcher, which owns undoing the replacement.
     """
-    real = outcome_archive_retain.active_history
+    real = outcome_segment_inventory.active_history
     sealed = False
 
     def seal_then_read(
@@ -178,4 +178,4 @@ def seal_five_rows_once(
             seal_five_rows(store_layout)
         return real(path, cutoff=cutoff, on_retry=on_retry)
 
-    monkeypatch.setattr(outcome_archive_retain, "active_history", seal_then_read)
+    monkeypatch.setattr(outcome_segment_inventory, "active_history", seal_then_read)
