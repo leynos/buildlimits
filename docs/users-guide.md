@@ -1304,11 +1304,16 @@ admission layer exists to account for.
   cancellation, restart and worktree checks before merging the change.
 - Rust and Cargo 1.100 or later. An older compiler runs untouched, with
   Trucker's own notice on standard error; it is not a buildlimits fallback.
-- A compiler killed by a signal is reported by Trucker as exit status 1 rather
-  than the original signal. buildlimits preserves the non-zero failure and adds
-  no retry. Clippy's `clippy-driver` workspace wrapper is supported and cached,
-  including replay of its lint diagnostics from a hit; Dylint's driver follows
-  the same wrapper-preservation rule.
+- For a compile Trucker models and caches, a compiler killed by a signal is
+  reported as exit status 1 rather than the original signal. Untouched
+  passthrough paths, such as an unsupported compiler, use `exec` and preserve
+  the compiler's own signal. On a restored incremental session Trucker may
+  retry a compiler that was signalled or exited 101; the retry's result is what
+  buildlimits receives. buildlimits preserves Trucker's final non-zero result
+  and adds no retry of its own. Clippy's `clippy-driver` workspace wrapper is
+  supported and cached, including replay of its lint diagnostics from a hit.
+  Dylint's driver follows the same wrapper-preservation rule; with a prebuilt
+  lint library it is measured through the admitted uncached path.
 - The Trucker store and the build's target directory on one filesystem.
   Trucker detects a mismatch per invocation, prints a notice and compiles
   through the compiler uncached. Health cannot know a build's target and does

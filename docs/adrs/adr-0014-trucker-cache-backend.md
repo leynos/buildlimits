@@ -323,11 +323,14 @@ helper, cancellation, the restart drain and a signalled compiler against the
 pinned release. `tests/test_trucker_linter_real_binary.py` runs Clippy's
 `clippy-driver` workspace wrapper through Trucker: a cold miss, a cached hit
 that replays the lint diagnostic, and a denied lint that fails once without a
-retry. `tests/test_trucker_worktree_restore.py` runs Cargo through
-`build-limits-rustc` and the supervisor, then builds a cold crate, restores it
-in a fresh git worktree, edits the fresh worktree, diverges in the original
-one, and compares every source state with a direct build. These are opt-in
-through `make test-trucker-host`.
+retry. `tests/test_trucker_dylint_real_binary.py` runs Dylint's driver chain
+through the supervisor and Trucker when a prebuilt lint library and local
+rust-clippy checkout are supplied; its non-repository fixture exercises the
+admitted uncached path. `tests/test_trucker_worktree_restore.py` runs Cargo
+through `build-limits-rustc` and the supervisor, then builds a cold crate,
+restores it in a fresh git worktree, edits the fresh worktree, diverges in the
+original one, and compares every source state with a direct build. These are
+opt-in through `make test-trucker-host`.
 
 ## Known risks and limitations
 
@@ -353,15 +356,18 @@ through `make test-trucker-host`.
   buildlimits fallback, and it is not retried.
 - **A compiler older than 1.100 compiles uncached.** Trucker prints its own
   notice. buildlimits does not probe the compiler version on the admission path.
-- **A signalled compiler becomes exit status 1.** Trucker 1.0.1 maps a compiler
-  terminated by a signal to exit status 1 rather than propagating the signal.
-  On a restored incremental session it may also retry a compiler that was
-  signalled or exited 101; both are upstream execution behaviour, not a
-  buildlimits fallback. buildlimits preserves the non-zero failure and adds no
-  retry, but the original signal number is not visible to the supervisor. The
-  host check pins the single-invocation signal path; a restored-session retry
-  is a source-inspected upstream behaviour that this host cannot inject
-  deterministically.
+- **A signalled compiler becomes exit status 1 on modelled compiles.** For a
+  compile Trucker models and caches, Trucker 1.0.1 maps a compiler terminated
+  by a signal to exit status 1 rather than propagating the signal. Untouched
+  passthrough paths, such as an unsupported compiler, use `exec`, so their
+  signal is preserved. On a restored incremental session Trucker may also retry
+  a compiler that was signalled or exited 101; the retry's result replaces the
+  initial one. All of this is upstream execution behaviour, not a buildlimits
+  fallback. buildlimits preserves Trucker's final non-zero result and adds no
+  retry, but it cannot recover the compiler's initial signal or result. The
+  host check pins the single-invocation signal path through a direct scope and
+  through the supervisor; a restored-session retry remains a source-inspected
+  upstream behaviour that this host cannot inject deterministically.
 - **`XDG_CACHE_HOME` is pinned.** It is the supported interface for the store,
   but it is also read by other tools. A build that keeps its own caches under
   that variable will use the supervisor's home.
@@ -372,12 +378,14 @@ through `make test-trucker-host`.
   and inherits the same control group as the measured compiler and collection
   helper; a host with XFS or Btrfs must repeat the placement check with a
   cloned restore.
-- **Dylint execution through Trucker is not measured here.** The existing
-  Dylint host acceptance requires a caller-supplied prebuilt lint library,
-  which this host does not have, so it skips for the same reason. The
-  composition tests preserve the outer driver chain, and Clippy's
-  ``clippy-driver`` chain is measured end to end through Trucker, including a
-  cached hit and a denied lint.
+- **Dylint needs host-supplied prerequisites.** Dylint execution is measured
+  through the supervisor and Trucker with a prebuilt lint library and a local
+  rust-clippy checkout (``DYLINT_LIBRARY_PATH`` and ``DYLINT_CLIPPY_REPO``).
+  The fixture is not a git repository, so Trucker cannot establish a safe key
+  and passes the compile through uncached; the lint diagnostics and a denied
+  lint's failure survive that path. `tests/test_trucker_dylint_real_binary.py`
+  skips when those prerequisites are absent, as does the existing Dylint host
+  acceptance.
 
 ## Goals and non-goals
 

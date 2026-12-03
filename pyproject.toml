@@ -3085,8 +3085,10 @@ reason = "The two opt-in Trucker suites name the same host-check helpers in thei
 
 [[tool.duplication_gate.allow]]
 members = [
+    "tests/test_trucker_dylint_real_binary.py",
     "tests/test_trucker_linter_real_binary.py",
     "tests/test_trucker_real_binary.py",
+    "tests/test_trucker_signal_real_binary.py",
     "tests/test_trucker_worktree_restore.py",
 ]
-reason = "Each settle() call ages a different fixture's source past Trucker's settling rule; the shared call is already the helper, and inlining it would hide when a test must wait."
+reason = "The opt-in Trucker host checks share one arrange and teardown: start the pinned harness, settle a fixture, run Cargo and assert the admitted backend. Each file proves a different host contract (placement and signals, worktree restore, Clippy, Dylint); merging the bodies would hide which contract failed, and the settle() calls age independent fixtures."
