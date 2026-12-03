@@ -392,8 +392,8 @@ Each module owns one decision. This table is the single module inventory.
 | `pool`                                                                             | The token device, read on a thread of its own                                                                                                                                                                                                                                                                                                     |
 | `sccache`, `sccache_cgroup`, `server_watch`                                        | The managed cache's reachability, control-group reads and accounting; `SERVER_DRAIN` release                                                                                                                                                                                                                                                      |
 | `cache_backend`, `cache_backends`, `cache_modes`                                   | The backend protocols, the composition root that turns a mode into adapters, and the vocabulary                                                                                                                                                                                                                                                   |
-| `kache`, `kache_guard`, `compiler_argv`                                            | The kache backend's composition and health; stray-process reports; leading cache-layer removal                                                                                                                                                                                                                                                   |
-| `trucker`, `cache_paths` | The Trucker backend's composition, store resolution and bounded health; shared cache-path checks |
+| `kache`, `kache_guard`, `compiler_argv`                                            | The kache backend's composition and health; stray-process reports; leading cache-layer removal                                                                                                                                                                                                                                                    |
+| `trucker`, `cache_paths`                                                           | The Trucker backend's composition, store resolution and bounded health; shared cache-path checks                                                                                                                                                                                                                                                  |
 | `server_drain`, `drain_ports`, `server_release`                                    | The `SERVER_DRAIN` lifecycle, the narrow ports its command reads, and the attribution rule that selects the groups a visible-work reading releases                                                                                                                                                                                                |
 | `cache_recovery`, `recovery_*`                                                     | The recovery transaction, its barrier, reclamation, trigger and guidance                                                                                                                                                                                                                                                                          |
 | `cache_quiesce`                                                                    | Start-up stop of a live managed cache under the barrier, before the strict accounting                                                                                                                                                                                                                                                             |
@@ -748,12 +748,13 @@ refused control verb must name. `drain_observation` returns a
 `DrainObservation`: a live service's visible compiler trees, or the verified
 stopped-and-empty proof. `accounted_drain` keeps the stricter startup and
 recovery meaning and refuses a live service. `DirectCache` implements the first
-with no cache and `ManagedSccache` implements both; `Kache` and `Trucker` implement only the
-first, and their absence from the second is the type-level statement that an
-in-scope cache has no managed service to drain or stop. The drain, quiesce and
-recovery paths annotate `DetachedCacheBackend`, not `ManagedSccache`, so that
-statement is enforced by the type checker: one of them reaching for a member
-only the sccache adapter has would fail `make typecheck`.
+with no cache and `ManagedSccache` implements both; `Kache` and `Trucker`
+implement only the first, and their absence from the second is the type-level
+statement that an in-scope cache has no managed service to drain or stop. The
+drain, quiesce and recovery paths annotate `DetachedCacheBackend`, not
+`ManagedSccache`, so that statement is enforced by the type checker: one of
+them reaching for a member only the sccache adapter has would fail
+`make typecheck`.
 
 `ManagedSccache` takes a keyword-only `root_counter`, default `None`, which
 resolves `proc_trees.count_children` at call time. It is the seam a test or a
@@ -1965,7 +1966,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `rustc_query_support.py`                  | `cargo_probe` and `temporary_executable` for rustc query and property tests                                                                                                                                      |
 | `rustc_query_timing_shim.py`              | Sibling-adapter timing shim with JSON-line probe records                                                                                                                                                         |
 | `harness_units.py`                        | User-manager readiness, acceptance marks, transient unit control, `stop_units` and unit properties                                                                                                               |
-| `harness_config.py`                       | `KacheSettings`, `TruckerSettings` and `write_config`, the supervisor document a harness runs against                                                                                                                               |
+| `harness_config.py`                       | `KacheSettings`, `TruckerSettings` and `write_config`, the supervisor document a harness runs against                                                                                                            |
 | `admission_operations.py`                 | `StepResult`, `first`, `first_uncancelled`, `cancel` and `step`: the one generated-operation driver both admission property modules sample                                                                       |
 | `groups_helpers.py`                       | `FakeGroups` (with `on_place` and `advance`), a group registry that scripts whether placement succeeds                                                                                                           |
 | `kache_guard_helpers.py`                  | `fake_scope`, the `cache_processes` fixture and `observed_stray` for the stray-process guard                                                                                                                     |
@@ -1976,11 +1977,11 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `fixtures/fake_sccache_statistics.py`     | Fake sccache counter format and statistics-query behaviour                                                                                                                                                       |
 | `test_sccache_real_binary.py`             | Opt-in sccache 0.14.0 acceptance test; `_RefusalProbe` is local to this test and is not shared API                                                                                                               |
 | `test_kache_real_binary.py`               | Opt-in real-kache acceptance test: health, a composed compilation and its miss-then-hit record                                                                                                                   |
-| `trucker_host.py` | Pinned-binary marks, the Cargo fixture and offline build helpers for the opt-in Trucker checks |
-| `trucker_scope.py` | Real Trucker scope helpers: slow compiler, scope launcher, helper watcher, drain and teardown |
-| `fixtures/fake_trucker.py` | The in-scope Trucker stand-in, including a stubborn helper that outlives its wrapper |
-| `test_trucker_real_binary.py` | Opt-in placement, collection-helper, cancellation and restart-drain checks against pinned Trucker |
-| `test_trucker_worktree_restore.py` | Opt-in offline Cargo check through the supervisor: cold miss, fresh-worktree hit, edits and direct oracle |
+| `trucker_host.py`                         | Pinned-binary marks, the Cargo fixture and offline build helpers for the opt-in Trucker checks                                                                                                                   |
+| `trucker_scope.py`                        | Real Trucker scope helpers: slow compiler, scope launcher, helper watcher, drain and teardown                                                                                                                    |
+| `fixtures/fake_trucker.py`                | The in-scope Trucker stand-in, including a stubborn helper that outlives its wrapper                                                                                                                             |
+| `test_trucker_real_binary.py`             | Opt-in placement, collection-helper, cancellation and restart-drain checks against pinned Trucker                                                                                                                |
+| `test_trucker_worktree_restore.py`        | Opt-in offline Cargo check through the supervisor: cold miss, fresh-worktree hit, edits and direct oracle                                                                                                        |
 | `outcome_store_helpers.py`                | Store rows, salts and asynchronous writer outcomes for outcome-store tests                                                                                                                                       |
 | `outcome_test_helpers.py`                 | `cache_key`, `launch_payload`, `clear_gate_event` and `older_document_row`: the row, key and event values the outcome suites build                                                                               |
 | `outcome_version_helpers.py`              | `older_document_row`: an existing row reshaped to an older document's field table, derived from the encoder's own version map                                                                                    |
