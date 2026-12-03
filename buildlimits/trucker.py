@@ -80,7 +80,7 @@ INTERNAL_VARIABLES = frozenset({"TRUCKER_READ", "TRUCKER_LINKER"})
 #: The bounded stages a failed health probe reports. The supervisor journals
 #: the stage through its ordinary cache-fault path, so an operator can tell a
 #: missing client from an unwritable store without reading free-form messages.
-HealthStage = typ.Literal[
+type HealthStage = typ.Literal[
     "client_unresolved",
     "store_unresolved",
     "store_unwritable",

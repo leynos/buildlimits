@@ -3050,3 +3050,20 @@ reason = "Both suites assert the same composition contract against their own bac
 [[tool.duplication_gate.allow]]
 members = ["tests/test_kache_health.py", "tests/test_trucker_health.py"]
 reason = "The two health suites pin the same composition rule against their own adapter: the client resolved when the adapter was built is the one the group runs. Each module names its own constructor and client fixture, and a shared helper would hide which backend a failure belongs to."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_outcome_archive_cli.py",
+    "tests/test_trucker_cache_home.py",
+    "tests/test_trucker_health.py",
+]
+reason = "Each match is one inherited-variable removal before a different contract: an archive store with no home, Trucker's cache-home precedence and its pinned home. A shared helper would hide which variable each test controls."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_adapter_busy.py",
+    "tests/test_adapter_busy_metrics.py",
+    "tests/test_trucker_cache_home.py",
+    "tests/test_trucker_cargo.py",
+]
+reason = "Each match sets one environment variable for its own contract: the busy-retry deadline, its metric variant, Trucker's relative cache home and the fixture's git location marker. The matched text is the setenv call shape, not shared logic."

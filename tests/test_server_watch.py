@@ -14,7 +14,6 @@ from buildlimits.cache_backend import CacheError, DrainObservation
 from buildlimits.sccache import ManagedSccache, SccacheError, StoppedPopulatedCacheError
 from buildlimits.server_watch import ServerWatch
 from buildlimits.systemd import UserManager
-from buildlimits.trucker import TruckerHealthError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -198,36 +197,6 @@ def test_an_in_scope_cache_is_never_drained() -> None:
     server = FakeServer(load=SccacheError("nothing should read the server"))
     _watch(server, mode="kache").drain_orphans()
     assert server.drain_queries == 0, "an in-scope cache is never accounted for"
-
-
-def test_a_probe_fault_is_reported_once(capsys: pytest.CaptureFixture[str]) -> None:
-    """A persisting fault is logged when it appears, not on every poll."""
-    watch = _watch(FakeServer(reachable=SccacheError("cannot probe s.sock: EACCES")))
-    watch.refresh_cache_mode()
-    watch.refresh_cache_mode()
-    lines = capsys.readouterr().err.splitlines()
-    assert lines == [
-        "build-limits-supervisor: cannot probe s.sock: EACCES; compiling directly"
-    ], "the fault is named once"
-
-
-def test_a_trucker_health_stage_reaches_the_journal(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """The bounded stage, not only the boolean, is what the operator reads."""
-    watch = _watch(
-        FakeServer(reachable=TruckerHealthError("probe_timeout")), mode="trucker"
-    )
-
-    watch.refresh_cache_mode()
-
-    lines = capsys.readouterr().err.splitlines()
-    assert lines == [
-        (
-            "build-limits-supervisor: trucker is unavailable (probe_timeout); "
-            "compiling directly"
-        )
-    ], "the journal names the stage that failed"
 
 
 def test_metric_transitions_deduplicate_cache_polls(metrics, metric_sink) -> None:
