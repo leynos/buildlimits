@@ -73,6 +73,18 @@ class TruckerSettings:
 
 
 @dc.dataclass(frozen=True, slots=True)
+class HarnessOptions:
+    """Feature settings shared by the isolated systemd scenarios."""
+
+    cache_recovery: str = "starved"
+    cache_outcomes: str = "off"
+    #: Seconds a terminated group gets before escalation. A scenario that
+    #: observes a helper outliving its wrapper needs a grace long enough to
+    #: read the retained token before the helper is killed.
+    cancel_grace_seconds: float = 2.0
+
+
+@dc.dataclass(frozen=True, slots=True)
 class BackendSettings:
     """The one cache backend a harness composes.
 

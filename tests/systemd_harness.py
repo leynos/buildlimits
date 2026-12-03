@@ -9,7 +9,6 @@ it created.
 """
 
 import contextlib
-import dataclasses as dc
 import os
 import shutil
 import subprocess
@@ -22,6 +21,7 @@ from pathlib import Path
 from cache_outcome_harness import CacheOutcomeHarnessMixin
 from cached_unit_files import CachedUnits
 from harness_config import BackendSettings as BackendSettings
+from harness_config import HarnessOptions as HarnessOptions
 from harness_config import KacheSettings as KacheSettings
 from harness_config import TruckerSettings as TruckerSettings
 from harness_config import write_config
@@ -67,18 +67,6 @@ __all__ = [
     "user_manager_available",
     "wait_for",
 ]
-
-
-@dc.dataclass(frozen=True, slots=True)
-class HarnessOptions:
-    """Feature settings shared by the isolated systemd scenarios."""
-
-    cache_recovery: str = "starved"
-    cache_outcomes: str = "off"
-    #: Seconds a terminated group gets before escalation. A scenario that
-    #: observes a helper outliving its wrapper needs a grace long enough to
-    #: read the retained token before the helper is killed.
-    cancel_grace_seconds: float = 2.0
 
 
 _DEFAULT_HARNESS_OPTIONS = HarnessOptions()
