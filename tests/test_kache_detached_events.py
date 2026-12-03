@@ -89,6 +89,11 @@ class _InScopeServer:
         """Every accepted compilation runs inside the group's own scope."""
         return True
 
+    @property
+    def may_start_unowned_daemon(self) -> bool:
+        """Report that the guard has no subject in these scenarios."""
+        return False
+
     def is_reachable(self) -> bool:
         """Report the scripted health reading, counting the poll."""
         self.health_queries += 1

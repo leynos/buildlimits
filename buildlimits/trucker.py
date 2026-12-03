@@ -33,8 +33,9 @@ provides neither ``stats --json`` nor a version command. The probe therefore
 runs the client with no arguments, which the supported revision answers with
 its usage text and status 2 without touching the store, and checks that text
 before accepting the binary. A probe that does not answer that way, a client
-that cannot be resolved, and a store that cannot be written all read as
-unavailable, so the build compiles directly.
+that cannot be resolved, and a store that cannot be written each fail health
+with a bounded stage, so the build compiles directly and the supervisor's
+journal names which part of the contract failed.
 
 Caching requires Rust and Cargo 1.100 or later; an older compiler runs
 untouched. The store and the build's target directory must share a filesystem;
@@ -50,6 +51,7 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] - a fixed argume
 import typing as typ
 
 from buildlimits import cache_paths
+from buildlimits.cache_backend import CacheError
 from buildlimits.cache_paths import STATUS_TIMEOUT_SECONDS
 
 if typ.TYPE_CHECKING:
@@ -74,6 +76,35 @@ INTERNAL_VARIABLES = frozenset({"TRUCKER_READ", "TRUCKER_LINKER"})
 
 # ``STATUS_TIMEOUT_SECONDS`` is shared with kache through ``cache_paths``: both
 # probes run on every admission cycle and must not hold the supervisor open.
+
+#: The bounded stages a failed health probe reports. The supervisor journals
+#: the stage through its ordinary cache-fault path, so an operator can tell a
+#: missing client from an unwritable store without reading free-form messages.
+HealthStage = typ.Literal[
+    "client_unresolved",
+    "store_unresolved",
+    "store_unwritable",
+    "usage_mismatch",
+    "probe_timeout",
+    "probe_failed",
+]
+
+
+class TruckerHealthError(CacheError):
+    """Trucker cannot serve, with the bounded stage that failed.
+
+    Attributes
+    ----------
+    stage : HealthStage
+        Which part of the health contract failed: the client did not resolve,
+        the cache home or its store could not be named or written, the client
+        answered with the wrong usage, or the probe timed out or could not run.
+    """
+
+    def __init__(self, stage: HealthStage) -> None:
+        """Record the stage and the operator-facing line the supervisor logs."""
+        super().__init__(f"trucker is unavailable ({stage})")
+        self.stage = stage
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -101,6 +132,9 @@ class Trucker:
     in_scope_work : bool
         Always ``True``: Trucker runs the compiler as a child of the wrapper
         inside the group's scope.
+    may_start_unowned_daemon : bool
+        Always ``False``: Trucker has no daemon start path, and the helpers it
+        starts remain children of the group's own scope.
     resolved_executable : str or None
         The file the configured client resolved to when the adapter was built,
         or ``None`` when nothing runnable matched.
@@ -115,6 +149,7 @@ class Trucker:
 
     name: str = dc.field(init=False, default="trucker")
     in_scope_work: bool = dc.field(init=False, default=True)
+    may_start_unowned_daemon: bool = dc.field(init=False, default=False)
     resolved_executable: str | None = dc.field(init=False, default=None)
     resolved_cache_home: Path | None = dc.field(init=False, default=None)
 
@@ -255,35 +290,45 @@ class Trucker:
         command surface this backend was written against; it does not identify
         a release, because the inspected dispatch has no version command.
 
-        Every failure is reported as unavailable rather than raised, because
-        the build can still compile directly.
+        A failure is raised rather than returned, because the supervisor's
+        ordinary cache-fault path journals the exception message and the build
+        still compiles directly. The bounded stage in that message is what
+        tells an operator whether the client, the store or the probe failed.
 
         Returns
         -------
         bool
-            ``False`` when the client cannot be run, the store is unusable or
-            the client does not answer as the supported release does.
+            ``True`` when all three parts hold.
+
+        Raises
+        ------
+        TruckerHealthError
+            Naming the first part of the contract that failed.
 
         Examples
         --------
-        >>> Trucker("/nonexistent/trucker").is_reachable()
-        False
+        >>> try:
+        ...     Trucker("/nonexistent/trucker").is_reachable()
+        ... except TruckerHealthError as error:
+        ...     error.stage
+        'client_unresolved'
         """
         client = self._client()
         if client is None:
-            return False
+            raise TruckerHealthError("client_unresolved")
         store = self.store_dir()
         if store is None:
             # Health cannot name a store to pin into the group, so it must not
             # approve composition.
-            return False
+            raise TruckerHealthError("store_unresolved")
         if not cache_paths.is_writable(store):
-            return False
-        return _answers_usage(client)
+            raise TruckerHealthError("store_unwritable")
+        _require_usage(client)
+        return True
 
 
-def _answers_usage(client: str) -> bool:
-    """Run the bounded usage probe and read its answer.
+def _require_usage(client: str) -> None:
+    """Run the bounded usage probe and require its answer.
 
     Parameters
     ----------
@@ -291,11 +336,12 @@ def _answers_usage(client: str) -> bool:
         The resolved client, as :func:`buildlimits.cache_paths.resolved_client`
         returned it, so the probe runs the same file the group will.
 
-    Returns
-    -------
-    bool
-        ``True`` only when the client exits with the supported usage status
-        and prints the supported usage marker.
+    Raises
+    ------
+    TruckerHealthError
+        With ``usage_mismatch`` when the client answers with the wrong status
+        or text, ``probe_timeout`` when it does not answer in time, or
+        ``probe_failed`` when it cannot be run at all.
     """
     env = {
         key: value for key, value in os.environ.items() if key not in INTERNAL_VARIABLES
@@ -313,6 +359,9 @@ def _answers_usage(client: str) -> bool:
             timeout=STATUS_TIMEOUT_SECONDS,
             env=env,
         )
-    except OSError, subprocess.TimeoutExpired:
-        return False
-    return finished.returncode == USAGE_STATUS and USAGE_MARKER in finished.stderr
+    except subprocess.TimeoutExpired as error:
+        raise TruckerHealthError("probe_timeout") from error
+    except OSError as error:
+        raise TruckerHealthError("probe_failed") from error
+    if finished.returncode != USAGE_STATUS or USAGE_MARKER not in finished.stderr:
+        raise TruckerHealthError("usage_mismatch")

@@ -124,15 +124,16 @@ class Strays:
 
 
 def guarded(groups: Groups) -> bool:
-    """Report whether this configuration can start a kache daemon in a scope.
+    """Report whether this configuration can start an unowned daemon in a scope.
 
-    The reading looks for kache executables, so it is taken only when kache is
-    the composed backend. Trucker's helpers are also started inside a group,
-    but they inherit its control group and carry no unowned daemon, so there
-    is nothing for this guard to report; ``direct`` caches nothing and the
-    detached backend's work lives in its own service. Reading the slice for
-    processes another mode cannot start would present an unrelated kache
-    process as a fault of this supervisor.
+    The reading looks for kache executables, so it is taken only when the
+    composed backend reports that a client may start an unowned daemon.
+    Trucker's helpers are also started inside a group, but they inherit its
+    control group and carry no unowned daemon, so there is nothing for this
+    guard to report; ``direct`` caches nothing and the detached backend's work
+    lives in its own service. Reading the slice for processes another mode
+    cannot start would present an unrelated kache process as a fault of this
+    supervisor.
 
     Parameters
     ----------
@@ -144,7 +145,7 @@ def guarded(groups: Groups) -> bool:
     bool
         ``True`` when the slice must be read for stray kache processes.
     """
-    return groups.backend.in_scope_work and groups.backend.name == "kache"
+    return groups.backend.may_start_unowned_daemon
 
 
 def refresh_guard(groups: Groups) -> None:

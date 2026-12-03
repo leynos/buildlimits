@@ -99,6 +99,30 @@ def test_the_mode_table_and_the_selected_adapter_agree(mode: str) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("sccache", False),
+        ("kache", True),
+        ("trucker", False),
+        ("direct", False),
+    ],
+    ids=["sccache", "kache", "trucker", "direct"],
+)
+def test_only_kache_may_start_an_unowned_daemon(mode: str, expected: bool) -> None:
+    """The guard's capability belongs to the adapter that can start the daemon."""
+    settings = SupervisorConfig(cache_mode=mode)
+    if mode == "kache":
+        settings = SupervisorConfig(
+            cache_mode=mode, kache_socket=Path("/run/kache/kache.sock")
+        )
+    composition = cache_backends.select(settings, MANAGER).composition
+
+    assert composition.may_start_unowned_daemon is expected, (
+        f"{mode}: the adapter's daemon-start capability is wrong"
+    )
+
+
 def test_the_composed_client_is_the_resolved_one(tmp_path: Path) -> None:
     """A configured client is resolved once and composed as that file.
 

@@ -157,6 +157,12 @@ the process tree of the build that started Cargo rather than to the compiler
 group whose store it collects. It may therefore outlive that group. The
 containment claim is limited to the wrapper's own helpers.
 
+`CacheBackend` states the distinction as `may_start_unowned_daemon`: true for
+kache, whose client can fork `kache-engine daemon run` inside a group, and
+false for Trucker, sccache and direct. `kache_guard.guarded` reads that
+capability instead of the backend's name, so an in-scope backend cannot be
+mistaken for the one that can leave a daemon outside the scope.
+
 The supervisor terminates a group's remaining processes when its leader exits,
 as it does for every group. That termination is what bounds a helper's life
 after a normal completion: a collection that is still running when the wrapper
@@ -232,6 +238,12 @@ makes the group compile directly with
 `trucker is unavailable; compiling without the cache` on standard error and
 `direct_fallback` as its `cache_path`. A compiler failure is never retried
 through another path.
+
+A failed check raises `TruckerHealthError` with one bounded stage:
+`client_unresolved`, `store_unresolved`, `store_unwritable`, `usage_mismatch`,
+`probe_timeout` or `probe_failed`. The supervisor's ordinary cache-fault path
+journals `<stage>; compiling directly`, so the fallback reason is visible
+without reading free-form probe output.
 
 ### Status, metrics and journal
 

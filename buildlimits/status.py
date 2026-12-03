@@ -204,11 +204,11 @@ def _group_documents(supervisor: Supervisor, now: float) -> list[dict[str, objec
 def _stray_kache_processes(supervisor: Supervisor) -> list[int]:
     """Read the current stray kache processes, when this mode can have any.
 
-    Only kache has an unowned daemon that its client can start inside an
-    admitted group, so only a kache supervisor can leave one behind there;
-    every other mode reports an empty list without touching ``/proc`` or the
-    slice. The read is taken here rather than reused from the last poll because
-    status is an operator asking *now*.
+    Only a backend whose client can start an unowned daemon inside an admitted
+    group can leave one behind there, so only that backend's supervisor reads
+    the slice; every other mode reports an empty list without touching
+    ``/proc``. The read is taken here rather than reused from the last poll
+    because status is an operator asking *now*.
 
     Returns
     -------

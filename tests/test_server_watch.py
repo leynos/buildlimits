@@ -10,10 +10,11 @@ from cache_recovery_helpers import fixture_cgroup
 from test_ports import FakeRunner
 
 from buildlimits.admission import Admission, GroupState, ReturnToken
-from buildlimits.cache_backend import DrainObservation
+from buildlimits.cache_backend import CacheError, DrainObservation
 from buildlimits.sccache import ManagedSccache, SccacheError, StoppedPopulatedCacheError
 from buildlimits.server_watch import ServerWatch
 from buildlimits.systemd import UserManager
+from buildlimits.trucker import TruckerHealthError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -32,11 +33,12 @@ class FakeServer:
     """
 
     load: int | SccacheError = 0
-    reachable: bool | SccacheError = True
+    reachable: bool | CacheError = True
     unit: str = "s.service"
     stopped: bool = False
     drain_queries: int = 0
     in_scope_work: bool = False
+    may_start_unowned_daemon: bool = False
 
     def drain_observation(self) -> DrainObservation:
         """Report the scripted load without requiring a stopped service.
@@ -84,7 +86,7 @@ class FakeServer:
 
     def is_reachable(self) -> bool:
         """Return or raise the scripted reachability."""
-        if isinstance(self.reachable, SccacheError):
+        if isinstance(self.reachable, CacheError):
             raise self.reachable
         return self.reachable
 
@@ -207,6 +209,25 @@ def test_a_probe_fault_is_reported_once(capsys: pytest.CaptureFixture[str]) -> N
     assert lines == [
         "build-limits-supervisor: cannot probe s.sock: EACCES; compiling directly"
     ], "the fault is named once"
+
+
+def test_a_trucker_health_stage_reaches_the_journal(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The bounded stage, not only the boolean, is what the operator reads."""
+    watch = _watch(
+        FakeServer(reachable=TruckerHealthError("probe_timeout")), mode="trucker"
+    )
+
+    watch.refresh_cache_mode()
+
+    lines = capsys.readouterr().err.splitlines()
+    assert lines == [
+        (
+            "build-limits-supervisor: trucker is unavailable (probe_timeout); "
+            "compiling directly"
+        )
+    ], "the journal names the stage that failed"
 
 
 def test_metric_transitions_deduplicate_cache_polls(metrics, metric_sink) -> None:

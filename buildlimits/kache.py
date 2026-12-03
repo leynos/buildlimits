@@ -102,6 +102,10 @@ class Kache:
     in_scope_work : bool
         Always ``True``: kache runs the compiler as a child of the wrapper
         inside the group's scope.
+    may_start_unowned_daemon : bool
+        Always ``True``: a client with no listening daemon forks
+        ``kache-engine daemon run`` inside the group's scope, and that daemon
+        can outlive the compile.
     resolved_executable : str or None
         The file the configured client resolved to when the adapter was built,
         or ``None`` when nothing runnable matched.
@@ -113,6 +117,7 @@ class Kache:
 
     name: str = dc.field(init=False, default="kache")
     in_scope_work: bool = dc.field(init=False, default=True)
+    may_start_unowned_daemon: bool = dc.field(init=False, default=True)
     resolved_executable: str | None = dc.field(init=False, default=None)
 
     def __post_init__(self) -> None:

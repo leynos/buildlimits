@@ -11,6 +11,7 @@ mechanics: a covered process is never reported, an uncovered one always is,
 and a status query must not consume the journal line the next poll owes.
 """
 
+import dataclasses as dc
 import selectors
 import subprocess
 import typing as typ
@@ -253,6 +254,46 @@ def test_the_guard_reads_only_for_a_kache_that_composes_in_scope(
     groups = _groups(selector, cache_mode, in_scope=in_scope)
     assert kache_guard.guarded(groups) is expected, (
         "the read is skipped for every backend that cannot start kache in a scope"
+    )
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _CapabilityBackend:
+    """A backend whose name and daemon-start capability are set independently."""
+
+    name: str
+    may_start_unowned_daemon: bool
+    in_scope_work: bool = True
+
+
+@pytest.mark.parametrize(
+    ("name", "capability", "expected"),
+    [
+        ("trucker", True, True),
+        ("kache", False, False),
+    ],
+    ids=["capability-with-another-name", "kache-name-without-capability"],
+)
+def test_the_guard_reads_the_capability_not_the_name(
+    selector: selectors.BaseSelector,
+    name: str,
+    capability: bool,
+    expected: bool,
+) -> None:
+    """A name alone must not decide whether the slice is read for strays."""
+    backend = typ.cast(
+        "CacheBackend", _CapabilityBackend(name, may_start_unowned_daemon=capability)
+    )
+    groups = Groups(
+        SupervisorConfig(cache_mode="direct"),
+        typ.cast("UserManager", object()),
+        selector,
+        lambda: 0.0,
+        backend,
+    )
+
+    assert kache_guard.guarded(groups) is expected, (
+        f"the guard must follow the capability, not the {name!r} name"
     )
 
 

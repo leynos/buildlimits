@@ -741,10 +741,11 @@ it is given.
 `CacheBackend` is what admission needs: `compose(argv, env)` returns the
 composed vector and environment, `is_reachable()` answers health,
 `fallback_notice()` words the line an uncached build sees, `name` provides the
-journal and status wording, and `in_scope_work` states the capability.
-`DetachedCacheBackend` adds the lifecycle only a detached backend has:
-`accounted_drain`, `drain_observation`, `stop`, `start` and the `unit` a
-refused control verb must name. `drain_observation` returns a
+journal and status wording, `in_scope_work` states whether accepted work stays
+in the group's scope, and `may_start_unowned_daemon` states whether a client
+can leave a daemon outside it. `DetachedCacheBackend` adds the lifecycle only a
+detached backend has: `accounted_drain`, `drain_observation`, `stop`, `start`
+and the `unit` a refused control verb must name. `drain_observation` returns a
 `DrainObservation`: a live service's visible compiler trees, or the verified
 stopped-and-empty proof. `accounted_drain` keeps the stricter startup and
 recovery meaning and refuses a live service. `DirectCache` implements the first
@@ -785,11 +786,13 @@ reading with visible compiler roots, and neither performs I/O.
 projects it once into `Admission(cache_detached=...)`, and the `SERVER_DRAIN`
 state it gates is likewise read from that value rather than from a mode string,
 so a backend that cannot leave work behind cannot reach it.
-`kache_guard.guarded` reads the same capability to decide whether the
-compilers' slice needs reading for stray cache processes. The start-up quiesce,
-`drain_orphans` and the recovery transaction have only a mode string at the
-point they run, so they consult `is_detached_mode`; a backend that is in scope
-never enters them, because the same table gives that mode `in_scope_work=True`.
+`kache_guard.guarded` reads `may_start_unowned_daemon`, which is true only for
+kache, to decide whether the compilers' slice needs reading for stray cache
+processes; the decision follows the adapter, not a mode string. The start-up
+quiesce, `drain_orphans` and the recovery transaction have only a mode string
+at the point they run, so they consult `is_detached_mode`; a backend that is in
+scope never enters them, because the same table gives that mode
+`in_scope_work=True`.
 
 To add a backend:
 
@@ -810,10 +813,11 @@ To add a backend:
    version command, because the inspected release has none of the latter two in
    a form health may read.
 5. If the backend can start a cache process inside a group, extend the guard
-   only if that process can leave the group's own accounting. Trucker's helpers
-   inherit the scope, so they need no stray-process reading; kache's unowned
-   daemon does. `kache_guard` names kache because its executable test is
-   kache's.
+   only if that process can leave the group's own accounting. Report that as
+   the adapter's `may_start_unowned_daemon` capability rather than by naming
+   the backend; Trucker's helpers inherit the scope, so they need no
+   stray-process reading, while kache's unowned daemon does. `kache_guard`'s
+   executable test remains kache's.
 6. Record the decision in an ADR and link it from the design documents. Pin
    the releases the in-scope claim was measured against; a cache that changes
    its process model must not be adopted by a version bump alone.

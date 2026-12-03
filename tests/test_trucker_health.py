@@ -21,7 +21,12 @@ from pathlib import Path
 import pytest
 
 from buildlimits.cache_paths import resolved_client, xdg_cache_home
-from buildlimits.trucker import STATUS_TIMEOUT_SECONDS, USAGE_STATUS, Trucker
+from buildlimits.trucker import (
+    STATUS_TIMEOUT_SECONDS,
+    USAGE_STATUS,
+    Trucker,
+    TruckerHealthError,
+)
 
 
 def _launcher(directory: Path, *, name: str = "trucker") -> Path:
@@ -64,6 +69,19 @@ def _client_and_home(tmp_path: Path, *, directory: bool = True) -> tuple[str, Pa
     if directory:
         cache_home.mkdir()
     return str(client), cache_home
+
+
+def _unavailable(trucker: Trucker) -> str:
+    """Require health to fail and return the bounded stage it named.
+
+    Returns
+    -------
+    str
+        The stage carried by the raised :class:`TruckerHealthError`.
+    """
+    with pytest.raises(TruckerHealthError) as raised:
+        trucker.is_reachable()
+    return raised.value.stage
 
 
 def test_a_bare_name_is_resolved_on_the_supervisors_path(
@@ -136,7 +154,9 @@ def test_a_client_installed_after_startup_is_picked_up(
     monkeypatch.setenv("PATH", str(tmp_path))
 
     trucker = Trucker("trucker", cache_home=cache_home)
-    assert not trucker.is_reachable(), "the client is not installed yet"
+    assert _unavailable(trucker) == "client_unresolved", (
+        "the client is not installed yet"
+    )
 
     _launcher(bindir)
     monkeypatch.setenv("PATH", str(bindir))
@@ -175,9 +195,9 @@ def test_a_name_that_does_not_resolve_is_unavailable(
     cache_home = tmp_path / "cache"
     cache_home.mkdir()
 
-    assert not Trucker("trucker", cache_home=cache_home).is_reachable(), (
-        "a missing client is unavailable"
-    )
+    assert _unavailable(Trucker("trucker", cache_home=cache_home)) == (
+        "client_unresolved"
+    ), "a missing client is unavailable"
 
 
 def test_a_client_that_is_not_executable_is_unavailable(tmp_path: Path) -> None:
@@ -185,8 +205,18 @@ def test_a_client_that_is_not_executable_is_unavailable(tmp_path: Path) -> None:
     client, cache_home = _client_and_home(tmp_path)
     Path(client).chmod(0o644)
 
-    assert not Trucker(client, cache_home=cache_home).is_reachable(), (
-        "a file the supervisor cannot execute is not a usable client"
+    assert _unavailable(Trucker(client, cache_home=cache_home)) == (
+        "client_unresolved"
+    ), "a file the supervisor cannot execute is not a usable client"
+
+
+def test_a_client_that_cannot_execute_is_unavailable(tmp_path: Path) -> None:
+    """A file with the execute bit but no valid program fails at the probe."""
+    client, cache_home = _client_and_home(tmp_path)
+    Path(client).write_text("not a program\n", encoding="ascii")
+
+    assert _unavailable(Trucker(client, cache_home=cache_home)) == "probe_failed", (
+        "a file the kernel cannot execute is not a usable client"
     )
 
 
@@ -195,7 +225,7 @@ def test_an_unusable_store_is_unavailable(tmp_path: Path) -> None:
     client, cache_home = _client_and_home(tmp_path, directory=False)
     cache_home.write_text("not a directory", encoding="ascii")
 
-    assert not Trucker(client, cache_home=cache_home).is_reachable(), (
+    assert _unavailable(Trucker(client, cache_home=cache_home)) == "store_unwritable", (
         "a store that cannot be created makes the cache unavailable"
     )
 
@@ -212,7 +242,7 @@ def test_health_checks_the_store_under_the_cache_home(tmp_path: Path) -> None:
     assert trucker.store_dir() == cache_home / "trucker", (
         "Trucker appends its own store directory to the cache home"
     )
-    assert not trucker.is_reachable(), (
+    assert _unavailable(trucker) == "store_unwritable", (
         "the file where the store must be is not a writable store"
     )
 
@@ -240,7 +270,9 @@ def test_a_client_that_does_not_answer_usage_is_unavailable(
     cache_home = tmp_path / "cache"
     cache_home.mkdir()
 
-    assert not Trucker(str(client), cache_home=cache_home).is_reachable(), why
+    assert _unavailable(Trucker(str(client), cache_home=cache_home)) == (
+        "usage_mismatch"
+    ), why
 
 
 def test_the_probe_is_bounded(tmp_path: Path) -> None:
@@ -250,10 +282,13 @@ def test_the_probe_is_bounded(tmp_path: Path) -> None:
     cache_home.mkdir()
 
     started = time.monotonic()
-    reachable = Trucker(str(client), cache_home=cache_home).is_reachable()
+    with pytest.raises(TruckerHealthError) as raised:
+        Trucker(str(client), cache_home=cache_home).is_reachable()
     elapsed = time.monotonic() - started
 
-    assert not reachable, "a probe that never answers is not a usable client"
+    assert raised.value.stage == "probe_timeout", (
+        "a probe that never answers is not a usable client"
+    )
     assert elapsed < STATUS_TIMEOUT_SECONDS + 5.0, (
         f"the probe returned in {elapsed:.1f}s, so it is bounded by its own "
         f"{STATUS_TIMEOUT_SECONDS}s timeout"
@@ -345,7 +380,7 @@ def test_without_an_absolute_cache_home_the_client_is_unavailable(
     trucker = Trucker(str(client))
 
     assert trucker.store_dir() is None, "no home means no store to check"
-    assert not trucker.is_reachable(), (
+    assert _unavailable(trucker) == "store_unresolved", (
         "composing a group whose store health cannot name would be unchecked"
     )
 
@@ -363,9 +398,9 @@ def test_a_relative_cache_home_is_refused(
     assert xdg_cache_home(Path("relative"), {}) is None, (
         "a relative configured home is refused for the same reason"
     )
-    assert not Trucker(str(client), cache_home=Path("relative")).is_reachable(), (
-        "the refusal reaches health"
-    )
+    assert _unavailable(Trucker(str(client), cache_home=Path("relative"))) == (
+        "store_unresolved"
+    ), "the refusal reaches health"
 
 
 def test_the_configured_cache_home_reaches_every_group(
