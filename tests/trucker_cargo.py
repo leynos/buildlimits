@@ -22,6 +22,8 @@ from pathlib import Path
 
 from harness_processes import journal_records
 
+from buildlimits import cache_paths
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -147,11 +149,7 @@ def _git_environment() -> dict[str, str]:
         The inherited environment without the variables that would redirect
         the command to another repository.
     """
-    return {
-        key: value
-        for key, value in os.environ.items()
-        if key not in _GIT_LOCATION_VARIABLES
-    }
+    return cache_paths.environment_without(os.environ, _GIT_LOCATION_VARIABLES)
 
 
 def _git(repository: Path, *arguments: str) -> None:

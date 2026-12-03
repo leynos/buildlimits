@@ -241,11 +241,7 @@ class Trucker:
         # either one would make the launched wrapper act as a reader or a
         # linker instead of a compiler. Public TRUCKER_* settings, including
         # TRUCKER_CACHE_SIZE, are still forwarded.
-        composed = {
-            key: value
-            for key, value in composed.items()
-            if key not in INTERNAL_VARIABLES
-        }
+        composed = cache_paths.environment_without(composed, INTERNAL_VARIABLES)
         home = self.resolved_cache_home
         if home is not None:
             # The group must write the store health checked; otherwise the
@@ -327,6 +323,51 @@ class Trucker:
         return True
 
 
+def _probe_environment() -> dict[str, str]:
+    """Return the environment the usage probe runs with.
+
+    Returns
+    -------
+    dict[str, str]
+        The supervisor's environment without Trucker's internal helper
+        variables.
+    """
+    return cache_paths.environment_without(os.environ, INTERNAL_VARIABLES)
+
+
+def _run_usage_probe(client: str) -> subprocess.CompletedProcess[str]:
+    """Run the bounded usage probe and translate execution faults to stages.
+
+    Returns
+    -------
+    subprocess.CompletedProcess[str]
+        The client's completed invocation, whatever its status.
+
+    Raises
+    ------
+    TruckerHealthError
+        With ``probe_timeout`` when the client does not answer in time, or
+        ``probe_failed`` when it cannot be run at all.
+    """
+    try:
+        return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argument vector.
+            [client],
+            capture_output=True,
+            text=True,
+            # Undecodable output must arrive as a string the marker test
+            # rejects, not as a UnicodeDecodeError that faults the tick.
+            errors="replace",
+            check=False,
+            stdin=subprocess.DEVNULL,
+            timeout=STATUS_TIMEOUT_SECONDS,
+            env=_probe_environment(),
+        )
+    except subprocess.TimeoutExpired as error:
+        raise TruckerHealthError("probe_timeout") from error
+    except OSError as error:
+        raise TruckerHealthError("probe_failed") from error
+
+
 def _require_usage(client: str) -> None:
     """Run the bounded usage probe and require its answer.
 
@@ -343,25 +384,6 @@ def _require_usage(client: str) -> None:
         or text, ``probe_timeout`` when it does not answer in time, or
         ``probe_failed`` when it cannot be run at all.
     """
-    env = {
-        key: value for key, value in os.environ.items() if key not in INTERNAL_VARIABLES
-    }
-    try:
-        finished = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argument vector.
-            [client],
-            capture_output=True,
-            text=True,
-            # Undecodable output must arrive as a string the marker test
-            # rejects, not as a UnicodeDecodeError that faults the tick.
-            errors="replace",
-            check=False,
-            stdin=subprocess.DEVNULL,
-            timeout=STATUS_TIMEOUT_SECONDS,
-            env=env,
-        )
-    except subprocess.TimeoutExpired as error:
-        raise TruckerHealthError("probe_timeout") from error
-    except OSError as error:
-        raise TruckerHealthError("probe_failed") from error
+    finished = _run_usage_probe(client)
     if finished.returncode != USAGE_STATUS or USAGE_MARKER not in finished.stderr:
         raise TruckerHealthError("usage_mismatch")

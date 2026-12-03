@@ -242,14 +242,14 @@ def test_an_emptied_in_scope_group_emits_no_server_drain_release(
 
 
 @IN_SCOPE
-def test_a_starved_in_scope_pool_never_opens_a_recovery(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # pytest resolves one fixture per parameter.
+def test_a_starved_in_scope_pool_never_opens_a_recovery(
     cache_mode: str,
-    metrics: Metrics,
-    metric_sink: RecordingSink,
+    telemetry: tuple[Metrics, RecordingSink],
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Even the strongest detached proof opens nothing in an in-scope mode."""
+    metrics, metric_sink = telemetry
     state = CacheState()
     root = tmp_path / cache_mode
     machine = _machine(root, cache_mode, metrics, state)
@@ -304,15 +304,12 @@ def test_status_names_the_in_scope_backend_and_no_managed_service(
 
 
 @IN_SCOPE
-@pytest.mark.parametrize(
-    ("cached", "path"), [(True, "cached"), (False, "direct_fallback")]
-)
-def test_an_admitted_in_scope_request_names_its_backend(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # pytest resolves one fixture per parameter.
+@pytest.mark.parametrize("cached", [True, False], ids=["cached", "fallback"])
+def test_an_admitted_in_scope_request_names_its_backend(
     cache_mode: str,
     owned: contextlib.ExitStack,
     telemetry: tuple[Metrics, RecordingSink],
     cached: bool,
-    path: str,
 ) -> None:
     """The metric says which cache served the build, not only how it went."""
     emitter, sink = telemetry
@@ -327,7 +324,8 @@ def test_an_admitted_in_scope_request_names_its_backend(  # pylint: disable=too-
     assert record["BUILD_LIMITS_CACHE_BACKEND"] == cache_mode, (
         "the backend is a field of its own, so cache_path keeps its meaning"
     )
-    assert record["BUILD_LIMITS_CACHE_PATH"] == path, record
+    expected = "cached" if cached else "direct_fallback"
+    assert record["BUILD_LIMITS_CACHE_PATH"] == expected, record
 
 
 @IN_SCOPE

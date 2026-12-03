@@ -65,6 +65,31 @@ def is_writable(directory: Path) -> bool:
         return False
 
 
+def environment_without(
+    env: cabc.Mapping[str, str], names: cabc.Container[str]
+) -> dict[str, str]:
+    """Return a copy of an environment without the named variables.
+
+    Parameters
+    ----------
+    env : Mapping[str, str]
+        The environment to copy.
+    names : Container[str]
+        The variables to leave out.
+
+    Returns
+    -------
+    dict[str, str]
+        The remaining variables.
+
+    Examples
+    --------
+    >>> environment_without({"PATH": "/bin", "TRUCKER_READ": "x"}, {"TRUCKER_READ"})
+    {'PATH': '/bin'}
+    """
+    return {key: value for key, value in env.items() if key not in names}
+
+
 def resolved_client(executable: str) -> str | None:
     """Resolve a configured cache client on the supervisor's own ``PATH``.
 

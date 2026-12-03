@@ -24,12 +24,13 @@ remove the entry this sequence expects to restore and report a cache miss the
 cache never had the chance to serve.
 """
 
+import dataclasses as dc
 import os
 import typing as typ
 from pathlib import Path
 
 import pytest
-from harness_config import TruckerSettings
+from harness_config import BackendSettings, TruckerSettings
 from harness_units import systemd_user_marks
 from systemd_harness import Harness
 from trucker_cargo import (
@@ -95,14 +96,26 @@ def _outcomes(cache_home: Path) -> list[str]:
     return fixture_outcomes(store_log(cache_home))
 
 
-def _cold_and_restored(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # the fixture's paths, tools and environment travel together.
-    repository: Path,
-    fresh: Path,
-    cargo: str,
-    env: cabc.Mapping[str, str],
-    cache_home: Path,
-) -> None:
+@dc.dataclass(frozen=True, slots=True)
+class _Fixture:
+    """The repository, worktrees, toolchain and environment one check drives."""
+
+    repository: Path
+    fresh: Path
+    cargo: str
+    env: cabc.Mapping[str, str]
+    cache_home: Path
+
+
+def _cold_and_restored(fixture: _Fixture) -> None:
     """Require a stored cold miss and a fresh-worktree hit."""
+    repository, fresh, cargo, env = (
+        fixture.repository,
+        fixture.fresh,
+        fixture.cargo,
+        fixture.env,
+    )
+    cache_home = fixture.cache_home
     settle()
     build_offline(cargo, repository, env)
     assert run_fixture(repository, env) == "1", "the cold build prints its value"
@@ -118,14 +131,15 @@ def _cold_and_restored(  # pylint: disable=too-many-arguments,too-many-positiona
     )
 
 
-def _edited_worktrees(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # the fixture's paths, tools and environment travel together.
-    repository: Path,
-    fresh: Path,
-    cargo: str,
-    env: cabc.Mapping[str, str],
-    cache_home: Path,
-) -> None:
+def _edited_worktrees(fixture: _Fixture) -> None:
     """Require the first and divergent edits to compile separately."""
+    repository, fresh, cargo, env = (
+        fixture.repository,
+        fixture.fresh,
+        fixture.cargo,
+        fixture.env,
+    )
+    cache_home = fixture.cache_home
     set_value(fresh, "2")
     settle()
     before_first = len(_outcomes(cache_home))
@@ -217,8 +231,10 @@ def test_real_trucker_restores_a_fresh_worktree_and_keeps_edits_distinct(
     cache_home.mkdir()
     harness = Harness(
         1,
-        trucker=TruckerSettings(
-            enabled=True, executable=trucker, cache_home=cache_home
+        backend=BackendSettings(
+            trucker=TruckerSettings(
+                enabled=True, executable=trucker, cache_home=cache_home
+            )
         ),
     )
     try:
@@ -228,9 +244,10 @@ def test_real_trucker_restores_a_fresh_worktree_and_keeps_edits_distinct(
         cargo_home.mkdir()
         env = cargo_environment(harness, rustc, cargo, cargo_home)
 
+        fixture = _Fixture(repository, fresh, cargo, env, cache_home)
         with hold_collection(cache_home):
-            _cold_and_restored(repository, fresh, cargo, env, cache_home)
-            _edited_worktrees(repository, fresh, cargo, env, cache_home)
+            _cold_and_restored(fixture)
+            _edited_worktrees(fixture)
             _direct_oracle(repository, direct, cargo, env)
             _assert_admitted(harness)
     finally:

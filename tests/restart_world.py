@@ -11,6 +11,7 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed fixture 
 import typing as typ
 
 import pytest
+from harness_config import BackendSettings
 from harness_processes import reap_and_close_pipes
 from harness_units import manager_env, unit_properties
 from systemd_harness import Harness, HarnessOptions, journal, kill_group, wait_for
@@ -60,7 +61,7 @@ class RestartWorld:
         """
         harness = Harness(
             slots,
-            cached=True,
+            backend=BackendSettings(cached=True),
             options=HarnessOptions(cache_recovery=recovery),
         )
         if slow_busctl is not None:

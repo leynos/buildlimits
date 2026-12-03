@@ -10,7 +10,7 @@ and a helper that outlives the wrapper that started it.
 from pathlib import Path, PurePosixPath
 
 import pytest
-from harness_config import TruckerSettings
+from harness_config import BackendSettings, TruckerSettings
 from pytest_bdd import given, parsers, scenarios, then, when
 from systemd_harness import (
     Harness,
@@ -67,7 +67,9 @@ world = scenario_world(World)
 )
 def _trucker_supervisor(world: World, slots: str) -> None:
     """Start a supervisor that composes builds with Trucker."""
-    world.harness = Harness(int(slots), trucker=TruckerSettings(enabled=True))
+    world.harness = Harness(
+        int(slots), backend=BackendSettings(trucker=TruckerSettings(enabled=True))
+    )
     world.h.start()
 
 
@@ -81,7 +83,7 @@ def _trucker_supervisor_with_grace(world: World, slots: str) -> None:
     """Start a supervisor whose grace is long enough to observe retention."""
     world.harness = Harness(
         int(slots),
-        trucker=TruckerSettings(enabled=True),
+        backend=BackendSettings(trucker=TruckerSettings(enabled=True)),
         options=HarnessOptions(cancel_grace_seconds=5.0),
     )
     world.h.start()
@@ -97,8 +99,10 @@ def _trucker_missing(world: World, slots: str) -> None:
     """Start a supervisor configured for a Trucker client that cannot run."""
     world.harness = Harness(
         int(slots),
-        trucker=TruckerSettings(
-            enabled=True, executable="/nonexistent/trucker", serving=False
+        backend=BackendSettings(
+            trucker=TruckerSettings(
+                enabled=True, executable="/nonexistent/trucker", serving=False
+            )
         ),
     )
     world.h.start()

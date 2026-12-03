@@ -10,7 +10,7 @@ build, and a kache process no admitted scope accounts for.
 import socket
 
 import pytest
-from harness_config import KacheSettings
+from harness_config import BackendSettings, KacheSettings
 from kache_stray_fixture import Stray, is_observable, remove, stray_kache_scope
 from pytest_bdd import given, parsers, scenarios, then, when
 from systemd_harness import Harness, systemd_user_marks, wait_for
@@ -92,7 +92,9 @@ def _daemon_answers(harness: Harness) -> bool:
 )
 def _kache_supervisor(world: World, slots: str) -> None:
     """Start a supervisor that composes builds with kache."""
-    world.harness = Harness(int(slots), kache=KacheSettings(enabled=True))
+    world.harness = Harness(
+        int(slots), backend=BackendSettings(kache=KacheSettings(enabled=True))
+    )
     world.h.start()
 
 
@@ -106,8 +108,10 @@ def _kache_missing(world: World, slots: str) -> None:
     """Start a supervisor configured for a kache client that cannot run."""
     world.harness = Harness(
         int(slots),
-        kache=KacheSettings(
-            enabled=True, executable="/nonexistent/kache", serving=False
+        backend=BackendSettings(
+            kache=KacheSettings(
+                enabled=True, executable="/nonexistent/kache", serving=False
+            )
         ),
     )
     world.h.start()

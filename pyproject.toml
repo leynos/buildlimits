@@ -3067,3 +3067,11 @@ members = [
     "tests/test_trucker_cargo.py",
 ]
 reason = "Each match sets one environment variable for its own contract: the busy-retry deadline, its metric variant, Trucker's relative cache home and the fixture's git location marker. The matched text is the setenv call shape, not shared logic."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_admission_on_systemd_behaviour.py",
+    "tests/test_outcome_rules_behaviour.py",
+    "tests/test_trucker_on_systemd_behaviour.py",
+]
+reason = "Each module opens with pytest-bdd's step decorators and its own scenarios() binding; the shared span is the framework's required preamble, not duplicated test logic."

@@ -72,6 +72,44 @@ class TruckerSettings:
     cache_home: Path | None = None
 
 
+@dc.dataclass(frozen=True, slots=True)
+class BackendSettings:
+    """The one cache backend a harness composes.
+
+    A harness composes exactly one cache. Keeping the choice in one value
+    makes that exclusivity explicit and keeps the constructor's argument list
+    to the seams a scenario configures.
+
+    Attributes
+    ----------
+    cached : bool
+        Whether to compose compilers with the managed fake sccache server.
+    kache : KacheSettings | None
+        Whether to compose with kache instead, pointing builds at a fake
+        daemon this harness starts as its own unit.
+    trucker : TruckerSettings | None
+        Whether to compose with Trucker instead. Trucker has no daemon, so
+        nothing is started; its store is a private directory.
+    """
+
+    cached: bool = False
+    kache: KacheSettings | None = None
+    trucker: TruckerSettings | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse more than one cache choice.
+
+        Raises
+        ------
+        ValueError
+            If more than one cache is selected.
+        """
+        selected = sum((self.cached, self.kache is not None, self.trucker is not None))
+        if selected > 1:
+            msg = "a harness composes one cache backend at most"
+            raise ValueError(msg)
+
+
 def write_config(harness: Harness) -> None:
     """Write owned launcher and supervisor configuration fixtures.
 

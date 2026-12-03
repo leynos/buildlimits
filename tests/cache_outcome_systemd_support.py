@@ -10,6 +10,7 @@ import time
 import typing as typ
 
 import pytest
+from harness_config import BackendSettings
 from harness_units import manager_env
 from systemd_harness import Harness, HarnessOptions, kill_group, wait_for
 
@@ -74,7 +75,7 @@ class OutcomeWorld:
         """Create only owned harness state; the background starts its units."""
         self.harness = Harness(
             2,
-            cached=True,
+            backend=BackendSettings(cached=True),
             options=HarnessOptions(cache_outcomes="record"),
         )
         self.processes: list[subprocess.Popen[bytes]] = []

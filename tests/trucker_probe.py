@@ -53,13 +53,28 @@ def cargo_arguments(source: Path, out_dir: Path, metadata: str) -> tuple[str, ..
     )
 
 
-def write_slow_compiler(  # pylint: disable=too-many-arguments  # ruff: ignore[too-many-arguments] - one script needs each fact.
+@dc.dataclass(frozen=True, slots=True)
+class Hold:
+    """How a slow compiler waits before delegating to the real one.
+
+    Attributes
+    ----------
+    seconds : float
+        The longest wait before running the real compiler.
+    release : Path | None
+        A file whose appearance releases the compiler early. ``None`` makes
+        the script wait the full ``seconds``.
+    """
+
+    seconds: float
+    release: Path | None = None
+
+
+def write_slow_compiler(
     path: Path,
     rustc: str,
     probe_dir: Path,
-    hold_seconds: float,
-    *,
-    release: Path | None = None,
+    hold: Hold,
 ) -> Path:
     """Write a compiler that records its control group and then compiles.
 
@@ -71,25 +86,22 @@ def write_slow_compiler(  # pylint: disable=too-many-arguments  # ruff: ignore[t
         The real compiler the script delegates to.
     probe_dir : Path
         The directory the script records ``compiler.<pid>`` files in.
-    hold_seconds : float
-        The longest wait before running the real compiler.
-    release : Path | None
-        A file whose appearance releases the compiler early. ``None`` makes
-        the script wait the full ``hold_seconds``.
+    hold : Hold
+        The longest wait and the optional file that releases it early.
 
     Returns
     -------
     Path
         The executable script.
     """
-    if release is None:
-        wait = f"sleep {hold_seconds}"
+    if hold.release is None:
+        wait = f"sleep {hold.seconds}"
     else:
         # A bounded handshake: the test reads placement while the wrapper is
         # still alive, then writes this file to let the compile finish.
         wait = (
-            f"deadline=$((SECONDS + {int(hold_seconds)}))\n"
-            f"while [ ! -e {shlex.quote(str(release))} ] && "
+            f"deadline=$((SECONDS + {int(hold.seconds)}))\n"
+            f"while [ ! -e {shlex.quote(str(hold.release))} ] && "
             '[ "$SECONDS" -lt "$deadline" ]; do\n'
             "  sleep 0.05\n"
             "done"
@@ -126,6 +138,24 @@ def _records(probe_dir: Path) -> list[Path]:
     )
 
 
+def _record_field(line: str) -> tuple[str, str] | None:
+    """Return the field one compiler-record line contributes, or ``None``.
+
+    Returns
+    -------
+    tuple[str, str] | None
+        The field name and value, or ``None`` for a line the record parser
+        does not use.
+    """
+    for name in ("pid", "ppid"):
+        prefix = f"{name}="
+        if line.startswith(prefix):
+            return name, line.removeprefix(prefix)
+    if line.startswith("0::"):
+        return "cgroup", line
+    return None
+
+
 def compiler_record(probe_dir: Path) -> dict[str, str]:
     """Return the first compiler record a scope wrote.
 
@@ -144,14 +174,11 @@ def compiler_record(probe_dir: Path) -> dict[str, str]:
         message = "the compiler never recorded its control group"
         raise AssertionError(message)
     text = records[0].read_text(encoding="ascii")
-    fields: dict[str, str] = {}
-    for line in text.splitlines():
-        if line.startswith("pid="):
-            fields["pid"] = line.removeprefix("pid=")
-        elif line.startswith("ppid="):
-            fields["ppid"] = line.removeprefix("ppid=")
-        elif line.startswith("0::"):
-            fields["cgroup"] = line
+    fields = dict(
+        field
+        for line in text.splitlines()
+        if (field := _record_field(line)) is not None
+    )
     if fields.keys() < {"pid", "ppid", "cgroup"}:
         message = text
         raise AssertionError(message)

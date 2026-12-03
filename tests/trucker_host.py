@@ -21,9 +21,13 @@ import re
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv, no shell.
 import sys
+import typing as typ
 from pathlib import Path
 
 import pytest
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 #: The published Linux binaries this check has been verified against. Trucker
 #: 1.0.1 is the inspected revision; a release changes the hash, which makes
@@ -184,44 +188,55 @@ def _resolved_tool(name: str) -> str | None:
     return shutil.which(name)
 
 
+def _require_tool(name: str) -> str:
+    """Return a required Rust tool, or skip the check.
+
+    Returns
+    -------
+    str
+        The resolved tool path.
+    """
+    tool = _resolved_tool(name)
+    if tool is None:
+        pytest.skip(_MISSING_RUST_REASON)
+    return tool
+
+
+def _require_release(
+    tool: str,
+    argument: str,
+    read: cabc.Callable[[str], tuple[int, int] | None],
+) -> None:
+    """Skip unless the tool reports at least Trucker's minimum release."""
+    completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
+        [tool, argument],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=_VERSION_TIMEOUT_SECONDS,
+    )
+    release = read(completed.stdout)
+    if completed.returncode != 0 or release is None:
+        pytest.skip(_MISSING_RUST_REASON)
+    if release < MINIMUM_RELEASE:
+        pytest.skip(_MISSING_RUST_REASON)
+
+
 def require_supported_toolchain() -> tuple[str, str]:
     """Return the rustc and cargo paths Trucker can cache with.
+
+    Both tools must report at least Trucker's minimum release: Cargo caches
+    through Trucker too, so a supported compiler paired with an older Cargo
+    would not exercise the contract.
 
     Returns
     -------
     tuple[str, str]
         The compiler and Cargo executables. The caller is skipped when either
-        is missing or the compiler predates Trucker's cache support.
+        is missing or predates Trucker's cache support.
     """
-    rustc = _resolved_tool("rustc")
-    cargo = _resolved_tool("cargo")
-    if rustc is None or cargo is None:
-        pytest.skip(_MISSING_RUST_REASON)
-    # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
-    completed = subprocess.run(
-        [rustc, "-vV"],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=_VERSION_TIMEOUT_SECONDS,
-    )
-    release = _release(completed.stdout)
-    if completed.returncode != 0 or release is None:
-        pytest.skip(_MISSING_RUST_REASON)
-    if release < MINIMUM_RELEASE:
-        pytest.skip(_MISSING_RUST_REASON)
-    # Cargo caches with Trucker too, so a compiler at 1.100 with a Cargo at
-    # 1.99 must skip rather than run the check against an unsupported pair.
-    cargo_version = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv.
-        [cargo, "--version"],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=_VERSION_TIMEOUT_SECONDS,
-    )
-    cargo_release = _cargo_release(cargo_version.stdout)
-    if cargo_version.returncode != 0 or cargo_release is None:
-        pytest.skip(_MISSING_RUST_REASON)
-    if cargo_release < MINIMUM_RELEASE:
-        pytest.skip(_MISSING_RUST_REASON)
+    rustc = _require_tool("rustc")
+    cargo = _require_tool("cargo")
+    _require_release(rustc, "-vV", _release)
+    _require_release(cargo, "--version", _cargo_release)
     return rustc, cargo

@@ -34,6 +34,7 @@ from trucker_host import (
 )
 from trucker_probe import (
     CollectionIdentity,
+    Hold,
     cargo_arguments,
     create_store_entries,
     wait_for_compiler,
@@ -125,15 +126,38 @@ def _tag() -> str:
     return uuid.uuid4().hex[:8]
 
 
+@dc.dataclass(frozen=True, slots=True)
+class _ScopeOptions:
+    """The optional facts one isolated Trucker scope is built with.
+
+    Attributes
+    ----------
+    entries : int
+        Empty store entries to create before the first compile.
+    tag : str | None
+        The scope and slice identifier, or a fresh one.
+    slice_unit : str | None
+        A private slice to place the scope under.
+    release : bool
+        Whether the caller releases the compiler through ``probe/release``.
+    """
+
+    entries: int = 0
+    tag: str | None = None
+    slice_unit: str | None = None
+    release: bool = False
+
+
+#: The options for a scope that only needs its compiler observed.
+_NO_SCOPE_OPTIONS = _ScopeOptions()
+
+
 @contextlib.contextmanager
-def _running_scope(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # the keyword switches describe one scope at a glance.
+def _running_scope(
     tmp_path: Path,
     *,
     hold_seconds: float,
-    entries: int = 0,
-    tag: str | None = None,
-    slice_unit: str | None = None,
-    release: bool = False,
+    options: _ScopeOptions = _NO_SCOPE_OPTIONS,
 ) -> cabc.Generator[tuple[_ScopeRun, str]]:
     """Start one isolated Trucker scope and tear it down afterwards.
 
@@ -143,14 +167,8 @@ def _running_scope(  # pylint: disable=too-many-arguments,too-many-positional-ar
         The test's private directory.
     hold_seconds : float
         The longest the compiler waits before delegating.
-    entries : int
-        Empty store entries to create before the first compile.
-    tag : str | None
-        The scope and slice identifier, or a fresh one.
-    slice_unit : str | None
-        A private slice to place the scope under.
-    release : bool
-        Whether the caller releases the compiler through ``probe/release``.
+    options : _ScopeOptions
+        The store entries, identifiers and release handshake for this scope.
 
     Yields
     ------
@@ -161,23 +179,24 @@ def _running_scope(  # pylint: disable=too-many-arguments,too-many-positional-ar
     trucker = trucker_binary()
     source, out_dir = _crate(tmp_path)
     cache_home = tmp_path / "cache"
-    if entries:
-        create_store_entries(cache_home, entries)
+    if options.entries:
+        create_store_entries(cache_home, options.entries)
     probe = tmp_path / "probe"
     probe.mkdir()
     compiler = write_slow_compiler(
         tmp_path / "slow-rustc",
         rustc,
         probe,
-        hold_seconds,
-        release=probe / "release" if release else None,
+        Hold(hold_seconds, probe / "release" if options.release else None),
     )
     env = private_environment(tmp_path)
-    tag = tag or _tag()
+    tag = options.tag or _tag()
     unit = f"buildlimits-trucker-{tag}"
     argv = (trucker, str(compiler), *cargo_arguments(source, out_dir, "probe"))
     run = _ScopeRun(
-        start_scope(unit, argv, env, slice_unit=slice_unit), probe, cache_home
+        start_scope(unit, argv, env, slice_unit=options.slice_unit),
+        probe,
+        cache_home,
     )
     try:
         yield run, unit
@@ -211,8 +230,7 @@ def test_real_trucker_keeps_compiler_and_gc_helper_in_the_scope(
         with _running_scope(
             tmp_path,
             hold_seconds=_PLACEMENT_SECONDS,
-            entries=_STORE_ENTRIES,
-            release=True,
+            options=_ScopeOptions(entries=_STORE_ENTRIES, release=True),
         ) as (run, unit):
             record = _record(run)
             assert record["cgroup"] == cgroup_of(record["ppid"]), (
@@ -272,7 +290,9 @@ def test_start_up_drains_a_surviving_real_trucker_scope(
     tag = _tag()
     slice_unit = f"{SCOPE_SLICE_STEM}-{tag}.slice"
     with _running_scope(
-        tmp_path, hold_seconds=60.0, tag=tag, slice_unit=slice_unit
+        tmp_path,
+        hold_seconds=60.0,
+        options=_ScopeOptions(tag=tag, slice_unit=slice_unit),
     ) as (run, _unit):
         record = _record(run)
         run.scope.kill()
