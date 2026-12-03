@@ -205,18 +205,33 @@ class Harness(
         """
         if not wait_for(self._listening):
             raise RuntimeError(self.journal())
-        wants_cache = (
-            self.cached
-            or (self.kache.enabled and self.kache.serving)
-            or (self.trucker.enabled and self.trucker.serving)
-        )
-        if wants_cache and not wait_for(lambda: self.status()["caching"], timeout=20):
+        if self._wants_cache() and not wait_for(
+            lambda: self.status()["caching"], timeout=20
+        ):
             msg = "the isolated supervisor did not observe its ready cache"
             raise RuntimeError(msg)
-        if self.kache.enabled and not self.kache.serving:
-            self._await_cache_fallback("kache")
-        if self.trucker.enabled and not self.trucker.serving:
-            self._await_cache_fallback("trucker")
+        self._await_cache_fallbacks()
+
+    def _wants_cache(self) -> bool:
+        """Report whether this scenario expects a serving cache.
+
+        Returns
+        -------
+        bool
+            Whether at least one configured cache is expected to serve.
+        """
+        if self.cached:
+            return True
+        if self.kache.enabled and self.kache.serving:
+            return True
+        return self.trucker.enabled and self.trucker.serving
+
+    def _await_cache_fallbacks(self) -> None:
+        """Wait for every configured cache that is expected to be unavailable."""
+        caches = (("kache", self.kache), ("trucker", self.trucker))
+        for name, settings in caches:
+            if settings.enabled and not settings.serving:
+                self._await_cache_fallback(name)
 
     def _start_cached(self, argv: list[str]) -> None:
         """Install owned cache composition once and wait for its ordered startup.
