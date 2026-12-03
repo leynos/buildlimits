@@ -83,5 +83,13 @@ def test_a_signalled_compiler_fails_the_admitted_build_once(
             record.get("BUILD_LIMITS_CACHE_BACKEND") == "trucker" for record in admitted
         ), admitted
         assert wait_for(lambda: harness.status()["held"] == 0), harness.journal()
+        finished = [
+            line
+            for line in harness.journal().splitlines()
+            if "finished request" in line
+        ]
+        assert finished, harness.journal()
+        assert "code=1" in finished[-1], finished[-1]
+        assert "signal=None" in finished[-1], finished[-1]
     finally:
         harness.close()

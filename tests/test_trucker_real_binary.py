@@ -33,12 +33,10 @@ from trucker_host import (
     trucker_host_marks,
 )
 from trucker_probe import (
-    CollectionIdentity,
     Hold,
     cargo_arguments,
     create_store_entries,
     wait_for_compiler,
-    watch_gc_helpers,
     write_signalling_compiler,
     write_slow_compiler,
 )
@@ -55,6 +53,7 @@ from trucker_scope import (
     wait_for_empty,
     wait_for_gone,
 )
+from trucker_watchers import CollectionIdentity, watch_gc_helpers
 
 from buildlimits import cgroups, startup
 

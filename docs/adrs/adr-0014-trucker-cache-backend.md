@@ -325,12 +325,16 @@ pinned release. `tests/test_trucker_linter_real_binary.py` runs Clippy's
 that replays the lint diagnostic, and a denied lint that fails once without a
 retry. `tests/test_trucker_dylint_real_binary.py` runs Dylint's driver chain
 through the supervisor and Trucker when a prebuilt lint library and local
-rust-clippy checkout are supplied; its non-repository fixture exercises the
-admitted uncached path. `tests/test_trucker_worktree_restore.py` runs Cargo
-through `build-limits-rustc` and the supervisor, then builds a cold crate,
-restores it in a fresh git worktree, edits the fresh worktree, diverges in the
-original one, and compares every source state with a direct build. These are
-opt-in through `make test-trucker-host`.
+rust-clippy checkout are supplied; its git-worktree fixture exercises the
+admitted uncached path and compares a direct build.
+`tests/test_trucker_read_ahead_real_binary.py` is the portable clone-capable
+check: it requires `TRUCKER_REFLINK_DIR`, verifies that the directory really
+supports reflinks, and skips on this ext4 host.
+`tests/test_trucker_worktree_restore.py` runs Cargo through
+`build-limits-rustc` and the supervisor, then builds a cold crate, restores it
+in a fresh git worktree, edits the fresh worktree, diverges in the original
+one, and compares every source state with a direct build. These are opt-in
+through `make test-trucker-host`.
 
 ## Known risks and limitations
 
@@ -376,16 +380,21 @@ opt-in through `make test-trucker-host`.
 - **The read-ahead helper is not exercised on ext4.** Trucker starts it only
   when the store uses clones. Source shows it is a plain child of the wrapper
   and inherits the same control group as the measured compiler and collection
-  helper; a host with XFS or Btrfs must repeat the placement check with a
-  cloned restore.
+  helper. `tests/test_trucker_read_ahead_real_binary.py` builds a large
+  library, restores it after removing the target directory, and records every
+  ``TRUCKER_READ`` process's control group; it requires `TRUCKER_REFLINK_DIR`
+  and skips here because the host has no clone-capable filesystem or a way to
+  mount one.
 - **Dylint needs host-supplied prerequisites.** Dylint execution is measured
   through the supervisor and Trucker with a prebuilt lint library and a local
   rust-clippy checkout (``DYLINT_LIBRARY_PATH`` and ``DYLINT_CLIPPY_REPO``).
-  The fixture is not a git repository, so Trucker cannot establish a safe key
-  and passes the compile through uncached; the lint diagnostics and a denied
-  lint's failure survive that path. `tests/test_trucker_dylint_real_binary.py`
-  skips when those prerequisites are absent, as does the existing Dylint host
-  acceptance.
+  The fixture is a real git repository with a fresh worktree. Trucker attempts
+  a key and refuses every cold, warm and fresh-worktree compile as
+  ``passthrough unkeyed-input``, because the driver reads inputs the key does
+  not cover; admitted uncached execution is therefore the supported path. The
+  lint diagnostics, a denied lint's failure and a direct build all agree.
+  `tests/test_trucker_dylint_real_binary.py` skips when those prerequisites are
+  absent, as does the existing Dylint host acceptance.
 
 ## Goals and non-goals
 

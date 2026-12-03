@@ -3087,6 +3087,7 @@ reason = "The two opt-in Trucker suites name the same host-check helpers in thei
 members = [
     "tests/test_trucker_dylint_real_binary.py",
     "tests/test_trucker_linter_real_binary.py",
+    "tests/test_trucker_read_ahead_real_binary.py",
     "tests/test_trucker_real_binary.py",
     "tests/test_trucker_signal_real_binary.py",
     "tests/test_trucker_worktree_restore.py",
