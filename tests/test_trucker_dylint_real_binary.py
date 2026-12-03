@@ -5,8 +5,9 @@ check runs that chain through ``build-limits-rustc``, Trucker and the
 supervisor against a caller-supplied prebuilt lint library. The fixture is a
 real git repository and a fresh worktree, so Trucker can attempt a key; its
 driver reads an unkeyed input, so Trucker correctly passes every compile
-through uncached. The check requires that admitted path, the lint diagnostics,
-changed lint configuration and the denied-lint failure to match a direct build.
+through uncached. The check requires one admitted uncached invocation per run,
+the lint diagnostics, a changed lint configuration and the denied-lint failure
+to match a direct build.
 
 The library and its matching driver are host prerequisites, as they are for the
 existing Dylint host acceptance; the check skips without them.
@@ -27,6 +28,7 @@ from trucker_cargo import (
     cargo_environment,
     fixture_outcomes,
     make_repository,
+    set_value,
     settle,
     start_trucker_harness,
     store_log,
@@ -104,10 +106,106 @@ def _assert_lint(result: subprocess.CompletedProcess[str], name: str) -> None:
     assert name in result.stderr, result.stderr
 
 
+def _warnings(stderr: str) -> int:
+    """Count the warning lines one Dylint run printed."""
+    return sum(line.startswith("warning: ") for line in stderr.splitlines())
+
+
+def _outcomes(cache_home: Path) -> list[str]:
+    """Read the fixture's Trucker outcomes."""
+    return fixture_outcomes(store_log(cache_home))
+
+
+def _uncached_run(
+    dylint: _Dylint,
+    cache_home: Path,
+    label: str,
+    *arguments: str,
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run one Dylint check that must add one admitted uncached outcome."""
+    before = len(_outcomes(cache_home))
+    result = dylint.check(*arguments)
+    outcomes = _outcomes(cache_home)
+    assert len(outcomes) == before + 1, (
+        f"{label}: the run must add one Trucker invocation: {outcomes}"
+    )
+    assert outcomes[-1].startswith("passthrough"), (
+        f"{label}: expected an admitted uncached path: {outcomes[-1]}"
+    )
+    return result, outcomes
+
+
+def _cached_runs(
+    dylint: _Dylint,
+    fresh: Path,
+    cache_home: Path,
+) -> tuple[subprocess.CompletedProcess[str], subprocess.CompletedProcess[str]]:
+    """Run the cold, warm, fresh, suppressed and denied cached checks."""
+    cold, _ = _uncached_run(dylint, cache_home, "cold")
+    _assert_lint(cold, dylint.name)
+
+    set_value(dylint.directory, "2")
+    settle()
+    warm, _ = _uncached_run(dylint, cache_home, "warm")
+    _assert_lint(warm, dylint.name)
+
+    add_worktree(dylint.directory, fresh)
+    settle()
+    fresh_dylint = _Dylint(dylint.cargo, fresh, dylint.name, dylint.environment)
+    fresh_run, _ = _uncached_run(fresh_dylint, cache_home, "fresh worktree")
+    _assert_lint(fresh_run, dylint.name)
+
+    suppressed = dict(dylint.environment)
+    suppressed["DYLINT_RUSTFLAGS"] = f"-A {dylint.name}"
+    set_value(dylint.directory, "3")
+    settle()
+    quiet = _Dylint(dylint.cargo, dylint.directory, dylint.name, suppressed)
+    quiet_run, _ = _uncached_run(quiet, cache_home, "suppressed")
+    assert quiet_run.returncode == 0, quiet_run.stderr
+    assert dylint.name not in quiet_run.stderr, quiet_run.stderr
+
+    denied_env = dict(dylint.environment)
+    denied_env["DYLINT_RUSTFLAGS"] = "-D warnings"
+    set_value(dylint.directory, "4")
+    settle()
+    denied_dylint = _Dylint(dylint.cargo, dylint.directory, dylint.name, denied_env)
+    denied, _ = _uncached_run(denied_dylint, cache_home, "denied")
+    assert denied.returncode != 0, denied.stderr
+    assert dylint.name in denied.stderr, denied.stderr
+    return fresh_run, denied
+
+
+def _direct_oracle(
+    direct: _Dylint,
+    fresh_run: subprocess.CompletedProcess[str],
+    denied: subprocess.CompletedProcess[str],
+) -> None:
+    """Require a direct build to agree with the cached diagnostics."""
+    direct_cold = direct.check()
+    assert direct_cold.returncode == 0, direct_cold.stderr
+    assert direct.name in direct_cold.stderr, direct_cold.stderr
+    assert _warnings(direct_cold.stderr) == _warnings(fresh_run.stderr), (
+        "the cached and direct diagnostics must agree"
+    )
+
+    set_value(direct.directory, "5")
+    settle()
+    denied_env = dict(direct.environment)
+    denied_env["DYLINT_RUSTFLAGS"] = "-D warnings"
+    direct_denied = _Dylint(
+        direct.cargo, direct.directory, direct.name, denied_env
+    ).check()
+    assert direct_denied.returncode == denied.returncode != 0, direct_denied.stderr
+    assert direct.name in direct_denied.stderr, direct_denied.stderr
+    assert _warnings(direct_denied.stderr) == _warnings(denied.stderr), (
+        "the cached and direct denied diagnostics must agree"
+    )
+
+
 def test_dylint_uses_the_admitted_uncached_path_and_keeps_its_lints(
     tmp_path: Path,
 ) -> None:
-    """Cold, warm, fresh-worktree, config and denied runs match direct."""
+    """Every Dylint run adds an admitted uncached compile and keeps its lint."""
     if shutil.which("cargo-dylint") is None:
         pytest.skip("cargo-dylint is not installed")
     clippy_repo = os.environ.get("DYLINT_CLIPPY_REPO")
@@ -130,35 +228,18 @@ def test_dylint_uses_the_admitted_uncached_path_and_keeps_its_lints(
             str(Path(shutil.which("cargo-dylint") or "").parent),
             environment["PATH"],
         ))
-        dylint = _Dylint(cargo, repository, name, environment)
-
-        _assert_lint(dylint.check(), name)
-        settle()
-        (repository / "src" / "main.rs").write_text(
-            (repository / "src" / "main.rs").read_text(encoding="utf-8"),
-            encoding="utf-8",
+        fresh_run, denied = _cached_runs(
+            _Dylint(cargo, repository, name, environment), fresh, cache_home
         )
-        settle()
-        _assert_lint(dylint.check(), name)
+        _direct_oracle(
+            _Dylint(cargo, fresh, name, _direct_environment(environment)),
+            fresh_run,
+            denied,
+        )
 
-        add_worktree(repository, fresh)
-        settle()
-        _assert_lint(_Dylint(cargo, fresh, name, environment).check(), name)
-
-        denied = dylint.check("-D", "warnings")
-        assert denied.returncode != 0, denied.stderr
-        assert name in denied.stderr, denied.stderr
-
-        direct = _Dylint(cargo, fresh, name, _direct_environment(environment))
-        _assert_lint(direct.check(), name)
-        direct_denied = direct.check("-D", "warnings")
-        assert direct_denied.returncode != 0, direct_denied.stderr
-        assert name in direct_denied.stderr, direct_denied.stderr
-
-        outcomes = fixture_outcomes(store_log(cache_home))
-        assert outcomes, "the Dylint compiles must reach Trucker"
-        assert all(outcome.startswith("passthrough") for outcome in outcomes), outcomes
-        assert any("unkeyed-input" in outcome for outcome in outcomes), outcomes
+        outcomes = _outcomes(cache_home)
+        assert outcomes.count("passthrough unkeyed-input") == 4, outcomes
+        assert outcomes[-1] == "passthrough rustc-failed", outcomes
         admitted = admission_metrics(harness)
         assert admitted, "the Dylint compiles must pass through admission"
         assert all(
