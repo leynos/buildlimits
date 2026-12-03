@@ -39,6 +39,7 @@ from trucker_probe import (
     create_store_entries,
     wait_for_compiler,
     watch_gc_helpers,
+    write_signalling_compiler,
     write_slow_compiler,
 )
 from trucker_scope import (
@@ -266,6 +267,38 @@ def test_real_trucker_keeps_compiler_and_gc_helper_in_the_scope(
             f"unverified: {sightings}; store log: {store_log(run.cache_home)}",
             pytrace=False,
         )
+
+
+def test_a_signalled_compiler_is_a_failure_and_is_not_retried(
+    tmp_path: Path,
+) -> None:
+    """A compiler killed by a signal fails once; Trucker reports exit 1.
+
+    Trucker 1.0.1 maps a signalled compiler to exit status 1 rather than
+    propagating the signal. buildlimits receives that non-zero result and
+    adds no retry of its own. The pinned release is measured here so the
+    limitation is evidence, not an assumption.
+    """
+    rustc, _cargo = require_supported_toolchain()
+    trucker = trucker_binary()
+    source, out_dir = _crate(tmp_path)
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    compiler = write_signalling_compiler(tmp_path / "signalling-rustc", rustc, probe)
+    env = private_environment(tmp_path)
+    unit = f"buildlimits-trucker-{_tag()}"
+    argv = (trucker, str(compiler), *cargo_arguments(source, out_dir, "probe"))
+    scope = start_scope(unit, argv, env)
+    try:
+        status, output = end_scope(scope)
+    finally:
+        abort_scope(scope, None, unit)
+
+    assert status == 1, (status, output)
+    invocations = (probe / "invocations").read_text(encoding="ascii").splitlines()
+    assert invocations == ["invoked"], (
+        f"the compiler must run once with no retry: {invocations}"
+    )
 
 
 def test_real_trucker_scope_cancellation_leaves_no_processes(

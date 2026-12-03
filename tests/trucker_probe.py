@@ -125,6 +125,32 @@ exec {shlex.quote(rustc)} "$@"
     return path
 
 
+def write_signalling_compiler(path: Path, rustc: str, probe_dir: Path) -> Path:
+    """Write a compiler that records each compile and kills itself.
+
+    The version probe must still reach the real compiler: Trucker checks the
+    compiler's release before caching. A compile invocation appends one line
+    to ``probe_dir/invocations`` and then signals itself, so the caller can
+    count runs and observe how the wrapper reports the signal.
+
+    Returns
+    -------
+    Path
+        The executable script.
+    """
+    invocations = shlex.quote(str(probe_dir / "invocations"))
+    body = f"""#!/bin/bash
+if [ "${{1:-}}" = "-vV" ] || [ "${{1:-}}" = "--version" ]; then
+  exec {shlex.quote(rustc)} "$@"
+fi
+printf 'invoked\\n' >> {invocations}
+kill -TERM $$
+"""
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
 def _records(probe_dir: Path) -> list[Path]:
     """List complete compiler records, excluding a record still being written.
 

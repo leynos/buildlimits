@@ -3075,3 +3075,18 @@ members = [
     "tests/test_trucker_on_systemd_behaviour.py",
 ]
 reason = "Each module opens with pytest-bdd's step decorators and its own scenarios() binding; the shared span is the framework's required preamble, not duplicated test logic."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_trucker_linter_real_binary.py",
+    "tests/test_trucker_worktree_restore.py",
+]
+reason = "The two opt-in Trucker suites name the same host-check helpers in their import preludes; a re-export module would hide which module owns each fixture."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_trucker_linter_real_binary.py",
+    "tests/test_trucker_real_binary.py",
+    "tests/test_trucker_worktree_restore.py",
+]
+reason = "Each settle() call ages a different fixture's source past Trucker's settling rule; the shared call is already the helper, and inlining it would hide when a test must wait."

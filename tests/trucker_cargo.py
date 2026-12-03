@@ -20,14 +20,14 @@ import time
 import typing as typ
 from pathlib import Path
 
+from harness_config import BackendSettings, TruckerSettings
 from harness_processes import journal_records
+from systemd_harness import Harness
 
 from buildlimits import cache_paths
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-    from systemd_harness import Harness
 
 _BUILD_TIMEOUT_SECONDS = 300.0
 
@@ -87,6 +87,45 @@ def hold_collection(cache_home: Path) -> cabc.Generator[None]:
             yield
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def start_trucker_harness(
+    tmp_path: Path, trucker: str, cache_home: Path
+) -> tuple[Harness, Path]:
+    """Start a supervisor composing builds with the pinned Trucker client.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        The test's private directory.
+    trucker : str
+        The pinned Trucker executable.
+    cache_home : Path
+        The cache home to pin into every group.
+
+    Returns
+    -------
+    tuple[Harness, Path]
+        The started harness and a private Cargo home. The caller owns the
+        harness and must close it.
+    """
+    cache_home.mkdir(parents=True, exist_ok=True)
+    harness = Harness(
+        1,
+        backend=BackendSettings(
+            trucker=TruckerSettings(
+                enabled=True, executable=trucker, cache_home=cache_home
+            )
+        ),
+    )
+    try:
+        harness.start()
+    except BaseException:
+        harness.close()
+        raise
+    cargo_home = tmp_path / "cargo-home"
+    cargo_home.mkdir()
+    return harness, cargo_home
 
 
 def make_repository(root: Path) -> Path:

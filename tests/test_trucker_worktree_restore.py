@@ -30,9 +30,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from harness_config import BackendSettings, TruckerSettings
 from harness_units import systemd_user_marks
-from systemd_harness import Harness
 from trucker_cargo import (
     add_worktree,
     admission_metrics,
@@ -44,6 +42,7 @@ from trucker_cargo import (
     run_fixture,
     set_value,
     settle,
+    start_trucker_harness,
     store_log,
 )
 from trucker_host import (
@@ -54,6 +53,8 @@ from trucker_host import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from systemd_harness import Harness
 
 pytestmark = [
     *trucker_host_marks(),
@@ -204,6 +205,12 @@ def _direct_oracle(
     assert run_fixture(direct, direct_env) == "2", (
         "the direct build agrees with the cached first edit"
     )
+    set_value(direct, "3")
+    settle()
+    build_offline(cargo, direct, direct_env)
+    assert run_fixture(direct, direct_env) == "3", (
+        "the direct build agrees with the divergent edit"
+    )
 
 
 def _assert_admitted(harness: Harness) -> None:
@@ -228,20 +235,9 @@ def test_real_trucker_restores_a_fresh_worktree_and_keeps_edits_distinct(
     fresh = tmp_path / "fresh"
     direct = tmp_path / "direct"
     cache_home = tmp_path / "cache"
-    cache_home.mkdir()
-    harness = Harness(
-        1,
-        backend=BackendSettings(
-            trucker=TruckerSettings(
-                enabled=True, executable=trucker, cache_home=cache_home
-            )
-        ),
-    )
+    harness, cargo_home = start_trucker_harness(tmp_path, trucker, cache_home)
     try:
-        harness.start()
         assert harness.status()["caching"] is True, "the real client is healthy"
-        cargo_home = tmp_path / "cargo-home"
-        cargo_home.mkdir()
         env = cargo_environment(harness, rustc, cargo, cargo_home)
 
         fixture = _Fixture(repository, fresh, cargo, env, cache_home)
