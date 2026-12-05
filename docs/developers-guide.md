@@ -2210,7 +2210,9 @@ did nothing wrong.
   let the parent make the observation and carry it in the fixture's own exit
   status, as `tests/fixtures/fake_kache.py::_await_own_name` does. Where a test
   must read a live process, have it start and own that process itself, as
-  `tests/test_kache_guard.py` does.
+  `tests/test_kache_guard.py` does. That test also holds the process open with
+  a pipe it owns and waits for a readiness echo before reading `/proc`, so the
+  process cannot exit between being started and being observed.
 
 The autouse fixture in the `descriptor_guard` plugin enforces this.
 `descriptor_guard.no_leaks` suspends the cyclic collector for the length of one
