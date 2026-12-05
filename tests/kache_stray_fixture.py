@@ -116,11 +116,11 @@ def stray_kache_scope(unit: str, slice_unit: str, runtime: Path) -> Stray:
     return Stray(process, unit)
 
 
-def named_kache_binary(directory: Path) -> Path:
-    """Copy ``sleep`` into a directory under the name the guard matches.
+def named_kache_binary(directory: Path, *, source: str = "/bin/sleep") -> Path:
+    """Copy an executable into a directory under the name the guard matches.
 
     The copy is what gives the process its name: the guard reads the
-    executable link, not the command line, so a renamed ``sleep`` is the
+    executable link, not the command line, so a renamed program is the
     cheapest process that presents the evidence the guard looks for. Creating
     it in a fresh directory means nothing is ever written through a path that
     might already be a symlink.
@@ -129,6 +129,10 @@ def named_kache_binary(directory: Path) -> Path:
     ----------
     directory : Path
         An existing directory to place the copy in.
+    source : str
+        The executable to copy. It decides how the test holds the process:
+        ``sleep`` runs for the time its argument allows, while ``cat`` runs
+        until a pipe its parent holds is closed.
 
     Returns
     -------
@@ -138,11 +142,12 @@ def named_kache_binary(directory: Path) -> Path:
     Examples
     --------
     >>> import tempfile
-    >>> named_kache_binary(Path(tempfile.mkdtemp())).name
+    >>> with tempfile.TemporaryDirectory() as directory:
+    ...     named_kache_binary(Path(directory), source="/bin/cat").name
     'kache'
     """
     binary = directory / "kache"
-    copy("/bin/sleep", binary)
+    copy(source, binary)
     return binary
 
 

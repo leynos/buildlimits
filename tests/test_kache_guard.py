@@ -11,6 +11,7 @@ mechanics: a covered process is never reported, an uncovered one always is,
 and a status query must not consume the journal line the next poll owes.
 """
 
+import select
 import selectors
 import subprocess
 import typing as typ
@@ -63,6 +64,97 @@ def _groups(
     )
     groups.slice_dir = slice_dir
     return groups
+
+
+#: What the stand-in echoes once it is running. A copy of ``cat`` writes back
+#: exactly what it is given, so the echo is proof that the process has exec'd
+#: and is alive at the moment the guard is asked to read it.
+_READY_LINE = b"kache-guard-ready\n"
+
+#: The longest wait for that echo. It bounds a host that never schedules the
+#: child; the child is otherwise held open by the test, not by a timer.
+_READY_TIMEOUT_SECONDS = 10.0
+
+
+def _start_ready_kache(directory: Path) -> subprocess.Popen[bytes]:
+    """Start a kache-named process whose lifetime the test controls.
+
+    The child is a copy of ``cat`` behind a pipe the test holds. ``cat`` exits
+    when its input reaches end of file, so keeping the write end open keeps the
+    process alive for as long as the guard needs it, rather than for as long as
+    a timer allows. The child echoes a readiness line before the caller asks
+    the guard to read it, so a process that never started cannot be mistaken
+    for one the guard failed to find.
+
+    Parameters
+    ----------
+    directory : Path
+        Where the copy that carries the kache name is placed.
+
+    Returns
+    -------
+    subprocess.Popen[bytes]
+        The running child and the pipe that holds it open. The caller kills
+        and reaps it with :func:`kill_and_reap`. A child that does not echo its
+        readiness line fails the test, and is killed and reaped first.
+    """
+    binary = named_kache_binary(directory, source="/bin/cat")
+    # The handle must outlive this helper: the caller owns the process and
+    # reaps it after the guard has read it. The pipes are unbuffered so the
+    # readiness line reaches the child at once, and so a child that has
+    # already gone fails the write rather than a close during cleanup.
+    process = subprocess.Popen(  # pylint: disable=consider-using-with
+        [str(binary)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        bufsize=0,
+    )
+    try:
+        _await_ready(process, _READY_LINE, _READY_TIMEOUT_SECONDS)
+    except BaseException:
+        kill_and_reap(process, timeout=10)
+        raise
+    return process
+
+
+def _await_ready(process: subprocess.Popen[bytes], line: bytes, timeout: float) -> None:
+    """Send a readiness line to a child and require the same line back.
+
+    Parameters
+    ----------
+    process : subprocess.Popen
+        The child, started with both of its standard streams piped.
+    line : bytes
+        The line to send and expect echoed.
+    timeout : float
+        The longest wait, in seconds, for the echo.
+
+    Raises
+    ------
+    AssertionError
+        If the child's streams were not piped, if it has gone before the line
+        is written, if the echo does not arrive, or if it carries anything
+        else. Each of those means the child is not the running process the
+        caller needs to show the guard.
+    """
+    stdin, stdout = process.stdin, process.stdout
+    if stdin is None or stdout is None:
+        msg = "the kache stand-in was not started with a pipe to hold it open"
+        raise AssertionError(msg)
+    try:
+        stdin.write(line)
+    except BrokenPipeError:
+        msg = "the kache stand-in exited before it read its readiness line"
+        raise AssertionError(msg) from None
+    readable, _, _ = select.select([stdout], [], [], timeout)
+    if not readable:
+        msg = f"the kache stand-in did not echo its readiness line in {timeout}s"
+        raise AssertionError(msg)
+    echoed = stdout.readline()
+    if echoed != line:
+        msg = f"the kache stand-in echoed {echoed!r}, not the readiness line {line!r}"
+        raise AssertionError(msg)
 
 
 def test_a_scope_admission_has_forgotten_is_not_covered(
@@ -264,35 +356,30 @@ def test_the_guard_finds_a_real_process_named_kache_that_it_was_shown(
 
     Every other test here replaces ``_is_kache`` with a set membership, which
     exercises the accounting but leaves the executable test itself unproven
-    against a live process. A copy of ``sleep`` placed under the name kache is
+    against a live process. A copy of ``cat`` placed under the name kache is
     the process the guard exists for: its own executable link is the evidence,
     so this test reads ``/proc`` for real.
 
-    The test owns the process rather than having the fake wrapper abandon it.
-    A child that outlives a parent which has exited is an orphan, and a host
-    is entitled to reap those -- the hosted CI runner does, within a single
-    poll of this suite. The guard does not care who the parent is or whether
-    one is still running; it reads the slice and then ``/proc``, so the
-    accounting under test is exactly what a process this test still owns
-    exercises.
+    The test owns the process, and its lifetime covers the observation. The
+    child holds a pipe the test keeps open, so it cannot exit on its own, and
+    it echoes a readiness line before the guard is asked to read it. An earlier
+    version timed a ``sleep`` instead and failed intermittently on hosted CI
+    with an empty reading, although the process had been started and the same
+    commit passed on rerun. That reading was treated as timing-sensitive, not
+    as evidence of a guard defect, and this test no longer relies on a timer to
+    keep its process alive. A failure here now means the guard's executable
+    test changed or the host removed the process; it is not the flake recorded
+    in issue 89.
     """
     slice_dir = tmp_path / "buildlimits-compilers.slice"
     scope = slice_dir / "buildlimits-9-g1.scope"
     scope.mkdir(parents=True)
-    binary = named_kache_binary(tmp_path)
-    # The process is owned here and reaped in the ``finally`` below, which is
-    # the same guarantee a ``with`` block gives; this shape keeps the guard
-    # reads, which need the process alive, inside the same try.
-    process = subprocess.Popen(  # pylint: disable=consider-using-with
-        [str(binary), "300"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    # A fixture cannot park its process in a real scope, so the test writes the
-    # live identifier into the scope's member list. Everything after that point
-    # is the production reading: the slice walk, then ``/proc``.
-    (scope / "cgroup.procs").write_text(f"{process.pid}\n", encoding="ascii")
+    process = _start_ready_kache(tmp_path)
     try:
+        # A fixture cannot park its process in a real scope, so the test writes
+        # the live identifier into the scope's member list. Everything after
+        # that point is the production reading: the slice walk, then ``/proc``.
+        (scope / "cgroup.procs").write_text(f"{process.pid}\n", encoding="ascii")
         assert kache_guard.find(slice_dir, []) == (process.pid,), (
             "a live kache process in an unadmitted scope was reported"
         )
