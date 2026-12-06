@@ -66,7 +66,7 @@ def _groups(
     return groups
 
 
-#: What the stand-in echoes once it is running. A copy of ``cat`` writes back
+#: What the stand-in echoes once it is running. ``sed -n p`` writes back
 #: exactly what it is given, so the echo is proof that the process has exec'd
 #: and is alive at the moment the guard is asked to read it.
 _READY_LINE = b"kache-guard-ready\n"
@@ -75,16 +75,25 @@ _READY_LINE = b"kache-guard-ready\n"
 #: child; the child is otherwise held open by the test, not by a timer.
 _READY_TIMEOUT_SECONDS = 10.0
 
+#: The stand-in's arguments. ``-u`` writes each line through at once, so the
+#: echo does not wait for a full output buffer, and ``-n p`` echoes every input
+#: line once. ``sed`` reads until end of file, so the open write end holds it.
+_READY_ARGUMENTS = ("-u", "-n", "p")
+
 
 def _start_ready_kache(directory: Path) -> subprocess.Popen[bytes]:
     """Start a kache-named process whose lifetime the test controls.
 
-    The child is a copy of ``cat`` behind a pipe the test holds. ``cat`` exits
-    when its input reaches end of file, so keeping the write end open keeps the
-    process alive for as long as the guard needs it, rather than for as long as
-    a timer allows. The child echoes a readiness line before the caller asks
-    the guard to read it, so a process that never started cannot be mistaken
-    for one the guard failed to find.
+    The child is a copy of ``sed`` behind a pipe the test holds. ``sed`` reads
+    until its input reaches end of file, so keeping the write end open keeps
+    the process alive for as long as the guard needs it, rather than for as
+    long as a timer allows. The child echoes a readiness line before the caller
+    asks the guard to read it, so a process that never started cannot be
+    mistaken for one the guard failed to find.
+
+    ``sed`` is chosen because it is a standalone program. A coreutils applet
+    would exit at once where coreutils is a multicall binary, because the
+    copied name is not one it knows.
 
     Parameters
     ----------
@@ -98,13 +107,13 @@ def _start_ready_kache(directory: Path) -> subprocess.Popen[bytes]:
         and reaps it with :func:`kill_and_reap`. A child that does not echo its
         readiness line fails the test, and is killed and reaped first.
     """
-    binary = named_kache_binary(directory, source="/bin/cat")
+    binary = named_kache_binary(directory, source="/bin/sed")
     # The handle must outlive this helper: the caller owns the process and
     # reaps it after the guard has read it. The pipes are unbuffered so the
     # readiness line reaches the child at once, and so a child that has
     # already gone fails the write rather than a close during cleanup.
     process = subprocess.Popen(  # pylint: disable=consider-using-with
-        [str(binary)],
+        [str(binary), *_READY_ARGUMENTS],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -356,20 +365,21 @@ def test_the_guard_finds_a_real_process_named_kache_that_it_was_shown(
 
     Every other test here replaces ``_is_kache`` with a set membership, which
     exercises the accounting but leaves the executable test itself unproven
-    against a live process. A copy of ``cat`` placed under the name kache is
+    against a live process. A copy of ``sed`` placed under the name kache is
     the process the guard exists for: its own executable link is the evidence,
     so this test reads ``/proc`` for real.
 
     The test owns the process, and its lifetime covers the observation. The
     child holds a pipe the test keeps open, so it cannot exit on its own, and
-    it echoes a readiness line before the guard is asked to read it. An earlier
-    version timed a ``sleep`` instead and failed intermittently on hosted CI
-    with an empty reading, although the process had been started and the same
-    commit passed on rerun. That reading was treated as timing-sensitive, not
-    as evidence of a guard defect, and this test no longer relies on a timer to
-    keep its process alive. A failure here now means the guard's executable
-    test changed or the host removed the process; it is not the flake recorded
-    in issue 89.
+    it echoes a readiness line before the guard is asked to read it.
+
+    The stand-in must be a standalone program. The flake in issue 89 came from
+    copying a coreutils applet: on images whose coreutils is a multicall binary
+    (Ubuntu 25.10 and later ship uutils), the copy dispatches on the name it
+    was invoked as, does not recognize kache, and exits at once. The reading
+    then raced a process that had already gone, so it could land either way and
+    a rerun could pass. ``sed`` does not consult its name, and the readiness
+    echo now proves the process is there before the guard reads it.
     """
     slice_dir = tmp_path / "buildlimits-compilers.slice"
     scope = slice_dir / "buildlimits-9-g1.scope"

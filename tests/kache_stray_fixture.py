@@ -116,7 +116,7 @@ def stray_kache_scope(unit: str, slice_unit: str, runtime: Path) -> Stray:
     return Stray(process, unit)
 
 
-def named_kache_binary(directory: Path, *, source: str = "/bin/sleep") -> Path:
+def named_kache_binary(directory: Path, *, source: str) -> Path:
     """Copy an executable into a directory under the name the guard matches.
 
     The copy is what gives the process its name: the guard reads the
@@ -125,13 +125,19 @@ def named_kache_binary(directory: Path, *, source: str = "/bin/sleep") -> Path:
     it in a fresh directory means nothing is ever written through a path that
     might already be a symlink.
 
+    The program copied must not decide what to do from its own name. On a host
+    whose coreutils is a multicall binary (Ubuntu 25.10 and later ship uutils),
+    a copied applet such as ``cat`` or ``sleep`` dispatches on the name it was
+    invoked as, does not recognize ``kache``, and exits at once. ``sed`` is a
+    standalone program and keeps running under the copied name.
+
     Parameters
     ----------
     directory : Path
         An existing directory to place the copy in.
     source : str
         The executable to copy. It decides how the test holds the process:
-        ``sleep`` runs for the time its argument allows, while ``cat`` runs
+        ``sleep`` runs for the time its argument allows, while ``sed`` runs
         until a pipe its parent holds is closed.
 
     Returns
@@ -143,7 +149,7 @@ def named_kache_binary(directory: Path, *, source: str = "/bin/sleep") -> Path:
     --------
     >>> import tempfile
     >>> with tempfile.TemporaryDirectory() as directory:
-    ...     named_kache_binary(Path(directory), source="/bin/cat").name
+    ...     named_kache_binary(Path(directory), source="/bin/sed").name
     'kache'
     """
     binary = directory / "kache"
@@ -161,7 +167,7 @@ def _stray_binary(runtime: Path) -> Path:
     """
     directory = runtime / "stray"
     directory.mkdir()
-    return named_kache_binary(directory)
+    return named_kache_binary(directory, source="/bin/sleep")
 
 
 def _start_scope(unit: str, pid: int, slice_unit: str) -> None:

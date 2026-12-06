@@ -221,7 +221,7 @@ def test_the_leak_mode_starts_a_process_the_guard_can_see(tmp_path: Path) -> Non
     ``test_kache_guard.test_the_guard_finds_a_real_process_named_kache_that_it_was_shown``,
     which starts and owns the process itself.
     """
-    binary = named_kache_binary(tmp_path)
+    binary = named_kache_binary(tmp_path, source="/bin/sleep")
     marker = tmp_path / "leaked.pid"
     env = {
         **os.environ,

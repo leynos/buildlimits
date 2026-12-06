@@ -2212,7 +2212,10 @@ did nothing wrong.
   must read a live process, have it start and own that process itself, as
   `tests/test_kache_guard.py` does. That test also holds the process open with
   a pipe it owns and waits for a readiness echo before reading `/proc`, so the
-  process cannot exit between being started and being observed.
+  process cannot exit between being started and being observed. Copy a
+  standalone program for the name, not a coreutils applet: where coreutils is a
+  multicall binary (uutils on Ubuntu 25.10 and later), a copied applet
+  dispatches on its invoked name and exits before anything reads it.
 
 The autouse fixture in the `descriptor_guard` plugin enforces this.
 `descriptor_guard.no_leaks` suspends the cyclic collector for the length of one
