@@ -206,10 +206,35 @@ def _leak_daemon(env: cabc.Mapping[str, str]) -> None:
         stderr=subprocess.DEVNULL,
     )
     _await_own_name(child.pid, pathlib.Path(binary).name)
-    # Publish by replacement: a reader that sees the marker must never observe
-    # it opened but not yet written, which would read as an empty identifier.
+    publish_pid(pathlib.Path(marker), child.pid)
+
+
+def publish_pid(marker: pathlib.Path, pid: int) -> None:
+    r"""Record *pid* in *marker* without ever exposing a partial file.
+
+    ``Path.write_text`` opens the marker before writing it, so a reader that
+    sees the path could read an empty file and fail to parse an identifier.
+    Writing a sibling and replacing the marker makes the marker's existence
+    mean a complete record.
+
+    Parameters
+    ----------
+    marker : pathlib.Path
+        The file a test polls for.
+    pid : int
+        The process identifier to record.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> with tempfile.TemporaryDirectory() as directory:
+    ...     marker = pathlib.Path(directory) / "leaked.pid"
+    ...     publish_pid(marker, 4242)
+    ...     marker.read_text(encoding="ascii")
+    '4242\n'
+    """
     pending = pathlib.Path(f"{marker}.pending")
-    pending.write_text(f"{child.pid}\n", encoding="ascii")
+    pending.write_text(f"{pid}\n", encoding="ascii")
     pending.replace(marker)
 
 

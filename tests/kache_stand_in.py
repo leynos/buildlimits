@@ -43,7 +43,12 @@ READY_ARGUMENTS = ("-u", "-n", "p")
 
 
 def start_ready_kache(
-    directory: Path, *, source: str = "/bin/sed"
+    directory: Path,
+    *,
+    source: str = "/bin/sed",
+    arguments: tuple[str, ...] = READY_ARGUMENTS,
+    timeout: float = READY_TIMEOUT_SECONDS,
+    on_started: typ.Callable[[subprocess.Popen[bytes]], None] | None = None,
 ) -> subprocess.Popen[bytes]:
     """Start a kache-named process whose lifetime the test controls.
 
@@ -62,6 +67,13 @@ def start_ready_kache(
         The program to copy under the name kache. The default is the program
         the guard test needs; a failure-path test substitutes a program that
         exits at once.
+    arguments : tuple[str, ...]
+        The arguments the copy is started with.
+    timeout : float
+        The deadline for the readiness exchange, in seconds.
+    on_started : Callable[[Popen[bytes]], None] or None
+        Called with the child before the exchange runs. A failure-path test
+        uses it to keep the handle the helper would otherwise own alone.
 
     Returns
     -------
@@ -76,14 +88,16 @@ def start_ready_kache(
     # readiness line reaches the child at once, and so a child that has
     # already gone fails the write rather than a close during cleanup.
     process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv; pylint: disable=consider-using-with
-        [str(binary), *READY_ARGUMENTS],
+        [str(binary), *arguments],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         bufsize=0,
     )
+    if on_started is not None:
+        on_started(process)
     try:
-        await_ready(process, READY_LINE, READY_TIMEOUT_SECONDS)
+        await_ready(process, READY_LINE, timeout)
     except BaseException:
         kill_and_reap(process, timeout=10)
         raise

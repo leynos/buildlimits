@@ -245,26 +245,9 @@ def _observe_leak(
         The recorded child's identifier and the wrapper's outcome. The child
         has been removed by the time this returns.
     """
-    binary = named_kache_binary(tmp_path, source="/bin/bash")
-    fifo = tmp_path / "leaked.fifo"
-    os.mkfifo(fifo)
     marker = tmp_path / "leaked.pid"
-    env = {
-        **os.environ,
-        "FAKE_KACHE_LEAK_DAEMON": str(marker),
-        "FAKE_KACHE_LEAK_BINARY": str(binary),
-        "FAKE_KACHE_LEAK_FIFO": str(fifo),
-    }
-    # The handle is owned across the observation and reaped in ``finally``, so
-    # it cannot be a ``with`` block: the context manager waits without a
-    # timeout, which is the hang this observation exists to survive.
-    wrapper = subprocess.Popen(  # pylint: disable=consider-using-with
-        [sys.executable, str(FIXTURE), *compiler],
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    env = _leak_environment(tmp_path, marker)
+    wrapper = _start_leak_wrapper(env, compiler)
     timed_out = False
     leaked: int | None = None
     try:
@@ -277,21 +260,142 @@ def _observe_leak(
             os.killpg(wrapper.pid, signal.SIGKILL)
             wrapper.communicate(timeout=30)
     finally:
-        # A pid is not reused until its process is reaped, so signalling the
-        # group before any wait cannot hit a recycled group. When no pid was
-        # recorded, the group is the only handle on the FIFO child.
-        if wrapper.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(wrapper.pid, signal.SIGKILL)
-            wrapper.wait(timeout=30)
-        if leaked is not None:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(leaked, signal.SIGKILL)
-            assert wait_for(lambda: not pid_alive(leaked), timeout=10), (
-                "the observation removed the child it learned of"
-            )
+        _stop_wrapper_group(wrapper, leaked)
     assert leaked is not None, "the marker names the process the wrapper started"
     return _LeakRun(leaked, None if timed_out else wrapper.returncode, timed_out)
+
+
+def _leak_environment(tmp_path: Path, marker: Path) -> dict[str, str]:
+    """Build the environment that switches the fixture's leak mode on.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        The test's private directory; the copy and the FIFO live here.
+    marker : Path
+        The file the wrapper publishes the child's identifier to.
+
+    Returns
+    -------
+    dict[str, str]
+        The wrapper's environment.
+    """
+    binary = named_kache_binary(tmp_path, source="/bin/bash")
+    fifo = tmp_path / "leaked.fifo"
+    os.mkfifo(fifo)
+    return {
+        **os.environ,
+        "FAKE_KACHE_LEAK_DAEMON": str(marker),
+        "FAKE_KACHE_LEAK_BINARY": str(binary),
+        "FAKE_KACHE_LEAK_FIFO": str(fifo),
+    }
+
+
+def _start_leak_wrapper(
+    env: dict[str, str], compiler: list[str]
+) -> subprocess.Popen[bytes]:
+    """Start the fake wrapper in its own session.
+
+    The handle is owned by the caller and reaped by :func:`_stop_wrapper_group`,
+    so it cannot be a ``with`` block: the context manager waits without a
+    timeout, which is the hang the observation exists to survive.
+
+    Parameters
+    ----------
+    env : dict[str, str]
+        The wrapper's environment.
+    compiler : list[str]
+        The compiler argv the wrapper runs after the leak.
+
+    Returns
+    -------
+    subprocess.Popen[bytes]
+        The wrapper, in a session whose process group leads with its pid.
+    """
+    # The handle is the caller's to keep and reap; see _stop_wrapper_group.
+    return subprocess.Popen(  # pylint: disable=consider-using-with
+        [sys.executable, str(FIXTURE), *compiler],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def _stop_wrapper_group(wrapper: subprocess.Popen[bytes], leaked: int | None) -> None:
+    """Kill the wrapper's group while its pid is ours, then reap the wrapper.
+
+    A pid is not reused until its process is reaped, so signalling the group
+    before any wait cannot hit a recycled group. When no identifier was
+    recorded, the group is the only handle on the FIFO child.
+
+    Parameters
+    ----------
+    wrapper : subprocess.Popen
+        The wrapper, started in its own session.
+    leaked : int or None
+        The child the marker recorded, when there is one.
+    """
+    if wrapper.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(wrapper.pid, signal.SIGKILL)
+        wrapper.wait(timeout=30)
+    if leaked is not None:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(leaked, signal.SIGKILL)
+        assert wait_for(lambda: not pid_alive(leaked), timeout=10), (
+            "the observation removed the child it learned of"
+        )
+
+
+def _group_pids(pgid: int) -> set[int]:
+    """List the processes in a process group.
+
+    Parameters
+    ----------
+    pgid : int
+        The group identifier.
+
+    Returns
+    -------
+    set[int]
+        The member process identifiers, including zombies.
+    """
+    members: set[int] = set()
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text(encoding="ascii")
+        except OSError:
+            continue
+        fields = stat.rsplit(")", 1)[1].split()
+        if len(fields) > 2 and int(fields[2]) == pgid:
+            members.add(int(entry.name))
+    return members
+
+
+def _has_exited(pid: int) -> bool:
+    """Report whether a child has exited without reaping it.
+
+    ``waitid`` with ``WNOWAIT`` observes the exit while keeping the pid
+    allocated, so the group can still be signalled safely afterwards.
+
+    Parameters
+    ----------
+    pid : int
+        The child to observe.
+
+    Returns
+    -------
+    bool
+        Whether the child has exited.
+    """
+    try:
+        info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+    except ChildProcessError:
+        return True
+    return info is not None
 
 
 @pytest.mark.parametrize("compiler_status", [0, 7], ids=["succeeds", "fails"])
@@ -343,3 +447,38 @@ def test_a_wrapper_that_hangs_is_killed_and_its_child_removed(tmp_path: Path) ->
     run = _observe_leak(tmp_path, compiler, wrapper_timeout=0.2)
     assert run.timed_out, "the wrapper outlived the observation's timeout"
     assert run.status is None, "a killed wrapper has no exit status"
+
+
+def test_publishing_a_marker_exposes_only_complete_content(tmp_path: Path) -> None:
+    """A published marker is complete, and no pending file is left behind."""
+    marker = tmp_path / "leaked.pid"
+    fake_kache.publish_pid(marker, 4242)
+    assert marker.read_text(encoding="ascii") == "4242\n", "the marker is complete"
+    assert not (tmp_path / "leaked.pid.pending").exists(), "no pending file remains"
+
+
+def test_a_failed_marker_publication_stops_the_child_and_reaps(
+    tmp_path: Path,
+) -> None:
+    """A publication that fails after the child starts still leaves nothing.
+
+    The marker's parent does not exist, so the fixture fails its publication
+    after starting the FIFO-blocked child. The missing-pid cleanup signals the
+    wrapper's group, which is the only handle on that child, before reaping
+    the wrapper.
+    """
+    marker = tmp_path / "absent" / "leaked.pid"
+    env = _leak_environment(tmp_path, marker)
+    wrapper = _start_leak_wrapper(env, [sys.executable, "-c", "pass"])
+    try:
+        assert wait_for(
+            lambda: bool(_group_pids(wrapper.pid) - {wrapper.pid}), timeout=30
+        ), "the child joined the wrapper's group"
+        assert wait_for(lambda: _has_exited(wrapper.pid), timeout=30), (
+            "the wrapper failed its publication"
+        )
+    finally:
+        _stop_wrapper_group(wrapper, None)
+    assert not marker.exists(), "the marker was never published"
+    assert wrapper.returncode not in {0, None}, "the wrapper reported the failure"
+    assert not _group_pids(wrapper.pid), "the group was emptied"

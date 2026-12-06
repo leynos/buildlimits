@@ -307,3 +307,31 @@ def test_start_ready_kache_reaps_its_child_when_the_exchange_fails(
     assert process.poll() is not None, "the helper reaped the child"
     assert process.stdin is not None and process.stdin.closed, "stdin closed"
     assert process.stdout is not None and process.stdout.closed, "stdout closed"
+
+
+def test_start_ready_kache_times_out_and_reaps_a_real_child(tmp_path: Path) -> None:
+    """A real readiness timeout through the helper reaps and closes its child.
+
+    The copied shell reads the readiness line and then blocks on a second read,
+    so the exchange times out for real rather than through an injected failure.
+    The callback keeps the handle and the test asserts the reaping and closure
+    the helper's handler owes the caller.
+    """
+    captured: dict[str, subprocess.Popen[bytes]] = {}
+
+    def remember(process: subprocess.Popen[bytes]) -> None:
+        """Keep the child the helper started."""
+        captured["process"] = process
+
+    with pytest.raises(AssertionError, match="did not echo"):
+        start_ready_kache(
+            tmp_path,
+            source="/bin/bash",
+            arguments=("-c", "read -r _; read -r _"),
+            timeout=0.2,
+            on_started=remember,
+        )
+    process = captured["process"]
+    assert process.poll() is not None, "the helper reaped the timed-out child"
+    assert process.stdin is not None and process.stdin.closed, "stdin closed"
+    assert process.stdout is not None and process.stdout.closed, "stdout closed"
