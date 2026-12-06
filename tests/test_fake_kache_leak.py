@@ -35,11 +35,15 @@ class _LeakRun(typ.NamedTuple):
         The wrapper's exit status, or ``None`` when it had to be killed.
     timed_out : bool
         Whether the wrapper outlived the observation's timeout.
+    group_members : tuple[int, ...]
+        The wrapper's group members, other than the wrapper, seen when a
+        timeout was taken. ``()`` when the wrapper finished in time.
     """
 
     pid: int
     status: int | None
     timed_out: bool
+    group_members: tuple[int, ...] = ()
 
 
 def _observe_leak(
@@ -72,6 +76,7 @@ def _observe_leak(
     env = _leak_environment(tmp_path, marker)
     wrapper = _start_leak_wrapper(env, compiler)
     timed_out = False
+    members: tuple[int, ...] = ()
     leaked: int | None = None
     try:
         assert wait_for(marker.exists), "the leak mode recorded the child it started"
@@ -80,12 +85,18 @@ def _observe_leak(
             wrapper.communicate(timeout=wrapper_timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
+            members = tuple(sorted(_group_pids(wrapper.pid) - {wrapper.pid}))
             os.killpg(wrapper.pid, signal.SIGKILL)
             wrapper.communicate(timeout=30)
     finally:
         _stop_wrapper_group(wrapper, leaked)
     assert leaked is not None, "the marker names the process the wrapper started"
-    return _LeakRun(leaked, None if timed_out else wrapper.returncode, timed_out)
+    return _LeakRun(
+        leaked,
+        None if timed_out else wrapper.returncode,
+        timed_out,
+        members if timed_out else (),
+    )
 
 
 def _leak_environment(tmp_path: Path, marker: Path) -> dict[str, str]:
@@ -272,6 +283,10 @@ def test_a_wrapper_that_hangs_is_killed_and_its_child_removed(tmp_path: Path) ->
     run = _observe_leak(tmp_path, compiler, wrapper_timeout=0.2)
     assert run.timed_out, "the wrapper outlived the observation's timeout"
     assert run.status is None, "a killed wrapper has no exit status"
+    assert run.group_members, "the compiler joined the wrapper's group"
+    assert wait_for(
+        lambda: not any(pid_alive(pid) for pid in run.group_members), timeout=10
+    ), "the timeout path ended the compiler"
 
 
 def test_publishing_a_marker_exposes_only_complete_content(tmp_path: Path) -> None:
@@ -352,4 +367,6 @@ def test_a_failed_marker_publication_stops_the_child_and_reaps(
         _stop_wrapper_group(wrapper, None)
     assert not marker.exists(), "the marker was never published"
     assert wrapper.returncode not in {0, None}, "the wrapper reported the failure"
-    assert not _group_pids(wrapper.pid), "the group was emptied"
+    assert wait_for(lambda: not _group_pids(wrapper.pid), timeout=10), (
+        "the group was emptied"
+    )

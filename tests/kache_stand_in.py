@@ -116,9 +116,9 @@ def start_ready_kache(
         stderr=subprocess.DEVNULL,
         bufsize=0,
     )
-    if chosen.on_started is not None:
-        chosen.on_started(process)
     try:
+        if chosen.on_started is not None:
+            chosen.on_started(process)
         await_ready(process, READY_LINE, chosen.timeout)
     except BaseException:
         kill_and_reap(process, timeout=10)
