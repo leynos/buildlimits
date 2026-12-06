@@ -15,6 +15,7 @@ per feature.
 import typing as typ
 
 import pytest
+from harness_processes import journal_records
 from systemd_harness import Harness, kill_group, pid_alive, wait_for
 
 if typ.TYPE_CHECKING:
@@ -82,6 +83,31 @@ class World:
             The file's path.
         """
         return self.h.work / name
+
+    def metrics(self, event: str) -> list[dict[str, typ.Any]]:
+        """Return the supervisor unit's own records for one metric event.
+
+        The supervisor's metric transport is trusted by the installed unit
+        name, and a harness names its unit after its own tag, so the reported
+        records are read from that unit's journal rather than through the
+        reporter.
+
+        Parameters
+        ----------
+        event : str
+            The metric event name, such as ``request_admitted``.
+
+        Returns
+        -------
+        list[dict[str, Any]]
+            The records emitted for that event, in journal order.
+        """
+        return [
+            record
+            for record in journal_records(self.h.unit)
+            if record.get("BUILD_LIMITS_SOURCE") == "supervisor"
+            and record.get("BUILD_LIMITS_EVENT") == event
+        ]
 
     def run(self, script: str, *, piped: bool = False) -> subprocess.Popen[bytes]:
         """Start a build and keep it for cleanup.

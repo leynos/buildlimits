@@ -22,6 +22,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from cache_composition_helpers import assert_composed, composition_mark
 from request_helpers import launch_pending
 from toolchain_trees import make_toolchain
 
@@ -50,31 +51,7 @@ CALLER_ENV: typ.Final[dict[str, str]] = {
 SOCKET = Path("/run/user/1/buildlimits/kache.sock")
 STORE = Path("/var/cache/kache")
 
-#: ``(case id, requested argv, the argv the group must run)``.
-COMPOSITIONS: typ.Final[tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]] = (
-    ("plain", ("/t/rustc", "-vV"), (MANAGED, "/t/rustc", "-vV")),
-    (
-        "workspace-wrapper",
-        ("/t/cargo-wrapper", "/t/rustc", "-vV"),
-        (MANAGED, "/t/cargo-wrapper", "/t/rustc", "-vV"),
-    ),
-    (
-        "callers-kache-layer",
-        ("/caller/kache", "/t/rustc", "-vV"),
-        (MANAGED, "/t/rustc", "-vV"),
-    ),
-    (
-        "callers-sccache-layer",
-        ("/caller/sccache", "/t/rustc", "-vV"),
-        (MANAGED, "/t/rustc", "-vV"),
-    ),
-)
-
-CASES = pytest.mark.parametrize(
-    ("requested", "expected"),
-    [(requested, expected) for _, requested, expected in COMPOSITIONS],
-    ids=[case for case, _, _ in COMPOSITIONS],
-)
+CASES = composition_mark(MANAGED)
 
 
 def _kache_groups(selector: selectors.BaseSelector) -> Groups:
@@ -104,10 +81,7 @@ def test_kache_composition(
     expected: tuple[str, ...],
 ) -> None:
     """Every caller shape is composed with exactly one leading kache client."""
-    spec = _kache_groups(selector).launch_spec(
-        launch_pending(requested, CALLER_ENV), cached=True
-    )
-    assert spec.argv == expected, "one managed client wraps the bare compiler"
+    assert_composed(_kache_groups(selector), requested, expected, CALLER_ENV)
 
 
 def test_kache_groups_disable_the_scheduler_and_stay_local() -> None:

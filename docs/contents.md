@@ -75,6 +75,10 @@
   records the version 5 timing and correlation fields, the decision and
   availability boundaries, the attempt correlation identity, and the replay and
   reporting contract behind issue #69.
+- [ADR 014: Trucker as an in-scope cache backend](adrs/adr-0014-trucker-cache-backend.md)
+  records the pinned Trucker release, the XDG cache-home and bounded health
+  contract, the measured compiler and helper placement in an admitted scope,
+  and the fallback, status and outcome-recording boundaries.
 
 ## Conventions
 

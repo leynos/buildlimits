@@ -50,6 +50,7 @@ investigating a specific failure; reconcile with `make all` before committing.
 | `make test-systemd-user`     | The host acceptance scenarios marked `systemd_user`; see §11.4                                    |
 | `make test-sccache-host`     | Opt-in real-binary and outcome latency checks; see §11.4                                          |
 | `make test-kache-host`       | Opt-in health and cacheable-compilation checks against a real kache; see §11.4                    |
+| `make test-trucker-host`     | Opt-in placement, cancellation, restart and worktree checks against pinned Trucker; see §11.4     |
 | `make fizzbee`               | Installs the pinned FizzBee checker into the shared XDG cache; a second run is a no-op            |
 | `make model-fidelity`        | Both drift reports and `tests/test_model_drift.py`; cheap, and run on every pull request          |
 | `make model-check`           | Both W1 matrices at the plan's bounds, then the `fizzbee`-marked judgement; nightly only          |
@@ -391,7 +392,8 @@ Each module owns one decision. This table is the single module inventory.
 | `pool`                                                                             | The token device, read on a thread of its own                                                                                                                                                                                                                                                                                                     |
 | `sccache`, `sccache_cgroup`, `server_watch`                                        | The managed cache's reachability, control-group reads and accounting; `SERVER_DRAIN` release                                                                                                                                                                                                                                                      |
 | `cache_backend`, `cache_backends`, `cache_modes`                                   | The backend protocols, the composition root that turns a mode into adapters, and the vocabulary                                                                                                                                                                                                                                                   |
-| `kache`, `kache_guard`, `compiler_argv`                                            | The in-scope cache's composition and health; stray-process reports; leading cache-layer removal                                                                                                                                                                                                                                                   |
+| `kache`, `kache_guard`, `compiler_argv`                                            | The kache backend's composition and health; stray-process reports; leading cache-layer removal                                                                                                                                                                                                                                                    |
+| `trucker`, `cache_paths`                                                           | The Trucker backend's composition, store resolution and bounded health; shared cache-path checks                                                                                                                                                                                                                                                  |
 | `server_drain`, `drain_ports`, `server_release`                                    | The `SERVER_DRAIN` lifecycle, the narrow ports its command reads, and the attribution rule that selects the groups a visible-work reading releases                                                                                                                                                                                                |
 | `cache_recovery`, `recovery_*`                                                     | The recovery transaction, its barrier, reclamation, trigger and guidance                                                                                                                                                                                                                                                                          |
 | `cache_quiesce`                                                                    | Start-up stop of a live managed cache under the barrier, before the strict accounting                                                                                                                                                                                                                                                             |
@@ -739,19 +741,21 @@ it is given.
 `CacheBackend` is what admission needs: `compose(argv, env)` returns the
 composed vector and environment, `is_reachable()` answers health,
 `fallback_notice()` words the line an uncached build sees, `name` provides the
-journal and status wording, and `in_scope_work` states the capability.
-`DetachedCacheBackend` adds the lifecycle only a detached backend has:
-`accounted_drain`, `drain_observation`, `stop`, `start` and the `unit` a
-refused control verb must name. `drain_observation` returns a
+journal and status wording, `in_scope_work` states whether accepted work stays
+in the group's scope, and `may_start_unowned_daemon` states whether a client
+can leave a daemon outside it. `DetachedCacheBackend` adds the lifecycle only a
+detached backend has: `accounted_drain`, `drain_observation`, `stop`, `start`
+and the `unit` a refused control verb must name. `drain_observation` returns a
 `DrainObservation`: a live service's visible compiler trees, or the verified
 stopped-and-empty proof. `accounted_drain` keeps the stricter startup and
 recovery meaning and refuses a live service. `DirectCache` implements the first
-with no cache and `ManagedSccache` implements both; `Kache` implements only the
-first, and its absence from the second is the type-level statement that an
-in-scope cache has no managed service to drain or stop. The drain, quiesce and
-recovery paths annotate `DetachedCacheBackend`, not `ManagedSccache`, so that
-statement is enforced by the type checker: one of them reaching for a member
-only the sccache adapter has would fail `make typecheck`.
+with no cache and `ManagedSccache` implements both; `Kache` and `Trucker`
+implement only the first, and their absence from the second is the type-level
+statement that an in-scope cache has no managed service to drain or stop. The
+drain, quiesce and recovery paths annotate `DetachedCacheBackend`, not
+`ManagedSccache`, so that statement is enforced by the type checker: one of
+them reaching for a member only the sccache adapter has would fail
+`make typecheck`.
 
 `ManagedSccache` takes a keyword-only `root_counter`, default `None`, which
 resolves `proc_trees.count_children` at call time. It is the seam a test or a
@@ -782,11 +786,13 @@ reading with visible compiler roots, and neither performs I/O.
 projects it once into `Admission(cache_detached=...)`, and the `SERVER_DRAIN`
 state it gates is likewise read from that value rather than from a mode string,
 so a backend that cannot leave work behind cannot reach it.
-`kache_guard.guarded` reads the same capability to decide whether the
-compilers' slice needs reading for stray cache processes. The start-up quiesce,
-`drain_orphans` and the recovery transaction have only a mode string at the
-point they run, so they consult `is_detached_mode`; a backend that is in scope
-never enters them, because the same table gives that mode `in_scope_work=True`.
+`kache_guard.guarded` reads `may_start_unowned_daemon`, which is true only for
+kache, to decide whether the compilers' slice needs reading for stray cache
+processes; the decision follows the adapter, not a mode string. The start-up
+quiesce, `drain_orphans` and the recovery transaction have only a mode string
+at the point they run, so they consult `is_detached_mode`; a backend that is in
+scope never enters them, because the same table gives that mode
+`in_scope_work=True`.
 
 To add a backend:
 
@@ -801,10 +807,20 @@ To add a backend:
    `DetachedCacheBackend`.
 3. Add one branch to `cache_backends.select`, passing every configuration
    value the adapter reads -- the tests above will notice a dropped one.
-4. If the backend can start a cache process inside a group, extend
-   `kache_guard`'s executable test to recognize it; the guard is gated on the
-   capability rather than the mode for that reason.
-5. Record the decision in an ADR and link it from the design documents.
+4. Decide what health can prove without starting cache work. Trucker's health
+   resolves the client, checks the store under the cache home it pins into the
+   group, and runs the client's usage path; it never runs `gc`, `stats` or a
+   version command, because the inspected release has none of the latter two in
+   a form health may read.
+5. If the backend can start a cache process inside a group, extend the guard
+   only if that process can leave the group's own accounting. Report that as
+   the adapter's `may_start_unowned_daemon` capability rather than by naming
+   the backend; Trucker's helpers inherit the scope, so they need no
+   stray-process reading, while kache's unowned daemon does. `kache_guard`'s
+   executable test remains kache's.
+6. Record the decision in an ADR and link it from the design documents. Pin
+   the releases the in-scope claim was measured against; a cache that changes
+   its process model must not be adopted by a version bump alone.
 
 ## 8. Wire protocol
 
@@ -1954,7 +1970,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `rustc_query_support.py`                  | `cargo_probe` and `temporary_executable` for rustc query and property tests                                                                                                                                      |
 | `rustc_query_timing_shim.py`              | Sibling-adapter timing shim with JSON-line probe records                                                                                                                                                         |
 | `harness_units.py`                        | User-manager readiness, acceptance marks, transient unit control, `stop_units` and unit properties                                                                                                               |
-| `harness_config.py`                       | `KacheSettings` and `write_config`, the supervisor document a harness runs against                                                                                                                               |
+| `harness_config.py`                       | `KacheSettings`, `TruckerSettings` and `write_config`, the supervisor document a harness runs against                                                                                                            |
 | `admission_operations.py`                 | `StepResult`, `first`, `first_uncancelled`, `cancel` and `step`: the one generated-operation driver both admission property modules sample                                                                       |
 | `groups_helpers.py`                       | `FakeGroups` (with `on_place` and `advance`), a group registry that scripts whether placement succeeds                                                                                                           |
 | `kache_guard_helpers.py`                  | `fake_scope`, the `cache_processes` fixture and `observed_stray` for the stray-process guard                                                                                                                     |
@@ -1965,6 +1981,11 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `fixtures/fake_sccache_statistics.py`     | Fake sccache counter format and statistics-query behaviour                                                                                                                                                       |
 | `test_sccache_real_binary.py`             | Opt-in sccache 0.14.0 acceptance test; `_RefusalProbe` is local to this test and is not shared API                                                                                                               |
 | `test_kache_real_binary.py`               | Opt-in real-kache acceptance test: health, a composed compilation and its miss-then-hit record                                                                                                                   |
+| `trucker_host.py`                         | Pinned-binary marks, the Cargo fixture and offline build helpers for the opt-in Trucker checks                                                                                                                   |
+| `trucker_scope.py`                        | Real Trucker scope helpers: slow compiler, scope launcher, helper watcher, drain and teardown                                                                                                                    |
+| `fixtures/fake_trucker.py`                | The in-scope Trucker stand-in, including a stubborn helper that outlives its wrapper                                                                                                                             |
+| `test_trucker_real_binary.py`             | Opt-in placement, collection-helper, cancellation and restart-drain checks against pinned Trucker                                                                                                                |
+| `test_trucker_worktree_restore.py`        | Opt-in offline Cargo check through the supervisor: cold miss, fresh-worktree hit, edits and direct oracle                                                                                                        |
 | `outcome_store_helpers.py`                | Store rows, salts and asynchronous writer outcomes for outcome-store tests                                                                                                                                       |
 | `outcome_test_helpers.py`                 | `cache_key`, `launch_payload`, `clear_gate_event` and `older_document_row`: the row, key and event values the outcome suites build                                                                               |
 | `outcome_version_helpers.py`              | `older_document_row`: an existing row reshaped to an older document's field table, derived from the encoder's own version map                                                                                    |
@@ -2037,6 +2058,24 @@ twice. The evidence is kache's own: the store's `events.jsonl` must record a
 than in a second directory, and health is checked before and after the daemon
 stops. Both `1.2.2` and `2.0.0-rc.1` pass; a new release is adopted by
 repeating that verification and adding it to the set.
+
+`make test-trucker-host` sets `BUILD_LIMITS_TRUCKER_HOST_CHECK=1` and
+`BUILD_LIMITS_HOST_ACCEPTANCE=1`, and selects the `trucker_host_check` marker.
+Trucker exposes no version command, so `tests/trucker_host.py` pins the SHA-256
+of the published Linux binaries; adding a release means adding its hashes and
+repeating the checks. `tests/test_trucker_real_binary.py` runs the pinned
+binary in transient scopes of its own: it records the compiler's parent and
+control group, catches the automatic `trucker gc` helper in the same scope,
+kills a scope and requires no survivor, and kills a scope's client before
+`startup.drain_slice` to prove the restart barrier finds the survivor.
+`tests/test_trucker_worktree_restore.py` drives Cargo through
+`build-limits-rustc` and a real supervisor: a cold build must be a stored miss,
+a fresh `git worktree` must hit, the first edit must compile, a divergent edit
+must not reuse the other worktree's entry, and a direct build of each source
+state is the oracle for the printed value. Keep every path under `tmp_path`;
+the store and the Cargo target must share its filesystem. A host without the
+pinned binary, the user manager or Rust 1.100 skips rather than passing
+vacuously.
 
 `tests/test_cache_outcomes_systemd.py` runs the recording shell with a scripted
 fake sccache and checks miss/hit labels, the barrier gate, generation reset,
@@ -2120,11 +2159,13 @@ also skip where no user manager runs.
 `tests/test_sccache_real_binary.py` and `tests/test_kache_real_binary.py` are
 host checks of a different kind: each drives one real cache binary in a private
 deployment, so neither needs a user manager and neither touches a shared store
-or socket. Both skip unless their own environment variable is set, and neither
-is part of `make test`, because both execute binaries whose behaviour is
-outside this repository's control. Keep every path they create under
-`tmp_path`; a host check that reached a real store would be measuring a
-different deployment on every run.
+or socket. The Trucker checks also drive a real binary, but they create
+transient scopes and therefore need the user manager as well; their Cargo
+fixture is private and offline. All of these skip unless their own environment
+variable is set, and none is part of `make test`, because they execute binaries
+whose behaviour is outside this repository's control. Keep every path they
+create under `tmp_path`; a host check that reached a real store would be
+measuring a different deployment on every run.
 
 `tests/test_graceful_restart_systemd.py` runs the operator's
 `systemctl --user restart` against an isolated supervisor under a running

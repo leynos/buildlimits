@@ -117,11 +117,11 @@ class StartupAccountingError(CacheError):
 class CacheBackend(typ.Protocol):
     """What admission needs from a cache backend to compose a group.
 
-    ``name`` and ``in_scope_work`` are declared as read-only properties rather
-    than as attributes. A writable attribute member would require every
-    implementation to accept writes, which a frozen dataclass does not; every
-    backend answers these two questions from configuration it was built with,
-    so nothing ever assigns them.
+    ``name``, ``in_scope_work`` and ``may_start_unowned_daemon`` are declared as
+    read-only properties rather than as attributes. A writable attribute member
+    would require every implementation to accept writes, which a frozen
+    dataclass does not; every backend answers these questions from
+    configuration it was built with, so nothing ever assigns them.
 
     Attributes
     ----------
@@ -132,6 +132,11 @@ class CacheBackend(typ.Protocol):
         compiler group's own scope. ``False`` means accepted work may outlive
         the scope, which is what requires token retention and the detached
         lifecycle.
+    may_start_unowned_daemon : bool
+        Whether a composed client can start a cache daemon the supervisor does
+        not own and that outlives the compiler group's scope. Only kache has
+        that start path; Trucker's helpers remain children of the group's own
+        scope, so the ordinary scope accounting covers them.
     """
 
     @property
@@ -142,6 +147,11 @@ class CacheBackend(typ.Protocol):
     @property
     def in_scope_work(self) -> bool:
         """Whether every compilation the backend accepts runs in the scope."""
+        ...
+
+    @property
+    def may_start_unowned_daemon(self) -> bool:
+        """Whether a composed client can start a daemon outside the scope."""
         ...
 
     def is_reachable(self) -> bool:
@@ -282,10 +292,13 @@ class DirectCache:
         Always ``direct``.
     in_scope_work : bool
         Always ``True``: an unwrapped compiler runs inside the group's scope.
+    may_start_unowned_daemon : bool
+        Always ``False``: no client is composed at all.
     """
 
     name = "direct"
     in_scope_work = True
+    may_start_unowned_daemon = False
 
     def is_reachable(self) -> bool:  # ruff: ignore[no-self-use] - protocol member.
         """Answer ``True``, because there is no endpoint that could refuse.

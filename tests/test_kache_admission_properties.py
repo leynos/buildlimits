@@ -2,10 +2,11 @@
 
 sccache accepts a request and runs the miss outside the group, so an emptied
 scope is not proof that its work is over and the token waits in
-``SERVER_DRAIN`` until the server is accounted for. kache composes the compiler
-as a child of the wrapper inside the group, so an empty scope *is* the proof:
-the token can go back the moment the scope empties, whatever the leader's exit
-looked like.
+``SERVER_DRAIN`` until the server is accounted for. kache and Trucker compose
+the compiler as a child of the wrapper inside the group, so an empty scope *is*
+the proof: the token can go back the moment the scope empties, whatever the
+leader's exit looked like. The property runs for both in-scope modes, projected
+through the same mode table the supervisor reads.
 
 The property sampled here is that whole accounting rule over the operation
 alphabet admission itself offers, rather than over a scripted happy path. After
@@ -29,11 +30,13 @@ caused it and not merely about the total.
 import typing as typ
 
 import hypothesis
+import pytest
 from admission_operations import step
 from hypothesis import strategies
 
 import buildlimits.admission as admission_core
 import buildlimits.effects as effect_model
+from buildlimits.cache_modes import facts
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -61,7 +64,7 @@ def _returns(effects: list[effect_model.Effect]) -> list[bytes]:
 
 
 def _assert_no_server_drain(admission: admission_core.Admission) -> None:
-    """No kache group may wait for a server that cannot be running its work."""
+    """No in-scope group may wait for a server that cannot run its work."""
     stranded = [
         group_id
         for group_id, group in admission.groups.items()
@@ -139,6 +142,7 @@ def _assert_balance(
     )
 
 
+@pytest.mark.parametrize("cache_mode", ["kache", "trucker"])
 @hypothesis.settings(max_examples=200, deadline=None)
 @hypothesis.example(operations=["submit", "token", "empty"])
 @hypothesis.example(operations=["submit", "token", "exit", "empty"])
@@ -147,11 +151,13 @@ def _assert_balance(
 @hypothesis.given(
     operations=strategies.lists(strategies.sampled_from(OPERATIONS), max_size=40)
 )
-def test_a_kache_group_returns_its_token_when_its_scope_empties(
-    operations: list[str],
+def test_an_in_scope_group_returns_its_token_when_its_scope_empties(
+    cache_mode: str, operations: list[str]
 ) -> None:
-    """Token accounting holds over every generated kache admission history."""
-    admission = admission_core.Admission(cached=True, cache_detached=False)
+    """Token accounting holds over every generated in-scope admission history."""
+    admission = admission_core.Admission(
+        cached=True, cache_detached=not facts(cache_mode).in_scope_work
+    )
     taken = 0
     returned: list[bytes] = []
     for sequence_number, operation in enumerate(operations, start=1):
@@ -172,13 +178,18 @@ def test_a_kache_group_returns_its_token_when_its_scope_empties(
         _assert_balance(taken=taken, returned=returned, admission=admission)
 
 
-def test_a_cached_kache_group_is_composed_cached_and_never_stranded() -> None:
-    """The sampled property is not vacuous: a kache group is composed cached.
+@pytest.mark.parametrize("cache_mode", ["kache", "trucker"])
+def test_a_cached_in_scope_group_is_composed_cached_and_never_stranded(
+    cache_mode: str,
+) -> None:
+    """The sampled property is not vacuous: an in-scope group is cached.
 
     Without this, a generator that never produced a cached group would satisfy
     every assertion above while exercising none of them.
     """
-    admission = admission_core.Admission(cached=True, cache_detached=False)
+    admission = admission_core.Admission(
+        cached=True, cache_detached=not facts(cache_mode).in_scope_work
+    )
     admission.submit(1)
     [launch] = [
         effect

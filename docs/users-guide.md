@@ -118,7 +118,7 @@ with exit status 2, and nothing is half-applied.
 | `compilers_slice`                       | `buildlimits-compilers.slice`                  | The slice that holds every compiler scope; must end in `.slice`                                                                                                                                                                                                                                       |
 | `cancel_grace_seconds`                  | `10.0`                                         | Seconds between `SIGTERM` and `SIGKILL` for a terminated group                                                                                                                                                                                                                                        |
 | `drain_timeout_seconds`                 | `120.0`                                        | The longest start-up waits for surviving groups to drain                                                                                                                                                                                                                                              |
-| `cache_mode`                            | `sccache`                                      | `sccache` composes admitted compilers with the managed cache; `kache` composes them with an unowned kache daemon; `direct` runs them without a cache. See [Choose a cache backend](#choose-a-cache-backend)                                                                                           |
+| `cache_mode`                            | `sccache`                                      | `sccache` composes admitted compilers with the managed cache; `kache` composes them with an unowned kache daemon; `trucker` composes them with a shared crate store; `direct` runs them without a cache. See [Choose a cache backend](#choose-a-cache-backend)                                        |
 | `cache_outcomes`                        | `off`                                          | `record` opts in to observation-only cache outcome recording; it requires `cache_mode = "sccache"`                                                                                                                                                                                                    |
 | `cache_outcomes_max_age_days`           | `30`                                           | Oldest retained outcome age in days; `0` disables age eviction                                                                                                                                                                                                                                        |
 | `cache_outcomes_max_bytes`              | `12582912` (12 MiB)                            | Logical uncompressed bytes retained across active, sealed and archived history; `0` disables the byte bound and requires segmentation. The default is the legacy 12 MiB bound                                                                                                                         |
@@ -133,6 +133,8 @@ with exit status 2, and nothing is half-applied.
 | `kache_executable`                      | `kache`                                        | The kache client used in `kache` mode; see [Choose a cache backend](#choose-a-cache-backend)                                                                                                                                                                                                          |
 | `kache_socket`                          | **required** in `kache` mode                   | The separately managed kache daemon's socket, exported as `KACHE_SOCKET_PATH`; there is no default                                                                                                                                                                                                    |
 | `kache_cache_dir`                       | unset                                          | The kache store, exported as `KACHE_CACHE_DIR` and checked by health                                                                                                                                                                                                                                  |
+| `trucker_executable`                    | `trucker`                                      | The Trucker client used in `trucker` mode; a bare name is resolved once on the supervisor's `PATH`                                                                                                                                                                                                    |
+| `trucker_cache_home`                    | unset                                          | The XDG cache home exported to every group as `XDG_CACHE_HOME`; Trucker's store is `<home>/trucker`. Unset pins the supervisor's own `$XDG_CACHE_HOME` or `$HOME/.cache`, which must be absolute                                                                                                      |
 
 _Table 2: Supervisor configuration keys._
 
@@ -150,14 +152,14 @@ Sockets live under `$XDG_RUNTIME_DIR/buildlimits`, falling back to
 `/run/user/UID/buildlimits` when the variable is unset, because Unix socket
 paths are limited to about 108 bytes.
 
-`sccache_executable` and `kache_executable` may each be an absolute path or a
-bare name. A bare `sccache_executable` stays in the composed vector and is
-searched on the build's `PATH`; sccache's health probe runs no executable, so
-nothing else resolves it. A bare `kache_executable` is resolved once on the
-supervisor's own `PATH`, and the file it resolves to is the one both the health
-probe and every composed group run. A supervisor started by systemd inherits a
-minimal `PATH`, so configure an absolute path for a kache client installed
-outside the usual directories.
+`sccache_executable`, `kache_executable` and `trucker_executable` may each be
+an absolute path or a bare name. A bare `sccache_executable` stays in the
+composed vector and is searched on the build's `PATH`; sccache's health probe
+runs no executable, so nothing else resolves it. A bare `kache_executable` or
+`trucker_executable` is resolved once on the supervisor's own `PATH`, and the
+file it resolves to is the one both the health probe and every composed group
+run. A supervisor started by systemd inherits a minimal `PATH`, so configure an
+absolute path for a client installed outside the usual directories.
 
 ```toml
 slots = 4
@@ -173,7 +175,8 @@ installing the recording-capable build and all journal readers that understand
 its event vocabulary. Recording requires `cache_mode = "sccache"` and a
 supported server version. This release supports sccache 0.14.0. It observes
 completed cached requests; it never changes admission, cache composition or
-compiler execution.
+compiler execution. It is not available for `kache` or `trucker`; a document
+that writes `record` with either mode is refused.
 
 The local store is `$XDG_STATE_HOME/buildlimits/cache-outcomes.jsonl`, or
 `~/.local/state/buildlimits/cache-outcomes.jsonl` when `XDG_STATE_HOME` is
@@ -1196,12 +1199,14 @@ falls back to the default instead of failing the build.
 `cache_mode` names the cache that admitted compilers are composed with. The
 default, `sccache`, points them at the managed server this supervisor starts,
 stops and recovers. `kache` points them at a daemon somebody else already runs.
+`trucker` composes them with a store shared by every worktree on the machine.
 `direct` composes no cache at all.
 
 | Mode      | Composes with      | Work outlives the group | Recovery |
 | --------- | ------------------ | ----------------------- | -------- |
 | `sccache` | the managed server | yes                     | yes      |
 | `kache`   | an unowned daemon  | no                      | inert    |
+| `trucker` | a shared store     | no                      | inert    |
 | `direct`  | nothing            | not applicable          | inert    |
 
 _Table 4: Cache modes._
@@ -1209,11 +1214,15 @@ _Table 4: Cache modes._
 The middle column is why the other two follow. sccache runs a cache miss as a
 child of its server, outside the compiler's own scope, so the scope can empty
 while the compilation still runs; a group's token is held until the server is
-verified empty. kache runs the compiler as a child of its wrapper, inside the
-group, so an empty scope is the proof itself and the token comes back at once.
-A kache group therefore never waits for a server and every detached-only event
--- the start-up stop, the drain release, the recovery transaction -- is absent
-in that mode.
+verified empty. kache and Trucker run the compiler as a child of their wrapper,
+inside the group, so an empty scope is the proof itself and the token comes
+back at once. Such a group therefore never waits for a server and every
+detached-only event -- the start-up stop, the drain release, the recovery
+transaction -- is absent in those modes. Trucker also starts background
+helpers; those launched by the admitted wrapper inherit the group's control
+group, so the scope is not empty while one runs. A build-script stand-in runs
+later under Cargo, outside that group; a collection it starts is not covered by
+the compiler token.
 
 ### Requirements for kache mode
 
@@ -1259,10 +1268,12 @@ error, not a silently ignored line. With `cache_mode = "kache"`, a document
 that also sets `sccache_unit` fails to load with
 `setting 'sccache_unit' is only valid when cache_mode is 'sccache', not 'kache'`;
 the reverse applies to `kache_socket`, `kache_executable` and
-`kache_cache_dir` in `sccache` mode. Switching backends therefore means
-removing the other backend's keys, so a mode that was not the one intended
-cannot load and quietly do nothing. `direct` names no backend, so every
-backend's keys are merely inert there.
+`kache_cache_dir` in `sccache` mode. `trucker_executable` and
+`trucker_cache_home` are valid only in `trucker` mode and are rejected with the
+same message when another backend is selected. Switching backends therefore
+means removing the other backend's keys, so a mode that was not the one
+intended cannot load and quietly do nothing. `direct` names no backend, so
+every backend's keys are merely inert there.
 
 Do not set `[cache] ignore_env = true` in a host or project kache configuration
 on a host that composes kache. That setting suppresses `KACHE_SCHEDULER` and
@@ -1283,17 +1294,74 @@ reading changes, the guard also writes a plain line to the journal, beginning
 kills. In kache mode no such process ever holds a token, because no second
 admission layer exists to account for.
 
+### Requirements for Trucker mode
+
+- Trucker `1.0.1`, the release whose process placement
+  [ADR 014](adrs/adr-0014-trucker-cache-backend.md#on-host-verification)
+  records. The release has no version command, so `make test-trucker-host`
+  recognizes it by the published binary's SHA-256. To adopt another release,
+  add its hashes to `tests/trucker_host.py` and repeat the placement,
+  cancellation, restart and worktree checks before merging the change.
+- Rust and Cargo 1.100 or later. An older compiler runs untouched, with
+  Trucker's own notice on standard error; it is not a buildlimits fallback.
+- For a compile Trucker models and caches, a compiler killed by a signal is
+  reported as exit status 1 rather than the original signal. Untouched
+  passthrough paths, such as an unsupported compiler, use `exec` and preserve
+  the compiler's own signal. On a restored incremental session Trucker may
+  retry a compiler that was signalled or exited 101; the retry's result is what
+  buildlimits receives. buildlimits preserves Trucker's final non-zero result
+  and adds no retry of its own. Clippy's `clippy-driver` workspace wrapper is
+  supported and cached, including replay of its lint diagnostics from a hit.
+  Dylint's driver follows the same wrapper-preservation rule; with a prebuilt
+  lint library it is measured through the admitted uncached path.
+- The Trucker store and the build's target directory on one filesystem.
+  Trucker detects a mismatch per invocation, prints a notice and compiles
+  through the compiler uncached. Health cannot know a build's target and does
+  not try.
+- A `trucker_executable` the supervisor can run. A bare name is resolved on the
+  supervisor's `PATH`, so configure an absolute path when the supervisor runs
+  under a minimal service environment.
+- A store at `$XDG_CACHE_HOME/trucker`, or `$HOME/.cache/trucker`. Because the
+  supervisor's environment and the requesting build's can differ, the
+  supervisor resolves the home once and pins it into every group as
+  `XDG_CACHE_HOME`. Set `trucker_cache_home` to an absolute path to choose it
+  explicitly; the value is also visible to the compiler and its children, so
+  tools that keep their own caches there will use it too.
+
+`TRUCKER_CACHE_SIZE` is forwarded from the build unchanged. It caps the store
+only while collection runs; a collection helper still running when the wrapper
+exits is a member of a group whose leader has gone, and the supervisor's
+ordinary termination may end it. If the cap matters on a host, run `trucker gc`
+from a timer that sets `XDG_CACHE_HOME` to the cache home the supervisor
+resolved and `TRUCKER_CACHE_SIZE` to the intended cap; Trucker selects the
+store from its own environment, not from `supervisor.toml`. Host provisioning
+owns that unit.
+
+A positive health answer requires the client to resolve, the store to be
+writable or creatable, and the client to answer its bounded usage path with the
+supported text. Health never runs `gc`, never reads `stats` and never scans the
+store; the inspected release offers no JSON statistics or version command to
+read instead. If health fails, the build compiles directly with
+`trucker is unavailable; compiling without the cache` on standard error and
+`direct_fallback` as its `cache_path`.
+
+Trucker has no daemon for the supervisor to own, so a Trucker group never
+enters the start-up quiesce, the drain hold or the recovery transaction.
+Cache-outcome recording is unsupported: `cache_outcomes = "record"` still
+requires `cache_mode = "sccache"`, and a Trucker document that writes it is
+refused rather than silently ignored.
+
 ### What recovery means in each mode
 
 In `sccache` mode, recovery stops the managed server, waits until no live work
 can start, releases the tokens that were waiting on it, and restarts it. See
 [Recover a retained managed cache](#recover-a-retained-managed-cache).
 
-In `kache` mode there is no service for this supervisor to stop or start, so
-`build-limits-recover` answers `no-cache-recovery`. That is the same answer
-`direct` gives in [Status](#status): the mode that owns no cache cannot recover
-one. `cache_recovery` is accepted in the configuration and does nothing,
-because its `starved` default would otherwise make every kache host's
+In `kache` and `trucker` modes there is no service for this supervisor to stop
+or start, so `build-limits-recover` answers `no-cache-recovery`. That is the
+same answer `direct` gives in [Status](#status): the mode that owns no cache
+cannot recover one. `cache_recovery` is accepted in the configuration and does
+nothing, because its `starved` default would otherwise make every such host's
 configuration invalid.
 
 ## What a build sees
@@ -1860,8 +1928,8 @@ without the cache do not hold the stop, and every request admitted while a
 transaction runs is composed that way, so a busy queue cannot hold it off. The
 command refuses outright only while the user manager's transport is faulted,
 because a service whose state cannot be read must not be stopped. A supervisor
-in `direct` cache mode manages no cache, and one in `kache` mode manages no
-service, so both answer with `no-cache-recovery`; see
+in `direct` cache mode manages no cache, and one in `kache` or `trucker` mode
+manages no service, so all answer with `no-cache-recovery`; see
 [Choose a cache backend](#choose-a-cache-backend).
 
 `--wait` polls the status document every 2 seconds for up to `--wait-timeout`

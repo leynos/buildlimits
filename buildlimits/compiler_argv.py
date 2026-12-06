@@ -6,14 +6,14 @@ the usual way -- would otherwise have its own client nested inside the
 configured one, opening a second daemon's bookkeeping in a group that accounts
 for one compile.
 
-Both supported caches are stripped, so switching ``cache_mode`` never leaves
-the other one nested. A workspace wrapper that is not a cache stays in place.
+Every supported cache is stripped, so switching ``cache_mode`` never leaves
+another one nested. A workspace wrapper that is not a cache stays in place.
 """
 
 from pathlib import Path
 
 #: Executables a caller may already have wrapped the compiler in.
-CALLER_CACHE_LAYERS = frozenset({"sccache", "kache"})
+CALLER_CACHE_LAYERS = frozenset({"sccache", "kache", "trucker"})
 
 
 def compiler_argv(argv: tuple[str, ...]) -> tuple[str, ...]:
@@ -35,6 +35,8 @@ def compiler_argv(argv: tuple[str, ...]) -> tuple[str, ...]:
     >>> compiler_argv(("/b/sccache", "/t/rustc", "-vV"))
     ('/t/rustc', '-vV')
     >>> compiler_argv(("/b/kache", "/t/rustc", "-vV"))
+    ('/t/rustc', '-vV')
+    >>> compiler_argv(("/b/trucker", "/t/rustc", "-vV"))
     ('/t/rustc', '-vV')
     >>> compiler_argv(("/t/clippy-driver", "/t/rustc", "-vV"))
     ('/t/clippy-driver', '/t/rustc', '-vV')

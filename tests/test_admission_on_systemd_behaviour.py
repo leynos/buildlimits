@@ -5,6 +5,7 @@ import signal
 import time
 
 import pytest
+from harness_config import BackendSettings
 from pytest_bdd import given, parsers, scenarios, then, when
 from systemd_harness import Harness, kill_group, pid_alive, systemd_user_marks, wait_for
 from systemd_world import World as BaseWorld
@@ -46,7 +47,7 @@ def _supervisor(world: World, slots: str) -> None:
 )
 def _cached_supervisor(world: World, slots: str) -> None:
     """Start a supervisor that composes builds with sccache."""
-    world.harness = Harness(int(slots), cached=True)
+    world.harness = Harness(int(slots), backend=BackendSettings(cached=True))
     world.h.start()
 
 

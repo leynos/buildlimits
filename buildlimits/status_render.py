@@ -208,6 +208,8 @@ def _cache_description(state: cabc.Mapping[str, object]) -> str:
     'caching through sccache'
     >>> _cache_description({"cache_mode": "kache", "caching": True})
     'caching through kache'
+    >>> _cache_description({"cache_mode": "trucker", "caching": False})
+    'trucker unavailable, compiling directly'
     """
     mode = str(state.get("cache_mode", ""))
     if state.get("caching"):

@@ -95,8 +95,8 @@ class Groups:
         The compilers' slice, known once the supervisor passes its barrier.
     guard : kache_guard.Strays
         The last reading of kache processes no admitted scope covers. It is
-        only refreshed when the configured backend is in-scope, because only
-        such a backend can start a kache process from inside a group.
+        only refreshed when kache is the composed backend, because only its
+        client can start an unowned daemon from inside a group.
     """
 
     settings: SupervisorConfig

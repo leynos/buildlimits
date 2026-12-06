@@ -24,7 +24,8 @@ one build at a time.
 - **Honest accounting**: a token returns once its compiler scope is empty and
   no visible cache work beyond the other cached groups' capacity still needs it.
 - **A choice of cache backend**: `sccache` with a server this supervisor
-  manages, `kache` with a daemon somebody else runs, or no cache at all.
+  manages, `kache` with a daemon somebody else runs, `trucker` with a crate
+  store shared by every worktree, or no cache at all.
 - **Visible queueing**: waiting builds say so, and `build-limits-status` shows
   who holds what.
 
@@ -36,8 +37,9 @@ ______________________________________________________________________
 
 buildlimits needs Python 3.14, a systemd user manager and a guildmaster pool at
 `/dev/guild`. A cache backend is optional: `sccache` is the default and needs
-its user unit; `kache` needs a daemon the operator runs separately; `direct`
-needs neither.
+its user unit; `kache` needs a daemon the operator runs separately; `trucker`
+needs only its binary and a store on the same filesystem as the build's target;
+`direct` needs none of them.
 
 ```bash
 uv tool install --python 3.14 git+https://github.com/leynos/buildlimits

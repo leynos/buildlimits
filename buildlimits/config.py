@@ -11,12 +11,12 @@ to about 108 bytes.
 """
 
 import dataclasses as dc
-import os
 import tomllib
 import typing as typ
 from pathlib import Path
 
-from buildlimits import cache_modes, config_retention, config_values
+from buildlimits import cache_modes, config_modes, config_retention, config_values
+from buildlimits.config_paths import runtime_dir, supervisor_socket
 from buildlimits.outcome_retention import (
     DEFAULT_HEADROOM_BYTES,
     DEFAULT_MAX_AGE_DAYS,
@@ -46,53 +46,13 @@ _CACHE_MODE_ERROR = f"cache_mode must be one of {', '.join(CACHE_MODES)}"
 # written down makes the probed daemon the one every group runs against.
 _KACHE_SOCKET_ERROR = "kache_socket must be set when cache_mode is 'kache'"
 
-# Settings that only mean something in one cache mode. ``cache_recovery`` is
-# deliberately absent: ``starved`` is the default, so rejecting it in kache
-# mode would make the default configuration invalid on every kache host. It
-# stays accepted and inert instead; see ADR 006.
-_MODE_KEYS: dict[str, frozenset[str]] = {
-    "sccache": frozenset({"sccache_executable", "sccache_unit", "sccache_socket"}),
-    "kache": frozenset({"kache_executable", "kache_socket", "kache_cache_dir"}),
-}
+# The per-mode key table lives in ``config_modes`` so that this loader stays
+# inside the project's file-length limit; see that module for the ownership
+# rule and the deliberate absence of ``cache_recovery`` from it.
 
 
 class ConfigError(Exception):
     """The supervisor configuration is invalid."""
-
-
-def runtime_dir(env: cabc.Mapping[str, str] = os.environ) -> Path:
-    """Locate the per-user runtime directory for the supervisor's sockets.
-
-    Parameters
-    ----------
-    env : Mapping[str, str]
-        The environment to consult.
-
-    Returns
-    -------
-    Path
-        ``$XDG_RUNTIME_DIR/buildlimits``, or ``/run/user/<uid>/buildlimits``
-        when the variable is unset, as it can be in agent subprocesses.
-    """
-    base = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    return Path(base) / "buildlimits"
-
-
-def supervisor_socket(env: cabc.Mapping[str, str] = os.environ) -> Path:
-    """Locate the supervisor's socket.
-
-    Parameters
-    ----------
-    env : Mapping[str, str]
-        The environment to consult.
-
-    Returns
-    -------
-    Path
-        ``BUILD_LIMITS_SOCKET`` when set, otherwise the default path.
-    """
-    override = env.get("BUILD_LIMITS_SOCKET")
-    return Path(override) if override else runtime_dir(env) / "supervisor.sock"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -117,8 +77,9 @@ class SupervisorConfig:
         The longest start-up waits for surviving groups to drain.
     cache_mode : str
         ``sccache`` to compose admitted compilers with the managed server,
-        ``kache`` to compose them with an unowned kache daemon, or ``direct``
-        to run them without a cache.
+        ``kache`` to compose them with an unowned kache daemon, ``trucker`` to
+        compose them with a shared crate store, or ``direct`` to run them
+        without a cache.
     sccache_executable : str
         The sccache client, when ``cache_mode`` is ``sccache``.
     sccache_unit : str
@@ -163,6 +124,16 @@ class SupervisorConfig:
         resolution, under ``$XDG_CACHE_HOME/kache`` or ``~/.cache/kache``.
         Health cannot check a path the supervisor was never told, so a host
         that moves the store should name it here.
+    trucker_executable : str
+        The Trucker client, when ``cache_mode`` is ``trucker``.
+    trucker_cache_home : Path or None
+        The XDG cache home exported to every admitted group as
+        ``XDG_CACHE_HOME`` when ``cache_mode`` is ``trucker``; Trucker's store
+        is ``<trucker_cache_home>/trucker``. ``None`` resolves the supervisor's
+        own ``$XDG_CACHE_HOME`` or ``$HOME/.cache`` and pins that value into
+        every group, so health and the build cannot select different stores.
+        Must be absolute when written, because the supervisor and a group can
+        have different working directories.
     """
 
     device: Path = Path("/dev/guild")
@@ -198,6 +169,10 @@ class SupervisorConfig:
     # None means "kache's own store"; health cannot check it, so a host that
     # moves the store between filesystems must name it here.
     kache_cache_dir: Path | None = None
+    trucker_executable: str = "trucker"
+    # None pins the supervisor's own XDG cache home into every group; a written
+    # value overrides it. The store is this directory's "trucker" child.
+    trucker_cache_home: Path | None = None
 
 
 def load(path: Path | None, *, header_floor: int | None = None) -> SupervisorConfig:
@@ -296,20 +271,9 @@ def _reject_foreign_keys(values: cabc.Mapping[str, object]) -> None:
     retention_error = config_retention.reject_written_keys(values)
     if retention_error is not None:
         raise ConfigError(retention_error)
-    mode = values.get("cache_mode", "sccache")
-    if mode not in _MODE_KEYS:
-        # ``validate`` owns an unknown mode's message, and ``direct`` owns no
-        # keys to clash with.
-        return
-    for owner, keys in _MODE_KEYS.items():
-        if owner == mode:
-            continue
-        for key in keys & values.keys():
-            msg = (
-                f"setting {key!r} is only valid when cache_mode is "
-                f"{owner!r}, not {mode!r}"
-            )
-            raise ConfigError(msg)
+    mode_error = config_modes.foreign_key_error(values)
+    if mode_error is not None:
+        raise ConfigError(mode_error)
 
 
 def validate(
@@ -371,6 +335,14 @@ def _range_rules(
                 config.cache_mode != "kache" or config.kache_socket is not None
             ),
             _KACHE_SOCKET_ERROR,
+        ),
+        (
+            lambda config: (
+                config.cache_mode != "trucker"
+                or config.trucker_cache_home is None
+                or config.trucker_cache_home.is_absolute()
+            ),
+            "trucker_cache_home must be an absolute path",
         ),
         (
             lambda config: config.cache_recovery in CACHE_RECOVERY_POLICIES,

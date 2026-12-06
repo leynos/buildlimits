@@ -46,7 +46,14 @@ configuration that omits it is rejected rather than left to resolve a default.
 Removing the sccache keys is part of the switch: a document that sets
 `cache_mode = "kache"` while still carrying `sccache_unit`, `sccache_socket` or
 `sccache_executable` fails to load rather than ignoring them. The reverse holds
-when a host moves back to `sccache`. See
+when a host moves back to `sccache`.
+
+A host that wants Trucker instead sets `cache_mode = "trucker"`, installs the
+pinned release described in [ADR 014](adrs/adr-0014-trucker-cache-backend.md),
+and may name `trucker_executable` and an absolute `trucker_cache_home`.
+Provisioned hosts do not get Trucker from `devhost.buildlimits`; the same rule
+against carrying another backend's keys applies, so remove the sccache or kache
+keys as part of the switch. See
 [Choose a cache backend](users-guide.md#choose-a-cache-backend).
 
 ## Who is affected

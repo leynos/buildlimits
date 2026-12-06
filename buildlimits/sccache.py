@@ -76,6 +76,15 @@ class ManagedSccache:
         reads :func:`buildlimits.proc_trees.count_children` at call time, so a
         caller that owns the adapter can inject a scripted counter while the
         module default remains the production one.
+
+    Attributes
+    ----------
+    name : str
+        Always ``sccache``.
+    in_scope_work : bool
+        Always ``False``: accepted work may outlive the compiler group's scope.
+    may_start_unowned_daemon : bool
+        Always ``False``: the supervisor owns and manages the server unit.
     """
 
     unit: str
@@ -85,6 +94,7 @@ class ManagedSccache:
     root_counter: RootCounter | None = dc.field(default=None, kw_only=True)
     name: str = dc.field(init=False, default="sccache")
     in_scope_work: bool = dc.field(init=False, default=False)
+    may_start_unowned_daemon: bool = dc.field(init=False, default=False)
 
     def compose(
         self, argv: tuple[str, ...], env: cabc.Mapping[str, str]

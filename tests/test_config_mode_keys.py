@@ -159,6 +159,22 @@ def test_a_retention_rule_refuses_the_document_with_its_own_message(
         ('cache_mode = "kache"\nsccache_socket = "/x.sock"\n', "sccache_socket"),
         ('cache_mode = "sccache"\nkache_socket = "/x.sock"\n', "kache_socket"),
         ('cache_mode = "sccache"\nkache_cache_dir = "/x"\n', "kache_cache_dir"),
+        (
+            'cache_mode = "trucker"\nsccache_unit = "x.service"\n',
+            "sccache_unit",
+        ),
+        ('cache_mode = "trucker"\nkache_socket = "/x.sock"\n', "kache_socket"),
+        (
+            'cache_mode = "sccache"\ntrucker_executable = "/b/trucker"\n',
+            "trucker_executable",
+        ),
+        (
+            (
+                'cache_mode = "kache"\nkache_socket = "/x.sock"\n'
+                'trucker_cache_home = "/x"\n'
+            ),
+            "trucker_cache_home",
+        ),
     ],
 )
 def test_a_setting_the_chosen_mode_cannot_use_is_rejected(
@@ -200,6 +216,50 @@ def test_kache_with_a_socket_loads(tmp_path: Path) -> None:
     assert settings.cache_mode == "kache", "the file selects the kache backend"
     assert settings.kache_socket == Path("/run/user/1/buildlimits/kache.sock"), (
         "the named daemon socket is read from the file"
+    )
+
+
+def test_trucker_needs_no_mandatory_key(tmp_path: Path) -> None:
+    """Trucker has no daemon socket, so the mode alone is a valid document."""
+    path = tmp_path / "s.toml"
+    path.write_text('cache_mode = "trucker"\n')
+
+    settings = config.load(path)
+
+    assert settings.cache_mode == "trucker", "the file selects the Trucker backend"
+    assert settings.trucker_executable == "trucker", (
+        "the client defaults to the name Trucker installs"
+    )
+    assert settings.trucker_cache_home is None, (
+        "the supervisor's own cache home is pinned when none is written"
+    )
+
+
+def test_trucker_reads_its_executable_and_cache_home(tmp_path: Path) -> None:
+    """The documented Trucker configuration is accepted."""
+    path = tmp_path / "s.toml"
+    path.write_text(
+        'cache_mode = "trucker"\n'
+        'trucker_executable = "/opt/bin/trucker"\n'
+        'trucker_cache_home = "/var/cache/user"\n'
+    )
+
+    settings = config.load(path)
+
+    assert settings.trucker_executable == "/opt/bin/trucker", (
+        "the configured client is read"
+    )
+    assert settings.trucker_cache_home == Path("/var/cache/user"), (
+        "the configured cache home is read"
+    )
+
+
+def test_a_relative_trucker_cache_home_is_rejected(tmp_path: Path) -> None:
+    """A relative home would resolve differently for health and for a build."""
+    _rejected_exactly(
+        tmp_path,
+        'cache_mode = "trucker"\ntrucker_cache_home = "cache"\n',
+        "trucker_cache_home must be an absolute path",
     )
 
 

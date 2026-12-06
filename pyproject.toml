@@ -162,6 +162,7 @@ extend-ignore = [
 "tests/systemd_harness.py" = ["suspicious-subprocess-import", "subprocess-without-shell-equals-true", "start-process-with-partial-path", "too-many-arguments"]
 "tests/fixtures/fake_sccache.py" = ["suspicious-subprocess-import", "subprocess-without-shell-equals-true", "start-process-with-partial-path"]
 "tests/fixtures/fake_kache.py" = ["suspicious-subprocess-import", "subprocess-without-shell-equals-true", "start-process-with-partial-path"]
+"tests/fixtures/fake_trucker.py" = ["suspicious-subprocess-import", "subprocess-without-shell-equals-true", "start-process-with-partial-path"]
 # The scenario world lives beside the test modules and drives the user's own
 # systemd tools with fixed argv. Its guards state the fixture preconditions a
 # scenario depends on, so they fail the scenario rather than debug it.
@@ -538,17 +539,16 @@ full_name = [
     "buildlimits.kache.Kache._daemon_running",
     "buildlimits.kache.Kache.fallback_notice",
     "buildlimits.kache.Kache.is_reachable",
+    "buildlimits.trucker.Trucker.fallback_notice",
+    "buildlimits.trucker.Trucker.is_reachable",
 ]
-reason = "Groups.cache_notice explains an uncached group through Groups.backend, and ServerWatch.refresh_cache_mode asks that same backend whether it can serve; both call the protocol the composition root fills in, so no static call edge reaches the concrete backend. Kache._daemon_running is the third part of that health answer, reached only from Kache.is_reachable. The per-mode rows of test_groups.py exercise the notice and test_server_watch.py exercises the health answer."
+reason = "Groups.cache_notice explains an uncached group through Groups.backend, and ServerWatch.refresh_cache_mode asks that same backend whether it can serve; both call the protocol the composition root fills in, so no static call edge reaches the concrete backend. Kache._daemon_running is the third part of that health answer, reached only from Kache.is_reachable. The per-mode rows of test_groups.py exercise the notice and test_server_watch.py exercises the health answer; test_trucker_health.py exercises the Trucker health answer and test_trucker_composition.py its notice."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"
-full_name = [
-    "buildlimits.kache._is_writable",
-    "buildlimits.kache._reports_running",
-]
+full_name = ["buildlimits.kache._reports_running"]
 path = ["buildlimits/kache.py"]
-reason = "Kache.is_reachable, the protocol method declared above, checks the store through _is_writable and reads the daemon's status document through _reports_running; the _reports_running doctest exercises the parsing decision."
+reason = "Kache.is_reachable, the protocol method declared above, reads the daemon's status document through _reports_running; the _reports_running doctest exercises the parsing decision."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
@@ -727,6 +727,7 @@ filterwarnings = [
 markers = [
     "kache_host_check: requires opt-in, Linux, and a supported kache",
     "sccache_host_check: requires opt-in, Linux, and a supported sccache",
+    "trucker_host_check: requires opt-in, Linux, and the pinned Trucker release",
     "systemd_user: needs a running systemd user manager and busctl",
     "fizzbee: runs the pinned FizzBee checker; opt in with BUILD_LIMITS_MODEL_CHECK=1",
 ]
@@ -1706,31 +1707,11 @@ reason = "Recurring short test steps: both features cancel a build with a backgr
 
 [[tool.duplication_gate.allow]]
 members = [
-    "tests/test_admission_on_systemd_behaviour.py::_group_gone",
-    "tests/test_kache_on_systemd_behaviour.py::_gone",
+    "tests/test_admission_on_systemd_behaviour.py",
+    "tests/test_kache_on_systemd_behaviour.py",
+    "tests/test_trucker_on_systemd_behaviour.py",
 ]
-reason = "Recurring short test steps: both features check that a cancelled group's compiler and background child ended, so both call the one World.assert_background_group_gone helper. Each step's text and docstring belong to its own feature."
-
-[[tool.duplication_gate.allow]]
-members = [
-    "tests/test_admission_on_systemd_behaviour.py::_free",
-    "tests/test_kache_on_systemd_behaviour.py::_free",
-]
-reason = "The same sentence appears in both feature files because a cached group and an in-scope group return their token the same way; both steps call World.assert_slot_free. pytest-bdd binds steps per feature module, so the one-line delegation cannot be registered outside the feature that owns it."
-
-[[tool.duplication_gate.allow]]
-members = [
-    "tests/test_admission_on_systemd_behaviour.py::_new_build",
-    "tests/test_kache_on_systemd_behaviour.py::_build_beside_stray",
-]
-reason = "Recurring short test steps: both run an ordinary build and wait for it through World.run_ok. The scenarios check different contracts -- a restart's successor versus a stray's non-effect on admission -- and each step's text says which."
-
-[[tool.duplication_gate.allow]]
-members = [
-    "tests/test_admission_on_systemd_behaviour.py::_not_through_client",
-    "tests/test_kache_on_systemd_behaviour.py::_no_client",
-]
-reason = "Recurring short test steps: both check the compiler's parent command line through World.assert_parent_lacks, naming their own backend's client as the text that must not appear. Sharing the step would lose which backend each feature is about."
+reason = "The systemd features share one step vocabulary: token release, cancellation, parent identity, scope placement and fallback metrics are the same contracts for a cached, in-scope or direct group. Each step's decorator text and docstring belong to its own feature, and pytest-bdd binds steps per module, so a shared step cannot be registered outside the feature that owns it."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/outcome_process_test_helpers.py", "tests/kache_guard_helpers.py"]
@@ -3025,3 +3006,90 @@ reason = "Both spans are the same min/max update: one counts a source as it scan
 
 # The timing work's structural duplication, recorded after the rebase onto the
 # issue #68 label-reading fix regenerated the families from a real scan.
+
+[[tool.duplication_gate.allow]]
+members = ["buildlimits/kache.py", "buildlimits/trucker.py"]
+reason = "Matching import lists: both in-scope adapters name the same standard-library and cache-path symbols, and each module's own composition and health code follows. Sharing a re-export module would hide each module's real dependencies."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_kache_real_binary.py::_argv", "tests/trucker_probe.py::cargo_arguments"]
+reason = "The two vectors are independent backend fixtures: one describes the kache host check's Cargo-shaped request and one the Trucker placement probe. Sharing a helper would let a change made for one backend silently change the other's evidence."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/cache_composition_helpers.py::compositions",
+    "tests/cache_composition_helpers.py::composition_mark",
+]
+reason = "The two functions share the table they both read: composition_mark parametrizes the rows compositions returns. The matched subdag is the table's shape, not a second copy of the rule."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_trucker_real_binary.py",
+    "tests/test_trucker_worktree_restore.py",
+]
+reason = "The matched fragment is one call that ages a fixture's sources past Trucker's one-second settling rule. It is the same helper call in each place, not duplicated logic; inlining it would hide why the wait exists."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_trucker_health.py",
+    "tests/test_trucker_cargo.py",
+    "tests/test_outcome_archive_cli.py",
+    "tests/test_adapter_busy.py",
+    "tests/test_adapter_busy_metrics.py",
+    "tests/test_adapter_restart.py",
+]
+reason = "The matched fragments are single environment-setting lines -- monkeypatch.setenv and monkeypatch.delenv calls -- that configure unrelated contracts. Each test sets the variable its own deployment needs; extracting a shared helper would couple a cache health probe to an adapter or archive test."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_kache_composition.py::test_kache_composition",
+    "tests/test_trucker_composition.py::test_trucker_composition",
+]
+reason = "Both suites assert the same composition contract against their own backend; the shared table and assertion live in cache_composition_helpers, and the remaining line is each backend's own group registry call."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_kache_health.py", "tests/test_trucker_health.py"]
+reason = "The two health suites pin the same composition rule against their own adapter: the client resolved when the adapter was built is the one the group runs. Each module names its own constructor and client fixture, and a shared helper would hide which backend a failure belongs to."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_outcome_archive_cli.py",
+    "tests/test_trucker_cache_home.py",
+    "tests/test_trucker_health.py",
+]
+reason = "Each match is one inherited-variable removal before a different contract: an archive store with no home, Trucker's cache-home precedence and its pinned home. A shared helper would hide which variable each test controls."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_adapter_busy.py",
+    "tests/test_adapter_busy_metrics.py",
+    "tests/test_trucker_cache_home.py",
+    "tests/test_trucker_cargo.py",
+]
+reason = "Each match sets one environment variable for its own contract: the busy-retry deadline, its metric variant, Trucker's relative cache home and the fixture's git location marker. The matched text is the setenv call shape, not shared logic."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_admission_on_systemd_behaviour.py",
+    "tests/test_outcome_rules_behaviour.py",
+    "tests/test_trucker_on_systemd_behaviour.py",
+]
+reason = "Each module opens with pytest-bdd's step decorators and its own scenarios() binding; the shared span is the framework's required preamble, not duplicated test logic."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_trucker_linter_real_binary.py",
+    "tests/test_trucker_worktree_restore.py",
+]
+reason = "The two opt-in Trucker suites name the same host-check helpers in their import preludes; a re-export module would hide which module owns each fixture."
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_trucker_dylint_real_binary.py",
+    "tests/test_trucker_linter_real_binary.py",
+    "tests/test_trucker_read_ahead_real_binary.py",
+    "tests/test_trucker_real_binary.py",
+    "tests/test_trucker_signal_real_binary.py",
+    "tests/test_trucker_worktree_restore.py",
+]
+reason = "The opt-in Trucker host checks share one arrange and teardown: start the pinned harness, settle a fixture, run Cargo and assert the admitted backend. Each file proves a different host contract (placement and signals, worktree restore, Clippy, Dylint); merging the bodies would hide which contract failed, and the settle() calls age independent fixtures."
