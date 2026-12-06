@@ -27,6 +27,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from kache_stand_in import (
     READY_LINE,
+    StandInOptions,
     assert_stand_in_is_running,
     await_ready,
     start_ready_kache,
@@ -277,7 +278,7 @@ def test_start_ready_kache_fails_and_cleans_up_a_child_that_exits(
     the child or its pipes had been left behind.
     """
     with pytest.raises(AssertionError, match="returncode"):
-        start_ready_kache(tmp_path, source="/bin/true")
+        start_ready_kache(tmp_path, options=StandInOptions(source="/bin/true"))
 
 
 def test_start_ready_kache_reaps_its_child_when_the_exchange_fails(
@@ -326,10 +327,12 @@ def test_start_ready_kache_times_out_and_reaps_a_real_child(tmp_path: Path) -> N
     with pytest.raises(AssertionError, match="did not echo"):
         start_ready_kache(
             tmp_path,
-            source="/bin/bash",
-            arguments=("-c", "read -r _; read -r _"),
-            timeout=0.2,
-            on_started=remember,
+            options=StandInOptions(
+                source="/bin/bash",
+                arguments=("-c", "read -r _; read -r _"),
+                timeout=0.2,
+                on_started=remember,
+            ),
         )
     process = captured["process"]
     assert process.poll() is not None, "the helper reaped the timed-out child"

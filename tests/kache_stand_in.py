@@ -16,6 +16,7 @@ missing a process that was there.
 """
 
 import contextlib
+import dataclasses as dc
 import os
 import select
 import signal
@@ -26,6 +27,9 @@ from pathlib import Path
 
 from fake_cache_processes import kill_and_reap, reap_and_close_pipes
 from kache_stray_fixture import named_kache_binary
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 #: What the stand-in echoes once it is running. ``sed -n p`` writes back
 #: exactly what it is given, so the echo is proof that the process has exec'd
@@ -42,13 +46,34 @@ READY_TIMEOUT_SECONDS = 10.0
 READY_ARGUMENTS = ("-u", "-n", "p")
 
 
+@dc.dataclass(frozen=True, slots=True)
+class StandInOptions:
+    """How a readiness stand-in is started and observed.
+
+    The defaults are the guard test's; a failure-path test overrides the ones
+    it needs so its own scenario is the only difference between runs.
+
+    Attributes
+    ----------
+    source : str
+        The program to copy under the name kache.
+    arguments : tuple[str, ...]
+        The arguments the copy is started with.
+    timeout : float
+        The deadline for the readiness exchange, in seconds.
+    on_started : Callable[[Popen[bytes]], None] or None
+        Called with the child before the exchange runs, so a test can keep the
+        handle the helper would otherwise own alone.
+    """
+
+    source: str = "/bin/sed"
+    arguments: tuple[str, ...] = READY_ARGUMENTS
+    timeout: float = READY_TIMEOUT_SECONDS
+    on_started: cabc.Callable[[subprocess.Popen[bytes]], None] | None = None
+
+
 def start_ready_kache(
-    directory: Path,
-    *,
-    source: str = "/bin/sed",
-    arguments: tuple[str, ...] = READY_ARGUMENTS,
-    timeout: float = READY_TIMEOUT_SECONDS,
-    on_started: typ.Callable[[subprocess.Popen[bytes]], None] | None = None,
+    directory: Path, *, options: StandInOptions | None = None
 ) -> subprocess.Popen[bytes]:
     """Start a kache-named process whose lifetime the test controls.
 
@@ -63,17 +88,9 @@ def start_ready_kache(
     ----------
     directory : Path
         Where the copy that carries the kache name is placed.
-    source : str
-        The program to copy under the name kache. The default is the program
-        the guard test needs; a failure-path test substitutes a program that
-        exits at once.
-    arguments : tuple[str, ...]
-        The arguments the copy is started with.
-    timeout : float
-        The deadline for the readiness exchange, in seconds.
-    on_started : Callable[[Popen[bytes]], None] or None
-        Called with the child before the exchange runs. A failure-path test
-        uses it to keep the handle the helper would otherwise own alone.
+    options : StandInOptions or None
+        The program, arguments, deadline and start hook to use; ``None`` uses
+        the guard test's defaults.
 
     Returns
     -------
@@ -82,22 +99,23 @@ def start_ready_kache(
         and reaps it with :func:`kill_and_reap`. A child that does not echo its
         readiness line fails the test, and is killed and reaped first.
     """
-    binary = named_kache_binary(directory, source=source)
+    chosen = StandInOptions() if options is None else options
+    binary = named_kache_binary(directory, source=chosen.source)
     # The handle must outlive this helper: the caller owns the process and
     # reaps it after the guard has read it. The pipes are unbuffered so the
     # readiness line reaches the child at once, and so a child that has
     # already gone fails the write rather than a close during cleanup.
     process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv; pylint: disable=consider-using-with
-        [str(binary), *arguments],
+        [str(binary), *chosen.arguments],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         bufsize=0,
     )
-    if on_started is not None:
-        on_started(process)
+    if chosen.on_started is not None:
+        chosen.on_started(process)
     try:
-        await_ready(process, READY_LINE, timeout)
+        await_ready(process, READY_LINE, chosen.timeout)
     except BaseException:
         kill_and_reap(process, timeout=10)
         raise
