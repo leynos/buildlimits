@@ -24,7 +24,7 @@ import time
 import typing as typ
 from pathlib import Path
 
-from fake_cache_processes import kill_and_reap
+from fake_cache_processes import kill_and_reap, reap_and_close_pipes
 from kache_stray_fixture import named_kache_binary
 
 #: What the stand-in echoes once it is running. ``sed -n p`` writes back
@@ -182,28 +182,8 @@ def _fail_ready(
     if pid is not None:
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
-        process.wait(timeout=10)
-        tidy_std_pipes(process)
+        reap_and_close_pipes(process, timeout=10)
     raise AssertionError(message) from None
-
-
-def tidy_std_pipes(process: subprocess.Popen[bytes]) -> None:
-    """Close the standard descriptors ``Popen`` created for a finished child.
-
-    A raw ``Popen`` left for the garbage collector keeps its pipes open until
-    collection, which the descriptor guard charges to whichever test runs then.
-    Closing here lets a caller that reaped a failed child release it fully.
-
-    Parameters
-    ----------
-    process : subprocess.Popen
-        A child that has already been waited for.
-    """
-    for stream in (process.stdin, process.stdout, process.stderr):
-        if stream is None:
-            continue
-        with contextlib.suppress(OSError):
-            stream.close()
 
 
 def assert_stand_in_is_running(process: subprocess.Popen[bytes]) -> None:

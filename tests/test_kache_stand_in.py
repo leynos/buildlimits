@@ -12,6 +12,7 @@ when the chunks concatenate to the readiness line and fails, naming the bytes
 received, when the stream closes early — whatever the split.
 """
 
+import collections.abc as cabc
 import os
 import subprocess
 import threading
@@ -20,6 +21,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from fake_cache_processes import kill_and_reap
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from kache_stand_in import (
@@ -27,11 +29,7 @@ from kache_stand_in import (
     assert_stand_in_is_running,
     await_ready,
     start_ready_kache,
-    tidy_std_pipes,
 )
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
 
 
 class _Sink:
@@ -181,6 +179,33 @@ def test_await_ready_names_the_partial_echo_when_the_stream_closes(cut: int) -> 
     assert child.poll_calls == 1, "the failure consulted the child's state"
 
 
+def _assert_failed_exchange_reaps(
+    process: subprocess.Popen[bytes], *, timeout: float, match: str
+) -> None:
+    """Require a failing exchange to kill, reap and close its child.
+
+    Parameters
+    ----------
+    process : subprocess.Popen
+        The child the exchange is driven against.
+    timeout : float
+        The exchange deadline, in seconds.
+    match : str
+        A regular expression the failure message must carry.
+
+    The assertions state what a failed exchange owes its caller: the child is
+    reaped and both of its pipes are closed.
+    """
+    try:
+        with pytest.raises(AssertionError, match=match):
+            await_ready(process, READY_LINE, timeout, pid=process.pid)
+        assert process.poll() is not None, "the failed handshake reaped the child"
+        assert process.stdin is not None and process.stdin.closed, "stdin closed"
+        assert process.stdout is not None and process.stdout.closed, "stdout closed"
+    finally:
+        kill_and_reap(process, timeout=10)
+
+
 def test_a_stand_in_that_stalls_mid_line_fails_within_the_deadline() -> None:
     """A partial echo must fail the handshake, not hang the test.
 
@@ -199,19 +224,9 @@ def test_a_stand_in_that_stalls_mid_line_fails_within_the_deadline() -> None:
         stderr=subprocess.DEVNULL,
         bufsize=0,
     )
-    try:
-        started = time.monotonic()
-        with pytest.raises(AssertionError, match="half a line"):
-            await_ready(process, READY_LINE, 0.5, pid=process.pid)
-        elapsed = time.monotonic() - started
-        assert elapsed < 5.0, "the stalled echo failed within the deadline"
-        assert process.poll() is not None, "the failed handshake reaped the child"
-        assert process.stdin is not None and process.stdin.closed, "stdin closed"
-        assert process.stdout is not None and process.stdout.closed, "stdout closed"
-    finally:
-        process.kill()
-        process.wait(timeout=10)
-        tidy_std_pipes(process)
+    started = time.monotonic()
+    _assert_failed_exchange_reaps(process, timeout=0.5, match="half a line")
+    assert time.monotonic() - started < 5.0, "the stall failed within the deadline"
 
 
 def test_a_stand_in_that_exits_is_named_in_the_failure() -> None:
@@ -237,7 +252,7 @@ def test_a_stand_in_that_exits_at_once_is_killed_and_reaped() -> None:
 
     The failed handshake owns the cleanup: it kills the child, waits for it,
     and closes the descriptors ``Popen`` created. The descriptor guard would
-    catch a leak at teardown, but the poll assertion states the reaping the
+    catch a leak at teardown, but the reaping assertions state what the
     handshake promises.
     """
     # The handle is closed by the failed handshake, which kills and reaps it.
@@ -248,16 +263,7 @@ def test_a_stand_in_that_exits_at_once_is_killed_and_reaped() -> None:
         stderr=subprocess.DEVNULL,
         bufsize=0,
     )
-    try:
-        with pytest.raises(AssertionError, match="returncode"):
-            await_ready(process, READY_LINE, 5.0, pid=process.pid)
-        assert process.poll() is not None, "the failed handshake reaped the child"
-        assert process.stdin is not None and process.stdin.closed, "stdin closed"
-        assert process.stdout is not None and process.stdout.closed, "stdout closed"
-    finally:
-        process.kill()
-        process.wait(timeout=10)
-        tidy_std_pipes(process)
+    _assert_failed_exchange_reaps(process, timeout=5.0, match="returncode")
 
 
 def test_start_ready_kache_fails_and_cleans_up_a_child_that_exits(
