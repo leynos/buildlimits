@@ -20,6 +20,7 @@ import time
 import typing as typ
 from pathlib import Path
 
+import kache_stand_in
 import pytest
 from fake_cache_processes import kill_and_reap
 from hypothesis import given, settings
@@ -277,3 +278,32 @@ def test_start_ready_kache_fails_and_cleans_up_a_child_that_exits(
     """
     with pytest.raises(AssertionError, match="returncode"):
         start_ready_kache(tmp_path, source="/bin/true")
+
+
+def test_start_ready_kache_reaps_its_child_when_the_exchange_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The starting helper's handler kills, reaps and closes a failed child.
+
+    The exchange is replaced with one that records the process and fails, so
+    this test owns the handle the helper would otherwise keep to itself. It
+    then asserts the reaping and closure the handler promises, which the
+    ``pid`` path of :func:`await_ready` cannot show for this caller.
+    """
+    captured: dict[str, subprocess.Popen[bytes]] = {}
+
+    def failing(
+        process: subprocess.Popen[bytes], *args: object, **kwargs: object
+    ) -> None:
+        """Record the child and fail the exchange."""
+        captured["process"] = process
+        msg = "the exchange gave up"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(kache_stand_in, "await_ready", failing)
+    with pytest.raises(AssertionError, match="the exchange gave up"):
+        start_ready_kache(tmp_path)
+    process = captured["process"]
+    assert process.poll() is not None, "the helper reaped the child"
+    assert process.stdin is not None and process.stdin.closed, "stdin closed"
+    assert process.stdout is not None and process.stdout.closed, "stdout closed"

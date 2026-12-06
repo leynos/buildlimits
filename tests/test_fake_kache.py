@@ -22,14 +22,13 @@ import sys
 import typing as typ
 from pathlib import Path
 
+import pytest
 from fake_cache_processes import kill_and_reap, start_bound
-from harness_processes import wait_for
+from harness_processes import pid_alive, wait_for
 from kache_stray_fixture import named_kache_binary
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-    import pytest
 
 FIXTURE = Path(__file__).parent / "fixtures" / "fake_kache.py"
 
@@ -201,8 +200,11 @@ def test_the_wrapper_relays_the_compiler_streams_and_status() -> None:
     assert process.stderr == "warning\n", "standard error is relayed"
 
 
-def test_the_leak_mode_starts_a_process_the_guard_can_see(tmp_path: Path) -> None:
-    """The leak produces the evidence the guard reads, and records it.
+@pytest.mark.parametrize("compiler_status", [0, 7], ids=["succeeds", "fails"])
+def test_the_leak_mode_records_a_child_the_test_removes(
+    tmp_path: Path, compiler_status: int
+) -> None:
+    """The leak produces the evidence the guard reads, and the test can remove it.
 
     The binary is copied rather than linked, and into a fresh directory, so the
     fixture can present the name the guard matches without ever writing through
@@ -224,11 +226,10 @@ def test_the_leak_mode_starts_a_process_the_guard_can_see(tmp_path: Path) -> Non
     ``test_kache_guard.test_the_guard_finds_a_real_process_named_kache_that_it_was_shown``,
     which starts and owns the process itself.
 
-    The FIFO is what keeps the child alive with no timer. The test holds it
-    deliberately without opening a writer, because nothing here waits for it to
-    finish; the child is killed at the end. The whole observation is wrapped
-    in one ``try`` so a wrapper that fails after writing the marker still has
-    its leaked child removed instead of leaving it alive.
+    The marker is read before the wrapper's status is asserted, and the child
+    is killed in ``finally``, so a wrapper that fails *after* recording the
+    child is still cleaned up. The failing compiler case exists to exercise
+    exactly that path.
     """
     binary = named_kache_binary(tmp_path, source="/bin/bash")
     fifo = tmp_path / "leaked.fifo"
@@ -240,12 +241,13 @@ def test_the_leak_mode_starts_a_process_the_guard_can_see(tmp_path: Path) -> Non
         "FAKE_KACHE_LEAK_BINARY": str(binary),
         "FAKE_KACHE_LEAK_FIFO": str(fifo),
     }
+    # The leak happens before the compiler runs, so the failing compiler still
+    # leaves its child recorded; the wrapper then exits with that status.
+    compiler = [sys.executable, "-c", f"raise SystemExit({compiler_status})"]
     leaked: int | None = None
     try:
-        # A trivial compiler: the leak happens before it runs, so nothing here
-        # depends on how long the compiler lives or on the wrapper outliving it.
         with subprocess.Popen(
-            [sys.executable, str(FIXTURE), sys.executable, "-c", "pass"],
+            [sys.executable, str(FIXTURE), *compiler],
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -254,9 +256,11 @@ def test_the_leak_mode_starts_a_process_the_guard_can_see(tmp_path: Path) -> Non
                 "the leak mode recorded the child it started"
             )
             stdout, stderr = wrapper.communicate(timeout=30)
-        assert wrapper.returncode == 0, f"the wrapper succeeded: {stderr}"
-        assert not stdout, "the wrapper invents no output"
+        # Recover the identifier before the status assertion: a wrapper that
+        # failed after writing the marker must still have its child removed.
         leaked = int(marker.read_text(encoding="ascii"))
+        assert wrapper.returncode == compiler_status, f"the wrapper status: {stderr}"
+        assert not stdout, "the wrapper invents no output"
         assert leaked > 0, "the marker names the process the wrapper started"
     finally:
         # The test owns the process it learned of, however the wrapper left it.
@@ -265,3 +269,6 @@ def test_the_leak_mode_starts_a_process_the_guard_can_see(tmp_path: Path) -> Non
         if leaked is not None:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(leaked, signal.SIGKILL)
+            assert wait_for(lambda: not pid_alive(leaked), timeout=10), (
+                "the test removed the child it learned of"
+            )
