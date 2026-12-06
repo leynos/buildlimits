@@ -7,10 +7,16 @@ guard reads while no admitted group accounts for it. A scenario cannot produce
 that through a build, because a group's emptied scope is removed with the group
 that owned it, so the fixture parks the process itself.
 
-The process is a copy of ``sleep`` placed in a freshly created directory. It is
+The process is a copy of ``bash`` placed in a freshly created directory. It is
 never copied onto a path that might already be a symlink, and the copy is what
 gives it the name the guard matches: the executable link, not a command line,
 is the evidence.
+
+``bash`` is copied because it is a standalone program that can be told to block
+indefinitely: the copy opens a FIFO for reading with no writer, so it waits in
+``open`` with no child process and no timer. A coreutils applet would not do:
+where coreutils is a multicall binary (uutils on Ubuntu 25.10 and later), the
+renamed copy dispatches on its new name, does not recognize it, and exits.
 
 The scope is created through the same ``busctl`` call the supervisor uses, in
 the slice the guard reads, and the scenario removes it when it closes.
@@ -27,9 +33,10 @@ from shutil import copy
 from harness_processes import wait_for
 from harness_units import manager_env
 
-#: ``sleep`` is copied only to give the process the guard's name; this keeps it
-#: alive for far longer than any scenario runs.
-SLEEP_SECONDS = "300"
+#: What the copied shell runs: it blocks opening a FIFO for reading, which
+#: needs a writer before the open can return. The test never opens one, so the
+#: process waits until the scenario kills it.
+PARKED_SHELL_SCRIPT = 'read -r _ < "$1"'
 
 #: The names the supervisor's executable test recognizes. Restated here because
 #: the scenario must be able to say the fixture presented one, not merely that
@@ -49,7 +56,7 @@ class Stray:
     Attributes
     ----------
     process : subprocess.Popen[bytes]
-        The parked copy of ``sleep``, still running.
+        The parked copy of ``bash``, still running.
     unit : str
         The scope that holds it.
     """
@@ -81,7 +88,8 @@ def stray_kache_scope(unit: str, slice_unit: str, runtime: Path) -> Stray:
         The slice the scope is created under, which must be the one the
         supervisor's guard reads.
     runtime : Path
-        A private directory the copy is placed in.
+        A private directory the copy, and the FIFO that parks it, are placed
+        in.
 
     Returns
     -------
@@ -96,8 +104,11 @@ def stray_kache_scope(unit: str, slice_unit: str, runtime: Path) -> Stray:
         when it was never presented with anything.
     """
     binary = _stray_binary(runtime)
+    fifo = runtime / "parked.fifo"
+    os.mkfifo(fifo)
+    # ``bash -c SCRIPT kache FIFO``: ``$0`` is kache and ``$1`` is the FIFO.
     process = subprocess.Popen(  # pylint: disable=consider-using-with  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell.
-        [str(binary), SLEEP_SECONDS],
+        [str(binary), "-c", PARKED_SHELL_SCRIPT, "kache", str(fifo)],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -136,9 +147,9 @@ def named_kache_binary(directory: Path, *, source: str) -> Path:
     directory : Path
         An existing directory to place the copy in.
     source : str
-        The executable to copy. It decides how the test holds the process:
-        ``sleep`` runs for the time its argument allows, while ``sed`` runs
-        until a pipe its parent holds is closed.
+        The executable to copy. It decides how the test holds the process: the
+        scenario parks a copy of ``bash`` blocked on a FIFO, while the guard
+        test holds a copy of ``sed`` open on a pipe.
 
     Returns
     -------
@@ -158,7 +169,7 @@ def named_kache_binary(directory: Path, *, source: str) -> Path:
 
 
 def _stray_binary(runtime: Path) -> Path:
-    """Copy ``sleep`` to a fresh path named ``kache``.
+    """Copy ``bash`` to a fresh path named ``kache``.
 
     Returns
     -------
@@ -167,7 +178,7 @@ def _stray_binary(runtime: Path) -> Path:
     """
     directory = runtime / "stray"
     directory.mkdir()
-    return named_kache_binary(directory, source="/bin/sleep")
+    return named_kache_binary(directory, source="/bin/bash")
 
 
 def _start_scope(unit: str, pid: int, slice_unit: str) -> None:

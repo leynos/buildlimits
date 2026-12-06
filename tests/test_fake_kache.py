@@ -206,7 +206,10 @@ def test_the_leak_mode_starts_a_process_the_guard_can_see(tmp_path: Path) -> Non
 
     The binary is copied rather than linked, and into a fresh directory, so the
     fixture can present the name the guard matches without ever writing through
-    a path that might already be a symlink.
+    a path that might already be a symlink. It is a copy of ``bash`` held open
+    on a FIFO the test owns, not a coreutils applet: where coreutils is a
+    multicall binary the renamed applet exits at once, and the marker would
+    name a process that had already gone.
 
     What is asserted is the fixture's own contract: it started a process whose
     executable is named ``kache`` and wrote that process's identifier to the
@@ -220,13 +223,20 @@ def test_the_leak_mode_starts_a_process_the_guard_can_see(tmp_path: Path) -> Non
     just removed. Reading a live process is covered instead by
     ``test_kache_guard.test_the_guard_finds_a_real_process_named_kache_that_it_was_shown``,
     which starts and owns the process itself.
+
+    The FIFO is what keeps the child alive with no timer. The test holds it
+    deliberately without opening a writer, because nothing here waits for it to
+    finish; the child is killed at the end.
     """
-    binary = named_kache_binary(tmp_path, source="/bin/sleep")
+    binary = named_kache_binary(tmp_path, source="/bin/bash")
+    fifo = tmp_path / "leaked.fifo"
+    os.mkfifo(fifo)
     marker = tmp_path / "leaked.pid"
     env = {
         **os.environ,
         "FAKE_KACHE_LEAK_DAEMON": str(marker),
         "FAKE_KACHE_LEAK_BINARY": str(binary),
+        "FAKE_KACHE_LEAK_FIFO": str(fifo),
     }
     # A trivial compiler: the leak happens before it runs, so nothing here
     # depends on how long the compiler lives or on the wrapper outliving it.
