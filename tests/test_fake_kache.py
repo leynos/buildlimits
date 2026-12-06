@@ -7,38 +7,25 @@ endpoint the supervisor probed, so a daemon answering somewhere else is not
 mistaken for the configured one, and a compiler that runs as the wrapper's own
 child, so a group's cancellation is what removes it.
 
-The leak mode is checked at the one vantage point that is reliable on a hosted
-runner: the wrapper, as the child's parent, confirms the executable is *named*
-kache before it records the identifier a scenario reads.
+The leak mode's marker, lifetime and cleanup paths are covered in
+:mod:`test_fake_kache_leak`.
 """
 
 import contextlib
-import importlib.util
 import json
 import os
-import signal
 import subprocess
 import sys
 import typing as typ
 from pathlib import Path
 
 from fake_cache_processes import kill_and_reap, start_bound
-from harness_processes import wait_for
-from kache_stray_fixture import named_kache_binary
+from fake_kache_module import FIXTURE, fake_kache
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     import pytest
-
-FIXTURE = Path(__file__).parent / "fixtures" / "fake_kache.py"
-
-_SPEC = importlib.util.spec_from_file_location("fake_kache", FIXTURE)
-assert _SPEC is not None and _SPEC.loader is not None, (
-    "the fixture module must be loadable by path"
-)
-fake_kache = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(fake_kache)
 
 
 def _daemon(socket_path: Path) -> subprocess.Popen[bytes]:
@@ -199,53 +186,3 @@ def test_the_wrapper_relays_the_compiler_streams_and_status() -> None:
     assert process.returncode == 7, "the compiler's failure status is relayed verbatim"
     assert process.stdout == "built\n", "standard output is relayed"
     assert process.stderr == "warning\n", "standard error is relayed"
-
-
-def test_the_leak_mode_starts_a_process_the_guard_can_see(tmp_path: Path) -> None:
-    """The leak produces the evidence the guard reads, and records it.
-
-    The binary is copied rather than linked, and into a fresh directory, so the
-    fixture can present the name the guard matches without ever writing through
-    a path that might already be a symlink.
-
-    What is asserted is the fixture's own contract: it started a process whose
-    executable is named ``kache`` and wrote that process's identifier to the
-    marker. The fixture makes the ``/proc`` observation itself, as the child's
-    parent, because that is the one vantage point a hosted CI runner does not
-    take away -- a grandchild is not reliably observable from a test that only
-    started the wrapper, even while the wrapper runs, and a test that reads it
-    from there passes locally and fails on every hosted run. The observation
-    reaching the test through the wrapper's exit status is deliberate: reading
-    the name again from outside would reintroduce exactly the race the fixture
-    just removed. Reading a live process is covered instead by
-    ``test_kache_guard.test_the_guard_finds_a_real_process_named_kache_that_it_was_shown``,
-    which starts and owns the process itself.
-    """
-    binary = named_kache_binary(tmp_path)
-    marker = tmp_path / "leaked.pid"
-    env = {
-        **os.environ,
-        "FAKE_KACHE_LEAK_DAEMON": str(marker),
-        "FAKE_KACHE_LEAK_BINARY": str(binary),
-    }
-    # A trivial compiler: the leak happens before it runs, so nothing here
-    # depends on how long the compiler lives or on the wrapper outliving it.
-    with subprocess.Popen(
-        [sys.executable, str(FIXTURE), sys.executable, "-c", "pass"],
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    ) as wrapper:
-        assert wait_for(marker.exists), "the leak mode recorded the child it started"
-        stdout, stderr = wrapper.communicate(timeout=30)
-    assert wrapper.returncode == 0, f"the wrapper succeeded: {stderr}"
-    assert not stdout, "the wrapper invents no output"
-    leaked = int(marker.read_text(encoding="ascii"))
-    # The test owns the process it learned of, however the wrapper left it. A
-    # child the wrapper no longer parented may already be gone, which is the
-    # outcome wanted rather than a failure.
-    try:
-        assert leaked > 0, "the marker names the process the wrapper started"
-    finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(leaked, signal.SIGKILL)

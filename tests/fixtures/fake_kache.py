@@ -40,6 +40,10 @@ SOCKET_TIMEOUT_SECONDS = 2.0
 #: How long the leak mode waits for its child to exec the named executable.
 NAME_DEADLINE_SECONDS = 5.0
 
+#: What the parked child runs when ``FAKE_KACHE_LEAK_FIFO`` is set: the copied
+#: shell blocks opening the FIFO for reading until the test kills it.
+PARKED_SCRIPT = 'read -r _ < "$1"'
+
 
 def serve(path: str) -> None:
     """Bind the daemon's socket and accept connections until killed.
@@ -168,28 +172,70 @@ def _leak_daemon(env: cabc.Mapping[str, str]) -> None:
     races that policy passes on a developer's machine and fails on every
     hosted run. See the developers' guide, §11.5.
 
+    The child must be a standalone program. Where coreutils is a multicall
+    binary (uutils on Ubuntu 25.10 and later), a copied applet renamed to kache
+    dispatches on that name, does not recognize it, and exits at once, so the
+    marker would name a process that has already gone. With
+    ``FAKE_KACHE_LEAK_FIFO`` set, the child is a copied shell blocked opening
+    that FIFO for reading, which keeps it alive with no timer and no children.
+
     Parameters
     ----------
     env : Mapping[str, str]
         The wrapper's environment. ``FAKE_KACHE_LEAK_DAEMON`` names the pid
         file, and its absence turns the mode off; ``FAKE_KACHE_LEAK_BINARY``
-        names the executable to leave behind.
+        names the executable to leave behind; ``FAKE_KACHE_LEAK_FIFO`` names a
+        FIFO the child blocks on, and without it the binary is given ``300``
+        as its only argument.
     """
     marker = env.get("FAKE_KACHE_LEAK_DAEMON")
     if not marker:
         return
     binary = env.get("FAKE_KACHE_LEAK_BINARY", "/bin/sleep")
+    fifo = env.get("FAKE_KACHE_LEAK_FIFO")
+    arguments = [binary, "300"]
+    if fifo is not None:
+        arguments = [binary, "-c", PARKED_SCRIPT, "kache", fifo]
     # The leak is the point: the child must outlive this wrapper so that the
     # group's cancellation is what removes it, so no block may await it here.
     # It is a plain child: detaching it into its own session would model
     # nothing the guard reads, and would make the observation unreliable.
     child = subprocess.Popen(  # pylint: disable=consider-using-with
-        [binary, "300"],
+        arguments,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     _await_own_name(child.pid, pathlib.Path(binary).name)
-    pathlib.Path(marker).write_text(f"{child.pid}\n", encoding="ascii")
+    publish_pid(pathlib.Path(marker), child.pid)
+
+
+def publish_pid(marker: pathlib.Path, pid: int) -> None:
+    r"""Record *pid* in *marker* without ever exposing a partial file.
+
+    ``Path.write_text`` opens the marker before writing it, so a reader that
+    sees the path could read an empty file and fail to parse an identifier.
+    Writing a sibling and replacing the marker makes the marker's existence
+    mean a complete record.
+
+    Parameters
+    ----------
+    marker : pathlib.Path
+        The file a test polls for.
+    pid : int
+        The process identifier to record.
+
+    Examples
+    --------
+    >>> import tempfile
+    >>> with tempfile.TemporaryDirectory() as directory:
+    ...     marker = pathlib.Path(directory) / "leaked.pid"
+    ...     publish_pid(marker, 4242)
+    ...     marker.read_text(encoding="ascii")
+    '4242\n'
+    """
+    pending = pathlib.Path(f"{marker}.pending")
+    pending.write_text(f"{pid}\n", encoding="ascii")
+    pending.replace(marker)
 
 
 def _await_own_name(pid: int, wanted: str) -> None:
@@ -199,6 +245,12 @@ def _await_own_name(pid: int, wanted: str) -> None:
     link names the new program only after ``execve`` succeeds. Waiting here is
     what makes the marker's identifier mean "a process presenting this name
     was started", rather than "a process identifier was allocated".
+
+    The link is read, not resolved. The guard reads ``/proc`` as the kernel
+    reports it, so a path that no longer exists still names the executable the
+    process ran; resolving it instead would rewrite or lose that name and make
+    this check disagree with the guard about exactly the case a deleted file
+    creates.
 
     Parameters
     ----------
@@ -220,11 +272,14 @@ def _await_own_name(pid: int, wanted: str) -> None:
     deadline = time.monotonic() + NAME_DEADLINE_SECONDS
     while time.monotonic() < deadline:
         with contextlib.suppress(OSError):
-            if pathlib.Path(f"/proc/{pid}/exe").resolve().name == wanted:
+            target = pathlib.Path(f"/proc/{pid}/exe").readlink()
+            # The kernel marks a replaced binary in the link text; the name is
+            # still the one the guard matches.
+            if target.name.removesuffix(" (deleted)") == wanted:
                 return
         time.sleep(0.01)
     # The child never became the named process, so nothing the guard looks for
-    # exists. Remove it rather than leave a stray sleep behind.
+    # exists. Remove it rather than leave a stray stand-in behind.
     with contextlib.suppress(ProcessLookupError):
         os.kill(pid, signal.SIGKILL)
     msg = f"the leaked child never presented the executable name {wanted!r}"

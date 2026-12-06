@@ -12,14 +12,18 @@ and a status query must not consume the journal line the next poll owes.
 """
 
 import selectors
-import subprocess
 import typing as typ
 from pathlib import Path
 
 import pytest
 from fake_cache_processes import kill_and_reap
 from kache_guard_helpers import cache_processes, fake_scope
-from kache_stray_fixture import named_kache_binary
+from kache_stand_in import (
+    StandInOptions,
+    assert_stand_in_is_running,
+    stand_in_failure,
+    start_ready_kache,
+)
 
 from buildlimits import kache_guard
 from buildlimits.cache_backend import CacheBackend, DirectCache
@@ -264,40 +268,68 @@ def test_the_guard_finds_a_real_process_named_kache_that_it_was_shown(
 
     Every other test here replaces ``_is_kache`` with a set membership, which
     exercises the accounting but leaves the executable test itself unproven
-    against a live process. A copy of ``sleep`` placed under the name kache is
+    against a live process. A copy of ``sed`` placed under the name kache is
     the process the guard exists for: its own executable link is the evidence,
     so this test reads ``/proc`` for real.
 
-    The test owns the process rather than having the fake wrapper abandon it.
-    A child that outlives a parent which has exited is an orphan, and a host
-    is entitled to reap those -- the hosted CI runner does, within a single
-    poll of this suite. The guard does not care who the parent is or whether
-    one is still running; it reads the slice and then ``/proc``, so the
-    accounting under test is exactly what a process this test still owns
-    exercises.
+    The test owns the process, and its lifetime covers the observation. The
+    child holds a pipe the test keeps open, so it cannot exit on its own, and
+    it echoes a readiness line before the guard is asked to read it.
+
+    The stand-in must be a standalone program. On images whose coreutils is a
+    multicall binary (Ubuntu 25.10 and later ship uutils), copying an applet
+    and renaming it kache produces a process that dispatches on the new name,
+    does not recognize it, and exits at once; that was reproduced in an
+    ubuntu:26.04.1 container. The earlier stand-in was a copied ``sleep``, so
+    the reading raced a process that may already have gone, which is the
+    mechanism behind the intermittent failures in issue 89. The hosted logs did
+    not show the child's discarded standard error, so this is the reproduced
+    mechanism, not proof of the cause of each historical failure. ``sed`` does
+    not consult its name, and the readiness echo and `/proc` check now prove
+    the process is there before the guard reads it.
     """
     slice_dir = tmp_path / "buildlimits-compilers.slice"
     scope = slice_dir / "buildlimits-9-g1.scope"
     scope.mkdir(parents=True)
-    binary = named_kache_binary(tmp_path)
-    # The process is owned here and reaped in the ``finally`` below, which is
-    # the same guarantee a ``with`` block gives; this shape keeps the guard
-    # reads, which need the process alive, inside the same try.
-    process = subprocess.Popen(  # pylint: disable=consider-using-with
-        [str(binary), "300"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    # A fixture cannot park its process in a real scope, so the test writes the
-    # live identifier into the scope's member list. Everything after that point
-    # is the production reading: the slice walk, then ``/proc``.
-    (scope / "cgroup.procs").write_text(f"{process.pid}\n", encoding="ascii")
+    process = start_ready_kache(tmp_path)
     try:
-        assert kache_guard.find(slice_dir, []) == (process.pid,), (
-            "a live kache process in an unadmitted scope was reported"
+        # The guard's own reading would also fail if the stand-in had gone, so
+        # state the precondition it depends on first: a live process whose
+        # executable link carries the kache name.
+        assert_stand_in_is_running(process)
+        # A fixture cannot park its process in a real scope, so the test writes
+        # the live identifier into the scope's member list. Everything after
+        # that point is the production reading: the slice walk, then ``/proc``.
+        (scope / "cgroup.procs").write_text(f"{process.pid}\n", encoding="ascii")
+        uncovered = kache_guard.find(slice_dir, [])
+        assert uncovered == (process.pid,), stand_in_failure(
+            process, f"was not reported in an unadmitted scope (found={uncovered!r})"
         )
-        assert not kache_guard.find(slice_dir, [scope]), (
-            "the same process is covered once a held scope accounts for it"
+        covered = kache_guard.find(slice_dir, [scope])
+        assert not covered, stand_in_failure(
+            process,
+            f"was reported though a held scope covers it (found={covered!r})",
+        )
+    finally:
+        kill_and_reap(process, timeout=10)
+
+
+def test_a_live_process_with_another_name_is_not_reported(tmp_path: Path) -> None:
+    """The executable test is the name, not the presence of a live process.
+
+    A copy of ``sed`` named ``sed-stand-in`` is held open exactly as the guard's
+    stand-in is, but its executable link is not kache. The guard must report
+    nothing, and this test does not substitute the predicate: a predicate that
+    accepted every live process would report this one.
+    """
+    slice_dir = tmp_path / "buildlimits-compilers.slice"
+    scope = slice_dir / "buildlimits-9-g1.scope"
+    scope.mkdir(parents=True)
+    process = start_ready_kache(tmp_path, options=StandInOptions(name="sed-stand-in"))
+    try:
+        (scope / "cgroup.procs").write_text(f"{process.pid}\n", encoding="ascii")
+        assert not kache_guard.find(slice_dir, []), (
+            "a live process whose executable is not kache is not a stray"
         )
     finally:
         kill_and_reap(process, timeout=10)
