@@ -7,6 +7,12 @@ admission release, metrics, journal and retry state. :class:`DrainState` holds
 the probe's mutable bookkeeping, so the command mutates an explicit object
 rather than private fields of the watch.
 
+The command acts only through
+:class:`buildlimits.drain_ports.DrainCommandPorts`: the cache probe, the
+admission ledger, the metrics and journal sinks, the clock and the retained
+age. The status predicates live in :mod:`buildlimits.drain_status` and read
+the same :class:`DrainState`.
+
 The capacity rule lives in :mod:`buildlimits.server_release`; the retention
 and release wording lives in :mod:`buildlimits.drain_guidance`. What remains
 here is one policy: the one-second probe, its fault classification, the retry
@@ -16,34 +22,22 @@ presentation, retry and state would put one state machine in three modules
 with no caller boundary between them.
 """
 
-import contextlib
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import drain_guidance, server_release
+from buildlimits import drain_guidance, drain_metrics, server_release
 from buildlimits.admission import Group, GroupState, ReturnToken
-from buildlimits.cache_backend import CacheError, DrainObservation, LiveCacheWorkError
-from buildlimits.cache_modes import mode_name
-from buildlimits.drain_guidance import (
-    FAULT_PREFIXES,
-    MANDATORY_ACTIONS,
-    PENDING_LIVE_WORK_ACTION,
-    FaultKind,
-    classify,
-    journal_prefix,
-)
-from buildlimits.journal import log
+from buildlimits.cache_backend import CacheError, DrainObservation
+from buildlimits.drain_faults import record_fault
+from buildlimits.drain_guidance import FAULT_PREFIXES, FaultKind
+from buildlimits.drain_ports import DrainFaultPorts
 from buildlimits.metrics import gauge_fields
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.admission import Effect
-    from buildlimits.drain_ports import DrainCommandPort, DrainStatusPort
-
-
-DRAIN_FAILURE_LIMIT = 8
-DRAIN_RETRY_SECONDS = 30.0
+    from buildlimits.drain_ports import DrainCommandPorts, JournalPort
 
 
 @dc.dataclass(slots=True)
@@ -141,16 +135,28 @@ def drain_decision(
     return DrainDecision(reading, owners, releases, remaining)
 
 
-def release_drained_tokens(watch: DrainCommandPort) -> list[Effect]:
+def release_drained_tokens(
+    state: DrainState,
+    ports: DrainCommandPorts,
+) -> list[Effect]:
     """Apply one drain reading and return the tokens it releases.
 
-    A live server is read rather than refused. Its visible compiler trees are
-    attributed by capacity to the cached groups that can still own them, so a
-    token held for an ended group returns once the visible count fits within
-    what the other cached groups can cover, without waiting for the whole
-    server to go idle and without a stop. A stopped-and-empty service still
-    provides the strict proof that no accepted request can start work, and
-    releases every token it covers.
+    The command reads only the injected probe and ledger, and writes only
+    through the injected metrics, journal and age ports. A live server is read
+    rather than refused. Its visible compiler trees are attributed by capacity
+    to the cached groups that can still own them, so a token held for an ended
+    group returns once the visible count fits within what the other cached
+    groups can cover, without waiting for the whole server to go idle and
+    without a stop. A stopped-and-empty service still provides the strict proof
+    that no accepted request can start work, and releases every token it
+    covers.
+
+    Parameters
+    ----------
+    state : DrainState
+        The probe's mutable bookkeeping, updated in place.
+    ports : DrainCommandPorts
+        The narrow collaborators the command may use.
 
     Returns
     -------
@@ -159,29 +165,45 @@ def release_drained_tokens(watch: DrainCommandPort) -> list[Effect]:
         or the reading cannot be trusted.
     """
     waiting = any(
-        group.state is GroupState.SERVER_DRAIN
-        for group in watch.admission.groups.values()
+        group.state is GroupState.SERVER_DRAIN for group in ports.ledger.groups.values()
     )
     if not waiting:
-        _clear_drain_fault(watch)
+        _clear_drain_fault(state)
         return []
-    if watch.clock() < watch.drain.next_poll:
+    if ports.clock() < state.next_poll:
         return []
-    groups = list(watch.admission.groups.values())
+    groups = list(ports.ledger.groups.values())
     try:
-        decision = watch.drain_metrics.call(
+        decision = ports.observer.call(
             "drain_probe",
-            lambda: drain_decision(watch.server.drain_observation, groups),
+            lambda: drain_decision(ports.probe.drain_observation, groups),
             pending=lambda decision: decision.reading.active_compiles > 0,
         )
     except CacheError as error:
-        _load_state(watch, unknown=True)
-        _record_drain_fault(watch, error)
+        drain_metrics.record_load_state(
+            ports.metrics,
+            ports.ledger.counts,
+            state,
+            unknown=True,
+        )
+        record_fault(
+            state,
+            error,
+            DrainFaultPorts(
+                clock=ports.clock,
+                journal=ports.journal,
+                automatic_recovery_pending=ports.automatic_recovery_pending,
+            ),
+        )
         return []
-    return _apply_decision(watch, decision)
+    return _apply_decision(state, decision, ports)
 
 
-def _apply_decision(watch: DrainCommandPort, decision: DrainDecision) -> list[Effect]:
+def _apply_decision(
+    state: DrainState,
+    decision: DrainDecision,
+    ports: DrainCommandPorts,
+) -> list[Effect]:
     """Apply a decision's release, metrics, journal and retention state.
 
     A successful probe retires the retry budget a faulted manager spent. The
@@ -189,46 +211,76 @@ def _apply_decision(watch: DrainCommandPort, decision: DrainDecision) -> list[Ef
     held, so the journal records the withholding once per change rather than
     once per poll.
 
+    Parameters
+    ----------
+    state : DrainState
+        The probe's mutable bookkeeping, updated in place.
+    decision : DrainDecision
+        The reading and the groups it selects.
+    ports : DrainCommandPorts
+        The narrow collaborators the command may use.
+
     Returns
     -------
     list[Effect]
         The returns admission decides on for ``decision``.
     """
-    _load_state(watch, unknown=False)
-    _retire_query_state(watch)
-    effects = watch.admission.release_drained(decision.releases)
+    drain_metrics.record_load_state(
+        ports.metrics,
+        ports.ledger.counts,
+        state,
+        unknown=False,
+    )
+    _retire_query_state(state)
+    effects = ports.ledger.release_drained(decision.releases)
     released = sum(isinstance(effect, ReturnToken) for effect in effects)
     if released:
-        watch.metrics.emit(
+        ports.metrics.emit(
             "server_drain_released",
-            **gauge_fields(watch.admission.counts()),
+            **gauge_fields(ports.ledger.counts()),
             released=released,
         )
-        _journal_release(watch, decision, released)
+        _journal_release(
+            decision,
+            released,
+            journal=ports.journal,
+            cache_name=ports.cache_name,
+        )
     if decision.remaining:
         if released:
             # The remaining groups start a fresh stale proof rather than
             # inheriting the age of a group this reading released.
-            watch.drain_age.reset()
-        _record_retention(watch, decision)
+            ports.drain_age.reset()
+        _record_retention(
+            state,
+            decision,
+            journal=ports.journal,
+            cache_name=ports.cache_name,
+        )
     else:
         if released:
             # The retained set is empty, so a later drain starts its own stale
             # proof rather than inheriting this one's age.
-            watch.drain_age.reset()
-        _clear_drain_fault(watch)
+            ports.drain_age.reset()
+        _clear_drain_fault(state)
     return effects
 
 
-def _retire_query_state(watch: DrainCommandPort) -> None:
+def _retire_query_state(state: DrainState) -> None:
     """Forget a failed probe's retry budget after a successful reading."""
-    watch.drain.attempts = 0
-    watch.drain.action_kind = None
-    watch.drain.journaled_action = None
-    watch.drain.next_poll = 0.0
+    state.attempts = 0
+    state.action_kind = None
+    state.journaled_action = None
+    state.next_poll = 0.0
 
 
-def _record_retention(watch: DrainCommandPort, decision: DrainDecision) -> None:
+def _record_retention(
+    state: DrainState,
+    decision: DrainDecision,
+    *,
+    journal: JournalPort,
+    cache_name: str,
+) -> None:
     """Record why tokens remain held and carry the root count to the trigger.
 
     The decision is a success, so it does not count as a failed attempt. It
@@ -239,150 +291,43 @@ def _record_retention(watch: DrainCommandPort, decision: DrainDecision) -> None:
     fault = drain_guidance.retention_message(
         decision.reading,
         owners=decision.owners,
-        cache_name=mode_name(watch.cache_mode),
+        cache_name=cache_name,
     )
-    changed = fault != watch.drain.fault or watch.drain.kind != "live_work"
-    watch.drain.fault = fault
-    watch.drain.kind = "live_work"
+    changed = fault != state.fault or state.kind != "live_work"
+    state.fault = fault
+    state.kind = "live_work"
     # The guidance depends on whether automatic recovery is pending: the
     # fallback wording while it is, the operator command otherwise. Manual
     # policy and an exhausted outlook both make it the operator's call.
-    watch.drain.action_kind = "live_work"
-    watch.drain.fault_roots = decision.reading.active_compiles
+    state.action_kind = "live_work"
+    state.fault_roots = decision.reading.active_compiles
     if changed:
-        with contextlib.suppress(OSError):
-            log(f"{FAULT_PREFIXES['live_work']}{fault}")
+        journal.write(f"{FAULT_PREFIXES['live_work']}{fault}")
 
 
 def _journal_release(
-    watch: DrainCommandPort,
     decision: DrainDecision,
     released: int,
+    *,
+    journal: JournalPort,
+    cache_name: str,
 ) -> None:
     """Record the attribution that returned the tokens, not a false proof."""
-    reading = decision.reading
     line = drain_guidance.release_line(
-        reading,
+        decision.reading,
         owners=decision.owners,
         released=released,
-        cache_name=mode_name(watch.cache_mode),
+        cache_name=cache_name,
     )
-    with contextlib.suppress(OSError):
-        log(line)
+    journal.write(line)
 
 
-def _record_drain_fault(watch: DrainCommandPort, error: CacheError) -> None:
-    """Keep unknown work accounted for and deduplicate drain diagnostics."""
-    kind = classify(error)
-    retained = kind == "live_work"
-    detail = ascii(str(error)[:400])[1:-1]
-    fault = f"retained detached work: {detail}" if retained else detail
-    watch.drain.attempts += 1
-    changed = fault != watch.drain.fault or kind != watch.drain.kind
-    watch.drain.fault = fault
-    watch.drain.kind = kind
-    match error:
-        case LiveCacheWorkError(roots=roots):
-            watch.drain.fault_roots = roots
-        case _:
-            watch.drain.fault_roots = None
-    if changed:
-        with contextlib.suppress(OSError):
-            log(f"{FAULT_PREFIXES[kind]}{fault}")
-    if watch.drain.attempts >= DRAIN_FAILURE_LIMIT:
-        watch.drain.next_poll = watch.clock() + DRAIN_RETRY_SECONDS
-        watch.drain.action_kind = kind
-        _journal_recovery_action(watch)
-
-
-def recovery_action(watch: DrainStatusPort) -> str | None:
-    """Return the guidance for the current fault, once its retries are spent.
-
-    Read live rather than stored, because whether the operator is needed
-    changes while the fault stands: a live-work fault is the supervisor's
-    to recover while its own recovery is pending, and the operator's once
-    that cannot happen.
-
-    Returns
-    -------
-    str | None
-        The guidance, or ``None`` before the retries are exhausted.
-    """
-    if watch.drain.action_kind is None:
-        return None
-    if recovery_action_is_fallback(watch):
-        return PENDING_LIVE_WORK_ACTION
-    return MANDATORY_ACTIONS[watch.drain.action_kind]
-
-
-def recovery_action_is_fallback(watch: DrainStatusPort) -> bool:
-    """Whether the operator command is only a fallback for the supervisor.
-
-    Returns
-    -------
-    bool
-        True only for a live-work fault whose automatic recovery is
-        pending. A manager or stopped-populated fault, the manual policy
-        and exhausted attempts all answer False.
-    """
-    return watch.drain.action_kind == "live_work" and watch.automatic_recovery_pending()
-
-
-def _journal_recovery_action(watch: DrainStatusPort) -> None:
-    """Journal the guidance once per wording, not once per retry."""
-    action = recovery_action(watch)
-    if action is None or action == watch.drain.journaled_action:
-        return
-    watch.drain.journaled_action = action
-    prefix = journal_prefix(is_fallback=recovery_action_is_fallback(watch))
-    with contextlib.suppress(OSError):
-        log(f"{prefix}: {action}")
-
-
-def zero_visible_roots(watch: DrainStatusPort) -> bool:
-    """Whether the current live-work fault proved zero visible compiler roots.
-
-    Returns
-    -------
-    bool
-        True only for a live-work fault whose root count was established
-        as zero. An unknown count and a manager fault both answer False,
-        so the automatic trigger cannot act on an unproven reading.
-    """
-    return watch.drain.kind == "live_work" and watch.drain.fault_roots == 0
-
-
-def roots_are_visible(watch: DrainStatusPort) -> bool:
-    """Whether the current live-work fault established a visible root.
-
-    Returns
-    -------
-    bool
-        True only for a live-work fault whose root count was established
-        as positive; an unknown count answers False, as it does for the
-        zero-root proof, so neither proof is ever guessed.
-    """
-    roots = watch.drain.fault_roots
-    return watch.drain.kind == "live_work" and roots is not None and roots > 0
-
-
-def _clear_drain_fault(watch: DrainCommandPort) -> None:
+def _clear_drain_fault(state: DrainState) -> None:
     """End the query fault only after a successful check or no waiting work."""
-    watch.drain.fault = None
-    watch.drain.kind = None
-    watch.drain.attempts = 0
-    watch.drain.action_kind = None
-    watch.drain.journaled_action = None
-    watch.drain.next_poll = 0.0
-    watch.drain.fault_roots = None
-
-
-def _load_state(watch: DrainCommandPort, *, unknown: bool) -> None:
-    """Emit one transition per change in server-load readability."""
-    if unknown != watch.drain.load_unknown:
-        watch.drain.load_unknown = unknown
-        watch.metrics.emit(
-            "cache_load_unknown",
-            **gauge_fields(watch.admission.counts()),
-            load_unknown=unknown,
-        )
+    state.fault = None
+    state.kind = None
+    state.attempts = 0
+    state.action_kind = None
+    state.journaled_action = None
+    state.next_poll = 0.0
+    state.fault_roots = None

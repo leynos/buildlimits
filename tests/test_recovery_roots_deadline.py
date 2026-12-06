@@ -260,12 +260,8 @@ def test_the_supervisor_stops_on_the_roots_deadline(
     """The production wiring stops a stale transaction whose root never clears."""
     with busy_supervisor(tmp_path, monkeypatch) as harness:
         supervisor = harness.supervisor
-        # The scripted cache runs no compiler, so every probe would read zero roots;
-        # a hung compile is what keeps the proof from ever being established.
-        for name, value in (("zero_visible_roots", False), ("roots_are_visible", True)):
-            monkeypatch.setattr(
-                type(supervisor.server), name, property(lambda _, v=value: v)
-            )
+        # The harness scripts two visible roots and a live-work fault, which is
+        # the hung-root reading the deadline exists to bound.
         harness.tick()
         harness.advance(STALE_SECONDS)
         harness.tick()

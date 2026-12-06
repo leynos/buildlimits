@@ -140,7 +140,7 @@ class CacheRecovery:
             The phase, failures, faults, retry, cooldown, roots delay and outlook.
         """
         outlook = recovery_outlook.outlook(
-            self._reading(now, self.drain_age.age(now)),
+            self._reading(now, self.drain_age.elapsed(now)),
             is_idle=self._phase == "idle",
             has_attempts_left=self._attempts < RECOVERY_FAILURE_LIMIT,
         )
@@ -251,7 +251,7 @@ class CacheRecovery:
     def _starved(self, now: float) -> None:
         """Open the automatic transaction only for live-cache starvation."""
         self.drain_age.record(self.counts().server_drain, now=now)
-        age = self.drain_age.age(now)
+        age = self.drain_age.elapsed(now)
         reading = self._reading(now, age)
         reason = recovery_starvation.starvation(reading)
         if reason is not None:
@@ -281,7 +281,7 @@ class CacheRecovery:
             case "stopping":
                 self._try_stop(now)
             case "accounting":
-                self._account(now)
+                recovery_account.account(self, now)
             case "restarting":
                 self._try_start(now)
 
@@ -320,9 +320,6 @@ class CacheRecovery:
             waited = self._roots_grace.elapsed(now)
             report_deadline_stop(waited, self._phase, self.metrics)
         self.advance("accounting", now)
-
-    # Bound to the module that owns the stopped-empty proof.
-    _account: typ.ClassVar = recovery_account.account
 
     def _try_start(self, now: float) -> None:
         """Clear the barrier, restart the cache, and give up after the limit."""

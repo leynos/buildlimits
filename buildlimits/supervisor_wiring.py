@@ -9,7 +9,7 @@ the one late-resolved probe that keeps the cycle lazy.
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import cache_recovery, recovery_starvation
+from buildlimits import cache_recovery, drain_status, recovery_starvation
 from buildlimits.server_watch import ServerWatch
 
 if typ.TYPE_CHECKING:
@@ -115,8 +115,8 @@ def watch_and_recovery(
         counts=wiring.admission.counts,
         # Read live: recovery asks on every step, not once per fault.
         fault_kind=lambda: watch.drain_fault_kind,
-        zero_visible_roots=lambda: watch.zero_visible_roots,
-        roots_are_visible=lambda: watch.roots_are_visible,
+        zero_visible_roots=lambda: drain_status.zero_visible_roots(watch.drain),
+        roots_are_visible=lambda: drain_status.roots_are_visible(watch.drain),
         cache_mode=settings.cache_mode,
         metrics=wiring.metrics,
         hold_cache=watch.hold_cache,

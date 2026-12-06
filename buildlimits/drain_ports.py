@@ -1,45 +1,133 @@
 """The narrow ports the server-drain policy reads and commands.
 
-The drain command and its status predicates need a handful of members from the
-supervisor's watch: the cache reader, the admission ledger, the metric and
-journal ports, the clock, the retained age, the mode name and the mutable
-drain state. These protocols name that surface, so a caller can satisfy it
-with a small test double instead of constructing the whole
+Each protocol names one capability, not a whole collaborator: the cache probe
+that supplies one reading, the admission ledger that selects and releases
+tokens, the monotonic clock, the retained-drain age, the diagnostic journal,
+the probe observer and the operator-action outlook. :class:`DrainCommandPorts`
+bundles exactly those ports for one command call, so a caller can satisfy it
+with a handful of fakes instead of constructing
 :class:`buildlimits.server_watch.ServerWatch`.
 """
 
+import dataclasses as dc
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.admission import Admission
-    from buildlimits.cache_backend import DetachedCacheBackend
-    from buildlimits.drain_metrics import DrainMetrics
+    from buildlimits.admission import Effect, Group
+    from buildlimits.admission_state import Counts, GroupId
+    from buildlimits.cache_backend import DrainObservation
     from buildlimits.metrics import MetricsPort
-    from buildlimits.recovery_starvation import RetainedDrainAge
-    from buildlimits.server_drain import DrainState
 
 
-class DrainStatusPort(typ.Protocol):
-    """What the drain status predicates read."""
+class AdmissionReleasePort(typ.Protocol):
+    """The admission facts the drain command reads and the verb it commands."""
 
-    drain: DrainState
-    automatic_recovery_pending: cabc.Callable[[], bool]
+    @property
+    def groups(self) -> cabc.Mapping[GroupId, Group]:
+        """The live groups, by identifier."""
+        ...
+
+    def counts(self) -> Counts:
+        """Snapshot the admission gauges for the release metrics."""
+        ...
+
+    def release_drained(self, groups: cabc.Sequence[Group]) -> list[Effect]:
+        """Release exactly the server-drain groups a decision selected."""
+        ...
 
 
-class DrainCommandPort(DrainStatusPort, typ.Protocol):
-    """What the drain command and its helpers read and write.
+class DrainProbePort(typ.Protocol):
+    """The one cache reading a drain decision consumes."""
 
-    The protocol names the whole dependency surface of
-    :func:`release_drained_tokens`, so a reader or a test can satisfy it
-    without constructing the supervisor's full :class:`ServerWatch`.
+    def drain_observation(self) -> DrainObservation:
+        """Report visible work, or prove the service stopped and empty."""
+        ...
+
+
+class DrainObserverPort(typ.Protocol):
+    """The probe observer the drain command wraps its one reading in."""
+
+    def call[T](
+        self,
+        operation: str,
+        action: cabc.Callable[[], T],
+        *,
+        pending: cabc.Callable[[T], bool] | None = None,
+    ) -> T:
+        """Run one observed action and return its result unchanged."""
+        ...
+
+
+class DrainAgePort(typ.Protocol):
+    """The retained-drain age the command can only break."""
+
+    def reset(self) -> None:
+        """Break the current run so a later drain starts its own age."""
+        ...
+
+
+class JournalPort(typ.Protocol):
+    """The diagnostic sink the drain policy writes through."""
+
+    def write(self, message: str) -> None:
+        """Write one diagnostic line, without failing the policy."""
+        ...
+
+
+@dc.dataclass(frozen=True, slots=True)
+class DrainCommandPorts:
+    """The narrow collaborators one drain command acts through.
+
+    Attributes
+    ----------
+    probe : DrainProbePort
+        The detached cache reading the decision consumes once.
+    ledger : AdmissionReleasePort
+        The admission groups, gauges and the release verb.
+    metrics : MetricsPort
+        Failure-isolated event sink for release and load transitions.
+    journal : JournalPort
+        Diagnostic sink for release and fault wording.
+    clock : Callable[[], float]
+        Monotonic time bounding probe retries and reading the release.
+    drain_age : DrainAgePort
+        The retained-drain age shared with the recovery trigger.
+    observer : DrainObserverPort
+        Operation observer wrapping the probe; it never changes the result.
+    automatic_recovery_pending : Callable[[], bool]
+        Whether the supervisor will recover without an operator, which chooses
+        the journal wording for its guidance.
+    cache_name : str
+        The configured cache's name for journal and status wording.
     """
 
-    server: DetachedCacheBackend
-    admission: Admission
+    probe: DrainProbePort
+    ledger: AdmissionReleasePort
     metrics: MetricsPort
-    drain_metrics: DrainMetrics
+    journal: JournalPort
     clock: cabc.Callable[[], float]
-    drain_age: RetainedDrainAge
-    cache_mode: str
+    drain_age: DrainAgePort
+    observer: DrainObserverPort
+    automatic_recovery_pending: cabc.Callable[[], bool]
+    cache_name: str
+
+
+@dc.dataclass(frozen=True, slots=True)
+class DrainFaultPorts:
+    """The collaborators one drain-fault report needs.
+
+    Attributes
+    ----------
+    clock : Callable[[], float]
+        Monotonic time that sets the retry deadline.
+    journal : JournalPort
+        Diagnostic sink for the fault and its operator guidance.
+    automatic_recovery_pending : Callable[[], bool]
+        Whether the supervisor will recover without an operator.
+    """
+
+    clock: cabc.Callable[[], float]
+    journal: JournalPort
+    automatic_recovery_pending: cabc.Callable[[], bool]

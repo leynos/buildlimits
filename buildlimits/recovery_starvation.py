@@ -156,10 +156,10 @@ class RetainedDrainAge(RunSince):
     >>> age = RetainedDrainAge()
     >>> age.record(1, now=10.0)
     >>> age.record(2, now=25.0)
-    >>> age.age(25.0)
+    >>> age.elapsed(25.0)
     15.0
     >>> age.record(0, now=30.0)
-    >>> age.age(30.0)
+    >>> age.elapsed(30.0)
     0.0
     """
 
@@ -174,10 +174,6 @@ class RetainedDrainAge(RunSince):
             Current monotonic time.
         """
         self.record_run(is_running=server_drain != 0, now=now)
-
-    # The shared query under this policy's name; the arithmetic stays in
-    # ``RunSince`` so the two clocks cannot drift apart.
-    age: typ.ClassVar = RunSince.elapsed
 
 
 def proof(reading: StarvationReading) -> str | None:

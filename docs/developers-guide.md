@@ -392,7 +392,7 @@ Each module owns one decision. This table is the single module inventory.
 | `sccache`, `sccache_cgroup`, `server_watch`                                        | The managed cache's reachability, control-group reads and accounting; `SERVER_DRAIN` release                                                                                                                                                                                                                                                      |
 | `cache_backend`, `cache_backends`, `cache_modes`                                   | The backend protocols, the composition root that turns a mode into adapters, and the vocabulary                                                                                                                                                                                                                                                   |
 | `kache`, `kache_guard`, `compiler_argv`                                            | The in-scope cache's composition and health; stray-process reports; leading cache-layer removal                                                                                                                                                                                                                                                   |
-| `server_drain`, `drain_ports`, `server_release`                                    | The `SERVER_DRAIN` lifecycle, the narrow ports its command reads, and the attribution rule that selects the groups a visible-work reading releases                                                                                                                                                                                                |
+| `server_drain`, `drain_ports`, `drain_status`, `drain_faults`, `server_release`    | The `SERVER_DRAIN` lifecycle, the narrow ports its command reads, the read-only guidance and root predicates, the fault report and its retry budget, and the attribution rule that selects the groups a visible-work reading releases                                                                                                             |
 | `cache_recovery`, `recovery_*`                                                     | The recovery transaction, its barrier, reclamation, trigger and guidance                                                                                                                                                                                                                                                                          |
 | `cache_quiesce`                                                                    | Start-up stop of a live managed cache under the barrier, before the strict accounting                                                                                                                                                                                                                                                             |
 | `bus_properties`, `systemd`                                                        | Validated public-bus fallback for unit queries; transient scopes and unit jobs through `busctl`                                                                                                                                                                                                                                                   |
@@ -767,16 +767,33 @@ and asks `server_release.releasable` which groups the reading covers, writing
 nothing; `DrainDecision` carries those groups, so the command applies exactly
 that selection through `Admission.release_drained`, `DrainMetrics`, the journal
 and `ServerWatch.drain`, the explicit `DrainState` that carries the retention,
-retry and guidance fields. The command and its status predicates take the
-`DrainCommandPort` and `DrainStatusPort` protocols from
-`buildlimits.drain_ports`, which name the reader, admission, metric, journal,
-clock, age, mode and state members they use. A reading that still leaves tokens
-held records the live-work fault with its root count for the trigger; a failed
-reading records its own kind and backs off. A release journals the observed
-roots and owners, and emits `server_drain_released`.
-`drain_guidance.retention_message` and `drain_guidance.release_line` build that
-wording; both distinguish a verified stopped-and-empty proof from a live
-reading with visible compiler roots, and neither performs I/O.
+retry and guidance fields. The command takes one `DrainState` and one
+`DrainCommandPorts` bundle, which `ServerWatch.release_drained_tokens`
+assembles. Each bundle field is a narrow protocol from
+`buildlimits.drain_ports`: the cache probe, the admission ledger, the metrics
+and journal ports, the clock, the retained age, the probe observer and the
+pending-recovery callable. `ServerWatch` holds no forwarding bound method,
+property alias or `ClassVar` binding for the policy. The status predicates live
+in `buildlimits.drain_status` and take a `DrainState` plus the pending-recovery
+callable; the status document and the recovery wiring call them explicitly. A
+reading that still leaves tokens held records the live-work fault with its root
+count for the trigger; a failed reading records its own kind and backs off. A
+release journals the observed roots and owners, and emits
+`server_drain_released`. `drain_guidance.retention_message` and
+`drain_guidance.release_line` build that wording; both distinguish a verified
+stopped-and-empty proof from a live reading with visible compiler roots, and
+neither performs I/O.
+
+A failed reading is reported by `drain_faults.record_fault`. It records the
+fault kind on the `DrainState`, writes the fault line once per wording change,
+and after `DRAIN_FAILURE_LIMIT` consecutive failures installs the operator
+guidance for the backoff of `DRAIN_RETRY_SECONDS`. The report takes a
+`DrainFaultPorts` bundle with only the clock, journal and pending-recovery
+callable. A successful retention writes through the same `JournalPort` and
+installs live-work guidance immediately. The production adapter is
+`journal.Journal`, a write-only port that suppresses only `OSError`, so an
+unwritable stream cannot abort a release while any other write failure still
+propagates.
 
 `in_scope_work` is the capability the object-holding paths read. `Supervisor`
 projects it once into `Admission(cache_detached=...)`, and the `SERVER_DRAIN`
@@ -928,7 +945,7 @@ which owns the shared arithmetic: `since` records the start, `reset()` breaks
 the run, `record_run(is_running=..., now=...)` starts or breaks it, and
 `elapsed(now)` reads it without writing. Each subclass keeps only its own
 predicate and name: `RetainedDrainAge.record(server_drain, *, now)` records a
-run while the count is non-zero and `RetainedDrainAge.age(now)` reads it;
+run while the count is non-zero and its inherited `elapsed(now)` reads it;
 `VisibleRootsGrace.record(*, is_visible, now)` records a run while an automatic
 stop has established a visible root, and `elapsed(now)` reads it. The two
 policies share that arithmetic but keep separate `since` state, so resetting
@@ -956,27 +973,28 @@ one of those refuses, `0.0` when `starvation` acts on that reading, and
 otherwise the later of the cooldown and the stale remainder. `starvation` and
 `opens_in` share the helper so a countdown cannot promise an opening the
 trigger would not perform; `blocked` gates the stop, not the opening, and so
-has no part in it. `RetainedDrainAge.age(now)` reads the drain's start without
-recording it, so describing the machine between ticks moves nothing.
+has no part in it. `RetainedDrainAge.elapsed(now)` reads the drain's start
+without recording it, so describing the machine between ticks moves nothing.
 `CacheRecovery.describe` adds `automatic`, `opens_in` and `pending` from
 `recovery_outlook.outlook`, and `status_render` prints the idle line from
 `opens_in`, honouring an explicit `null`, and falls back to `cooling_for` only
-for a document without the key. `ServerWatch` receives
-`automatic_recovery_pending` from the supervisor and derives `recovery_action`
-live from `drain_guidance`: the mandatory text, or the fallback text for a
-live-work fault while recovery is pending. A readable live retention is not a
-failed check: it sets `drain_fault`, `drain_fault_kind` and the live-work
-action but not `drain_attempts`. The action reads as the fallback while
-automatic recovery is pending and as the operator command otherwise, so a
-manual policy or an exhausted outlook still names who must act. Guidance also
-appears for a live count that cannot be read, and for the stopped-populated and
-manager faults. `recovery_stop.request_stop(cache, fault_kind)` owns the one
-refusal that stands between a transaction and a stop: it raises `SystemdError`
-without stopping the cache when the last drain fault was a `manager` transport
-fault, because a cache whose state cannot be read must not be stopped, and
-otherwise queues the stop. `CacheRecovery.request_stop` delegates to it and
-`_try_stop` calls that method. The `DrainLoop` internal-error action involves
-no cache recovery and stays mandatory. Deferred: shortening
+for a document without the key. `status.describe` calls
+`drain_status.recovery_action` with the watch's `DrainState` and its
+`automatic_recovery_pending` callback; the predicate reads the guidance live
+from `drain_guidance`: the mandatory text, or the fallback text for a live-work
+fault while recovery is pending. A readable live retention is not a failed
+check: it sets `drain_fault`, `drain_fault_kind` and the live-work action but
+not `drain_attempts`. The action reads as the fallback while automatic recovery
+is pending and as the operator command otherwise, so a manual policy or an
+exhausted outlook still names who must act. Guidance also appears for a live
+count that cannot be read, and for the stopped-populated and manager faults.
+`recovery_stop.request_stop(cache, fault_kind)` owns the one refusal that
+stands between a transaction and a stop: it raises `SystemdError` without
+stopping the cache when the last drain fault was a `manager` transport fault,
+because a cache whose state cannot be read must not be stopped, and otherwise
+queues the stop. `CacheRecovery.request_stop` delegates to it and `_try_stop`
+calls that method. The `DrainLoop` internal-error action involves no cache
+recovery and stays mandatory. Deferred: shortening
 `RECOVERY_STALE_DRAIN_SECONDS` when retention covers most of the pool.
 
 The automatic stop has a second, longer deadline. `_try_stop` first applies
@@ -993,16 +1011,16 @@ manager faults), when the roots clear or cannot be counted, when a transaction
 opens and when it ends, so no later transaction inherits a start, which is the
 sibling of the retained-age bug fixed by retiring the drain age at accounting.
 Only a probe that established a positive count
-(`ServerWatch.roots_are_visible`) accrues grace: an unknown count is neither
-the zero proof nor a visible root, so it answers `waiting` and breaks the run.
-The deadline never weakens `blocked`: `cached_moving == 0` is still required. A
-stop taken on the deadline is journalled with the elapsed time and adds one to
-the `recovery_roots_deadline_stops` counter once the stop is accepted; the
-transaction document reports the running clock as `roots_waited` and
-`build-limits-status` renders it. The logic lives in `recovery_roots` rather
-than `recovery_starvation` only to keep both modules inside the size ceiling.
-`recover_cli` polls under `--wait` and reports "unknown", never "complete",
-when a query fails part-way.
+(`drain_status.roots_are_visible(state)`) accrues grace: an unknown count is
+neither the zero proof nor a visible root, so it answers `waiting` and breaks
+the run. The deadline never weakens `blocked`: `cached_moving == 0` is still
+required. A stop taken on the deadline is journalled with the elapsed time and
+adds one to the `recovery_roots_deadline_stops` counter once the stop is
+accepted; the transaction document reports the running clock as `roots_waited`
+and `build-limits-status` renders it. The logic lives in `recovery_roots`
+rather than `recovery_starvation` only to keep both modules inside the size
+ceiling. `recover_cli` polls under `--wait` and reports "unknown", never
+"complete", when a query fails part-way.
 
 The supervisor and adapters emit bounded, identifier-free native journal fields
 through `metrics.Metrics` over a `JournalSink`; emission failures are isolated
