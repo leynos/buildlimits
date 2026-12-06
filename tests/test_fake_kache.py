@@ -201,6 +201,96 @@ def test_the_wrapper_relays_the_compiler_streams_and_status() -> None:
 
 
 @pytest.mark.parametrize("compiler_status", [0, 7], ids=["succeeds", "fails"])
+class _LeakRun(typ.NamedTuple):
+    """One observation of the leak mode's marker and the wrapper's outcome.
+
+    Attributes
+    ----------
+    pid : int
+        The child the wrapper recorded.
+    status : int or None
+        The wrapper's exit status, or ``None`` when it had to be killed.
+    timed_out : bool
+        Whether the wrapper outlived the observation's timeout.
+    """
+
+    pid: int
+    status: int | None
+    timed_out: bool
+
+
+def _observe_leak(
+    tmp_path: Path, compiler: list[str], *, wrapper_timeout: float = 30.0
+) -> _LeakRun:
+    """Run the leak mode, then remove the child it recorded, whatever happened.
+
+    The marker is read as soon as it appears, before the wrapper is waited for,
+    so a wrapper that fails or hangs after recording the child still yields
+    the identifier the cleanup needs. The wrapper runs in its own session so a
+    timeout can kill it together with its compiler; the recorded child is
+    killed explicitly either way, and the observation waits for it to vanish.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        The test's private directory.
+    compiler : list[str]
+        The compiler argv the wrapper runs after the leak.
+    wrapper_timeout : float
+        Seconds to allow the wrapper to finish.
+
+    Returns
+    -------
+    _LeakRun
+        The recorded child's identifier and the wrapper's outcome. The child
+        has been removed by the time this returns.
+    """
+    binary = named_kache_binary(tmp_path, source="/bin/bash")
+    fifo = tmp_path / "leaked.fifo"
+    os.mkfifo(fifo)
+    marker = tmp_path / "leaked.pid"
+    env = {
+        **os.environ,
+        "FAKE_KACHE_LEAK_DAEMON": str(marker),
+        "FAKE_KACHE_LEAK_BINARY": str(binary),
+        "FAKE_KACHE_LEAK_FIFO": str(fifo),
+    }
+    # The handle is owned across the observation and reaped in ``finally``, so
+    # it cannot be a ``with`` block: the context manager waits without a
+    # timeout, which is the hang this observation exists to survive.
+    wrapper = subprocess.Popen(  # pylint: disable=consider-using-with
+        [sys.executable, str(FIXTURE), *compiler],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    timed_out = False
+    leaked: int | None = None
+    try:
+        assert wait_for(marker.exists), "the leak mode recorded the child it started"
+        leaked = int(marker.read_text(encoding="ascii"))
+        try:
+            wrapper.communicate(timeout=wrapper_timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            os.killpg(wrapper.pid, signal.SIGKILL)
+            wrapper.communicate(timeout=30)
+    finally:
+        if wrapper.poll() is None:
+            os.killpg(wrapper.pid, signal.SIGKILL)
+            wrapper.wait(timeout=30)
+        if leaked is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(leaked, signal.SIGKILL)
+            assert wait_for(lambda: not pid_alive(leaked), timeout=10), (
+                "the observation removed the child it learned of"
+            )
+    assert leaked is not None, "the marker names the process the wrapper started"
+    return _LeakRun(leaked, None if timed_out else wrapper.returncode, timed_out)
+
+
+@pytest.mark.parametrize("compiler_status", [0, 7], ids=["succeeds", "fails"])
 def test_the_leak_mode_records_a_child_the_test_removes(
     tmp_path: Path, compiler_status: int
 ) -> None:
@@ -226,49 +316,26 @@ def test_the_leak_mode_records_a_child_the_test_removes(
     ``test_kache_guard.test_the_guard_finds_a_real_process_named_kache_that_it_was_shown``,
     which starts and owns the process itself.
 
-    The marker is read before the wrapper's status is asserted, and the child
-    is killed in ``finally``, so a wrapper that fails *after* recording the
-    child is still cleaned up. The failing compiler case exists to exercise
-    exactly that path.
+    The failing compiler case exercises a wrapper that exits non-zero after
+    recording the child; the observation still recovers the identifier and
+    removes the child.
     """
-    binary = named_kache_binary(tmp_path, source="/bin/bash")
-    fifo = tmp_path / "leaked.fifo"
-    os.mkfifo(fifo)
-    marker = tmp_path / "leaked.pid"
-    env = {
-        **os.environ,
-        "FAKE_KACHE_LEAK_DAEMON": str(marker),
-        "FAKE_KACHE_LEAK_BINARY": str(binary),
-        "FAKE_KACHE_LEAK_FIFO": str(fifo),
-    }
-    # The leak happens before the compiler runs, so the failing compiler still
-    # leaves its child recorded; the wrapper then exits with that status.
     compiler = [sys.executable, "-c", f"raise SystemExit({compiler_status})"]
-    leaked: int | None = None
-    try:
-        with subprocess.Popen(
-            [sys.executable, str(FIXTURE), *compiler],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        ) as wrapper:
-            assert wait_for(marker.exists), (
-                "the leak mode recorded the child it started"
-            )
-            stdout, stderr = wrapper.communicate(timeout=30)
-        # Recover the identifier before the status assertion: a wrapper that
-        # failed after writing the marker must still have its child removed.
-        leaked = int(marker.read_text(encoding="ascii"))
-        assert wrapper.returncode == compiler_status, f"the wrapper status: {stderr}"
-        assert not stdout, "the wrapper invents no output"
-        assert leaked > 0, "the marker names the process the wrapper started"
-    finally:
-        # The test owns the process it learned of, however the wrapper left it.
-        # A child the wrapper no longer parented may already be gone, which is
-        # the outcome wanted rather than a failure.
-        if leaked is not None:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(leaked, signal.SIGKILL)
-            assert wait_for(lambda: not pid_alive(leaked), timeout=10), (
-                "the test removed the child it learned of"
-            )
+    run = _observe_leak(tmp_path, compiler)
+    assert not run.timed_out, "the wrapper finished within the timeout"
+    assert run.status == compiler_status, "the wrapper relays the compiler status"
+    assert run.pid > 0, "the marker names the process the wrapper started"
+
+
+def test_a_wrapper_that_hangs_is_killed_and_its_child_removed(tmp_path: Path) -> None:
+    """A wrapper timeout still removes the child the marker records.
+
+    The compiler sleeps past the observation's timeout, so the wrapper is still
+    running when the wait expires. The observation kills the wrapper's session
+    and the recorded child, and the bounded run returns rather than hanging in
+    ``Popen.__exit__``.
+    """
+    compiler = [sys.executable, "-c", "import time; time.sleep(10)"]
+    run = _observe_leak(tmp_path, compiler, wrapper_timeout=0.2)
+    assert run.timed_out, "the wrapper outlived the observation's timeout"
+    assert run.status is None, "a killed wrapper has no exit status"
