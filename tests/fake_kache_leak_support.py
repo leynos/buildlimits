@@ -190,6 +190,9 @@ def stop_wrapper_group(wrapper: subprocess.Popen[bytes], leaked: int | None) -> 
     AssertionError
         If the recorded child is still alive when the wait expires.
     """
+    # A reaped wrapper is deliberately not signalled: its pid can be reused by
+    # an unrelated group. The compilers these observations run are leaves, so a
+    # descendant cannot outlive the wrapper and need a late group signal.
     if wrapper.returncode is None:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(wrapper.pid, signal.SIGKILL)
@@ -222,10 +225,11 @@ def group_pids(pgid: int) -> set[int]:
         if not entry.name.isdigit():
             continue
         try:
-            stat = (entry / "stat").read_text(encoding="ascii")
+            stat = (entry / "stat").read_bytes()
         except OSError:
             continue
-        fields = stat.rsplit(")", 1)[1].split()
+        # Read bytes: the comm field may hold bytes that are not valid ASCII.
+        fields = stat.rsplit(b")", 1)[1].split()
         if len(fields) > pgrp_field and int(fields[pgrp_field]) == pgid:
             members.add(int(entry.name))
     return members
@@ -249,12 +253,12 @@ def ended(pid: int) -> bool:
         Whether the process has gone or is a zombie.
     """
     try:
-        stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+        stat = Path(f"/proc/{pid}/stat").read_bytes()
     except FileNotFoundError:
         return True
     except OSError:
         return False
-    return stat.rsplit(")", 1)[1].split()[0] == "Z"
+    return stat.rsplit(b")", 1)[1].split()[0] == b"Z"
 
 
 def has_exited(pid: int) -> bool:

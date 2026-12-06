@@ -201,7 +201,7 @@ def _assert_failed_exchange_reaps(
     try:
         with pytest.raises(AssertionError, match=match):
             await_ready(process, READY_LINE, timeout, pid=process.pid)
-        assert process.poll() is not None, "the failed handshake reaped the child"
+        assert process.returncode is not None, "the failed handshake reaped the child"
         assert process.stdin is not None and process.stdin.closed, "stdin closed"
         assert process.stdout is not None and process.stdout.closed, "stdout closed"
     finally:
@@ -305,7 +305,7 @@ def test_start_ready_kache_reaps_its_child_when_the_exchange_fails(
     with pytest.raises(AssertionError, match="the exchange gave up"):
         start_ready_kache(tmp_path)
     process = captured["process"]
-    assert process.poll() is not None, "the helper reaped the child"
+    assert process.returncode is not None, "the helper reaped the child"
     assert process.stdin is not None and process.stdin.closed, "stdin closed"
     assert process.stdout is not None and process.stdout.closed, "stdout closed"
 
@@ -335,6 +335,6 @@ def test_start_ready_kache_times_out_and_reaps_a_real_child(tmp_path: Path) -> N
             ),
         )
     process = captured["process"]
-    assert process.poll() is not None, "the helper reaped the timed-out child"
+    assert process.returncode is not None, "the helper reaped the timed-out child"
     assert process.stdin is not None and process.stdin.closed, "stdin closed"
     assert process.stdout is not None and process.stdout.closed, "stdout closed"
