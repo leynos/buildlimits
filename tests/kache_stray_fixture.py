@@ -127,7 +127,7 @@ def stray_kache_scope(unit: str, slice_unit: str, runtime: Path) -> Stray:
     return Stray(process, unit)
 
 
-def named_kache_binary(directory: Path, *, source: str) -> Path:
+def named_kache_binary(directory: Path, *, source: str, name: str = "kache") -> Path:
     """Copy an executable into a directory under the name the guard matches.
 
     The copy is what gives the process its name: the guard reads the
@@ -150,6 +150,9 @@ def named_kache_binary(directory: Path, *, source: str) -> Path:
         The executable to copy. It decides how the test holds the process: the
         scenario parks a copy of ``bash`` blocked on a FIFO, while the guard
         test holds a copy of ``sed`` open on a pipe.
+    name : str
+        The name to give the copy. The guard tests need kache; the negative
+        case uses a name the guard must not match.
 
     Returns
     -------
@@ -163,7 +166,7 @@ def named_kache_binary(directory: Path, *, source: str) -> Path:
     ...     named_kache_binary(Path(directory), source="/bin/sed").name
     'kache'
     """
-    binary = directory / "kache"
+    binary = directory / name
     copy(source, binary)
     return binary
 

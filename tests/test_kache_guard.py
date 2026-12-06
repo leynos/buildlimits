@@ -19,6 +19,7 @@ import pytest
 from fake_cache_processes import kill_and_reap
 from kache_guard_helpers import cache_processes, fake_scope
 from kache_stand_in import (
+    StandInOptions,
     assert_stand_in_is_running,
     stand_in_failure,
     start_ready_kache,
@@ -308,6 +309,27 @@ def test_the_guard_finds_a_real_process_named_kache_that_it_was_shown(
         assert not covered, stand_in_failure(
             process,
             f"was reported though a held scope covers it (found={covered!r})",
+        )
+    finally:
+        kill_and_reap(process, timeout=10)
+
+
+def test_a_live_process_with_another_name_is_not_reported(tmp_path: Path) -> None:
+    """The executable test is the name, not the presence of a live process.
+
+    A copy of ``sed`` named ``sed-stand-in`` is held open exactly as the guard's
+    stand-in is, but its executable link is not kache. The guard must report
+    nothing, and this test does not substitute the predicate: a predicate that
+    accepted every live process would report this one.
+    """
+    slice_dir = tmp_path / "buildlimits-compilers.slice"
+    scope = slice_dir / "buildlimits-9-g1.scope"
+    scope.mkdir(parents=True)
+    process = start_ready_kache(tmp_path, options=StandInOptions(name="sed-stand-in"))
+    try:
+        (scope / "cgroup.procs").write_text(f"{process.pid}\n", encoding="ascii")
+        assert kache_guard.find(slice_dir, []) == (), (
+            "a live process whose executable is not kache is not a stray"
         )
     finally:
         kill_and_reap(process, timeout=10)

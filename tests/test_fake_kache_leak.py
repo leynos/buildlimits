@@ -249,7 +249,9 @@ def test_the_leak_mode_records_a_child_the_test_removes(
 
     The failing compiler case exercises a wrapper that exits non-zero after
     recording the child; the observation still recovers the identifier and
-    removes the child.
+    removes the child. The wrapper's name check itself is proved by
+    ``test_the_leak_mode_rejects_a_child_that_does_not_present_kache``, whose
+    child can never satisfy it.
     """
     compiler = [sys.executable, "-c", f"raise SystemExit({compiler_status})"]
     run = _observe_leak(tmp_path, compiler)
@@ -278,6 +280,52 @@ def test_publishing_a_marker_exposes_only_complete_content(tmp_path: Path) -> No
     fake_kache.publish_pid(marker, 4242)
     assert marker.read_text(encoding="ascii") == "4242\n", "the marker is complete"
     assert not (tmp_path / "leaked.pid.pending").exists(), "no pending file remains"
+
+
+def test_publishing_a_marker_uses_atomic_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Publication goes through replacement, so a refusal leaves no marker.
+
+    A direct ``write_text`` implementation would create the marker before the
+    failure and fail this assertion.
+    """
+    marker = tmp_path / "leaked.pid"
+
+    def refuse(self: Path, target: str | Path) -> Path:
+        """Refuse the replacement the publication depends on."""
+        msg = "replace refused"
+        raise OSError(msg)
+
+    monkeypatch.setattr(Path, "replace", refuse)
+    with pytest.raises(OSError, match="replace refused"):
+        fake_kache.publish_pid(marker, 4242)
+    assert not marker.exists(), "nothing was published"
+
+
+def test_the_leak_mode_rejects_a_child_that_does_not_present_kache(
+    tmp_path: Path,
+) -> None:
+    """A child whose executable link is not kache is never recorded.
+
+    The stand-in is a script named kache, so its executable link names the
+    interpreter rather than the file. The wrapper's name check can therefore
+    never pass for it: it times out, exits non-zero, and writes no marker. A
+    wrapper that skipped that check would record the child and exit zero.
+    """
+    marker = tmp_path / "leaked.pid"
+    env = _leak_environment(tmp_path, marker)
+    stand_in = tmp_path / "kache"
+    stand_in.write_text("#!/bin/sh\nexit 0\n", encoding="ascii")
+    stand_in.chmod(0o755)
+    env["FAKE_KACHE_LEAK_BINARY"] = str(stand_in)
+    wrapper = _start_leak_wrapper(env, [sys.executable, "-c", "pass"])
+    try:
+        wrapper.communicate(timeout=30)
+    finally:
+        _stop_wrapper_group(wrapper, None)
+    assert wrapper.returncode not in {0, None}, "the wrapper refused the child"
+    assert not marker.exists(), "the marker was never written"
 
 
 def test_a_failed_marker_publication_stops_the_child_and_reaps(

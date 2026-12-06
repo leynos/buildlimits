@@ -56,7 +56,10 @@ class StandInOptions:
     Attributes
     ----------
     source : str
-        The program to copy under the name kache.
+        The program to copy.
+    name : str
+        The name to give the copy; the guard tests use kache and the negative
+        case uses a name the guard must not match.
     arguments : tuple[str, ...]
         The arguments the copy is started with.
     timeout : float
@@ -67,6 +70,7 @@ class StandInOptions:
     """
 
     source: str = "/bin/sed"
+    name: str = "kache"
     arguments: tuple[str, ...] = READY_ARGUMENTS
     timeout: float = READY_TIMEOUT_SECONDS
     on_started: cabc.Callable[[subprocess.Popen[bytes]], None] | None = None
@@ -100,7 +104,7 @@ def start_ready_kache(
         readiness line fails the test, and is killed and reaped first.
     """
     chosen = StandInOptions() if options is None else options
-    binary = named_kache_binary(directory, source=chosen.source)
+    binary = named_kache_binary(directory, source=chosen.source, name=chosen.name)
     # The handle must outlive this helper: the caller owns the process and
     # reaps it after the guard has read it. The pipes are unbuffered so the
     # readiness line reaches the child at once, and so a child that has

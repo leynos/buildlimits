@@ -2899,7 +2899,7 @@ reason = "Each parses its own optional field and returns its own absent value; t
 members = ["tests/test_adapter_metrics.py::reject", "tests/test_exec_reader_ownership.py::fail", "tests/test_kache_guard.py::_vanish", "tests/test_outcome_archive_clock_state.py::refuse"]
 reason = "Each test defines one local refusal that names its fixture's own fault; the shared part is a one-line stub."
 [[tool.duplication_gate.allow]]
-members = ["tests/test_outcome_archive.py::refuse", "tests/test_outcome_archive_clock_state.py::read_text", "tests/test_predict_dataset.py::refuse"]
+members = ["tests/test_outcome_archive.py::refuse", "tests/test_outcome_archive_clock_state.py::read_text", "tests/test_predict_dataset.py::refuse", "tests/test_fake_kache_leak.py::refuse"]
 reason = "Each test defines one local refusal that names its fixture's own fault; the shared part is a one-line stub."
 [[tool.duplication_gate.allow]]
 members = ["buildlimits/outcome_archive_encode.py", "buildlimits/outcome_sealed_trim.py"]
