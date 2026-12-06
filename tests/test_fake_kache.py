@@ -226,7 +226,9 @@ def test_the_leak_mode_starts_a_process_the_guard_can_see(tmp_path: Path) -> Non
 
     The FIFO is what keeps the child alive with no timer. The test holds it
     deliberately without opening a writer, because nothing here waits for it to
-    finish; the child is killed at the end.
+    finish; the child is killed at the end. The whole observation is wrapped
+    in one ``try`` so a wrapper that fails after writing the marker still has
+    its leaked child removed instead of leaving it alive.
     """
     binary = named_kache_binary(tmp_path, source="/bin/bash")
     fifo = tmp_path / "leaked.fifo"
@@ -238,24 +240,28 @@ def test_the_leak_mode_starts_a_process_the_guard_can_see(tmp_path: Path) -> Non
         "FAKE_KACHE_LEAK_BINARY": str(binary),
         "FAKE_KACHE_LEAK_FIFO": str(fifo),
     }
-    # A trivial compiler: the leak happens before it runs, so nothing here
-    # depends on how long the compiler lives or on the wrapper outliving it.
-    with subprocess.Popen(
-        [sys.executable, str(FIXTURE), sys.executable, "-c", "pass"],
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    ) as wrapper:
-        assert wait_for(marker.exists), "the leak mode recorded the child it started"
-        stdout, stderr = wrapper.communicate(timeout=30)
-    assert wrapper.returncode == 0, f"the wrapper succeeded: {stderr}"
-    assert not stdout, "the wrapper invents no output"
-    leaked = int(marker.read_text(encoding="ascii"))
-    # The test owns the process it learned of, however the wrapper left it. A
-    # child the wrapper no longer parented may already be gone, which is the
-    # outcome wanted rather than a failure.
+    leaked: int | None = None
     try:
+        # A trivial compiler: the leak happens before it runs, so nothing here
+        # depends on how long the compiler lives or on the wrapper outliving it.
+        with subprocess.Popen(
+            [sys.executable, str(FIXTURE), sys.executable, "-c", "pass"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ) as wrapper:
+            assert wait_for(marker.exists), (
+                "the leak mode recorded the child it started"
+            )
+            stdout, stderr = wrapper.communicate(timeout=30)
+        assert wrapper.returncode == 0, f"the wrapper succeeded: {stderr}"
+        assert not stdout, "the wrapper invents no output"
+        leaked = int(marker.read_text(encoding="ascii"))
         assert leaked > 0, "the marker names the process the wrapper started"
     finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(leaked, signal.SIGKILL)
+        # The test owns the process it learned of, however the wrapper left it.
+        # A child the wrapper no longer parented may already be gone, which is
+        # the outcome wanted rather than a failure.
+        if leaked is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(leaked, signal.SIGKILL)

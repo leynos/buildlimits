@@ -18,7 +18,11 @@ from pathlib import Path
 import pytest
 from fake_cache_processes import kill_and_reap
 from kache_guard_helpers import cache_processes, fake_scope
-from kache_stand_in import assert_stand_in_is_running, start_ready_kache
+from kache_stand_in import (
+    assert_stand_in_is_running,
+    stand_in_failure,
+    start_ready_kache,
+)
 
 from buildlimits import kache_guard
 from buildlimits.cache_backend import CacheBackend, DirectCache
@@ -296,11 +300,14 @@ def test_the_guard_finds_a_real_process_named_kache_that_it_was_shown(
         # the live identifier into the scope's member list. Everything after
         # that point is the production reading: the slice walk, then ``/proc``.
         (scope / "cgroup.procs").write_text(f"{process.pid}\n", encoding="ascii")
-        assert kache_guard.find(slice_dir, []) == (process.pid,), (
-            "a live kache process in an unadmitted scope was reported"
+        uncovered = kache_guard.find(slice_dir, [])
+        assert uncovered == (process.pid,), stand_in_failure(
+            process, f"was not reported in an unadmitted scope (found={uncovered!r})"
         )
-        assert not kache_guard.find(slice_dir, [scope]), (
-            "the same process is covered once a held scope accounts for it"
+        covered = kache_guard.find(slice_dir, [scope])
+        assert not covered, stand_in_failure(
+            process,
+            f"was reported though a held scope covers it (found={covered!r})",
         )
     finally:
         kill_and_reap(process, timeout=10)

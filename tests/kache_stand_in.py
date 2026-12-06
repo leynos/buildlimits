@@ -15,10 +15,13 @@ executable link, so it reads as the stand-in going rather than as the guard
 missing a process that was there.
 """
 
+import contextlib
 import os
 import select
+import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed fixture argv, never a shell.
 import time
+import typing as typ
 from pathlib import Path
 
 from fake_cache_processes import kill_and_reap
@@ -87,7 +90,13 @@ def start_ready_kache(
     return process
 
 
-def await_ready(process: subprocess.Popen[bytes], line: bytes, timeout: float) -> None:
+def await_ready(
+    process: subprocess.Popen[bytes],
+    line: bytes,
+    timeout: float,
+    *,
+    pid: int | None = None,
+) -> None:
     """Send a readiness line to a child and require the same line back.
 
     The whole exchange is bounded by one deadline. ``select`` only promises
@@ -104,6 +113,10 @@ def await_ready(process: subprocess.Popen[bytes], line: bytes, timeout: float) -
         The line to send and expect echoed.
     timeout : float
         The deadline for the whole exchange, in seconds.
+    pid : int or None
+        A process to kill when the exchange fails, so the caller can reap it
+        immediately. ``None`` leaves the child to the caller, which is right
+        when the process handle itself is what holds it open.
 
     Raises
     ------
@@ -120,18 +133,17 @@ def await_ready(process: subprocess.Popen[bytes], line: bytes, timeout: float) -
     try:
         stdin.write(line)
     except BrokenPipeError:
-        msg = stand_in_failure(process, "exited before it read its readiness line")
-        raise AssertionError(msg) from None
+        _fail_ready(process, pid, "exited before it read its readiness line")
     received = b""
     deadline = time.monotonic() + timeout
     while len(received) < len(line):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            msg = stand_in_failure(
+            _fail_ready(
                 process,
+                pid,
                 f"did not echo its readiness line in {timeout}s; got {received!r}",
             )
-            raise AssertionError(msg)
         readable, _, _ = select.select([stdout], [], [], remaining)
         if not readable:
             continue
@@ -139,14 +151,59 @@ def await_ready(process: subprocess.Popen[bytes], line: bytes, timeout: float) -
         # and the deadline above still applies to the rest of it.
         chunk = os.read(stdout.fileno(), len(line) - len(received))
         if not chunk:
-            msg = stand_in_failure(process, f"closed its output after {received!r}")
-            raise AssertionError(msg)
+            _fail_ready(process, pid, f"closed its output after {received!r}")
         received += chunk
     if received != line:
-        msg = stand_in_failure(
-            process, f"echoed {received!r}, not the readiness line {line!r}"
+        _fail_ready(
+            process, pid, f"echoed {received!r}, not the readiness line {line!r}"
         )
-        raise AssertionError(msg)
+
+
+def _fail_ready(
+    process: subprocess.Popen[bytes], pid: int | None, detail: str
+) -> typ.NoReturn:
+    """Build the failure and release the child when the caller asked for it.
+
+    Parameters
+    ----------
+    process : subprocess.Popen
+        The child the exchange was driven against.
+    pid : int or None
+        The child to kill and reap, or ``None`` to leave it to the caller.
+    detail : str
+        What went wrong with the readiness exchange.
+
+    Raises
+    ------
+    AssertionError
+        The failure, worded with the child's state.
+    """
+    message = stand_in_failure(process, detail)
+    if pid is not None:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+        process.wait(timeout=10)
+        tidy_std_pipes(process)
+    raise AssertionError(message) from None
+
+
+def tidy_std_pipes(process: subprocess.Popen[bytes]) -> None:
+    """Close the standard descriptors ``Popen`` created for a finished child.
+
+    A raw ``Popen`` left for the garbage collector keeps its pipes open until
+    collection, which the descriptor guard charges to whichever test runs then.
+    Closing here lets a caller that reaped a failed child release it fully.
+
+    Parameters
+    ----------
+    process : subprocess.Popen
+        A child that has already been waited for.
+    """
+    for stream in (process.stdin, process.stdout, process.stderr):
+        if stream is None:
+            continue
+        with contextlib.suppress(OSError):
+            stream.close()
 
 
 def assert_stand_in_is_running(process: subprocess.Popen[bytes]) -> None:
