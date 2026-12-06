@@ -328,7 +328,7 @@ def test_a_live_process_with_another_name_is_not_reported(tmp_path: Path) -> Non
     process = start_ready_kache(tmp_path, options=StandInOptions(name="sed-stand-in"))
     try:
         (scope / "cgroup.procs").write_text(f"{process.pid}\n", encoding="ascii")
-        assert kache_guard.find(slice_dir, []) == (), (
+        assert not kache_guard.find(slice_dir, []), (
             "a live process whose executable is not kache is not a stray"
         )
     finally:
