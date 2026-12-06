@@ -35,19 +35,22 @@ class _LeakRun(typ.NamedTuple):
         The wrapper's exit status, or ``None`` when it had to be killed.
     timed_out : bool
         Whether the wrapper outlived the observation's timeout.
-    group_members : tuple[int, ...]
-        The wrapper's group members, other than the wrapper, seen when a
-        timeout was taken. ``()`` when the wrapper finished in time.
+    compiler_pid : int or None
+        The compiler's own identifier, when the test asked it to publish one.
     """
 
     pid: int
     status: int | None
     timed_out: bool
-    group_members: tuple[int, ...] = ()
+    compiler_pid: int | None = None
 
 
 def _observe_leak(
-    tmp_path: Path, compiler: list[str], *, wrapper_timeout: float = 30.0
+    tmp_path: Path,
+    compiler: list[str],
+    *,
+    wrapper_timeout: float = 30.0,
+    compiler_marker: Path | None = None,
 ) -> _LeakRun:
     """Run the leak mode, then remove the child it recorded, whatever happened.
 
@@ -65,6 +68,10 @@ def _observe_leak(
         The compiler argv the wrapper runs after the leak.
     wrapper_timeout : float
         Seconds to allow the wrapper to finish.
+    compiler_marker : Path or None
+        Where the compiler publishes its own identifier. When given, the
+        observation waits for it before starting the timeout, so the compiler
+        is known to be running when the timeout is taken.
 
     Returns
     -------
@@ -76,16 +83,18 @@ def _observe_leak(
     env = _leak_environment(tmp_path, marker)
     wrapper = _start_leak_wrapper(env, compiler)
     timed_out = False
-    members: tuple[int, ...] = ()
+    compiler_pid: int | None = None
     leaked: int | None = None
     try:
         assert wait_for(marker.exists), "the leak mode recorded the child it started"
         leaked = int(marker.read_text(encoding="ascii"))
+        if compiler_marker is not None:
+            assert wait_for(compiler_marker.exists, timeout=30), "the compiler started"
+            compiler_pid = int(compiler_marker.read_text(encoding="ascii"))
         try:
             wrapper.communicate(timeout=wrapper_timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            members = tuple(sorted(_group_pids(wrapper.pid) - {wrapper.pid}))
             os.killpg(wrapper.pid, signal.SIGKILL)
             wrapper.communicate(timeout=30)
     finally:
@@ -95,7 +104,7 @@ def _observe_leak(
         leaked,
         None if timed_out else wrapper.returncode,
         timed_out,
-        members if timed_out else (),
+        compiler_pid,
     )
 
 
@@ -209,6 +218,32 @@ def _group_pids(pgid: int) -> set[int]:
     return members
 
 
+def _ended(pid: int) -> bool:
+    """Report whether a process has ended, treating a zombie as ended.
+
+    A missing ``/proc`` entry is proof that the pid has gone. Any other read
+    error is not: the caller keeps waiting rather than accepting an unreadable
+    status as evidence of exit.
+
+    Parameters
+    ----------
+    pid : int
+        The process to observe.
+
+    Returns
+    -------
+    bool
+        Whether the process has gone or is a zombie.
+    """
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="ascii")
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] == "Z"
+
+
 def _has_exited(pid: int) -> bool:
     """Report whether a child has exited without reaping it.
 
@@ -274,19 +309,35 @@ def test_the_leak_mode_records_a_child_the_test_removes(
 def test_a_wrapper_that_hangs_is_killed_and_its_child_removed(tmp_path: Path) -> None:
     """A wrapper timeout still removes the child the marker records.
 
-    The compiler sleeps past the observation's timeout, so the wrapper is still
-    running when the wait expires. The observation kills the wrapper's session
-    and the recorded child, and the bounded run returns rather than hanging in
+    The compiler publishes its own pid and sleeps past the observation's
+    timeout, so the wrapper is still running when the wait expires and the
+    compiler is known to be running. The observation kills the wrapper's
+    session, which is what ends the compiler, and the test asserts that exact
+    process has ended. The bounded run returns rather than hanging in
     ``Popen.__exit__``.
     """
-    compiler = [sys.executable, "-c", "import time; time.sleep(10)"]
-    run = _observe_leak(tmp_path, compiler, wrapper_timeout=0.2)
+    compiler_marker = tmp_path / "compiler.pid"
+    script = (
+        "import os, pathlib, time; "
+        f"marker = pathlib.Path({str(compiler_marker)!r}); "
+        "pending = marker.with_suffix('.pending'); "
+        "pending.write_text(str(os.getpid()), encoding='ascii'); "
+        "pending.replace(marker); "
+        "time.sleep(10)"
+    )
+    run = _observe_leak(
+        tmp_path,
+        [sys.executable, "-c", script],
+        wrapper_timeout=0.2,
+        compiler_marker=compiler_marker,
+    )
     assert run.timed_out, "the wrapper outlived the observation's timeout"
     assert run.status is None, "a killed wrapper has no exit status"
-    assert run.group_members, "the compiler joined the wrapper's group"
-    assert wait_for(
-        lambda: not any(pid_alive(pid) for pid in run.group_members), timeout=10
-    ), "the timeout path ended the compiler"
+    assert run.compiler_pid is not None, "the compiler published its identifier"
+    compiler_pid = run.compiler_pid
+    assert wait_for(lambda: _ended(compiler_pid), timeout=10), (
+        "the timeout path ended the compiler"
+    )
 
 
 def test_publishing_a_marker_exposes_only_complete_content(tmp_path: Path) -> None:
