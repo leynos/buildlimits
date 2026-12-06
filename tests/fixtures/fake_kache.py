@@ -206,7 +206,11 @@ def _leak_daemon(env: cabc.Mapping[str, str]) -> None:
         stderr=subprocess.DEVNULL,
     )
     _await_own_name(child.pid, pathlib.Path(binary).name)
-    pathlib.Path(marker).write_text(f"{child.pid}\n", encoding="ascii")
+    # Publish by replacement: a reader that sees the marker must never observe
+    # it opened but not yet written, which would read as an empty identifier.
+    pending = pathlib.Path(f"{marker}.pending")
+    pending.write_text(f"{child.pid}\n", encoding="ascii")
+    pending.replace(marker)
 
 
 def _await_own_name(pid: int, wanted: str) -> None:

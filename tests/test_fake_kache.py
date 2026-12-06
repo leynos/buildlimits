@@ -277,8 +277,12 @@ def _observe_leak(
             os.killpg(wrapper.pid, signal.SIGKILL)
             wrapper.communicate(timeout=30)
     finally:
-        if wrapper.poll() is None:
-            os.killpg(wrapper.pid, signal.SIGKILL)
+        # A pid is not reused until its process is reaped, so signalling the
+        # group before any wait cannot hit a recycled group. When no pid was
+        # recorded, the group is the only handle on the FIFO child.
+        if wrapper.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(wrapper.pid, signal.SIGKILL)
             wrapper.wait(timeout=30)
         if leaked is not None:
             with contextlib.suppress(ProcessLookupError):
