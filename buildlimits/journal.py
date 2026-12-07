@@ -4,6 +4,8 @@ Which lines are worth writing, and at which priority, is decided in
 :mod:`buildlimits.journal_policy`; this module only decides how a line reads.
 """
 
+import contextlib
+import dataclasses as dc
 import sys
 import typing as typ
 from pathlib import Path
@@ -43,6 +45,28 @@ def log(
         file=sys.stderr if stream is None else stream,
         flush=True,
     )
+
+
+@dc.dataclass(slots=True)
+class Journal:
+    """The supervisor's journal as a narrow write-only port.
+
+    A diagnostic that cannot be written must not change the policy that emits
+    it, so a refused stream is discarded here rather than at every call site.
+    The default stream is the supervisor's standard error; a test may supply
+    its own to read the lines without capturing the process.
+    """
+
+    stream: typ.TextIO | None = None
+
+    def write(self, message: str) -> None:
+        """Write one diagnostic line, discarding an unwritable stream.
+
+        Only ``OSError`` is discarded, matching the drain command's previous
+        failure boundary. Any other write failure still propagates unchanged.
+        """
+        with contextlib.suppress(OSError):
+            log(message, stream=self.stream)
 
 
 def admitted_line(entry: Pending, *, cached: bool, cache_name: str = "sccache") -> str:

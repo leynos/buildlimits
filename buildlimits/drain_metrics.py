@@ -5,12 +5,14 @@ import typing as typ
 
 from buildlimits.cache_backend import LiveCacheWorkError
 from buildlimits.drain_summary import SuccessSummary
-from buildlimits.metrics import MAX_COUNTER, VOCABULARIES, Metrics
+from buildlimits.metrics import MAX_COUNTER, VOCABULARIES, Metrics, gauge_fields
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits.admission_state import Counts
     from buildlimits.metrics import MetricsPort
+    from buildlimits.server_drain import DrainState
 
 
 class DrainMetrics:
@@ -166,3 +168,32 @@ class DrainMetrics:
             )
             if accepted:
                 self._summary.recorded(operation, state)
+
+
+def record_load_state(
+    metrics: MetricsPort,
+    counts: cabc.Callable[[], Counts],
+    state: DrainState,
+    *,
+    unknown: bool,
+) -> None:
+    """Emit one transition per change in server-load readability.
+
+    Parameters
+    ----------
+    metrics : MetricsPort
+        The failure-isolated event sink.
+    counts : Callable[[], Counts]
+        Reads the admission gauges only when the state changes.
+    state : DrainState
+        The drain bookkeeping that remembers the last reading.
+    unknown : bool
+        Whether the latest cache reading failed.
+    """
+    if unknown != state.load_unknown:
+        state.load_unknown = unknown
+        metrics.emit(
+            "cache_load_unknown",
+            **gauge_fields(counts()),
+            load_unknown=unknown,
+        )

@@ -33,7 +33,7 @@ from cache_recovery_helpers import (
 )
 from request_helpers import crate_pending
 
-from buildlimits import effect_dispatch, server_drain, status, status_render
+from buildlimits import effect_dispatch, status, status_render
 from buildlimits.admission import Admission
 from buildlimits.cache_recovery import CacheRecovery
 from buildlimits.config import SupervisorConfig
@@ -259,7 +259,7 @@ def test_an_emptied_kache_group_emits_no_server_drain_release(
         for effect in admission.group_emptied(launch.group_id)
         if isinstance(effect, ReturnToken)
     ]
-    drained = server_drain.release_drained_tokens(watch)
+    drained = watch.release_drained_tokens()
 
     assert [effect.token for effect in returned] == [b"+"], (
         "the scenario is only meaningful if the emptied group gave its token back"

@@ -33,7 +33,8 @@ from buildlimits.cache_modes import (
     mode_unavailable,
 )
 from buildlimits.drain_metrics import DrainMetrics
-from buildlimits.journal import log
+from buildlimits.drain_ports import DrainCommandPorts
+from buildlimits.journal import Journal, log
 from buildlimits.metrics import Metrics, gauge_fields
 from buildlimits.recovery_starvation import RetainedDrainAge
 from buildlimits.sccache import StartupAccountingError
@@ -41,9 +42,10 @@ from buildlimits.sccache import StartupAccountingError
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.admission import Admission
+    from buildlimits.admission import Admission, Effect
     from buildlimits.cache_backend import DetachedCacheBackend
     from buildlimits.drain_guidance import FaultKind
+    from buildlimits.drain_ports import JournalPort
     from buildlimits.metrics import MetricsPort
     from buildlimits.recovery_barrier import RecoveryBarrier
     from buildlimits.timing import Clock
@@ -99,6 +101,8 @@ class ServerWatch:
         restarts the same clock the trigger reads.
     drain_metrics : DrainMetrics
         Shared operation observer; never changes cache-accounting authority.
+    journal : JournalPort
+        Diagnostic sink the drain command writes through.
     """
 
     server: DetachedCacheBackend
@@ -114,6 +118,7 @@ class ServerWatch:
     automatic_recovery_pending: cabc.Callable[[], bool] = lambda: False
     drain_age: RetainedDrainAge = dc.field(default_factory=RetainedDrainAge)
     drain_metrics: DrainMetrics = dc.field(default_factory=DrainMetrics)
+    journal: JournalPort = dc.field(default_factory=Journal)
     _cache_hold_until: float = 0.0
 
     @property
@@ -243,19 +248,32 @@ class ServerWatch:
             )
             raise StartupAccountingError(msg) from error
 
-    # The drain-token policy and its readings are bound here rather than
-    # defined, so the release decision lives in ``server_drain`` beside the
-    # guidance it journals. A bound method keeps the signature and the ``self``
-    # binding every caller already uses. The annotations are what tell a reader
-    # and a type checker these are members of the class, not fields; they add
-    # no value, because the bindings above are the ones the methods use.
-    release_drained_tokens: typ.ClassVar = server_drain.release_drained_tokens
-    recovery_action: typ.ClassVar = property(server_drain.recovery_action)
-    recovery_action_is_fallback: typ.ClassVar = property(
-        server_drain.recovery_action_is_fallback
-    )
-    zero_visible_roots: typ.ClassVar = property(server_drain.zero_visible_roots)
-    roots_are_visible: typ.ClassVar = property(server_drain.roots_are_visible)
+    def release_drained_tokens(self) -> list[Effect]:
+        """Apply one drain reading through the policy's narrow ports.
+
+        This method only assembles the collaborators; the decision and every
+        effect remain in :mod:`buildlimits.server_drain`.
+
+        Returns
+        -------
+        list[Effect]
+            The returns admission decides on, or nothing while no token waits
+            or the reading cannot be trusted.
+        """
+        return server_drain.release_drained_tokens(
+            self.drain,
+            DrainCommandPorts(
+                probe=self.server,
+                ledger=self.admission,
+                metrics=self.metrics,
+                journal=self.journal,
+                clock=self.clock,
+                drain_age=self.drain_age,
+                observer=self.drain_metrics,
+                automatic_recovery_pending=self.automatic_recovery_pending,
+                cache_name=mode_name(self.cache_mode),
+            ),
+        )
 
     def refresh_cache_mode(self, *, _allow_transient_failure: bool = True) -> None:
         """Compose new groups with the cache only while it can serve work.

@@ -11,6 +11,12 @@ import functools
 import typing as typ
 from pathlib import Path
 
+from admission_drain_helpers import (
+    watch_recovery_action,
+    watch_recovery_action_is_fallback,
+    watch_roots_are_visible,
+    watch_zero_visible_roots,
+)
 from test_ports import FakeRunner
 from test_server_watch import FakeServer, _draining, _watch
 
@@ -64,21 +70,21 @@ def test_a_changed_fault_kind_replaces_the_recovery_action(
     watch = _watch(server, _draining(b"a"))
     watch.clock = lambda: now[0]
     _spend_the_fault_budget(watch)
-    live_action = watch.recovery_action
+    live_action = watch_recovery_action(watch)
     assert live_action is not None, "the live-work fault installs its guidance"
     capsys.readouterr()
 
     # One more observation of the same kind neither logs nor rewrites.
     now[0] = 30.0
     watch.release_drained_tokens()
-    assert watch.recovery_action == live_action, "the same kind keeps its action"
+    assert watch_recovery_action(watch) == live_action, "the same kind keeps its action"
     assert not capsys.readouterr().err, "a repeated observation is not re-logged"
 
     # The cause changes to a manager transport fault.
     now[0] = 60.0
     server.load = SccacheError("injected transport refusal")
     watch.release_drained_tokens()
-    manager_action = watch.recovery_action
+    manager_action = watch_recovery_action(watch)
     assert manager_action is not None, "the manager fault installs its own guidance"
     assert manager_action != live_action, "stale live-work guidance is replaced"
     assert "build-limits-recover" not in manager_action, (
@@ -92,7 +98,7 @@ def test_a_changed_fault_kind_replaces_the_recovery_action(
     now[0] = 90.0
     server.load = _ZERO_ROOTS
     watch.release_drained_tokens()
-    assert watch.recovery_action == live_action, (
+    assert watch_recovery_action(watch) == live_action, (
         "returning to live work restores live-work guidance"
     )
     assert "drain requires operator action" in capsys.readouterr().err, (
@@ -110,7 +116,9 @@ def test_only_a_proven_zero_root_count_answers_the_trigger() -> None:
     ]:
         watch = _watch(FakeServer(load=error), _draining(b"a"))
         watch.release_drained_tokens()
-        assert watch.zero_visible_roots is expected, f"{error!r} must answer {expected}"
+        assert watch_zero_visible_roots(watch) is expected, (
+            f"{error!r} must answer {expected}"
+        )
 
 
 def test_only_an_established_positive_count_shows_visible_roots() -> None:
@@ -127,7 +135,9 @@ def test_only_an_established_positive_count_shows_visible_roots() -> None:
     ]:
         watch = _watch(FakeServer(load=error), _draining(b"a"))
         watch.release_drained_tokens()
-        assert watch.roots_are_visible is expected, f"{error!r} must answer {expected}"
+        assert watch_roots_are_visible(watch) is expected, (
+            f"{error!r} must answer {expected}"
+        )
 
 
 def test_a_cleared_fault_clears_the_root_proof() -> None:
@@ -135,12 +145,12 @@ def test_a_cleared_fault_clears_the_root_proof() -> None:
     server = FakeServer(load=_ZERO_ROOTS, stopped=True)
     watch = _watch(server, _draining(b"a"))
     watch.release_drained_tokens()
-    assert watch.zero_visible_roots is True, "the fault established the proof"
+    assert watch_zero_visible_roots(watch) is True, "the fault established the proof"
 
     server.load = 0
     watch.release_drained_tokens()
-    assert watch.recovery_action is None, "the success cleared the fault"
-    assert watch.zero_visible_roots is False, (
+    assert watch_recovery_action(watch) is None, "the success cleared the fault"
+    assert watch_zero_visible_roots(watch) is False, (
         "a cleared fault leaves no root proof behind"
     )
 
@@ -149,7 +159,7 @@ def test_a_readable_live_retention_names_the_operator_command() -> None:
     """A live retention with no pending recovery keeps the mandatory guidance."""
     watch = _watch(FakeServer(load=1), _draining(b"a"))
     watch.release_drained_tokens()
-    assert "build-limits-recover" in (watch.recovery_action or ""), (
+    assert "build-limits-recover" in (watch_recovery_action(watch) or ""), (
         "with no automatic recovery pending, the operator command is named"
     )
 
@@ -165,8 +175,12 @@ def test_a_readable_live_retention_is_a_fallback_while_recovery_pends() -> None:
         automatic_recovery_pending=lambda: True,
     )
     watch.release_drained_tokens()
-    assert watch.recovery_action_is_fallback, "the supervisor will recover itself"
-    assert "pending" in (watch.recovery_action or ""), "the guidance says to wait"
+    assert watch_recovery_action_is_fallback(watch), (
+        "the supervisor will recover itself"
+    )
+    assert "pending" in (watch_recovery_action(watch) or ""), (
+        "the guidance says to wait"
+    )
 
 
 def _procfs(root: Path, stat_texts: dict[int, str]) -> None:
@@ -251,10 +265,10 @@ def test_the_real_reader_retains_for_a_visible_child(
     watch.release_drained_tokens()
 
     assert watch.drain_fault_kind == "live_work", "the fault kind is still live work"
-    assert watch.zero_visible_roots is False, (
+    assert watch_zero_visible_roots(watch) is False, (
         "a visible compiler child withdraws the zero-root proof"
     )
-    assert watch.roots_are_visible is True, (
+    assert watch_roots_are_visible(watch) is True, (
         "the real reader's count reaches the trigger's positive proof"
     )
     assert watch.admission.tokens_held() == 1, "the visible work keeps the token"
@@ -276,15 +290,15 @@ def test_a_pending_automatic_recovery_makes_the_command_a_fallback(
     )
     watch.clock = lambda: now[0]
     _spend_the_fault_budget(watch)
-    assert watch.recovery_action_is_fallback, "recovery is pending"
-    assert "pending" in (watch.recovery_action or ""), "the text says so"
+    assert watch_recovery_action_is_fallback(watch), "recovery is pending"
+    assert "pending" in (watch_recovery_action(watch) or ""), "the text says so"
     journal = capsys.readouterr().err
     assert "drain requires operator action" not in journal, journal
     assert "only a fallback" in journal, journal
 
     pending[0] = False
-    assert not watch.recovery_action_is_fallback, "recovery can no longer happen"
-    assert "pending" not in (watch.recovery_action or ""), "the order is back"
+    assert not watch_recovery_action_is_fallback(watch), "recovery can no longer happen"
+    assert "pending" not in (watch_recovery_action(watch) or ""), "the order is back"
     now[0] = 30.0
     watch.release_drained_tokens()
     assert "drain requires operator action" in capsys.readouterr().err, (
@@ -303,5 +317,5 @@ def test_a_manager_fault_is_never_a_fallback() -> None:
         automatic_recovery_pending=lambda: True,
     )
     _spend_the_fault_budget(watch)
-    assert not watch.recovery_action_is_fallback, "the manager must be restored"
-    assert "do not stop" in (watch.recovery_action or ""), "mandatory guidance"
+    assert not watch_recovery_action_is_fallback(watch), "the manager must be restored"
+    assert "do not stop" in (watch_recovery_action(watch) or ""), "mandatory guidance"

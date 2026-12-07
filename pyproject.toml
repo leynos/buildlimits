@@ -462,12 +462,11 @@ full_name = [
     "buildlimits.cache_recovery.CacheRecovery._step",
     "buildlimits.cache_recovery.CacheRecovery._write_barrier",
     "buildlimits.cache_recovery.CacheRecovery._try_stop",
-    "buildlimits.cache_recovery.CacheRecovery._account",
     "buildlimits.cache_recovery.CacheRecovery._try_start",
     "buildlimits.cache_recovery.CacheRecovery.reclaim_after_accounting",
 ]
 path = ["buildlimits/cache_recovery.py"]
-reason = "supervisor_polling._poll_server calls supervisor.recovery.tick on every server poll, after the drain probe, and tick dispatches _starved and _step; _step invokes the phase actions, including the _account phase bound to recovery_account.account; _try_stop calls request_stop to retain bounded queued-job progress. Supervisor.start calls reclaim_after_accounting once the drain slices are emptied, before the pool and listener exist. Recovery transaction, queued-request, cancellation and reclaim regressions exercise this path. Skylos resolves neither the dataclass-held CacheRecovery reached through Supervisor.recovery, including the recovery pair returned by supervisor_wiring.watch_and_recovery, nor the private callees of an unresolved dispatch."
+reason = "supervisor_polling._poll_server calls supervisor.recovery.tick on every server poll, after the drain probe, and tick dispatches _starved and _step; _step invokes the phase actions and calls recovery_account.account directly for the accounting phase; _try_stop calls request_stop to retain bounded queued-job progress. Supervisor.start calls reclaim_after_accounting once the drain slices are emptied, before the pool and listener exist. Recovery transaction, queued-request, cancellation and reclaim regressions exercise this path. Skylos resolves neither the dataclass-held CacheRecovery reached through Supervisor.recovery, including the recovery pair returned by supervisor_wiring.watch_and_recovery, nor the private callees of an unresolved dispatch."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
@@ -491,7 +490,7 @@ reason = "RetainedDrainAge.record and VisibleRootsGrace.record call self.record_
 type = "method"
 full_name = ["buildlimits.recovery_clock.RunSince.reset"]
 path = ["buildlimits/recovery_clock.py"]
-reason = "CacheRecovery._try_stop, _begin and _finish break the roots grace through the VisibleRootsGrace they hold, and server_drain breaks the retained-drain age through watch.drain_age when a partial release leaves tokens held. Both clocks inherit this reset from RunSince, so Skylos cannot resolve either call through the shared clock field. The roots-deadline and partial-release tests exercise both."
+reason = "CacheRecovery._try_stop, _begin and finish break the roots grace through the VisibleRootsGrace they hold, and server_drain breaks the retained-drain age through the injected DrainAgePort when a partial or complete release returns tokens. Both clocks inherit reset from RunSince, so Skylos cannot resolve either call through the shared clock field. The roots-deadline and partial-release tests exercise both."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
@@ -1540,8 +1539,10 @@ members = [
     "buildlimits/predict/bootstrap.py::Interval",
     "buildlimits/outcome_stats.py::StatsReading",
     "buildlimits/recovery_starvation.py::StarvationReading",
+    "buildlimits/drain_ports.py::DrainCommandPorts",
+    "buildlimits/predict/sufficiency.py::EvidenceCounts",
 ]
-reason = "These frozen records carry measurements from separate domains and lifecycle boundaries: a bootstrap interval, one sccache statistics reading, and one starvation observation. Their similar field lists do not imply a shared value type or reusable parser, and each names the fields its own consumers read."
+reason = "These frozen records carry measurements or collaborators from separate domains and lifecycle boundaries: a bootstrap interval, one sccache statistics reading, one starvation observation, the drain command's narrow port bundle, and one predictor's evidence counts. Their similar field lists do not imply a shared value type or reusable parser, and each names the fields its own consumers read."
 
 [[tool.duplication_gate.allow]]
 members = [
@@ -3026,6 +3027,7 @@ reason = "The three modules import the same shared outcome-store helpers; an imp
 [[tool.duplication_gate.allow]]
 members = ["tests/test_outcome_archive_clock_guard.py", "tests/test_outcome_retention_clock.py"]
 reason = "Both clock suites draw the same fixtures from the shared outcome_clock_helpers support module; an import list cannot be factored further without obscuring where each name comes from."
+
 [[tool.duplication_gate.unit]]
 unit = "buildlimits/outcome_archive_verify.py"
 reason = "Both spans are the same min/max update: one counts a source as it scans, the other writes a trimmed archive. They live in one module because they are the read and write halves of the same verification contract, and collecting the update behind a helper would add a call per row to the bounded-memory loop."

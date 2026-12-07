@@ -30,9 +30,6 @@ EXPECTED_ENTRYPOINTS = {
     "buildlimits.cache_recovery.CacheRecovery._try_stop": (
         "buildlimits/cache_recovery.py"
     ),
-    "buildlimits.cache_recovery.CacheRecovery._account": (
-        "buildlimits/cache_recovery.py"
-    ),
     "buildlimits.cache_recovery.CacheRecovery._try_start": (
         "buildlimits/cache_recovery.py"
     ),

@@ -6,6 +6,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from admission_drain_helpers import watch_recovery_action
 from cache_recovery_helpers import fixture_cgroup
 from test_ports import FakeRunner
 
@@ -247,8 +248,8 @@ def test_repeated_query_faults_are_bounded_then_a_live_reading_releases(
             "failed accounting cannot return a token"
         )
     assert server.drain_queries == 8, "the initial retries are finite"
-    assert watch.recovery_action is not None, (
-        "retry exhaustion requires explicit action"
+    assert watch.drain.action_kind is not None, (
+        "retry exhaustion installs explicit guidance"
     )
     assert watch.drain_attempts == 8, "the active fault remains visible in status"
     assert len(capsys.readouterr().err.splitlines()) == 2, (
@@ -265,7 +266,7 @@ def test_repeated_query_faults_are_bounded_then_a_live_reading_releases(
     )
     assert watch.admission.tokens_held() == 0, "the live idle reading is attribution"
     assert server.drain_queries == 9, "the next bounded retry observes recovery"
-    assert watch.recovery_action is None, "a successful reading clears the action"
+    assert watch.drain.action_kind is None, "a successful reading clears the action"
     assert watch.drain_fault is None, "a successful reading clears the fault"
 
 
@@ -373,13 +374,11 @@ def test_kind_specific_guidance_names_the_right_operator_action(
     for _ in range(8):
         populated.release_drained_tokens()
     assert populated.drain_attempts == 8, "the guidance needs the exhausted limit"
-    populated_action = populated.recovery_action or ""
+    populated_action = watch_recovery_action(populated) or ""
     assert "control group still holds work" in populated_action, (
         "a stopped populated cache names the surviving processes"
     )
-    assert "build-limits-recover" not in populated_action, (
-        "the recovery command cannot cure a populated stop"
-    )
+    assert "build-limits-recover" not in populated_action, "not for a populated stop"
 
     def refuse(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
         """Refuse every private and public manager query."""
@@ -392,7 +391,7 @@ def test_kind_specific_guidance_names_the_right_operator_action(
     manager.clock = lambda: now[0]
     for _ in range(8):
         manager.release_drained_tokens()
-    action = manager.recovery_action or ""
+    action = watch_recovery_action(manager) or ""
     assert action != populated_action, "distinct faults keep distinct guidance"
     assert "build-limits-recover" not in action, (
         "a manager fault is not cured by the cache-recovery command"
