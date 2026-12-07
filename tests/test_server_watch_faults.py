@@ -12,6 +12,7 @@ import typing as typ
 from pathlib import Path
 
 from admission_drain_helpers import (
+    release_after_settle,
     watch_recovery_action,
     watch_recovery_action_is_fallback,
     watch_roots_are_visible,
@@ -236,7 +237,7 @@ def test_the_real_cgroup_reader_releases_an_idle_live_cache(
     )
     watch = ServerWatch(server, _draining(b"a"), "sccache", server)
 
-    assert watch.release_drained_tokens(), "the real reader found no work to cover"
+    assert release_after_settle(watch), "the real reader found no work to cover"
     assert watch.drain_fault_kind is None, "an idle live cache is no fault"
     assert watch.admission.tokens_held() == 0, "the token returns"
 

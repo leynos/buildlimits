@@ -617,6 +617,11 @@ in the order the caller must carry them out:
   where `other_owners` counts cached `RUNNING` groups and cached `DRAINING`
   groups whose ending may have orphaned work. A clean draining exit covers
   nothing, and an uncached group never reaches the server.
+  `server_release.settled` then returns a selected group only once every
+  successful live reading for `RELEASE_SETTLE_SECONDS` has selected it, so one
+  reading cannot release a token
+  ([ADR 012](adrs/adr-0012-attributed-server-drain-release.md), issue #104); a
+  verified stopped-and-empty reading releases at once.
 - `health_failed()` refuses queued requests, terminates running groups and
   emits `Shutdown` once they have drained.
 - `begin_closing()` is the graceful stop. It sets `closing`: no token is
@@ -762,23 +767,28 @@ it unset. `sccache_cgroup.live_roots` reports an unreadable live root count as
 `ControlGroup` or `ActiveState` snapshot with `ValueError`.
 
 `server_drain.release_drained_tokens` runs once a second while a token waits in
-`SERVER_DRAIN`. The poll is split: `drain_decision` reads `drain_observation`
-and asks `server_release.releasable` which groups the reading covers, writing
-nothing; `DrainDecision` carries those groups, so the command applies exactly
-that selection through `Admission.release_drained`, `DrainMetrics`, the journal
-and `ServerWatch.drain`, the explicit `DrainState` that carries the retention,
-retry and guidance fields. The command takes one `DrainState` and one
-`DrainCommandPorts` bundle, which `ServerWatch.release_drained_tokens`
-assembles. Each bundle field is a narrow protocol from
-`buildlimits.drain_ports`: the cache probe, the admission ledger, the metrics
-and journal ports, the clock, the retained age, the probe observer and the
-pending-recovery callable. `ServerWatch` holds no forwarding bound method,
-property alias or `ClassVar` binding for the policy. The status predicates live
-in `buildlimits.drain_status` and take a `DrainState` plus the pending-recovery
-callable; the status document and the recovery wiring call them explicitly. A
-reading that still leaves tokens held records the live-work fault with its root
-count for the trigger; a failed reading records its own kind and backs off. A
-release journals the observed roots and owners, and emits
+`SERVER_DRAIN`. The poll is split: `drain_decision` reads `drain_observation`,
+asks `server_release.releasable` which groups the reading covers and
+`server_release.settled` which of those have been covered for the settle
+period, writing nothing; `DrainDecision` carries the settled groups and the
+settle periods still running, so the command applies exactly that selection
+through `Admission.release_drained`, `DrainMetrics`, the journal and
+`ServerWatch.drain`, the explicit `DrainState` that carries the retention,
+retry, guidance and `settling_since` fields. A failed reading clears
+`settling_since`, and a reading whose only held tokens are settling leaves the
+fault classification as it was, so it neither installs a zero-root proof nor
+breaks the live-work run the starvation trigger measures. The command takes one
+`DrainState` and one `DrainCommandPorts` bundle, which
+`ServerWatch.release_drained_tokens` assembles. Each bundle field is a narrow
+protocol from `buildlimits.drain_ports`: the cache probe, the admission ledger,
+the metrics and journal ports, the clock, the retained age, the probe observer
+and the pending-recovery callable. `ServerWatch` holds no forwarding bound
+method, property alias or `ClassVar` binding for the policy. The status
+predicates live in `buildlimits.drain_status` and take a `DrainState` plus the
+pending-recovery callable; the status document and the recovery wiring call
+them explicitly. A reading that still leaves tokens held records the live-work
+fault with its root count for the trigger; a failed reading records its own
+kind and backs off. A release journals the observed roots and owners, and emits
 `server_drain_released`. `drain_guidance.retention_message` and
 `drain_guidance.release_line` build that wording; both distinguish a verified
 stopped-and-empty proof from a live reading with visible compiler roots, and
@@ -935,9 +945,10 @@ restart refused. The transaction document reports the remainder as
 
 The automatic trigger accepts either of two proofs. The prompt proof is a
 zero-root reading with nothing cached moving; a live sccache reading of zero
-work releases every token, so a retained sccache drain normally cannot show it.
-The staleness proof is a retained drain held without a break for
-`RECOVERY_STALE_DRAIN_SECONDS`. The machine measures that age itself with
+work releases every token once it settles, and a settling reading installs no
+fault, so a retained sccache drain normally cannot show it. The staleness proof
+is a retained drain held without a break for `RECOVERY_STALE_DRAIN_SECONDS`.
+The machine measures that age itself with
 `recovery_starvation.RetainedDrainAge` on its idle ticks and in its accounting
 phase, because admission holds no clock. `RetainedDrainAge` and
 `recovery_roots.VisibleRootsGrace` both derive from `recovery_clock.RunSince`,
@@ -1948,7 +1959,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `cache_recovery_helpers.py`               | `CacheState`, `gauges`, `fixture_cgroup`, `settle_transaction` and scripted managers                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `cache_recovery_harness.py`               | `Harness`, `HarnessFactory`, `harness_for`, `opened_recovery` and the admission seeding helpers                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `cache_recovery_machines.py`              | `machine_for`, `metered_machine`, `scripted_machine`, `tick_phase` and `ScriptedCache`                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `admission_drain_helpers.py`              | `release_for(admission, active_compiles)`: select the groups `server_release.releasable` covers and apply them through `Admission.release_drained`; use it instead of the removed admission-side capacity method                                                                                                                                                                                                                                                                                       |
+| `admission_drain_helpers.py`              | `release_for(admission, active_compiles)`: select the groups `server_release.releasable` covers and apply them through `Admission.release_drained`; use it instead of the removed admission-side capacity method. `release_after_settle(watch)`: poll a watch twice, the settle period apart, when a test is about what a live release does rather than when it happens                                                                                                                                |
 | `cache_recovery_systemd_world.py`         | `RecoveryWorld`, the isolated supervisor and waited builds behind the real-manager recovery scenarios                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `harness_processes.py`                    | `wait_for`, `start_adapter`, `journal_records`, `server_children` and host process observations                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `fake_cache_processes.py`                 | `start_bound` and `kill_and_reap`: the fake sccache and kache stand-ins' start-and-stop pair                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -2071,14 +2082,16 @@ and the recovery transaction (`tests/cache_recovery_state_machine.py`, driven by
 `tests/test_cache_recovery_properties.py`). The capacity rule has its own
 property in `tests/test_server_release_properties.py`, whose generated ledgers
 pin the release count, oldest-first order, owner count, monotonicity and
-coverage. The recovery search asserts that it reached every control event, so a
-run that never opened, stopped or restarted the cache fails rather than passing
-vacuously. That reachability assertion failed once under xdist load during the
-import and has not recurred; treat a repeat as a signal to raise the search
-budget, not to delete the assertion. CrossHair proves the contracts in
-`tests/crosshair_contracts.py`. Snapshot tests pin rendered status, recovery
-and metrics output; pair any new snapshot with semantic assertions for the
-behaviour it represents.
+coverage. The same file checks `server_release.settled` against an oracle that
+rescans the whole generated reading history, so a release on one low sample or
+on a run that a gap should have broken fails. The recovery search asserts that
+it reached every control event, so a run that never opened, stopped or
+restarted the cache fails rather than passing vacuously. That reachability
+assertion failed once under xdist load during the import and has not recurred;
+treat a repeat as a signal to raise the search budget, not to delete the
+assertion. CrossHair proves the contracts in `tests/crosshair_contracts.py`.
+Snapshot tests pin rendered status, recovery and metrics output; pair any new
+snapshot with semantic assertions for the behaviour it represents.
 
 The cache-outcome store has its own generated model in
 `tests/test_outcome_store_machine.py`. It drives append, compaction, reload,

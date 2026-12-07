@@ -1,14 +1,19 @@
-"""Properties of the capacity rule that releases server-drain groups."""
+"""Properties of the capacity and settle rules that release server-drain groups."""
 
 import dataclasses as dc
 import itertools
+import typing as typ
 
 from hypothesis import given
 from hypothesis import strategies as st
 
+from buildlimits import server_release
 from buildlimits.admission_state import Group, GroupState
 from buildlimits.effects import Exit
-from buildlimits.server_release import owner_count, releasable
+from buildlimits.server_release import owner_count, releasable, settled
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -83,3 +88,86 @@ def test_the_release_rule_attributes_by_capacity(spec: LedgerSpec, active: int) 
     if active <= expected_owners + len(drained):
         remaining = expected_owners + len(drained) - len(released)
         assert remaining >= active, "the remaining tokens still cover the work"
+
+
+# One reading: seconds since the previous one, and how many of the oldest
+# still-held groups the capacity rule selects.
+READINGS = st.lists(
+    st.tuples(
+        st.floats(min_value=0.0, max_value=3.0, allow_nan=False),
+        st.integers(min_value=0, max_value=4),
+    ),
+    min_size=1,
+    max_size=40,
+)
+
+
+def _run_length(history: list[tuple[float, set[str]]], group_id: str) -> float:
+    """Measure how long the latest reading's unbroken run has selected a group.
+
+    Returns
+    -------
+    float
+        Seconds from the first reading of the run to the latest reading.
+    """
+    now = history[-1][0]
+    began = now
+    for instant, selected in reversed(history):
+        if group_id not in selected:
+            break
+        began = instant
+    return now - began
+
+
+@given(
+    groups=st.integers(min_value=1, max_value=4),
+    settle=st.floats(min_value=0.5, max_value=8.0, allow_nan=False),
+    readings=READINGS,
+)
+def test_a_release_needs_a_surplus_that_held_for_the_settle_period(
+    groups: int, settle: float, readings: list[tuple[float, int]]
+) -> None:
+    """A group returns exactly when every reading for ``settle`` seconds chose it.
+
+    The oracle rescans the whole reading history rather than trusting the
+    rule's own bookkeeping, so a release on one low sample, a run that a gap
+    should have broken, or a token held after its surplus settled all fail.
+    """
+    held = _groups(LedgerSpec(0, 0, 0, groups, 0))[1]
+    since: cabc.Mapping[str, float] = {}
+    history: list[tuple[float, set[str]]] = []
+    now = 0.0
+    for gap, count in readings:
+        now += gap
+        selected = held[:count]
+        history.append((now, {group.group_id for group in selected}))
+        settlement = settled(selected, since, now=now, settle=settle)
+
+        mature = [_run_length(history, group.group_id) >= settle for group in selected]
+        expected = list(itertools.takewhile(bool, mature))
+        assert list(settlement.releases) == selected[: len(expected)], (
+            "exactly the oldest groups whose surplus held for the period return"
+        )
+        held = [group for group in held if group not in settlement.releases]
+        since = settlement.since
+
+
+@given(readings=READINGS)
+def test_a_reading_alone_never_returns_a_token(
+    readings: list[tuple[float, int]],
+) -> None:
+    """With the production period, a release always follows an earlier reading."""
+    assert server_release.RELEASE_SETTLE_SECONDS > 0, "the default settles"
+    held = _groups(LedgerSpec(0, 0, 0, 4, 0))[1]
+    since: cabc.Mapping[str, float] = {}
+    now = 0.0
+    previous: set[str] = set()
+    for gap, count in readings:
+        now += gap
+        selected = held[:count]
+        settlement = settled(selected, since, now=now)
+        released = {group.group_id for group in settlement.releases}
+        assert released <= previous, "a release follows an earlier selection"
+        previous = {group.group_id for group in selected}
+        held = [group for group in held if group.group_id not in released]
+        since = settlement.since

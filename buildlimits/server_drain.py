@@ -16,7 +16,7 @@ the same :class:`DrainState`.
 The capacity rule lives in :mod:`buildlimits.server_release`; the retention
 and release wording lives in :mod:`buildlimits.drain_guidance`. What remains
 here is one policy: the one-second probe, its fault classification, the retry
-budget and the release that acts on the same reading. Those pieces change
+budget and the release that acts once readings agree. Those pieces change
 together whenever a fault kind or a probe rule changes, so a split by
 presentation, retry and state would put one state machine in three modules
 with no caller boundary between them.
@@ -62,6 +62,10 @@ class DrainState:
         Visible roots the latest live-work fault established.
     load_unknown : bool
         Whether the last reading failed.
+    settling_since : SettleStarts
+        For each server-drain group every successful reading has selected
+        since, the monotonic instant the run of selections began. A failed
+        reading or one that stops selecting a group ends its run.
     """
 
     fault: str | None = None
@@ -72,6 +76,7 @@ class DrainState:
     next_poll: float = 0.0
     fault_roots: int | None = None
     load_unknown: bool = False
+    settling_since: server_release.SettleStarts = dc.field(default_factory=dict)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -85,16 +90,21 @@ class DrainDecision:
     owners : int
         Cached groups that may still own a visible compiler tree.
     releases : tuple[Group, ...]
-        The server-drain groups the capacity rule selects, oldest first. The
-        command releases exactly these groups, so it cannot recompute a
-        different answer from admission state that has since moved.
+        The server-drain groups whose capacity surplus has settled, oldest
+        first. The command releases exactly these groups, so it cannot
+        recompute a different answer from admission state that has since moved.
+    settling : SettleStarts
+        Groups the capacity rule selects whose surplus has not yet held for the
+        settle period, with the instant each run of selections began.
     remaining : bool
-        Whether any server-drain group stays held after the release.
+        Whether a server-drain group stays held because visible work exceeds
+        what the owners cover, not merely because its surplus is settling.
     """
 
     reading: DrainObservation
     owners: int
     releases: tuple[Group, ...]
+    settling: server_release.SettleStarts
     remaining: bool
 
     @property
@@ -106,13 +116,19 @@ class DrainDecision:
 def drain_decision(
     read: cabc.Callable[[], DrainObservation],
     groups: cabc.Sequence[Group],
+    *,
+    since: server_release.SettleStarts,
+    now: float,
 ) -> DrainDecision:
     """Decide what one cache reading releases from a group snapshot.
 
     This function writes nothing: it reads the observation and the admission
-    ledger, asks :func:`buildlimits.server_release.releasable`, and returns the
-    decision for :func:`release_drained_tokens` to apply. A probe fault
-    propagates unchanged so the command can record it.
+    ledger, asks :func:`buildlimits.server_release.releasable` which groups
+    the reading's capacity spares, and asks
+    :func:`buildlimits.server_release.settled` which of those have been spared
+    for long enough. A verified stopped-and-empty service is the strict proof
+    that no accepted request can start work, so it releases at once. A probe
+    fault propagates unchanged so the command can record it.
 
     Parameters
     ----------
@@ -120,19 +136,28 @@ def drain_decision(
         The cache probe, called once.
     groups : Sequence[Group]
         The admission ledger at the same instant as the reading.
+    since : SettleStarts
+        The settle periods the previous successful reading left running.
+    now : float
+        The monotonic instant of the reading.
 
     Returns
     -------
     DrainDecision
-        The reading, the owner count and the selected releases.
+        The reading, the owner count, the settled releases and the groups
+        still settling.
     """
     reading = read()
     held = list(groups)
     draining = [group for group in held if group.state is GroupState.SERVER_DRAIN]
     owners = server_release.owner_count(held)
-    releases = tuple(server_release.releasable(held, reading.active_compiles))
-    remaining = len(releases) < len(draining)
-    return DrainDecision(reading, owners, releases, remaining)
+    selected = server_release.releasable(held, reading.active_compiles)
+    settle = 0.0 if reading.is_verified_empty else server_release.RELEASE_SETTLE_SECONDS
+    settlement = server_release.settled(selected, since, now=now, settle=settle)
+    remaining = len(selected) < len(draining)
+    return DrainDecision(
+        reading, owners, settlement.releases, settlement.since, remaining
+    )
 
 
 def release_drained_tokens(
@@ -170,16 +195,24 @@ def release_drained_tokens(
     if not waiting:
         _clear_drain_fault(state)
         return []
-    if ports.clock() < state.next_poll:
+    now = ports.clock()
+    if now < state.next_poll:
         return []
     groups = list(ports.ledger.groups.values())
     try:
         decision = ports.observer.call(
             "drain_probe",
-            lambda: drain_decision(ports.probe.drain_observation, groups),
+            lambda: drain_decision(
+                ports.probe.drain_observation,
+                groups,
+                since=state.settling_since,
+                now=now,
+            ),
             pending=lambda decision: decision.reading.active_compiles > 0,
         )
     except CacheError as error:
+        # An unknown load is not a low one, so it ends every settle period.
+        state.settling_since = {}
         drain_metrics.record_load_state(
             ports.metrics,
             ports.ledger.counts,
@@ -209,7 +242,10 @@ def _apply_decision(
     A successful probe retires the retry budget a faulted manager spent. The
     retention message is kept for a live reading that still leaves tokens
     held, so the journal records the withholding once per change rather than
-    once per poll.
+    once per poll. A surplus that is only settling leaves the classification
+    as the last reading set it: a settling token is held for a covered tree,
+    not for visible live work, and clearing a standing fault for a few seconds
+    would break the continuous live-work run the starvation trigger measures.
 
     Parameters
     ----------
@@ -232,6 +268,7 @@ def _apply_decision(
         unknown=False,
     )
     _retire_query_state(state)
+    state.settling_since = decision.settling
     effects = ports.ledger.release_drained(decision.releases)
     released = sum(isinstance(effect, ReturnToken) for effect in effects)
     if released:
@@ -246,22 +283,17 @@ def _apply_decision(
             journal=ports.journal,
             cache_name=ports.cache_name,
         )
+        # Whatever stays held starts a fresh stale proof rather than
+        # inheriting the age of a group this reading released.
+        ports.drain_age.reset()
     if decision.remaining:
-        if released:
-            # The remaining groups start a fresh stale proof rather than
-            # inheriting the age of a group this reading released.
-            ports.drain_age.reset()
         _record_retention(
             state,
             decision,
             journal=ports.journal,
             cache_name=ports.cache_name,
         )
-    else:
-        if released:
-            # The retained set is empty, so a later drain starts its own stale
-            # proof rather than inheriting this one's age.
-            ports.drain_age.reset()
+    elif not decision.settling:
         _clear_drain_fault(state)
     return effects
 
@@ -331,3 +363,4 @@ def _clear_drain_fault(state: DrainState) -> None:
     state.journaled_action = None
     state.next_poll = 0.0
     state.fault_roots = None
+    state.settling_since = {}

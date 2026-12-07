@@ -14,6 +14,12 @@ one only while its ending may have orphaned work; a clean exit proves its
 compilation finished, so it covers nothing and its own token returns as soon
 as its scope empties.
 
+A reading alone never returns a live server's token. A running owner is
+credited with a tree before its own compile is visible, so one sample can
+attribute a killed group's orphan to a neighbour whose request has not spawned
+yet. :func:`settled` therefore returns a group only once every reading for
+:data:`RELEASE_SETTLE_SECONDS` has selected it (issue #104).
+
 Examples
 --------
 >>> from buildlimits.admission_state import Group, GroupState
@@ -23,8 +29,15 @@ Examples
 []
 >>> [group.group_id for group in releasable([killed, running], 1)]
 ['g1']
+>>> first = settled([killed], {}, now=10.0)
+>>> first.releases, dict(first.since)
+((), {'g1': 10.0})
+>>> [group.group_id for group in settled([killed], first.since, now=15.0).releases]
+['g1']
 """
 
+import dataclasses as dc
+import itertools
 import typing as typ
 
 from buildlimits.admission_state import GroupState
@@ -33,6 +46,18 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.admission_state import Group
+    from buildlimits.effects import GroupId
+
+# A surplus must hold for this long before a live reading returns a token. The
+# drain probe reads once a second, so a release needs every reading across five
+# seconds to agree: long enough for a request accepted just before the first of
+# them to spawn its compiler, short enough that a finished orphan still returns
+# its token within seconds. It bounds the delay; it is not a proof of
+# completion.
+RELEASE_SETTLE_SECONDS = 5.0
+
+# For each group still settling, when its unbroken run of selections began.
+type SettleStarts = cabc.Mapping[GroupId, float]
 
 
 def _may_own(group: Group) -> bool:
@@ -91,3 +116,63 @@ def releasable(groups: cabc.Iterable[Group], active_compiles: int) -> list[Group
     draining = [group for group in held if group.state is GroupState.SERVER_DRAIN]
     unattributed = max(0, active_compiles - owner_count(held))
     return draining[: max(0, len(draining) - unattributed)]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Settlement:
+    """Which selected groups a stable surplus returns now, and which still wait.
+
+    Attributes
+    ----------
+    releases : tuple[Group, ...]
+        The leading selected groups whose surplus has held for the settle
+        period, oldest first.
+    since : SettleStarts
+        For every selected group not released, the instant from which every
+        reading has selected it. A group the reading did not select is absent,
+        so its next selection starts a new period.
+    """
+
+    releases: tuple[Group, ...]
+    since: SettleStarts
+
+
+def settled(
+    selected: cabc.Sequence[Group],
+    since: SettleStarts,
+    *,
+    now: float,
+    settle: float = RELEASE_SETTLE_SECONDS,
+) -> Settlement:
+    """Return the selected groups whose surplus has held for ``settle`` seconds.
+
+    Releases stay oldest first: a group still settling holds back every newer
+    one behind it, for at most the settle period, since each selection is a
+    prefix of the server-drain groups and a reading that drops an older group
+    drops every newer one too.
+
+    Parameters
+    ----------
+    selected : Sequence[Group]
+        This reading's :func:`releasable` selection, oldest first.
+    since : SettleStarts
+        The previous settlement's ``since``.
+    now : float
+        The monotonic instant of this reading.
+    settle : float
+        How long a group must stay selected before it returns.
+
+    Returns
+    -------
+    Settlement
+        The groups to release now and the settle periods still running.
+    """
+    starts = {group.group_id: since.get(group.group_id, now) for group in selected}
+    releases = tuple(
+        itertools.takewhile(
+            lambda group: now - starts[group.group_id] >= settle, selected
+        )
+    )
+    released = {group.group_id for group in releases}
+    waiting = {key: start for key, start in starts.items() if key not in released}
+    return Settlement(releases, waiting)
