@@ -75,6 +75,11 @@
   records the version 5 timing and correlation fields, the decision and
   availability boundaries, the attempt correlation identity, and the replay and
   reporting contract behind issue #69.
+- [ADR 014: per-request cache-outcome labels](adrs/adr-0014-per-request-cache-outcome-labels.md)
+  records the sccache 0.14 verification spike, the per-compiler shell shim and
+  marker file that label each request without a quiet point, the closed
+  classification table, the version 6 store and the counter-window fallback
+  behind issue #107.
 
 ## Conventions
 
