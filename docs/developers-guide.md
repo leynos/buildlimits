@@ -2060,6 +2060,15 @@ with the committed JSONL fixture. Set
 `BUILD_LIMITS_SCCACHE_REGENERATE_FIXTURE=1` to replace the fixture, then review
 the resulting diff before committing it.
 
+`tests/test_request_label_sccache_host.py` runs under the same marker and
+opt-in variable and also needs a real `rustc`. It drives the real sccache
+client and server over the per-request compiler shim (ADR 014) with a private
+cache directory and server socket, and checks a cold miss then a warm hit, four
+concurrent requests in separate directories labelled `hit, hit, miss, miss`, a
+corrupted cache entry labelled `miss`, incremental and `bin` requests labelled
+`declined` from their argv, and that a rustup proxy is never wrapped. CI does
+not install sccache, so this check runs only through `make test-sccache-host`.
+
 `tests/test_sccache_outcome_observer.py` runs beside that real-binary test
 under the same marker and the same opt-in variable, so `make test-sccache-host`
 runs both. It drives the recorder's controlled windows against a live server: a
