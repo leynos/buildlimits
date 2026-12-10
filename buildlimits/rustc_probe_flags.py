@@ -34,7 +34,9 @@ and output paths, is left to the caller's fail-closed handling.
 import dataclasses
 import re
 
-_CAP_LEVEL = re.compile(r"allow|warn|deny|forbid|forcewarn")
+# The levels rustc accepts for ``--cap-lints``; it rejects ``force-warn`` and
+# ``expect`` here with "unknown lint level".
+_CAP_LEVEL = re.compile(r"allow|warn|deny|forbid")
 _LINT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(?:::[A-Za-z][A-Za-z0-9_-]*)*")
 _THREADS = re.compile(r"threads=[0-9]{1,4}")
 # A cfg is a bare identifier or an identifier with a quoted value, matching
