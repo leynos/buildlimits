@@ -146,13 +146,22 @@ def _cache_outcomes(records: cabc.Sequence[Record]) -> dict[str, object]:
     if not any((outcome_records, reading_records, store_records)):
         return {}
     attributed = sum(
-        record.fields.get("outcome_attribution") in {"solo", "unanimous"}
+        record.fields.get("outcome_attribution") in {"solo", "unanimous", "request"}
+        for record in outcome_records
+    )
+    # A label is a hit or a miss: the only results that say what the cache did.
+    labelled = sum(
+        record.fields.get("cache_result") in {"hit", "miss"}
         for record in outcome_records
     )
     return {
         "outcomes": counts_by(outcome_records, "cache_result"),
         "attributions": counts_by(outcome_records, "outcome_attribution"),
         "attributed": attributed,
+        "labelled": labelled,
+        "label_rate": round(labelled / len(outcome_records), 6)
+        if outcome_records
+        else None,
         "coverage": round(attributed / cached_admissions, 6)
         if cached_admissions
         else None,

@@ -1,0 +1,148 @@
+"""Read and bound the per-request marker the compiler shim writes (ADR 014 D3).
+
+A marker is a small text file with one line per compiler call the request's
+sccache made: ``probe`` for a hashing call and ``compile <cgroup>`` for the
+real compile. The supervisor reads it once, when the group's scope empties, and
+deletes it, so the directory holds at most one file per live group.
+"""
+
+import contextlib
+import os
+import re
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
+
+    from buildlimits.outcome_request_label import MarkerEvidence
+
+MAX_MARKER_BYTES = 64 * 1024
+"""The most of a marker the supervisor reads; a runaway writer cannot grow it."""
+
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_UNKNOWN_CGROUP = frozenset({"", "unknown"})
+
+
+def parse_marker(text: str, scope_unit: str) -> MarkerEvidence:
+    r"""Say what a marker proves about one request's compiler calls.
+
+    A compile whose control group has the group's own scope as a path
+    component ran in the client, not in the server: sccache could not cache the
+    request or lost the server mid-build. Anything that cannot be read
+    consistently proves nothing.
+
+    Parameters
+    ----------
+    text : str
+        The marker's content.
+    scope_unit : str
+        The group's own transient scope unit name.
+
+    Returns
+    -------
+    MarkerEvidence
+        ``unreported`` unless the marker is a consistent report.
+
+    Examples
+    --------
+    >>> parse_marker("probe\nprobe\n", "g.scope")
+    'probes_only'
+    >>> parse_marker("probe\ncompile 0::/a/server.service\n", "g.scope")
+    'server_compile'
+    >>> parse_marker("compile 0::/a/g.scope\n", "g.scope")
+    'scope_compile'
+    >>> parse_marker("", "g.scope")
+    'unreported'
+    """
+    probes = 0
+    in_scope: list[bool] = []
+    for line in text.splitlines():
+        kind, _, rest = line.partition(" ")
+        match kind:
+            case "probe":
+                probes += 1
+            case "compile":
+                cgroup = rest.strip()
+                if cgroup in _UNKNOWN_CGROUP:
+                    return "unreported"
+                in_scope.append(scope_unit in cgroup.split("/"))
+    if in_scope:
+        if all(in_scope):
+            return "scope_compile"
+        return "unreported" if any(in_scope) else "server_compile"
+    return "probes_only" if probes else "unreported"
+
+
+class MarkerDirectory:
+    """A private directory of single-use request markers."""
+
+    def __init__(self, root: Path) -> None:
+        """Create the directory, owner-only, if it does not exist."""
+        self._root = root
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def path_for(self, name: str) -> Path:
+        """Return the marker path for ``name``.
+
+        Returns
+        -------
+        Path
+            The path inside the marker directory.
+
+        Raises
+        ------
+        ValueError
+            If the name could name a path outside the directory.
+        """
+        if _NAME.fullmatch(name) is None:
+            message = f"invalid marker name {name!r}"
+            raise ValueError(message)
+        return self._root / name
+
+    def read(self, name: str, scope_unit: str) -> MarkerEvidence:
+        """Read, classify and remove one marker.
+
+        Returns
+        -------
+        MarkerEvidence
+            ``unreported`` when the marker is missing or unreadable.
+        """
+        path = self.path_for(name)
+        try:
+            return parse_marker(_read_bounded(path), scope_unit)
+        except OSError:
+            return "unreported"
+        finally:
+            with contextlib.suppress(OSError):
+                path.unlink()
+
+    def sweep(self) -> int:
+        """Remove every marker an earlier process left behind.
+
+        Returns
+        -------
+        int
+            How many markers were removed.
+        """
+        removed = 0
+        for path in self._root.iterdir():
+            with contextlib.suppress(OSError):
+                path.unlink()
+                removed += 1
+        return removed
+
+
+def _read_bounded(path: Path) -> str:
+    """Read at most the marker bound, refusing a symbolic link.
+
+    Returns
+    -------
+    str
+        The text, without a trailing partial line when the file was cut.
+    """
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, "rb") as handle:
+        data = handle.read(MAX_MARKER_BYTES + 1)
+    truncated = len(data) > MAX_MARKER_BYTES
+    text = data[:MAX_MARKER_BYTES].decode("utf-8", errors="replace")
+    return text.rpartition("\n")[0] + "\n" if truncated else text

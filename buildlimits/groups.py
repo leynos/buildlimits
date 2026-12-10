@@ -8,11 +8,8 @@ only performs them and reports what the operating system did.
 
 import contextlib
 import dataclasses as dc
-import os
-import resource
 import selectors
 import typing as typ
-from pathlib import Path
 
 from buildlimits import cgroups, group_drain, kache_guard, launch
 from buildlimits.cache_backend import CacheBackend, DirectCache
@@ -23,14 +20,17 @@ from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
 from buildlimits.journal import log
 from buildlimits.oom_rank import OomRanker
+from buildlimits.request_labels import NO_LABELS, scope_unit
 from buildlimits.systemd import SystemdError
 from buildlimits.utc_text import utc_now
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import datetime as dt
+    from pathlib import Path
 
     from buildlimits.config import SupervisorConfig
+    from buildlimits.request_labels import LabelSource
     from buildlimits.requesters import Pending
     from buildlimits.systemd import UserManager
 
@@ -100,6 +100,9 @@ class Groups:
         The last reading of kache processes no admitted scope covers. It is
         only refreshed when the configured backend is in-scope, because only
         such a backend can start a kache process from inside a group.
+    labels : LabelSource
+        Per-request shim and marker state when sccache outcomes are recorded;
+        otherwise a source that never labels.
     """
 
     settings: SupervisorConfig
@@ -113,6 +116,7 @@ class Groups:
     guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
     oom_ranker: OomRanker = dc.field(default_factory=OomRanker)
+    labels: LabelSource = NO_LABELS
 
     def place(self, entry: Pending, group_id: str, *, cached: bool) -> Running | None:
         """Start a held launch child for a request and move it into a scope.
@@ -145,11 +149,9 @@ class Groups:
             msg = "groups cannot be placed before the supervisor has started"
             raise RuntimeError(msg)
         entry.group_id = group_id
-        # The supervisor's launch handler marks the admission decision before
-        # any placement work. A direct caller that did not mark it is filled in
-        # here, before the fork, so the timestamp still precedes execution. An
-        # already-marked entry is never re-stamped: a later read would describe
-        # process placement rather than the decision.
+        # The launch handler marks the admission decision first. A direct caller
+        # that did not is stamped here, before the fork; a marked entry is never
+        # re-stamped, since a later read would describe placement.
         if entry.admitted is None:
             entry.admitted = self.clock()
         if entry.admitted_at is None:
@@ -160,29 +162,25 @@ class Groups:
         except OSError as error:
             # The request's descriptors stay with it and close when the
             # caller refuses it.
-            soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-            program = ascii(Path(spec.argv[0]).name[:160])[1:-1]
-            entry.exec_error = (
-                f"cannot start {program}: stage=spawn errno={error.errno} "
-                f"nofile={soft}:{hard}"
-            )
+            entry.exec_error = launch.spawn_failure(spec, error)
             log(f"group {group_id}: {entry.exec_error}")
+            self.labels.discard(group_id)
             return None
         fds, entry.fds = entry.fds, []
         close_all(fds)
-        unit = f"{cgroups.SCOPE_PREFIX}{os.getpid()}-{group_id}{cgroups.SCOPE_SUFFIX}"
+        unit = scope_unit(group_id)
         problem = self._place_in_scope(child, unit)
         if problem is not None:
+            self.labels.discard(group_id)
             entry.exec_error = child.abandon()
             log(
                 f"group {group_id}: {problem}"
                 + (f"; {entry.exec_error}" if entry.exec_error else "")
             )
             return None
-        # Rank the child while it still waits at its barrier: the compiler and
+        # Rank the child while it waits at its barrier, so the compiler and
         # whatever it forks inherit the score. A refusal must not cost the build
-        # its compile, so the returned flag is deliberately not branched on: the
-        # ranker itself reports the failure (journal line, failure count).
+        # its compile: the ranker reports it, so the flag is not branched on.
         self.oom_ranker.rank(
             child.pid, self.settings.compiler_oom_score_adj, group_id=group_id
         )
@@ -200,6 +198,7 @@ class Groups:
         """
         running.exec_error = running.child.abandon()
         self.running.pop(running.group_id, None)
+        self.labels.discard(running.group_id)
         if running.exec_error:
             with contextlib.suppress(OSError):
                 log(f"group {running.group_id}: {running.exec_error}")
@@ -232,6 +231,7 @@ class Groups:
                     self.selector.unregister(errors)
             running.exec_error = running.child.abandon()
             self.running.pop(running.group_id, None)
+            self.labels.discard(running.group_id)
             detail = f"; {running.exec_error}" if running.exec_error else ""
             log(
                 f"group {running.group_id}: launch release failed: "
@@ -336,7 +336,8 @@ class Groups:
         request = entry.request
         argv = compiler_argv(request.argv)
         if cached:
-            argv, env = self.backend.compose(argv, request.env)
+            plan = self.labels.plan(entry, argv)
+            argv, env = self.backend.compose(plan.argv, plan.env)
         else:
             env = dict(request.env)
         return launch.LaunchSpec(
