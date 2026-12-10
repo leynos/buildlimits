@@ -223,7 +223,8 @@ already-admitted-scope check. It accepts these complete argument forms:
   Separate-value `--print KIND` is allowed only for direct rustc.
 - Cargo's stdin target-information query: input `-`, crate name `___`, at least
   one allow-listed crate type, `--print=file-names`, and only the recognized
-  print, target and warning tokens. Singleton fields and repeated print or
+  print and target tokens plus the reviewed `RUSTFLAGS` families listed under
+  the RUSTFLAGS review question. Singleton fields and repeated print or
   crate-type values are rejected.
 
 Argument files (`@path`), input files, output redirection, `--emit`,
@@ -273,18 +274,59 @@ are closed after emission, while injected sinks remain open.
 
 ## RUSTFLAGS review question
 
-Pinned source review confirmed that `-D warnings`, `-Zthreads=8`,
-`-C linker=PATH` and `-C link-arg=VALUE` do not change rustc's
-`Compilation::Stop` result for the reviewed information queries. This does not
-expand the classifier's accepted grammar: unsupported tokens still queue.
+Issue [#113](https://github.com/leynos/buildlimits/issues/113) reported that
+the estate's ordinary flags pushed Cargo's probe back into the queue. On
+10 December 2026 about 500 requests waited at rohga with all four tokens held;
+seven were `___` probes, two of which had waited about 117 s.
 
-The effects of arbitrary flags, `--emit`, argument-file contents, print
-redirection and loaded Dylint-library callbacks remain unverified. Keep the
-current admission policy until any proposed subset has separate source review,
-tests and measurements.
+Cargo appends `RUSTFLAGS` to the probe with `process.args(&rustflags)`
+([`target_info.rs`][cargo-target-info]). Rustc leaves `run_compiler` through
+`print_crate_info`'s `Compilation::Stop` for any print kind other than
+`native-static-libs` or `link-args`, before it parses the crate, expands
+macros, lints or links ([`run_compiler`][rust-run-compiler]). The following
+families are accepted because none of them changes that exit. Each is parsed by
+`buildlimits/rustc_probe_flags.py`, and none is stripped:
+
+| Family                                        | Why a probe stays non-compiling                                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `-A`/`-D`/`-F`/`-W NAME`, `--cap-lints LEVEL` | Seed the lint store, which a stopped query never runs. Names and levels are matched, not passed on.     |
+| `-C link-arg=V`, `-C linker=V`                | Read only by the link step. `--print=link-args` and `native-static-libs` stay outside the print list.   |
+| `-Z threads=N`                                | Sizes the query thread pool.                                                                            |
+| `--cfg NAME` and `--cfg 'NAME="value"'`       | Adds to the cfg set that `--print=cfg` echoes. Unquoted values are a rustc parse error and stay queued. |
+| `--verbose`, `--diagnostic-width=N`           | Diagnostic rendering only. trybuild adds both.                                                          |
+
+Drivers. The [Clippy driver][clippy-driver] treats any `--print` (other than
+`crate-root-lint-levels`) as an information query and passes the arguments
+unchanged to `rustc_driver`, so the families behave as for direct rustc. The
+[Dylint driver][dylint-driver] forwards its arguments unchanged, apart from its
+own `-V` check, so they behave identically. Non-whitespace `DYLINT_RUSTFLAGS`
+remains admitted as before.
+
+Deliberately left admitted: `-C instrument-coverage` (trybuild adds it under
+`cargo-llvm-cov`), `--check-cfg`, every other `-C` and `-Z` option, `--emit`,
+`-o`, `--out-dir`, input files, `--extern` and argument files. Their effects on
+a stopped query were not reviewed. Repeated `-W warnings` is now accepted as an
+ordinary lint flag; the earlier singleton rule for it is gone.
+
+Evidence: probes were captured from Cargo 1.100.1 on 10 December 2026 with a
+logging `RUSTC_WRAPPER`, using `-D warnings`, `-Clink-arg=-fuse-ld=mold`,
+nightly `-Zthreads=8`, trybuild's default flag set and a wasm target. They are
+the regression fixtures in `tests/fixtures/cargo_probe_captures.json`. The host
+acceptance now runs Cargo metadata and Clippy with the estate's `RUSTFLAGS`
+while every slot is held, and the held-pool test sends a probe with the
+estate's flags through a full pool without taking a token.
+
+[rust-run-compiler]: https://github.com/rust-lang/rust/blob/a293cc4af8b26701c42738381c0c6f9d2ba881e0/compiler/rustc_driver_impl/src/lib.rs#L218-L310
 
 ## Residual hazards and deferred work
 
+- The package-cache knock-on scenario from #113 is not reproduced. With
+  Cargo 1.100.1, a local-registry dependency and a wrapper that blocks the
+  `___` and `-vV` probes of `cargo check`, `.package-cache` and
+  `.package-cache-mutate` were not held at all during the probe. The 24 October
+  holder may have been in a network fetch or another Cargo phase, so a
+  deterministic test needs that phase identified first. No flaky test was
+  added. This remains a follow-up.
 - The package-cache lock's full acquisition and release span around Cargo
   probes remains unknown. A parent-held or inherited lock is possible but
   unconfirmed. The host acceptance observed no lock-wait lines in the metadata

@@ -9,6 +9,8 @@ admitted.
 
 import dataclasses
 
+from buildlimits.rustc_probe_flags import consume_estate_flag
+
 PROBE_PRINT_KINDS = frozenset({
     "file-names",
     "sysroot",
@@ -17,7 +19,6 @@ PROBE_PRINT_KINDS = frozenset({
     "cfg",
 })
 CRATE_TYPES = frozenset({"bin", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"})
-_WARNINGS_FLAG = "-W" + "warnings"
 
 
 @dataclasses.dataclass(slots=True)
@@ -88,8 +89,6 @@ def _consume_probe_argument(
     """
     if _consume_unique_flag(arguments, index, "-", state.seen_flags):
         return index + 1
-    if _consume_unique_flag(arguments, index, _WARNINGS_FLAG, state.seen_flags):
-        return index + 1
     if _consume_print(arguments, index, state):
         return index + 1
     if arguments[index] == "--crate-name":
@@ -106,6 +105,9 @@ def _consume_probe_argument(
             ("--crate-type", CRATE_TYPES),
             state.crate_types,
         )
+    estate_index = consume_estate_flag(arguments, index)
+    if estate_index is not None:
+        return estate_index
     return _consume_target(arguments, index, state)
 
 
