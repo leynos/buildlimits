@@ -95,6 +95,10 @@ def test_each_estate_flag_family_is_exempt(
         ["-Dwarn ings"],
         ["--cap-lints"],
         ["--cap-lints", "maybe"],
+        # rustc 1.100.1 rejects these with "unknown lint level".
+        ["--cap-lints", "forcewarn"],
+        ["--cap-lints", "force-warn"],
+        ["--cap-lints=expect"],
         ["-C"],
         ["-Clink-arg"],
         ["-Cprefer-dynamic"],
@@ -154,7 +158,8 @@ _ACCEPTED_FLAGS = st.one_of(
         _LINT_NAMES,
     ),
     st.builds(
-        lambda level: ["--cap-lints", level], st.sampled_from(["allow", "warn", "deny"])
+        lambda level: ["--cap-lints", level],
+        st.sampled_from(["allow", "warn", "deny", "forbid"]),
     ),
     st.builds(
         lambda value: [f"-Clink-arg={value}"],
