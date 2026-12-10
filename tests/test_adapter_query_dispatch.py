@@ -4,6 +4,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from rustc_query_support import cargo_probe
 
 from buildlimits import adapter, adapter_metrics
 
@@ -181,3 +182,35 @@ def test_exempt_exec_failure_keeps_diagnostic_and_emits_once(
         "exec failure does not emit a second summary"
     )
     assert execvpe.call_count == 1, "the missing compiler was attempted once"
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [[], ["-D", "warnings", "-Clink-arg=-fuse-ld=mold", "-Zthreads=8"]],
+    ids=["baseline-probe", "estate-flag-probe"],
+)
+def test_target_probe_with_estate_flags_is_recorded_as_exempt(
+    monkeypatch: pytest.MonkeyPatch, flags: list[str]
+) -> None:
+    """A probe carrying estate flags is counted exactly like the bare probe."""
+    events: list[str] = []
+    journal = _install_journal(monkeypatch, events)
+    monkeypatch.setattr(adapter, "toolchain_environment", lambda _a, _e, _c: {})
+    _forbid_admission(monkeypatch, "exempt probe must bypass admission")
+    execvpe = mock.Mock(side_effect=_ExecedError)
+    monkeypatch.setattr(adapter.os, "execvpe", execvpe)
+    probe = cargo_probe("x86_64-unknown-linux-gnu")
+    arguments = [*probe[:4], *flags, *probe[4:]]
+
+    with pytest.raises(_ExecedError):
+        adapter._main(
+            ["sccache", "/t/rustc", *arguments], cacheable=True, exempt_queries=True
+        )
+
+    assert execvpe.call_args.args[1] == ("/t/rustc", *arguments), (
+        "the flags reach rustc unchanged and the caller cache client is removed"
+    )
+    assert [record["BUILD_LIMITS_OUTCOME"] for record in journal.records] == [
+        "exempt"
+    ], "the probe is counted once as an exempt outcome"
+    assert events == ["metric", "close"], "summary is recorded before exec"
