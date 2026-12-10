@@ -13,7 +13,8 @@ if typ.TYPE_CHECKING:
     from buildlimits.outcome_record_format import StoreRecord
     from buildlimits.outcome_recorder_types import Outputs
 
-_ATTRIBUTED_KINDS = frozenset({"solo", "unanimous"})
+_ATTRIBUTED_KINDS = frozenset({"solo", "unanimous", "request"})
+_LABEL_RESULTS = frozenset({"hit", "miss"})
 
 
 @dc.dataclass(slots=True)
@@ -21,7 +22,9 @@ class OutcomeCounters:
     """Cumulative counts the supervisor status section may expose."""
 
     attributed: int = 0
+    labelled: int = 0
     outcomes: int = 0
+    label_fallbacks: dict[str, int] = dc.field(default_factory=dict)
     record_omitted: int = 0
     record_omitted_key: int = 0
     record_omitted_label_time: int = 0
@@ -47,6 +50,7 @@ class OutcomeCounters:
         for event in outputs.events:
             self.outcomes += 1
             self.attributed += int(event.outcome_attribution in _ATTRIBUTED_KINDS)
+            self.labelled += int(event.cache_result in _LABEL_RESULTS)
             self.record_omitted += int(event.record_omitted != "none")
             # Split by the closed omission vocabulary, so the status says
             # whether an outcome lacked its identity or its label time.
@@ -127,6 +131,8 @@ class OutcomeCounters:
         """
         return {
             "attributed": self.attributed,
+            "labelled": self.labelled,
+            "label_fallbacks": dict(self.label_fallbacks),
             "outcomes": self.outcomes,
             "record_omitted": self.record_omitted,
             "record_omitted_key": self.record_omitted_key,

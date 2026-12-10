@@ -22,13 +22,14 @@ if typ.TYPE_CHECKING:
         Ticket,
     )
     from buildlimits.outcome_record_format import ChildSighting, Origin, StoreRecord
+    from buildlimits.outcome_request_label import RequestEvidence
     from buildlimits.outcome_vocabulary import (
         CacheResult,
         OutcomeReason,
         RecordOmission,
     )
 
-type AttributionKind = typ.Literal["solo", "unanimous", "inferred", "none"]
+type AttributionKind = typ.Literal["solo", "unanimous", "inferred", "request", "none"]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -38,6 +39,10 @@ class LaunchPayload:
     ``supervisor_generation`` names the supervisor process whose clock stamped
     the row. It is a bounded, opaque token that identifies a clock domain and
     an attempt namespace without revealing a host path or process identifier.
+
+    ``is_request_labelled`` states that the launch was composed through the
+    compiler shim, so its label comes from the evidence on its own ``Ended``
+    event and it never enters the counter window (ADR 014 D5).
     """
 
     key: CacheKey | None
@@ -45,6 +50,7 @@ class LaunchPayload:
     parser_class: ParserClass
     metadata: str | None = None
     supervisor_generation: str | None = None
+    is_request_labelled: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -108,12 +114,18 @@ class Ended:
     produces it completes, so this value never becomes a row's observation
     time. It is retained as the fallback for a purely synthetic event that
     carries no reading moment at all.
+
+    ``evidence`` is the exit and shim report the shell verified for a
+    request-labelled launch. It dates the label: the moment the ending is
+    observed is when the label becomes known, so ``observed_at`` is the row's
+    observation time for such a launch.
     """
 
     group_id: str
     is_clean: bool
     now: float
     observed_at: dt.datetime | None = None
+    evidence: RequestEvidence | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -260,6 +272,7 @@ class Progress:
     next_read_at: float = 0.0
     failure_count: int = 0
     last_failure: OutcomeReason | None = None
+    has_request_launches: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)

@@ -96,6 +96,10 @@ OUTCOME_REASONS = frozenset({
     "no_baseline",
     "window_overflow",
     "recorder_disabled",
+    # A request-labelled launch whose shim reported nothing, or whose exit the
+    # supervisor never saw: the label is withheld, never guessed (ADR 014).
+    "shim_unreported",
+    "exit_unknown",
 })
 STORE_REASONS = frozenset({
     "none",
@@ -179,7 +183,13 @@ VOCABULARIES = {
     # How a start-up stop of a live cache ended; see ``cache_quiesce``.
     "quiesce_outcome": frozenset({"stopped", "refused", "timed_out"}),
     "cache_result": CACHE_RESULTS,
-    "outcome_attribution": frozenset({"solo", "unanimous", "inferred", "none"}),
+    "outcome_attribution": frozenset({
+        "solo",
+        "unanimous",
+        "inferred",
+        "request",
+        "none",
+    }),
     "crate_origin": frozenset({"registry", "git", "path", "unknown"}),
     "outcome_reason": OUTCOME_REASONS,
     "store_reason": STORE_REASONS,
