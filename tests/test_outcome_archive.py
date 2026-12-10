@@ -27,7 +27,7 @@ from buildlimits.outcome_archive_exit import (
     EXIT_TEMPFAIL,
     exit_status,
 )
-from buildlimits.outcome_archive_lock import ArchiveLock, NoHeadroomError
+from buildlimits.outcome_archive_lock import ArchiveLock
 from buildlimits.outcome_archive_verify import OutputFaultError
 from buildlimits.outcome_segments import archive_name, segment_name, sidecar_name
 
@@ -228,20 +228,20 @@ def test_a_failed_orphan_quarantine_does_not_stop_eviction(
     assert report.status == "corrupt", "the run names the fault it met"
 
 
-def test_insufficient_headroom_reports_a_retryable_status(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_insufficient_headroom_reports_a_retryable_status(tmp_path: Path) -> None:
     """A full filesystem defers the run rather than failing it permanently."""
     store = tmp_path / "cache-outcomes.jsonl"
     write(store, records(NOW, 1), policy())
 
-    def refuse_headroom(*_args: object, **_kwargs: object) -> typ.NoReturn:
-        """Refuse the run as a filesystem without free space would."""
-        raise NoHeadroomError
+    import types
+    from unittest import mock
 
-    monkeypatch.setattr(outcome_archive_lock, "require_headroom", refuse_headroom)
-
-    report = run(tmp_path, policy())
+    with mock.patch.object(
+        outcome_archive_lock.os,
+        "statvfs",
+        return_value=types.SimpleNamespace(f_bavail=0, f_frsize=4096),
+    ):
+        report = run(tmp_path, policy())
 
     assert report.status == "no_headroom", "the run did not start"
     assert exit_status(report.status) == EXIT_TEMPFAIL, "the run is retryable"

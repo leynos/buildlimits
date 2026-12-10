@@ -93,7 +93,21 @@ def test_a_failed_record_cap_seal_refuses_the_row(
         "the active file still holds exactly the rows the cap allows"
     )
 
-    report = run_archive(tmp_path, archive_policy(10**9, max_records=2))
+    import types
+    from unittest import mock
+
+    from buildlimits import outcome_archive_lock
+
+    # The subject is the record cap, not the host's disk: the policy asks for
+    # 4 GB of headroom, which a small tmpfs holding ``tmp_path`` may not have.
+    # A synthetic reading with ample space keeps this test about sealing, while
+    # the refusal itself stays covered by its own test.
+    with mock.patch.object(
+        outcome_archive_lock.os,
+        "statvfs",
+        return_value=types.SimpleNamespace(f_bavail=1_000_000, f_frsize=4096),
+    ):
+        report = run_archive(tmp_path, archive_policy(10**9, max_records=2))
 
     assert report.status == "ok", "the store stays inside its bound"
     assert not report.actions, "the active rows leave nothing to evict"
