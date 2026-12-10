@@ -15,6 +15,7 @@ from buildlimits.outcome_record_format import (
     FORMAT_NAME,
     FORMAT_VERSION,
     MAX_RECORD_BYTES,
+    REQUEST_ATTRIBUTION_VERSION,
     SUPPORTED_FORMAT_VERSIONS,
     OutcomeRecord,
     StoreHeader,
@@ -59,6 +60,8 @@ _ROW_FIELDS_BY_VERSION: dict[int, frozenset[str]] = {
     2: _V2_ROW_FIELDS,
     3: _V3_ROW_FIELDS,
     4: _V4_ROW_FIELDS,
+    5: _V5_ROW_FIELDS,
+    # Version 6 keeps the version 5 shape; see REQUEST_ATTRIBUTION_VERSION.
     FORMAT_VERSION: _V5_ROW_FIELDS,
 }
 # The first document version that can state each optional proof. A row that
@@ -67,9 +70,9 @@ _ROW_FIELDS_BY_VERSION: dict[int, frozenset[str]] = {
 _FIELD_INTRODUCED: dict[str, int] = {
     "label_time_provenance": 3,
     "generation_digest": 4,
-    "completed_at": FORMAT_VERSION,
-    "attempt": FORMAT_VERSION,
-    "supervisor_generation": FORMAT_VERSION,
+    "completed_at": 5,
+    "attempt": 5,
+    "supervisor_generation": 5,
 }
 
 
@@ -103,7 +106,7 @@ def encode_line(
     --------
     >>> import datetime as dt
     >>> encode_line(StoreHeader("salt-1", dt.datetime(2026, 1, 1, tzinfo=dt.UTC)))
-    '{"format":"buildlimits-cache-outcomes","version":5,"salt_id":"salt-1","written_at":"2026-01-01T00:00:00Z"}'
+    '{"format":"buildlimits-cache-outcomes","version":6,"salt_id":"salt-1","written_at":"2026-01-01T00:00:00Z"}'
     """
     document = _document(value, version)
     line = json.dumps(
@@ -231,6 +234,12 @@ def _require_expressible(record: OutcomeRecord, version: int) -> None:
         if version < introduced and getattr(record, name) is not None:
             msg = f"an older document cannot state {name.replace('_', ' ')}"
             raise ValueError(msg)
+    if (
+        version < REQUEST_ATTRIBUTION_VERSION
+        and record.outcome_attribution == "request"
+    ):
+        msg = "an older document cannot state a request attribution"
+        raise ValueError(msg)
 
 
 def _summary_counts(summary: WindowSummary) -> tuple[int, ...]:

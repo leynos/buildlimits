@@ -46,6 +46,9 @@ class Pending:
         The bounded first cancellation cause, or ``none``.
     cache_path : str
         The composition selected at successful admission.
+    is_request_labelled : bool
+        Whether the launch was composed through a shim, so its outcome is
+        labelled from the request's own evidence rather than a counter window.
     """
 
     request_id: int
@@ -60,3 +63,4 @@ class Pending:
     cancellation: str = "none"
     cache_path: str = "direct"
     admitted_at: dt.datetime | None = None
+    is_request_labelled: bool = False

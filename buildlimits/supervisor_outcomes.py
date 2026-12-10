@@ -132,7 +132,9 @@ class OutcomeShell:
         self._telemetry = outcome_telemetry.OutcomeTelemetry(
             supervisor.metrics, supervisor.tracer
         )
-        self._counters = outcome_shell_stats.OutcomeCounters()
+        self._counters = outcome_shell_stats.OutcomeCounters(
+            label_fallbacks=supervisor.groups.labels.fallbacks
+        )
         self._next_gate_at = 0.0
         self._disabled = False
         self._closed = False
@@ -231,10 +233,9 @@ class OutcomeShell:
     def _emptied(self, ending: GroupEnding) -> None:
         """Fold an admitted group's completion into the recorder.
 
-        The group's own completion moment is read from the wall clock here and
-        recorded as completion evidence. It is not a label time: only the
-        reading that produces a label dates that, so this moment never becomes
-        a row's availability.
+        The completion moment is read from the wall clock here. It is not a
+        window label's time, which only its reading dates, but it is the time a
+        request-labelled launch's evidence became known, so it dates that row.
         """
         if not ending.is_cached:
             return
@@ -245,6 +246,7 @@ class OutcomeShell:
                     ending.is_clean,
                     self._supervisor.clock(),
                     observed_at=self._wall_clock(),
+                    evidence=ending.evidence,
                 )
             )
         )
@@ -255,7 +257,9 @@ class OutcomeShell:
         self._drain_writer()
         if not isinstance(self._recorder.state, Disabled):
             self._sample_children(now)
-            if self._is_gate_due(now):
+            if supervisor_outcome_setup.is_gate_due(
+                self._recorder.state.progress, now, self._next_gate_at
+            ):
                 self._open_gate(now)
         self._telemetry.flush(now)
 
@@ -266,24 +270,6 @@ class OutcomeShell:
             self._publish(self._recorder.poll(now))
         else:
             self._resources.reaper.poll(now)
-
-    def _is_gate_due(self, now: float) -> bool:
-        """Report whether a baseline exists and the next gate time arrived.
-
-        Returns
-        -------
-        bool
-            True only once the recorder has a baseline, no launch in the
-            attribution window has ended yet, and the later of the two
-            scheduled times has passed.
-        """
-        progress = self._recorder.state.progress
-        has_ended_launch = any(
-            entry.runtime_seconds is not None for entry in progress.window.entries
-        )
-        if progress.baseline is not None and not has_ended_launch:
-            return False
-        return now >= max(progress.next_read_at, self._next_gate_at)
 
     def _open_gate(self, now: float) -> None:
         """Open a gate when quiet, else record the skipped opportunity."""
