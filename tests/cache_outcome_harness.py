@@ -131,8 +131,13 @@ class CacheOutcomeHarnessMixin:
 
     @property
     def fake_rustc(self) -> Path:
-        """The executable fake compiler used by cacheable requests."""
-        return self.work / "rustc"
+        """The executable fake compiler used by cacheable requests.
+
+        Its file name is deliberately not ``rustc``: the supervisor labels a
+        request per request only when the compiler is named ``rustc`` (ADR 014),
+        and this harness exists to exercise the counter-window fallback.
+        """
+        return self.work.joinpath("window-fallback-rustc")
 
     def compile_rustc(
         self,
