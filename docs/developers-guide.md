@@ -1871,14 +1871,20 @@ Cargo probe parser accepts recognized option/value pairs in any order, requires
 stdin, the synthetic crate name, at least one crate type, and
 `--print=file-names`, and permits additional allow-listed crate types and print
 kinds. It rejects unknown tokens, repeated singleton fields, and duplicate
-crate types or print kinds.
+crate types or print kinds. The probe also accepts the reviewed `RUSTFLAGS`
+families (lint levels, `-C link-arg`/`-C linker`, `-Z threads=N`, `--cfg`,
+`--verbose`, `--diagnostic-width`) in any number and order. They live in
+`rustc_probe_flags.py`, whose module docstring cites the pinned rustc, Clippy,
+Dylint and Cargo sources justifying each. Add a family there only after the
+same review. Never strip a flag, and never turn the grammar into a deny-list.
 
 The module boundaries follow those grammars: `rustc_query.py` exports
 `is_toolchain_query` and normalizes compiler argv; `rustc_query_workspace.py`
 verifies workspace-driver identity; `rustc_query_grammar.py` recognizes direct
-rustc version and print forms; and `rustc_cargo_probe.py` owns Cargo's stdin
-probe grammar. These parsers remain private to adapter admission. They are not
-general validation helpers for compile commands.
+rustc version and print forms; `rustc_cargo_probe.py` owns Cargo's stdin probe
+grammar; and `rustc_probe_flags.py` owns the flags that grammar tolerates.
+These parsers remain private to adapter admission. They are not general
+validation helpers for compile commands.
 
 The compiler identity is either a basename of `rustc`, or exactly one
 `clippy-driver` or `dylint-driver` followed by an inner executable whose

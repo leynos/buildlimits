@@ -25,8 +25,13 @@ Real crate compilations still require a token. `build-limits-rustc` also runs a
 small allow-list of toolchain queries without admission: version queries,
 selected no-input `--print` queries, Cargo's stdin target-information query,
 and those queries behind the recognized Clippy and Dylint workspace drivers.
-Unknown wrappers, compile arguments and rustdoc invocations stay on their
-normal paths. The
+Cargo's target-information query stays exempt when `RUSTFLAGS` add lint levels
+(`-D warnings`, `-W`, `-A`, `-F`, `--cap-lints`), `-C link-arg=…` or
+`-C linker=…` (for example `-Clink-arg=-fuse-ld=mold`), nightly `-Zthreads=N`,
+`--cfg NAME` or `--cfg 'NAME="value"'`, `--verbose` or `--diagnostic-width=N`.
+Any other flag, such as `-C instrument-coverage`, `--check-cfg` or another `-Z`
+option, sends that query back to the normal queue. Unknown wrappers, compile
+arguments and rustdoc invocations stay on their normal paths. The
 [query admission RFC](rfcs/rfc-0003-toolchain-query-admission-exemption.md)
 records the exact grammar and its evidence.
 
