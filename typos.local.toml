@@ -41,6 +41,10 @@ ignore = [
   # compiler-driver spelling is exempt, so prose naming the linker is still
   # checked.
   '-fuse-ld=mold',
+  # Cargo's own appended argument, captured verbatim in the probe fixtures. It
+  # is the quoted JSON token only: sources build it as "-W" + "warnings", so
+  # bare prose misspellings are still caught.
+  '"-Wwarnings"',
 ]
 
 [files]
