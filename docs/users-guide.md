@@ -264,6 +264,43 @@ build-limits-cache-replay h3
 build-limits-cache-replay h2
 ```
 
+### Per-request cache labels on busy hosts
+
+On a host that is always building, the counter window never finds a quiet
+point, so most outcomes used to arrive as `unattributed` with
+`window_overflow`. With `cache_outcomes = "record"` and
+`cache_mode = "sccache"` the supervisor now labels each cached request from its
+own evidence instead
+([ADR 014](adrs/adr-0014-per-request-cache-outcome-labels.md)):
+
+- `build-limits-rustc` resolves a rustup proxy to the concrete toolchain
+  `rustc` before admission, using the request's own environment and directory.
+  Resolution costs one `rustc --print sysroot` call (about 31 ms) per request
+  that goes through a proxy; a concrete compiler costs nothing.
+- The supervisor runs sccache over a small generated shell script (a shim) in
+  place of that `rustc`. sccache calls the compiler for hashing probes on every
+  request and for a real compile only on a miss, so the shim reports exactly
+  what sccache did. The cache key is unchanged and there is no cold start.
+- A request that exits successfully after probes only is a `hit`. One that ran
+  a compile is a `miss`. One that exits non-zero is `failed`; one whose command
+  line sccache cannot cache is `declined` or `not_compile`. If the shim reports
+  nothing, the row is `unattributed` with `shim_unreported`; if the group's
+  exit was not observed, `exit_unknown`. Labelled rows carry the attribution
+  `request`.
+- When a request cannot be wrapped (for example `+toolchain` arguments, or a
+  compiler that is not `rustc`), it falls back to the counter window for that
+  request. The status line counts these as `window fallbacks`, by reason
+  (`compiler_unresolved`, `compiler_unsupported`, `shim_unavailable`).
+
+The status line reports `N labelled of M outcomes`, and the metrics report's
+`cache_outcomes` section carries `labelled` and `label_rate` beside the reason
+distribution. Shims live under `$XDG_RUNTIME_DIR/buildlimits/shims`, and each
+live group has one marker file under `.../markers`; the supervisor deletes a
+marker when the group ends and clears any left behind at start-up. Enabling
+this needs only a new build-limits release: no sccache restart and no sccache
+logging changes. The store moves to format version 6; version 5 history stays
+readable and an older active file is sealed before the first version 6 row.
+
 The metrics report's `cache_outcomes` section groups observed outcomes and
 attribution, reading failures and skipped readings, store operations, child
 sightings and sampling failures. H2 and H3 replay read the local store only. H3
