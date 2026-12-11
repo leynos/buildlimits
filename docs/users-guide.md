@@ -138,6 +138,7 @@ with exit status 2, and nothing is half-applied.
 | `kache_executable`                      | `kache`                                        | The kache client used in `kache` mode; see [Choose a cache backend](#choose-a-cache-backend)                                                                                                                                                                                                          |
 | `kache_socket`                          | **required** in `kache` mode                   | The separately managed kache daemon's socket, exported as `KACHE_SOCKET_PATH`; there is no default                                                                                                                                                                                                    |
 | `kache_cache_dir`                       | unset                                          | The kache store, exported as `KACHE_CACHE_DIR` and checked by health                                                                                                                                                                                                                                  |
+| `compiler_oom_score_adj`                | `800`                                          | The `oom_score_adj` each admitted compile is raised to, from 0 to 1000; see [Rank compiles for the OOM killer](#rank-compiles-for-the-oom-killer)                                                                                                                                                     |
 
 _Table 2: Supervisor configuration keys._
 
@@ -170,6 +171,37 @@ cache_mode = "sccache"
 cache_recovery = "manual"
 cache_outcomes = "off"
 ```
+
+### Rank compiles for the OOM killer
+
+When a builder runs out of memory, the kernel's OOM killer should pick a
+compile before it picks the supervisor or the managed cache server. Losing a
+compile costs one retry; losing the control plane stalls every build.
+
+The supervisor raises each admitted compile's `oom_score_adj` to
+`compiler_oom_score_adj` (default `800`) before the compiler starts. The
+compiler and every process it forks inherit it. The control plane keeps the
+score its own unit sets, normally 100, the user manager's floor, so a compile
+is always the preferred victim. The setting takes a whole number from 0 to
+1000. A negative score is refused at start-up because it would rank a compile
+below the control plane and needs privilege. A value at or below the
+supervisor's own score changes nothing, because a score is only ever raised.
+
+This applies in every cache mode: `direct`, `kache`, and `sccache` for the
+client the group runs and for any compile that runs there while the server is
+down. A compile that the sccache server runs for a cache miss is the server's
+child, not the group's, so it keeps the server's score until the compiler shim
+can write it; see [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md).
+
+If the supervisor cannot write the score, compiles run at the score they
+inherit and the build is unaffected. The supervisor writes one journal line the
+first time, naming the group and the reason, and no more:
+
+```plaintext
+group 7: cannot raise oom_score_adj to 800: Permission denied; compiles keep their inherited score (not logged again)
+```
+
+Check a running compile with `cat /proc/PID/oom_score_adj`.
 
 ### Record cache outcomes
 

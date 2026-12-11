@@ -75,6 +75,10 @@
   records the version 5 timing and correlation fields, the decision and
   availability boundaries, the attempt correlation identity, and the replay and
   reporting contract behind issue #69.
+- [ADR 016: OOM rank for admitted compiles](adrs/adr-0016-oom-rank-for-admitted-compiles.md)
+  records why the supervisor raises each launch child's `oom_score_adj`, the
+  `compiler_oom_score_adj` setting, the once-only failure line, and the
+  cache-miss compile that needs the compiler shim.
 
 ## Conventions
 

@@ -386,6 +386,7 @@ Each module owns one decision. This table is the single module inventory.
 | `groups`, `group_drain`, `group_recovery`                                          | Compiler scopes; terminate, escalate and empty checks; consumed-exit recovery                                                                                                                                                                                                                                                                     |
 | `supervisor_placement`                                                             | Admitted compiler placement, terminal scope outcome and stop-mode classification                                                                                                                                                                                                                                                                  |
 | `launch`, `launch_setup`                                                           | Held launch child and bounded setup diagnostics                                                                                                                                                                                                                                                                                                   |
+| `oom_rank`                                                                         | `raise_score` and `OomRanker`: raise a held launch child's `oom_score_adj` before release, never lowering it and journalling a failure once; ADR 016                                                                                                                                                                                              |
 | `relocation`, `descriptors`                                                        | Pure descriptor placement planner; inherited-descriptor cleanup and plan execution                                                                                                                                                                                                                                                                |
 | `attributes`                                                                       | The caller's umask, niceness and resource limits                                                                                                                                                                                                                                                                                                  |
 | `pool`                                                                             | The token device, read on a thread of its own                                                                                                                                                                                                                                                                                                     |
@@ -707,6 +708,18 @@ it, because `StartTransientUnit` returns before the move. Only then does
 `launch._become_compiler` disables the inherited wake-up descriptor, closes
 unrelated inherited descriptors, applies the relocation plan within the
 reachable hard `RLIMIT_NOFILE`, then applies the caller's attributes.
+
+While the child waits, `Groups.place` also calls `OomRanker.rank` for its pid.
+The child's `oom_score_adj` is raised to `compiler_oom_score_adj` (default 800)
+so the kernel's OOM killer prefers a compile to the supervisor and the cache
+server, which run at the user manager's floor of 100. The score is inherited by
+everything the compiler forks. The write is never fatal: a failure returns
+`False` and is journalled once per supervisor process. A cache-miss compile run
+by the sccache server is not a descendant of the child and keeps the server's
+score; see [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md). Tests
+point `oom_rank.PROC_ROOT` at an empty directory (an autouse fixture in
+`tests/conftest.py`) so a placement test with a made-up pid can never raise a
+real process's score.
 
 `relocation.relocation_plan` is pure: it validates the source-to-target
 mapping, places descriptors directly, and parks at most one cycle source in the

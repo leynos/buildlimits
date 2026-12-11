@@ -16,7 +16,13 @@ import tomllib
 import typing as typ
 from pathlib import Path
 
-from buildlimits import cache_modes, config_mode_keys, config_retention, config_values
+from buildlimits import (
+    cache_modes,
+    config_mode_keys,
+    config_retention,
+    config_values,
+    oom_rank,
+)
 from buildlimits.outcome_retention import (
     DEFAULT_HEADROOM_BYTES,
     DEFAULT_MAX_AGE_DAYS,
@@ -148,6 +154,11 @@ class SupervisorConfig:
         admitted group as ``KACHE_SOCKET_PATH``. Validation requires it when
         ``cache_mode`` is ``kache``; ``None`` is valid only in the other
         modes, where the key is inert.
+    compiler_oom_score_adj : int
+        The ``oom_score_adj`` each admitted compile is raised to, so the
+        kernel's OOM killer prefers it to the supervisor and the cache server.
+        A score at or below the supervisor's own changes nothing, because a
+        score is only ever raised.
     kache_cache_dir : Path or None
         The kache store health checks, exported to every admitted group as
         ``KACHE_CACHE_DIR``. ``None`` leaves the check to kache's own
@@ -189,6 +200,7 @@ class SupervisorConfig:
     # None means "kache's own store"; health cannot check it, so a host that
     # moves the store between filesystems must name it here.
     kache_cache_dir: Path | None = None
+    compiler_oom_score_adj: int = oom_rank.DEFAULT_SCORE
 
 
 def load(path: Path | None, *, header_floor: int | None = None) -> SupervisorConfig:
@@ -343,6 +355,17 @@ def _range_rules(
                 min(config.cancel_grace_seconds, config.drain_timeout_seconds) > 0
             ),
             "grace and drain timeouts must be positive",
+        ),
+        (
+            lambda config: (
+                oom_rank.MIN_SCORE
+                <= config.compiler_oom_score_adj
+                <= oom_rank.MAX_SCORE
+            ),
+            (
+                "compiler_oom_score_adj must be between "
+                f"{oom_rank.MIN_SCORE} and {oom_rank.MAX_SCORE}"
+            ),
         ),
         (
             lambda config: config.compilers_slice.endswith(".slice"),
