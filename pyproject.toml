@@ -432,7 +432,7 @@ reason = "Groups.place, Groups.launch_spec and group_recovery.empty_groups call 
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"
-full_name = ["buildlimits.request_labels._exit_evidence"]
+full_name = ["buildlimits.request_labels.exit_evidence"]
 path = ["buildlimits/request_labels.py"]
 reason = "RequestLabels.collect, the declared entry point above, classifies each ending through it; the request-label tests exercise every exit shape."
 
@@ -3058,6 +3058,15 @@ reason = "The three modules import the same shared outcome-store helpers; an imp
 members = ["tests/test_outcome_archive_clock_guard.py", "tests/test_outcome_retention_clock.py"]
 reason = "Both clock suites draw the same fixtures from the shared outcome_clock_helpers support module; an import list cannot be factored further without obscuring where each name comes from."
 
+[[tool.duplication_gate.allow]]
+members = ["buildlimits/metrics_schema.py", "buildlimits/outcome_record_format.py"]
+reason = "The closed outcome-reason vocabulary is restated as a frozenset in the metrics schema and as a Literal in the record vocabulary; both name the same tokens and the schema must not import the record modules, so a shared constant would invert the dependency. This change adds only the three kache reasons to each (ADR 014)."
+[[tool.duplication_gate.allow]]
+members = ["tests/steps/cache_outcome_common_systemd_steps.py::recording_supervisor", "tests/test_cache_outcomes_kache_systemd.py::_supervisor"]
+reason = "Each step names its own scenario background and starts that scenario world; the fake backend differs and the one-line body is the step contract."
+[[tool.duplication_gate.allow]]
+members = ["tests/steps/cache_outcome_common_systemd_steps.py::status_counts_labelled", "tests/test_cache_outcomes_kache_systemd.py::_status_evidence"]
+reason = "Both read one field of the status snapshot for a distinct assertion; extracting the lookup would add indirection for a single expression."
 [[tool.duplication_gate.unit]]
 unit = "buildlimits/outcome_archive_verify.py"
 reason = "Both spans are the same min/max update: one counts a source as it scans, the other writes a trimmed archive. They live in one module because they are the read and write halves of the same verification contract, and collecting the update behind a helper would add a call per row to the bounded-memory loop."

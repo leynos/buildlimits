@@ -25,6 +25,7 @@ class OutcomeCounters:
     labelled: int = 0
     outcomes: int = 0
     label_fallbacks: dict[str, int] = dc.field(default_factory=dict)
+    label_evidence: dict[str, int] = dc.field(default_factory=dict)
     record_omitted: int = 0
     record_omitted_key: int = 0
     record_omitted_label_time: int = 0
@@ -133,6 +134,7 @@ class OutcomeCounters:
             "attributed": self.attributed,
             "labelled": self.labelled,
             "label_fallbacks": dict(self.label_fallbacks),
+            "label_evidence": dict(self.label_evidence),
             "outcomes": self.outcomes,
             "record_omitted": self.record_omitted,
             "record_omitted_key": self.record_omitted_key,

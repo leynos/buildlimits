@@ -100,6 +100,9 @@ OUTCOME_REASONS = frozenset({
     # supervisor never saw: the label is withheld, never guessed (ADR 014).
     "shim_unreported",
     "exit_unknown",
+    "kache_ambiguous",
+    "kache_evidence_missing",
+    "kache_unmapped",
 })
 STORE_REASONS = frozenset({
     "none",
@@ -274,6 +277,11 @@ COUNTERS = frozenset({
     "child_samples",
     "child_samples_taken",
     "child_sample_failures",
+    "kache_events_unclaimed",
+    "kache_events_malformed",
+    "kache_log_resyncs",
+    "kache_events_overflow",
+    "kache_log_read_errors",
     "archived",
     "trimmed",
     "deleted",

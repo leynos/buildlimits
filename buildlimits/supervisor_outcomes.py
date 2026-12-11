@@ -133,7 +133,8 @@ class OutcomeShell:
             supervisor.metrics, supervisor.tracer
         )
         self._counters = outcome_shell_stats.OutcomeCounters(
-            label_fallbacks=supervisor.groups.labels.fallbacks
+            label_fallbacks=supervisor.groups.labels.fallbacks,
+            label_evidence=supervisor.groups.labels.evidence,
         )
         self._next_gate_at = 0.0
         self._disabled = False
@@ -255,12 +256,16 @@ class OutcomeShell:
         """Advance one helper, writer handoff, gate and reading summary."""
         self._advance_helper(now)
         self._drain_writer()
-        if not isinstance(self._recorder.state, Disabled):
+        # kache labels every request from its own log, so no counter window,
+        # baseline or sccache reading is ever needed there.
+        is_windowed = self._supervisor.settings.cache_mode != "kache"
+        if is_windowed and not isinstance(self._recorder.state, Disabled):
             self._sample_children(now)
             if supervisor_outcome_setup.is_gate_due(
                 self._recorder.state.progress, now, self._next_gate_at
             ):
                 self._open_gate(now)
+        self._telemetry.evidence(self._supervisor.groups.labels.evidence)
         self._telemetry.flush(now)
 
     def _advance_helper(self, now: float) -> None:
@@ -381,6 +386,7 @@ class OutcomeShell:
     def _close_resources(self, timeout: float) -> None:
         """Publish the last reading summary, then release owned resources."""
         with contextlib.suppress(Exception):
+            self._telemetry.evidence(self._supervisor.groups.labels.evidence)
             self._telemetry.flush(self._supervisor.clock(), force=True)
         self._resources.close(timeout)
         self._closed = True

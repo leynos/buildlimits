@@ -3,7 +3,7 @@
 import typing as typ
 
 from cache_outcome_harness import FakeCacheConfiguration
-from pytest_bdd import given, parsers
+from pytest_bdd import given, parsers, then
 
 
 class CacheHarnessPort(typ.Protocol):
@@ -11,6 +11,9 @@ class CacheHarnessPort(typ.Protocol):
 
     def configure_fake_cache(self, configuration: FakeCacheConfiguration) -> None:
         """Set the deterministic result sequence for the current scenario."""
+
+    def status(self) -> dict[str, typ.Any]:
+        """Return the decoded status snapshot."""
 
 
 class OutcomeWorldPort(typ.Protocol):
@@ -38,3 +41,10 @@ def scripted_cache_results(
     outcome_world.harness.configure_fake_cache(
         FakeCacheConfiguration(script=[first, second])
     )
+
+
+@then(parsers.parse("build-limits-status counts {count:d} labelled outcomes"))
+def status_counts_labelled(outcome_world: OutcomeWorldPort, count: int) -> None:
+    """Check the status snapshot reports the label rate's numerator."""
+    section = outcome_world.harness.status()["cache_outcomes"]
+    assert section["labelled"] == count, section

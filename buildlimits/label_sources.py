@@ -1,0 +1,39 @@
+"""Choose how each cache mode labels its cached requests per request (ADR 014)."""
+
+import typing as typ
+
+from buildlimits.kache_labels import EVENTS_FILE, KacheLabels
+from buildlimits.request_labels import NO_LABELS, RequestLabels
+
+if typ.TYPE_CHECKING:
+    from buildlimits.config import SupervisorConfig
+    from buildlimits.request_labels import LabelSource
+
+
+def label_source(settings: SupervisorConfig) -> LabelSource:
+    """Choose how this mode's cached requests are labelled per request.
+
+    sccache runs its compiler through a shim; kache is labelled from the event
+    log in the store it writes. A mode with neither keeps the counter window.
+
+    Parameters
+    ----------
+    settings : SupervisorConfig
+        The supervisor's configuration.
+
+    Returns
+    -------
+    LabelSource
+        The source for ``settings``, or one that never labels.
+
+    Examples
+    --------
+    >>> from buildlimits.config import SupervisorConfig
+    >>> label_source(SupervisorConfig(cache_mode="direct")) is NO_LABELS
+    True
+    """
+    if settings.cache_mode == "sccache":
+        return RequestLabels(settings.socket_path.parent)
+    if settings.cache_mode == "kache" and settings.kache_cache_dir is not None:
+        return KacheLabels(settings.kache_cache_dir / EVENTS_FILE)
+    return NO_LABELS
