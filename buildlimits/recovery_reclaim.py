@@ -28,6 +28,7 @@ import typing as typ
 
 from buildlimits.cache_modes import is_detached_mode
 from buildlimits.journal import log
+from buildlimits.journal_priority import Priority
 from buildlimits.recovery_barrier import RecoveryBarrier
 from buildlimits.systemd import SystemdError
 
@@ -149,4 +150,4 @@ def reclaim_after_accounting(
 def _report(message: str) -> None:
     """Journal one reclaim outcome, never failing the start-up over it."""
     with contextlib.suppress(OSError):
-        log(message)
+        log(message, priority=Priority.WARNING)

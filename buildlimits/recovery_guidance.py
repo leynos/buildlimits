@@ -15,6 +15,7 @@ import contextlib
 import typing as typ
 
 from buildlimits.journal import log
+from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     from buildlimits.metrics import MetricsPort
@@ -62,7 +63,10 @@ def report_exhaustion(phase: str, metrics: MetricsPort) -> None:
         bug this surface makes visible.
     """
     with contextlib.suppress(OSError):
-        log(f"cache recovery needs operator action: {GUIDANCE[phase]}")
+        log(
+            f"cache recovery needs operator action: {GUIDANCE[phase]}",
+            priority=Priority.ERR,
+        )
     metrics.emit("cache_recovery", recovery_exhaustions=1, phase=phase)
 
 
@@ -84,6 +88,7 @@ def report_deadline_stop(waited: float, phase: str, metrics: MetricsPort) -> Non
     with contextlib.suppress(OSError):
         log(
             "cache recovery: stopping the managed cache with compiler roots "
-            f"still visible after {waited:.0f}s with no cached group moving"
+            f"still visible after {waited:.0f}s with no cached group moving",
+            priority=Priority.WARNING,
         )
     metrics.emit("cache_recovery", phase=phase, recovery_roots_deadline_stops=1)

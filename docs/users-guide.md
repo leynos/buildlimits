@@ -1448,6 +1448,17 @@ left it. Those optional objects and lines are absent when recording is off; the
 so a status read never fails because history could not be measured. See
 [Read the retention diagnostics](#read-the-retention-diagnostics).
 
+The supervisor cannot see a failed archive, retention or watchdog unit, so
+status also asks the user manager over D-Bus for failed `buildlimits-*` units
+and for pending jobs on them. A failed unit adds a `failed unit <name>` line, a
+pending job adds a `pending job on <name>` line, and the `--json` document
+gains a `units` object with `failed`, `jobs` and `error`. A host with nothing
+to report adds no line. These lines are information: they never change the exit
+status below, which stays the supervisor's own. When the supervisor cannot be
+reached, the failed units are still named on standard error. If the manager
+cannot be read, a `units unreadable` line says why. Read the same failures in
+the journal with [the priority table](#journal-priorities).
+
 | Exit status | Default: health check                         | With `--ready`                                  |
 | ----------- | --------------------------------------------- | ----------------------------------------------- |
 | `0`         | Query succeeded and the supervisor is healthy | Healthy and `admission.ready` is exactly `true` |
@@ -2117,6 +2128,77 @@ Supervisor records are trusted only when journald supplies
 `_SYSTEMD_USER_UNIT=buildlimits-supervisor.service`; adapter records are
 self-reported. Journal rate limits and retention can lose history, and the raw
 `journalctl` query above applies none of the command's trust filtering.
+
+### Journal priorities
+
+`journalctl --user --priority warning --unit 'buildlimits-*'` is the first
+check for trouble, so each fault, recovery and archive state is written at the
+syslog priority that matches its meaning. The priority annotates a record that
+already exists: no line is added, and the field vocabularies stay free of
+identifiers. A healthy host writes nothing at warning or above, and with a
+fault injected the same command shows exactly that fault.
+
+The native metric records carry the priority in journald's `PRIORITY` field.
+The tables below name each state and the priority it is written at. Every other
+state is written at info (6).
+
+| Event                   | State                                                                                                   | Priority | Meaning                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------- |
+| `cache_recovery`        | `recovery_exhaustions` > 0                                                                              | err      | A recovery step ran out of retries; an operator must act.                     |
+| `cache_recovery`        | `recovery_failures` > 0                                                                                 | err      | A recovery transaction ended with an unresolved fault.                        |
+| `cache_recovery`        | `recovery_stale_openings` > 0                                                                           | warning  | A recovery opened because a `SERVER_DRAIN` token was held past its threshold. |
+| `cache_recovery`        | `recovery_roots_deadline_stops` > 0                                                                     | warning  | The cache was stopped on the roots deadline instead of the proof.             |
+| `cache_recovery`        | `recovery_attempts` > 0                                                                                 | warning  | A recovery step failed and will be retried.                                   |
+| `cache_recovery`        | `phase` = `quiescing`                                                                                   | warning  | A recovery transaction opened.                                                |
+| `cache_recovery`        | `recovery_completions` > 0                                                                              | notice   | A recovery transaction completed.                                             |
+| `drain_progress`        | `drain_state` = `failed`                                                                                | warning  | A drain fault opened.                                                         |
+| `drain_progress`        | `drain_state` = `recovered`                                                                             | notice   | A drain fault cleared.                                                        |
+| `server_drain_released` | always                                                                                                  | notice   | Tokens held for detached work were returned.                                  |
+| `health_changed`        | `health` = `unhealthy`                                                                                  | warning  | Admission is blocked by an unhealthy state.                                   |
+| `cache_reachability`    | `reachable` = `0`                                                                                       | warning  | The cache became unreachable and builds compile directly.                     |
+| `pool_failure`          | always                                                                                                  | warning  | The token pool failed to read, return or poll a token.                        |
+| `internal_error`        | always                                                                                                  | err      | The control loop failed and the supervisor is draining.                       |
+| `accept_pressure`       | `accept_state` = `paused`                                                                               | warning  | The listener paused for descriptor pressure.                                  |
+| `accept_pressure`       | `accept_state` = `resume_failed`                                                                        | err      | The listener could not be resumed.                                            |
+| `request_finished`      | `reason` = `launch_failed`                                                                              | err      | The supervisor could not place a compiler group in a scope.                   |
+| `cache_quiesce`         | `quiesce_outcome` = `refused`, `timed_out`                                                              | warning  | A live cache could not be stopped at start-up.                                |
+| `outcome_store`         | `store_reason` = `corrupt`, `save_failed`, `seal_failed`, `unreadable`                                  | err      | The outcome store cannot be read or written.                                  |
+| `outcome_store`         | `store_reason` = `archive_backlog`, `clock_skew`, `salt_unavailable`, `version_mismatch`                | warning  | The outcome store is degraded but still writing.                              |
+| `archive_run`           | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                      | warning  | The archive run did not complete.                                             |
+| `archive_run`           | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable` | warning  | The archive run met a fault, even if the run itself completed.                |
+| `retention_run`         | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                      | warning  | The retention run did not complete.                                           |
+| `retention_run`         | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable` | warning  | The retention run met a fault, even if the run itself completed.              |
+
+An `unsettled` archive run warns every time it happens, because one run cannot
+know whether the previous one was also unsettled; a repeat shows as repeated
+warnings on consecutive nights. The archiver's own report still ends with
+`status: failed` for the same run.
+
+The diagnostic lines the supervisor writes to standard error take the same
+priority through a leading `<N>` that systemd reads when standard error is its
+journal stream. A terminal or a redirected file never shows the prefix.
+
+| Line                                                                               | Priority |
+| ---------------------------------------------------------------------------------- | -------- |
+| `cache recovery needs operator action: ...`                                        | err      |
+| `drain requires operator action: ...` (mandatory guidance)                         | err      |
+| `internal error; draining before exit: ...`                                        | err      |
+| `group <id>: ...` when placement or release failed                                 | err      |
+| `<trigger> recovery of the managed cache: ...`                                     | warning  |
+| `cache recovery: <fault>`                                                          | warning  |
+| `cache recovery: stopping the managed cache with compiler roots still visible ...` | warning  |
+| a reclaim that could not complete after an interrupted recovery                    | warning  |
+| `holding tokens ...` and the other drain fault lines                               | warning  |
+| `drain recovery is pending automatically; ...` (fallback guidance)                 | warning  |
+| `unhealthy: ...; draining before exit`                                             | warning  |
+| `request accept pressure: ...`                                                     | warning  |
+| the cache-unreachable line, `... ; compiling directly`                             | warning  |
+| a stray kache process outside every admitted scope                                 | warning  |
+| the release line that returned tokens held for detached work                       | notice   |
+| a cache reachable again, or a stray process cleared                                | notice   |
+
+[ADR 015](adrs/adr-0015-fault-priorities-in-the-journal.md) records the
+decision and the states deliberately left at info.
 
 ## Change the capacity or disable admission
 

@@ -10,6 +10,8 @@ import sys
 import typing as typ
 from pathlib import Path
 
+from buildlimits.journal_priority import Priority, line_prefix
+
 if typ.TYPE_CHECKING:
     from buildlimits.effects import Exit
     from buildlimits.requesters import Pending
@@ -20,6 +22,7 @@ def log(
     *,
     stream: typ.TextIO | None = None,
     priority_prefix: str = "",
+    priority: Priority = Priority.INFO,
 ) -> None:
     """Write one diagnostic line for the journal.
 
@@ -33,16 +36,26 @@ def log(
         error when ``None``.
     priority_prefix : str
         The leading syslog priority a journal stream parses, empty for a line
-        the operator should see at the default priority.
+        the operator should see at the default priority. A caller that has
+        already resolved the prefix, such as the routine-line writer, passes
+        it here and ``priority`` is ignored.
+    priority : Priority
+        The priority of a fault or recovery line. It becomes a prefix only when
+        the destination is systemd's journal stream, so a terminal or a file
+        never shows a literal ``<4>``. The default writes no prefix.
 
     Examples
     --------
     >>> log("cache recovery: stopping")  # doctest: +SKIP
     build-limits-supervisor: cache recovery: stopping
+    >>> log("recovery failed", priority=Priority.ERR)  # doctest: +SKIP
+    <3>build-limits-supervisor: recovery failed
     """
+    destination = sys.stderr if stream is None else stream
+    prefix = priority_prefix or line_prefix(priority, destination)
     print(
-        f"{priority_prefix}build-limits-supervisor: {message}",
-        file=sys.stderr if stream is None else stream,
+        f"{prefix}build-limits-supervisor: {message}",
+        file=destination,
         flush=True,
     )
 
@@ -59,14 +72,14 @@ class Journal:
 
     stream: typ.TextIO | None = None
 
-    def write(self, message: str) -> None:
+    def write(self, message: str, *, priority: Priority = Priority.INFO) -> None:
         """Write one diagnostic line, discarding an unwritable stream.
 
         Only ``OSError`` is discarded, matching the drain command's previous
         failure boundary. Any other write failure still propagates unchanged.
         """
         with contextlib.suppress(OSError):
-            log(message, stream=self.stream)
+            log(message, stream=self.stream, priority=priority)
 
 
 def admitted_line(entry: Pending, *, cached: bool, cache_name: str = "sccache") -> str:

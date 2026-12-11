@@ -5,15 +5,21 @@ The command fetches the status document through
 :func:`buildlimits.status_render.render` or as raw JSON. Its exit status says
 whether the supervisor answered and is healthy. The optional ``--ready``
 contract additionally reports whether admission can make progress.
+
+The supervisor cannot see a failed archive or watchdog unit, so the command
+also asks the user manager for failed buildlimits units and pending jobs, and
+reports them beside the supervisor's own state. They are information, not
+health: they never change the exit status, which remains the supervisor's.
 """
 
 import json
 import sys
 import typing as typ
 
-from buildlimits import status_client
+from buildlimits import status_client, unit_faults
 from buildlimits.document_cli import document_parser
 from buildlimits.status_render import render
+from buildlimits.status_render_units import unit_lines
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -29,7 +35,8 @@ _READY_HELP = (
 
 def main(
     argv: cabc.Sequence[str] | None = None,
-    query: cabc.Callable[[], dict[str, object]] = status_client.query,
+    query: cabc.Callable[[], dict[str, object]] | None = None,
+    units: unit_faults.UnitReader | None = None,
 ) -> int:
     """Print the supervisor's status.
 
@@ -37,8 +44,13 @@ def main(
     ----------
     argv : Sequence[str] | None
         Command-line arguments; ``sys.argv[1:]`` when ``None``.
-    query : Callable[[], dict[str, object]]
-        Fetches the status document.
+    query : Callable[[], dict[str, object]] | None
+        Fetches the status document; the supervisor's socket when ``None``.
+    units : Callable[[], UnitReading] | None
+        Reads the failed buildlimits units from the user manager. ``None``
+        means the real manager when ``query`` is also the real one, and no
+        reading when a test injected ``query``, so a test double for the
+        supervisor never reaches the machine's own units.
 
     Returns
     -------
@@ -54,13 +66,29 @@ def main(
         help=_READY_HELP,
     )
     options = parser.parse_args(argv)
+    read_units = units
+    if query is None:
+        query = status_client.query
+        read_units = unit_faults.read_units if units is None else units
     try:
         state = query()
     except status_client.StatusQueryError as error:
         print(f"build-limits-status: {error}", file=sys.stderr)
+        # A dead supervisor is when its failed neighbours matter most.
+        if read_units is not None:
+            _print_unit_faults(read_units)
         return 1
+    if read_units is not None:
+        state["units"] = unit_faults.as_document(read_units())
     print(json.dumps(state, indent=2) if options.json else render(state))
     return _ready_exit(state) if options.ready else (0 if state.get("healthy") else 1)
+
+
+def _print_unit_faults(read_units: unit_faults.UnitReader) -> None:
+    """Name failed units on standard error when the supervisor cannot answer."""
+    document = {"units": unit_faults.as_document(read_units())}
+    for line in unit_lines(document):
+        print(f"build-limits-status: {line}", file=sys.stderr)
 
 
 def _ready_exit(state: dict[str, object]) -> int:

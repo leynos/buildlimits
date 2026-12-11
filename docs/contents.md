@@ -75,6 +75,10 @@
   records the version 5 timing and correlation fields, the decision and
   availability boundaries, the attempt correlation identity, and the replay and
   reporting contract behind issue #69.
+- [ADR 015: fault priorities in the journal](adrs/adr-0015-fault-priorities-in-the-journal.md)
+  records why each fault, recovery and archive state is written at a syslog
+  priority through the records that already exist, and the states left at info,
+  for issue #110.
 
 ## Conventions
 

@@ -12,6 +12,7 @@ import typing as typ
 
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.journal import log
+from buildlimits.journal_priority import Priority
 from buildlimits.timing import SYSTEM_CLOCK
 
 if typ.TYPE_CHECKING:
@@ -133,7 +134,8 @@ class DrainLoop:
             with contextlib.suppress(OSError):
                 log(
                     f"internal error; draining before exit: {type(error).__name__} "
-                    f"errno={getattr(error, 'errno', None)}"
+                    f"errno={getattr(error, 'errno', None)}",
+                    priority=Priority.ERR,
                 )
         if self.failures > MAX_INTERNAL_FAILURES and self.recovery_action is None:
             self.recovery_action = (
@@ -141,7 +143,10 @@ class DrainLoop:
                 "until existing compiler work drains. Do not restart active groups."
             )
             with contextlib.suppress(OSError):
-                log(f"drain requires operator action: {self.recovery_action}")
+                log(
+                    f"drain requires operator action: {self.recovery_action}",
+                    priority=Priority.ERR,
+                )
         try:
             fail_health("internal error; draining before exit")
         except Exception:  # ruff: ignore[blind-except] - failed termination effects cannot release tokens.
