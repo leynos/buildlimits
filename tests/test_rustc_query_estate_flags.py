@@ -44,13 +44,20 @@ def test_every_capture_declares_provenance_and_a_covering_test() -> None:
     """Each capture records where it came from, its pre-fix result and its test."""
     names = [capture["name"] for capture in _CAPTURES]
     assert len(set(names)) == len(names), "capture names are unique"
-    assert "production" not in _CAPTURE_DOCUMENT["_provenance"].split(".")[0], (
-        "the provenance note must not claim production captures"
-    )
+    assert _CAPTURE_DOCUMENT["_provenance"], "the document explains provenance"
     for capture in _CAPTURES:
-        assert capture["kind"] in {"local-flagged", "local-baseline"}, capture["name"]
+        kinds = {"local-flagged", "local-baseline", "production"}
+        assert capture["kind"] in kinds, capture["name"]
+        is_production = capture["kind"] == "production"
+        assert capture["name"].startswith("rohga-") is is_production, (
+            f"{capture['name']} is labelled by its source"
+        )
         assert capture["provenance"], capture["name"]
         assert capture["current_exempt"] is True, capture["name"]
+        assert capture["role"] in {"regression", "control"}, capture["name"]
+        assert (capture["role"] == "control") is capture["pre_fix_exempt"], (
+            f"{capture['name']}: only probes already exempt before the fix are controls"
+        )
         covering = globals().get(capture["covering_test"])
         assert callable(covering), f"{capture['name']} names a missing test"
         assert "capture" in covering.pytestmark[0].args[0], "test is parametrized"
@@ -61,7 +68,8 @@ def test_captures_agree_with_their_recorded_pre_fix_result() -> None:
     for capture in _CAPTURES:
         bare = _is_bare_probe(capture["argv"])
         assert capture["pre_fix_exempt"] is bare, capture["name"]
-        assert (capture["kind"] == "local-baseline") is bare, capture["name"]
+        if capture["kind"] != "production":
+            assert (capture["kind"] == "local-baseline") is bare, capture["name"]
 
 
 def _is_bare_probe(argv: list[str]) -> bool:
