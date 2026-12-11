@@ -11,6 +11,7 @@ from outcome_result_waits import WRITER_WAIT_SECONDS as WRITER_WAIT_SECONDS
 from outcome_result_waits import wait_for_records as wait_for_records
 from outcome_result_waits import wait_for_results as wait_for_results
 from outcome_result_waits import wait_for_snapshot as wait_for_snapshot
+from outcome_result_waits import worker_state
 from outcome_store_clock import FIXED_NOW as _NOW
 from outcome_test_helpers import window_summary as window_summary
 
@@ -55,7 +56,9 @@ def wait_for_salt(
         if result is not None:
             return result
         threading.Event().wait(0.01)
-    return pytest.fail("writer did not publish its salt result")
+    return pytest.fail(
+        f"writer did not publish its salt result; {worker_state(writer)}"
+    )
 
 
 def close_writer(writer: StoreWriter, timeout: float = 2.0) -> None:
@@ -81,7 +84,9 @@ def close_writer(writer: StoreWriter, timeout: float = 2.0) -> None:
     """
     writer.close(timeout)
     if not worker_exited(writer, WRITER_WAIT_SECONDS):
-        pytest.fail("the writer worker did not stop within its bound")
+        pytest.fail(
+            f"the writer worker did not stop within its bound; {worker_state(writer)}"
+        )
 
 
 def worker_exited(writer: StoreWriter, timeout: float) -> bool:

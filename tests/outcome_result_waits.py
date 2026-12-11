@@ -8,8 +8,10 @@ first match, and ``wait_for_records`` counts acknowledged records so a
 two-row operation cannot be mistaken for a one-row one.
 """
 
+import sys
 import threading
 import time
+import traceback
 import typing as typ
 import weakref
 
@@ -27,6 +29,7 @@ __all__ = [
     "wait_for_records",
     "wait_for_results",
     "wait_for_snapshot",
+    "worker_state",
 ]
 
 WRITER_WAIT_SECONDS = 20.0
@@ -97,7 +100,10 @@ def wait_for_results(
             return tuple(observed)
         threading.Event().wait(0.01)
     _RESULT_BACKLOG[writer] = observed
-    return pytest.fail(f"writer did not report {operation} with reason {reason!r}")
+    return pytest.fail(
+        f"writer did not report {operation} with reason {reason!r}; "
+        f"{worker_state(writer)}"
+    )
 
 
 def wait_for_records(
@@ -199,7 +205,28 @@ def wait_for_snapshot(
     snapshot = writer.retention()
     while snapshot.reason == "not_loaded":
         if time.monotonic() >= deadline:
-            pytest.fail("writer did not publish a status snapshot")
+            pytest.fail(
+                f"writer did not publish a status snapshot; {worker_state(writer)}"
+            )
         time.sleep(0.01)
         snapshot = writer.retention()
     return snapshot
+
+
+def worker_state(writer: StoreWriter) -> str:
+    """Describe what a writer's worker is doing, for a failure message.
+
+    A wait that expires says the writer did not answer, not why. Naming the
+    call the worker is parked in, or that it has exited, separates a stalled
+    file operation from a worker that died and from a lost answer.
+
+    Returns
+    -------
+    str
+        That the worker has exited, or the stack it is running.
+    """
+    thread = writer._thread
+    frame = sys._current_frames().get(thread.ident) if thread.ident else None
+    if frame is None:
+        return "the worker has exited"
+    return "the worker is running:\n" + "".join(traceback.format_stack(frame))

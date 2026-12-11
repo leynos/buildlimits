@@ -13,7 +13,7 @@ import time
 import typing as typ
 
 import pytest
-from outcome_result_waits import WRITER_WAIT_SECONDS
+from outcome_result_waits import WRITER_WAIT_SECONDS, worker_state
 
 from buildlimits.outcome_store import MAX_APPEND_QUEUE, StoreWriter
 
@@ -71,7 +71,10 @@ class AppendLedger:
         deadline = time.monotonic() + WRITER_WAIT_SECONDS
         while waiting > at_most:
             if time.monotonic() >= deadline:
-                pytest.fail(f"the writer left {waiting} fixture rows unanswered")
+                pytest.fail(
+                    f"the writer left {waiting} fixture rows unanswered; "
+                    f"{worker_state(self._writer)}"
+                )
             time.sleep(_APPEND_POLL_SECONDS)
             answered = self._drain()
             if answered < waiting:
