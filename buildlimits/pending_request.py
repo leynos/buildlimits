@@ -50,7 +50,7 @@ class Pending:
         The composition selected at successful admission.
     priority_class : PriorityClass
         Whether the compile gates later ones, derived once from the request's
-        own argument vector when it is recorded (ADR 014).
+        own argument vector when it is recorded (ADR 017).
     """
 
     request_id: int

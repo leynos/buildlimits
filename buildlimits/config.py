@@ -145,7 +145,7 @@ class SupervisorConfig:
         XZ compression preset from 0 (fastest) to 9 (smallest).
     admission_priority : str
         ``off`` for first-in, first-out admission, or ``gating`` to let
-        proc-macro and build-script compiles overtake ordinary ones (ADR 014).
+        proc-macro and build-script compiles overtake ordinary ones (ADR 017).
     priority_max_bypass : int
         How many times a request may be overtaken before it is protected;
         inert while ``admission_priority`` is ``off``.

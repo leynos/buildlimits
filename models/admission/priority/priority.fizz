@@ -1,6 +1,6 @@
 ---
 # W1's priority half: the waiting queue's order, bounded bypass and queue
-# progress for issue #109 (ADR 014, RFC 0002 section 3B). The coupling and
+# progress for issue #109 (ADR 017, RFC 0002 section 3B). The coupling and
 # transaction halves are untouched. Admission is transcribed to one token and a
 # queue of up to three requests, because the bound is a property of the order in
 # which the queue is served, and a pool of one token is the smallest that makes

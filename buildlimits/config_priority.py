@@ -2,7 +2,7 @@
 
 The switch and its bound live with the supervisor configuration, but their rules
 are about queue order rather than the cache, so they sit here beside
-``config_retention``. ADR 014 explains why the bound is a bypass count and why
+``config_retention``. ADR 017 explains why the bound is a bypass count and why
 the switch ships off.
 """
 

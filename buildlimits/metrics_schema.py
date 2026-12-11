@@ -158,7 +158,7 @@ VOCABULARIES = {
     # rather than a ``cache_path`` value, so ``cached`` and ``direct_fallback``
     # keep their meaning in every mode and one query can count either.
     "cache_backend": frozenset({"direct", "sccache", "kache"}),
-    # The queue class of a request (ADR 014). Recorded whether or not priority
+    # The queue class of a request (ADR 017). Recorded whether or not priority
     # is on, so a before-and-after comparison can split the same field.
     "priority_class": frozenset({"gating", "ordinary"}),
     "health": frozenset({"healthy", "unhealthy", "stopping", "restarting"}),

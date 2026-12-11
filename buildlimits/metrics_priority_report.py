@@ -2,7 +2,7 @@
 
 The class is observation only: nothing here feeds back into admission. A window
 recorded before the field existed has no class on any record, and then the
-report keeps its earlier shape rather than inventing a split (ADR 014).
+report keeps its earlier shape rather than inventing a split (ADR 017).
 """
 
 import typing as typ

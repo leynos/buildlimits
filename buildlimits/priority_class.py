@@ -22,7 +22,7 @@ Notes
 Two units the issue names cannot be classified here. A build script *being
 run* is executed by Cargo directly and never reaches the rustc wrapper, and a
 library that is only a build dependency is compiled with the flags of any other
-library. See ADR 014.
+library. See ADR 017.
 """
 
 import dataclasses as dc

@@ -1,4 +1,4 @@
-# Architectural decision record (ADR) 014: priority admission for gating compiles
+# Architectural decision record (ADR) 017: priority admission for gating compiles
 
 ## Status
 

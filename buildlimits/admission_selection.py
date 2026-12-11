@@ -11,7 +11,7 @@ Why a count and not an age: the admission core is pure and has no clock, a
 count is exact, and it gives a bound a model checker can state. A request is
 bypassed at most ``max_bypass`` times, and once it has been, nothing can
 overtake it again, so it is admitted after the requests ahead of it plus at
-most ``max_bypass`` more (ADR 014, RFC 0002 invariant Q3). With
+most ``max_bypass`` more (ADR 017, RFC 0002 invariant Q3). With
 ``max_bypass`` of zero the rule is first-in, first-out.
 
 Selection changes only *which* request takes a token. Token accounting, cache

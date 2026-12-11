@@ -139,7 +139,7 @@ carry a one-third contingency over the survey estimate below.
   wiring, and the model-check tooling read.
 - [x] (2026-12-11 11:55Z) FizzBee v0.5.4 installed by `make fizzbee` into the
   shared XDG cache; the repository already has `models/` and `modelcheck/`.
-- [x] (2026-12-11) `EP-M1` ExecPlan and ADR 014 written and committed.
+- [x] (2026-12-11) `EP-M1` ExecPlan and ADR 017 written and committed.
 - [x] (2026-12-11) `EP-M2` the pure classifier
       (`buildlimits/priority_class.py`) with tests.
 - [x] (2026-12-11) `EP-M3` the bounded-bypass selection in the admission core,
@@ -284,7 +284,7 @@ No Terms of Reference exists for this repository. Upstream artefacts, at
 - RFC 0002 section 3B, bounded bypass, invariants Q1 to Q4.
 - ADR 008 (model-check tooling), ADR 009 (gauges), and the metrics schema
   contract that fields carry no identifiers.
-- New: ADR 014 (priority admission for gating compiles), written in EP-M1.
+- New: ADR 017 (priority admission for gating compiles), written in EP-M1.
 
 Requirements and gaps:
 
@@ -396,7 +396,7 @@ not bypassed more than `priority_max_bypass` times."
 ### `EP-M1` plan and decision record
 
 Write this plan and
-`docs/adrs/adr-0014-priority-admission-for-gating-compiles.md`, index the ADR in
+`docs/adrs/adr-0017-priority-admission-for-gating-compiles.md`, index the ADR in
 `docs/contents.md`. Gates: `make markdownlint nixie check-fmt`.
 
 ### `EP-M2` classifier

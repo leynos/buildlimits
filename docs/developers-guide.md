@@ -647,7 +647,7 @@ so queue order is unchanged. Otherwise the oldest preferred request is promoted
 only when every request ahead of it has been overtaken fewer than `max_bypass`
 times, and each overtaken request's count rises by one. A request at the bound
 therefore stops all later promotion, which gives RFC 0002's Q3 and RFC 0001's
-L2; ADR 014 has the induction.
+L2; ADR 017 has the induction.
 
 `buildlimits.priority_class.classify` decides whether a request is preferred.
 It reads only the `argv`, `env` and `cwd` already on the wire, and fails closed
