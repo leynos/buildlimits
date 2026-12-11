@@ -134,5 +134,6 @@
   prediction and later policy goals may apply to other backends.
 - [RFC 0003: Exempting safe rustc queries from compile
   admission](rfcs/rfc-0003-toolchain-query-admission-exemption.md) records the
-  package-cache lock hazard, the fail-closed query contract and its host
-  evidence. It replaces issue #27's reference to a nonexistent RFC path.
+  package-cache lock hazard and its measured span, the fail-closed query
+  contract and its host evidence. It replaces issue #27's reference to a
+  nonexistent RFC path.
