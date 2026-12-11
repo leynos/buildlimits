@@ -28,7 +28,7 @@ import os
 import typing as typ
 from pathlib import Path
 
-from buildlimits.journal import log
+from buildlimits.journal import Journal
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -107,7 +107,9 @@ class OomRanker:
         How many rankings have failed since the supervisor started.
     """
 
-    log: cabc.Callable[[str], None] = log
+    # ``Journal.write`` discards an unwritable stream: a closed journal must
+    # cost the build only the line, never its placement.
+    log: cabc.Callable[[str], None] = Journal().write
     failures: int = 0
 
     def rank(self, pid: int, target: int, *, group_id: str) -> bool:

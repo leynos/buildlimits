@@ -9,12 +9,14 @@ systemd acceptance scenario.
 
 import dataclasses as dc
 import selectors
+import sys
 import tempfile
 import types
 import typing as typ
 from pathlib import Path
 
 import pytest
+from broken_stream import broken_stream
 from hypothesis import given
 from hypothesis import strategies as st
 from request_helpers import launch_pending
@@ -196,3 +198,28 @@ def test_a_failed_ranking_does_not_stop_the_compile(
     assert running is not None, "an unranked compile is still admitted"
     assert "g1" in groups.running, "the group is tracked as running"
     assert ranker.calls, "the ranking was attempted"
+
+
+def test_an_unwritable_journal_does_not_fail_the_ranking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The diagnostic is best effort: a closed journal costs only the line."""
+    monkeypatch.setattr(sys, "stderr", broken_stream())
+
+    assert oom_rank.OomRanker().rank(CHILD_PID, 800, group_id="g1") is False, (
+        "a refused write is reported as unranked, never raised"
+    )
+
+
+def test_an_unwritable_journal_does_not_stop_a_placement(
+    monkeypatch: pytest.MonkeyPatch, selector: selectors.BaseSelector
+) -> None:
+    """A refused score and a closed journal still launch and register the child."""
+    groups, entry = _placed(selector, monkeypatch, _RecordingRanker())
+    groups.oom_ranker = oom_rank.OomRanker()
+    monkeypatch.setattr(sys, "stderr", broken_stream())
+
+    running = groups.place(entry, "g1", cached=False)
+
+    assert running is not None, "the placement is not aborted by the diagnostic"
+    assert groups.running["g1"] is running, "and the held child is tracked"
