@@ -160,6 +160,37 @@ def park_probes(
     return probes
 
 
+def start_cargo(
+    owned: contextlib.ExitStack,
+    world: CargoWorld,
+    environment: cabc.Mapping[str, str],
+    invocation: CargoInvocation,
+) -> ObservedProcess:
+    """Start one Cargo command with timestamped stderr.
+
+    Returns
+    -------
+    ObservedProcess
+        The running command.
+    """
+    manifest = invocation.manifest
+    name = f"{manifest.parent.name}-{invocation.subcommand[0]}"
+    return start_observed(
+        owned,
+        ObservedCommand(
+            argv=[
+                invocation.cargo,
+                *invocation.subcommand,
+                "--manifest-path",
+                str(manifest),
+            ],
+            cwd=manifest.parent,
+            environment=environment,
+            stdout_path=world.root / f"{name}.out",
+        ),
+    )
+
+
 def gated_cargo(
     owned: contextlib.ExitStack,
     world: CargoWorld,
@@ -173,24 +204,9 @@ def gated_cargo(
     ObservedProcess
         The running command with timestamped stderr.
     """
-    manifest = invocation.manifest
     environment = world.environment | {"RUSTC_WRAPPER": str(gate.script)}
     environment |= invocation.extra_environment
-    return start_observed(
-        owned,
-        ObservedCommand(
-            argv=[
-                invocation.cargo,
-                *invocation.subcommand,
-                "--manifest-path",
-                str(manifest),
-            ],
-            cwd=manifest.parent,
-            environment=environment,
-            stdout_path=world.root
-            / f"{manifest.parent.name}-{invocation.subcommand[0]}.out",
-        ),
-    )
+    return start_cargo(owned, world, environment, invocation)
 
 
 def make_gate(world: CargoWorld) -> ProbeGate:
