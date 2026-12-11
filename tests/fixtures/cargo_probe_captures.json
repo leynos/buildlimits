@@ -6,7 +6,7 @@
       "name": "estate-rustflags-stable",
       "kind": "local-flagged",
       "provenance": "local-cargo-1.100.1-logging-wrapper",
-      "description": "estate flags (-D warnings, mold link-arg, -Zthreads=8) on stable rustc",
+      "description": "estate flags (-D warnings, alternative-linker link-arg, -Zthreads=8) on stable rustc",
       "pre_fix_exempt": false,
       "current_exempt": true,
       "covering_test": "test_captured_cargo_probes_are_exempt",
