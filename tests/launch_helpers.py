@@ -46,8 +46,10 @@ def wait_reaped(child: launch.HeldChild, timeout: float = 20.0) -> int:
         Maximum polling duration in seconds. The deadline bounds a hang rather
         than measuring latency: a disposable ``/bin/true`` normally ends in
         milliseconds, but a host busy with other builds can schedule the child
-        later than a short allowance leaves room for. Twenty seconds stays below the
-        30-second per-test timeout.
+        later than a short allowance leaves room for. Twenty seconds stays below
+        the 30-second per-test timeout for a single wait. A test that waits more
+        than once must share one deadline between the waits and pass each the
+        time remaining, so the waits together stay below that timeout.
 
     Returns
     -------
