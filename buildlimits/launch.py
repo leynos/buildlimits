@@ -18,6 +18,7 @@ import os
 import resource
 import signal
 import typing as typ
+from pathlib import Path
 
 from buildlimits import descriptors
 from buildlimits.launch_setup import Setup
@@ -216,6 +217,28 @@ def spawn_held(spec: LaunchSpec) -> HeldChild:
         descriptors.close_all(remaining)
         raise
     return child
+
+
+def spawn_failure(spec: LaunchSpec, error: OSError) -> str:
+    """Describe a launch child that could not be forked, within bounds.
+
+    Parameters
+    ----------
+    spec : LaunchSpec
+        What the child would have run; only the program's file name is shown.
+    error : OSError
+        The fork or pipe failure.
+
+    Returns
+    -------
+    str
+        A bounded ASCII line naming the stage, errno and descriptor limits.
+    """
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    program = ascii(Path(spec.argv[0]).name[:160])[1:-1]
+    return (
+        f"cannot start {program}: stage=spawn errno={error.errno} nofile={soft}:{hard}"
+    )
 
 
 def read_exec_outcome(

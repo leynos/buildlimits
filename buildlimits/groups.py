@@ -8,10 +8,8 @@ only performs them and reports what the operating system did.
 
 import contextlib
 import dataclasses as dc
-import resource
 import selectors
 import typing as typ
-from pathlib import Path
 
 from buildlimits import cgroups, group_drain, kache_guard, launch
 from buildlimits.cache_backend import CacheBackend, DirectCache
@@ -28,6 +26,7 @@ from buildlimits.utc_text import utc_now
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import datetime as dt
+    from pathlib import Path
 
     from buildlimits.config import SupervisorConfig
     from buildlimits.request_labels import LabelSource
@@ -162,12 +161,7 @@ class Groups:
         except OSError as error:
             # The request's descriptors stay with it and close when the
             # caller refuses it.
-            soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-            program = ascii(Path(spec.argv[0]).name[:160])[1:-1]
-            entry.exec_error = (
-                f"cannot start {program}: stage=spawn errno={error.errno} "
-                f"nofile={soft}:{hard}"
-            )
+            entry.exec_error = launch.spawn_failure(spec, error)
             log(f"group {group_id}: {entry.exec_error}")
             self.labels.discard(group_id)
             return None
