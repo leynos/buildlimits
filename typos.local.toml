@@ -36,6 +36,15 @@ ignore = [
   # respell. Only the `uses:` reference, the backticked name and the version
   # phrase are exempt, so a bare misspelling elsewhere is still caught.
   '(?:actions/upload-artifact@|`upload-artifact`|upload-artifact v4)',
+  # The mold linker's published selector, which the estate passes in RUSTFLAGS
+  # and the Cargo probe fixtures record verbatim (issue #113). Only the
+  # compiler-driver spelling is exempt, so prose naming the linker is still
+  # checked.
+  '-fuse-ld=mold',
+  # Cargo's own appended argument, captured verbatim in the probe fixtures. It
+  # is the quoted JSON token only: sources build it as "-W" + "warnings", so
+  # bare prose misspellings are still caught.
+  '"-Wwarnings"',
 ]
 
 [files]

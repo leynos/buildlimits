@@ -106,11 +106,11 @@ _NEAR_MISS_ARGUMENTS = [
     [*cargo_probe("lib.rs")],
     [*cargo_probe("../x86_64-unknown-linux-gnu")],
     [*cargo_probe("-x86_64-unknown-linux-gnu")],
-    [*cargo_probe(), "-Zthreads=8"],
+    [*cargo_probe(), "-Zthreads=eight"],
+    [*cargo_probe(), "-Zunpretty=hir"],
     [*cargo_probe(), "--cfg", "feature=demo"],
     [*cargo_probe(), "--print=cfg"],
     [*cargo_probe(), "--crate-type", "rlib"],
-    [*cargo_probe(), "-W" + "warnings"],
     [*cargo_probe(), "-"],
     [
         *cargo_probe("x86_64-unknown-linux-gnu"),

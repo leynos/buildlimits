@@ -258,6 +258,8 @@ def _linter_argv(scenario: LinterAcceptance, manifest: Path) -> list[str]:
 def _write_toolchain(manifest: Path, toolchain: str | None) -> None:
     """Pin a fixture crate to a prebuilt driver toolchain when requested."""
     if toolchain is not None:
+        # rustup only reads `channel` inside the `[toolchain]` table; a bare
+        # key is a parse error, not a pin.
         (manifest.parent / "rust-toolchain.toml").write_text(
-            f'channel = "{toolchain}"\n'
+            f'[toolchain]\nchannel = "{toolchain}"\n'
         )

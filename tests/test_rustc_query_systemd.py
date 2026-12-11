@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from harness_processes import own_process
 from rustc_query_host_support import hold_pool
-from rustc_query_support import temporary_executable
+from rustc_query_support import cargo_probe, temporary_executable
 from systemd_harness import Harness, systemd_user_marks, wait_for
 
 pytestmark = [
@@ -34,6 +34,8 @@ if marker:
 if "-vV" in arguments:
     print("rustc 1.99.0 (fake)")
     print("host: fake-host")
+elif "--print=file-names" in arguments:
+    print("fake-target-info")
 elif "--version" in arguments or "-V" in arguments:
     print("rustc 1.99.0 (fake)")
 elif any(argument == "--emit" or argument.startswith("--emit=") for argument in arguments):
@@ -48,6 +50,16 @@ import sys
 
 os.execv(sys.argv[1], sys.argv[1:])
 """
+
+
+# Cargo's target-information probe as it arrives with the estate's RUSTFLAGS
+# (issue #113): lint levels, an alternative-linker argument and a nightly thread count.
+_BASE_PROBE = cargo_probe("x86_64-unknown-linux-gnu")
+_ESTATE_PROBE = (
+    *_BASE_PROBE[:4],
+    *("-D", "warnings", "-Clink-arg=-fuse-ld=mold", "-Zthreads=8"),
+    *_BASE_PROBE[4:],
+)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -103,8 +115,13 @@ def _assert_queries_are_exempt(
 ) -> None:
     """Require recognized direct and workspace-driver queries to bypass tokens."""
     queries = (
-        ("rustc", (str(scenario.rustc), "-vV"), {}),
-        ("clippy-driver", (str(scenario.clippy), str(scenario.rustc), "-vV"), {}),
+        ("rustc", (str(scenario.rustc), "-vV"), {}, b"rustc 1.99.0"),
+        (
+            "clippy-driver",
+            (str(scenario.clippy), str(scenario.rustc), "-vV"),
+            {},
+            b"rustc 1.99.0",
+        ),
         (
             "dylint-driver",
             (str(scenario.dylint), str(scenario.rustc), "-vV"),
@@ -112,9 +129,31 @@ def _assert_queries_are_exempt(
                 "RUSTC_WORKSPACE_WRAPPER": str(scenario.dylint),
                 "DYLINT_RUSTFLAGS": "",
             },
+            b"rustc 1.99.0",
+        ),
+        (
+            "rustc-estate-probe",
+            (str(scenario.rustc), *_ESTATE_PROBE),
+            {},
+            b"fake-target-info",
+        ),
+        (
+            "clippy-estate-probe",
+            (str(scenario.clippy), str(scenario.rustc), *_ESTATE_PROBE),
+            {},
+            b"fake-target-info",
+        ),
+        (
+            "dylint-estate-probe",
+            (str(scenario.dylint), str(scenario.rustc), *_ESTATE_PROBE),
+            {
+                "RUSTC_WORKSPACE_WRAPPER": str(scenario.dylint),
+                "DYLINT_RUSTFLAGS": "",
+            },
+            b"fake-target-info",
         ),
     )
-    for name, argv, extra_env in queries:
+    for name, argv, extra_env, expected in queries:
         marker = scenario.harness.work / f"{name}-query.json"
         process = own_process(
             owned,
@@ -129,7 +168,7 @@ def _assert_queries_are_exempt(
         elapsed = time.monotonic() - started
         assert process.returncode == 0, (stdout, stderr)
         assert elapsed < 2.0, f"{name} query took {elapsed:.3f}s"
-        assert b"rustc 1.99.0" in stdout, (name, stdout, stderr)
+        assert expected in stdout, (name, stdout, stderr)
         assert marker.exists(), f"{name} reached the fake rustc"
         cgroup = json.loads(marker.read_text())["cgroup"]
         assert scenario.harness.compilers_slice not in cgroup, cgroup

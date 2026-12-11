@@ -29,6 +29,12 @@ CLEAN_COMPILER_ENVIRONMENT = (
 )
 
 
+# The flags the estate's builds carry in ``RUSTFLAGS`` (issue #113). Cargo
+# appends them to its target-information probe, so host acceptance must run
+# with them to exercise the real argument vectors.
+ESTATE_RUSTFLAGS = "-D warnings -Clink-arg=-fuse-ld=mold"
+
+
 def first_dylint_library(library_path: str) -> Path | None:
     """Return a prebuilt Dylint shared library from caller search paths.
 

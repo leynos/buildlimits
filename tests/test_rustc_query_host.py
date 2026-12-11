@@ -16,6 +16,7 @@ from rustc_query_host_checks import (
 )
 from rustc_query_host_observations import record_observation, result_evidence
 from rustc_query_host_support import (
+    ESTATE_RUSTFLAGS,
     ObservedCommand,
     caller_dylint_library,
     cargo_environment,
@@ -69,6 +70,9 @@ def _assert_metadata_probes_complete(
     assert result.status == 0, result_evidence(result, entries)
     assert version and all(entry["status"] == 0 for entry in version), entries
     assert target_info and all(entry["status"] == 0 for entry in target_info), entries
+    assert all("-Clink-arg=-fuse-ld=mold" in entry["argv"] for entry in target_info), (
+        "the probes carried the estate's RUSTFLAGS"
+    )
     assert "--no-deps" not in command, "metadata must resolve the full graph"
     status = harness.status()
     assert status["held"] == harness.slots and not status["queued"], status
@@ -93,7 +97,9 @@ def test_cold_cargo_metadata_finishes_while_every_slot_is_held(
         harness.start()
         shim, timing_log = install_timing_shim(harness)
         manifest = dependency_free_crate(harness.work / "metadata", "metadata_probe")
-        environment = cargo_environment(harness, shim, timing_log)
+        environment = cargo_environment(
+            harness, shim, timing_log, extra={"RUSTFLAGS": ESTATE_RUSTFLAGS}
+        )
         release, barriers = hold_pool(owned, harness)
         command = [
             str(cargo_path),
@@ -151,7 +157,7 @@ def test_clippy_resolution_and_second_metadata_pass_while_compile_waits(
             command_prefix=["clippy", "--offline"],
             command_suffix=[],
             tool_versions=versions,
-            extra_environment=None,
+            extra_environment={"RUSTFLAGS": ESTATE_RUSTFLAGS},
             toolchain=None,
             queue_timeout=180,
             completion_timeout=240,
@@ -193,6 +199,7 @@ def test_dylint_resolution_and_second_metadata_pass_while_compile_waits(
             command_suffix=["--", "--offline"],
             tool_versions=versions,
             extra_environment={
+                "RUSTFLAGS": ESTATE_RUSTFLAGS,
                 "DYLINT_DRIVER_PATH": str(driver_root),
                 "DYLINT_LIBRARY_PATH": library_path,
             },
