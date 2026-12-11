@@ -38,6 +38,33 @@ class RequestEvidence:
     marker: MarkerEvidence
 
 
+type KacheVerdict = typ.Literal[
+    "hit", "miss", "kache_ambiguous", "kache_evidence_missing", "kache_unmapped"
+]
+"""What the join of kache's event log decided for one request (ADR 014 D8)."""
+
+
+@dc.dataclass(frozen=True, slots=True)
+class KacheEvidence:
+    """The two facts the supervisor verifies about one kache request.
+
+    Attributes
+    ----------
+    exit : ExitEvidence
+        How the group ended, as for :class:`RequestEvidence`.
+    verdict : KacheVerdict
+        A label the event log supports one to one, or the closed reason it
+        does not.
+    """
+
+    exit: ExitEvidence
+    verdict: KacheVerdict
+
+
+type AnyEvidence = RequestEvidence | KacheEvidence
+"""The evidence one request-labelled group can end with."""
+
+
 @dc.dataclass(frozen=True, slots=True)
 class RequestLabel:
     """The closed classification of one request."""
@@ -70,8 +97,29 @@ def _request(result: outcome_vocabulary.CacheResult) -> RequestLabel:
     return RequestLabel(result, "none", "request")
 
 
+def _label_kache(evidence: KacheEvidence) -> RequestLabel:
+    """Label a kache request from its exit and the event-log verdict.
+
+    The argv class is not consulted: kache caches ``bin`` and incremental
+    requests that sccache declines, so an sccache class would mislabel them.
+
+    Returns
+    -------
+    RequestLabel
+        The result and reason, attributed to the request itself.
+    """
+    if evidence.exit == "unknown":
+        return _UNKNOWN_EXIT
+    if evidence.exit == "failed":
+        return _request("failed")
+    if evidence.verdict in {"hit", "miss"}:
+        return _request(evidence.verdict)
+    return RequestLabel("unattributed", evidence.verdict, "none")
+
+
 def label_request(
-    parser_class: outcome_parser.ParserClass, evidence: RequestEvidence
+    parser_class: outcome_parser.ParserClass,
+    evidence: RequestEvidence | KacheEvidence,
 ) -> RequestLabel:
     """Map the argv class, exit and shim evidence to one label.
 
@@ -86,8 +134,8 @@ def label_request(
     ----------
     parser_class : ParserClass
         The argv parser's prediction for the request.
-    evidence : RequestEvidence
-        The verified exit and shim evidence.
+    evidence : RequestEvidence | KacheEvidence
+        The verified exit and shim or event-log evidence.
 
     Returns
     -------
@@ -103,6 +151,8 @@ def label_request(
     >>> label_request("cacheable", RequestEvidence("ok", "unreported")).reason
     'shim_unreported'
     """
+    if isinstance(evidence, KacheEvidence):
+        return _label_kache(evidence)
     if evidence.exit == "unknown":
         return _UNKNOWN_EXIT
     if evidence.exit == "failed":

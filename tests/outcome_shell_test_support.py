@@ -16,7 +16,7 @@ from buildlimits.outcome_retention import (
     DEFAULT_MAX_AGE_DAYS,
     LEGACY_MAX_BYTES,
 )
-from buildlimits.request_labels import NO_LABELS
+from buildlimits.request_labels import NO_LABELS, LabelSource
 from buildlimits.supervisor_outcome_setup import NullOutcomeShell, OutcomeShellPort
 from buildlimits.supervisor_outcomes import (
     OutcomeDependencies,
@@ -240,6 +240,8 @@ class OutcomeWorldOptions:
     wall_clock: cabc.Callable[[], dt.datetime] | None = None
     tracer: JournalTracer | None = None
     policy_settings: SupervisorConfig | None = None
+    labels: LabelSource = NO_LABELS
+    cache_mode: str = "sccache"
 
 
 _DEFAULT_OUTCOME_WORLD_OPTIONS = OutcomeWorldOptions()
@@ -310,7 +312,7 @@ def _world_settings(tmp_path: Path, options: OutcomeWorldOptions) -> SimpleNames
             else options.recovery_marker
         ),
         cache_outcomes="record" if options.recording else "off",
-        cache_mode="sccache",
+        cache_mode=options.cache_mode,
         # The status retention section derives its limits from these fields,
         # so the fake settings must carry a complete policy.
         cache_outcomes_max_age_days=_policy_value(
@@ -362,11 +364,10 @@ def make_outcome_world(
         admission=admission,
         server=SimpleNamespace(cache_allowed=lambda: True),
         recovery=SimpleNamespace(describe=lambda _now: {"phase": "idle"}),
-        # Production stamps an entry from this clock, so tests read the same
-        # source the shell would; labels stay off unless a test installs them.
+        # Production stamps entries from this clock; labels default to off.
         groups=SimpleNamespace(
             wall_clock=options.wall_clock or (lambda: dt.datetime.now(dt.UTC)),
-            labels=NO_LABELS,
+            labels=options.labels,
         ),
     )
     supervisor.clock = (lambda: 0.0) if options.clock is None else options.clock
@@ -394,7 +395,6 @@ def make_outcome_world(
         admission,
         metrics,
         typ.cast("PendingStatistics", selected_statistics),
-        # Cast only so callers that inject a writer own the type they passed.
         typ.cast("FakeWriter", writer),
         supervisor,
     )

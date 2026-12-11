@@ -12,7 +12,29 @@ from pathlib import Path
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-__all__ = ["coerce"]
+__all__ = ["RECORDING_ERROR", "can_record", "coerce"]
+
+RECORDING_ERROR = (
+    'cache_outcomes="record" requires cache_mode="sccache" or '
+    'cache_mode="kache" with kache_cache_dir'
+)
+
+
+def can_record(config: typ.Any) -> bool:  # ruff: ignore[any-type] - any supervisor settings object.
+    """Say whether outcome recording has an evidence source in this mode.
+
+    kache labels come from the event log in its store, so it needs the store's
+    directory; sccache needs nothing further.
+
+    Returns
+    -------
+    bool
+        ``True`` when recording is off or its evidence source is configured.
+    """
+    if config.cache_outcomes != "record":
+        return True
+    sources = {"sccache": True, "kache": config.kache_cache_dir is not None}
+    return sources.get(config.cache_mode, False)
 
 
 def coerce(annotation: object, value: object) -> object | None:

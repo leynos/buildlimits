@@ -22,11 +22,16 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from buildlimits.effects import Exit
-    from buildlimits.outcome_request_label import RequestEvidence
+    from buildlimits.outcome_request_label import AnyEvidence, RequestEvidence
 
 
 class LabelSource(typ.Protocol):
     """What :class:`~buildlimits.groups.Groups` needs from request labelling."""
+
+    @property
+    def evidence(self) -> cabc.Mapping[str, int]:
+        """Evidence channel counts, empty for shim sources."""
+        return types.MappingProxyType({})
 
     @property
     def fallbacks(self) -> cabc.Mapping[str, int]:
@@ -56,7 +61,7 @@ class LabelSource(typ.Protocol):
         """
         ...
 
-    def take(self, group_id: str, exit_: Exit | None, /) -> RequestEvidence | None:
+    def take(self, group_id: str, exit_: Exit | None, /) -> AnyEvidence | None:
         """Read one group's evidence and remove its marker, or ``None``.
 
         The marker is deleted, so the evidence can be taken once.
@@ -76,6 +81,7 @@ class NoLabels:
         The one shared instance serves every group, so the empty tally is a
         read-only view that no caller can use to gather state.
         """
+        self.evidence: cabc.Mapping[str, int] = types.MappingProxyType({})
         self.fallbacks: cabc.Mapping[str, int] = types.MappingProxyType({})
 
     def compose_and_reserve(  # ruff: ignore[unused-self]  # protocol member; pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -159,6 +165,11 @@ class RequestLabels:
         self.start = self._collector.start
         self.take = self._collector.take
         self.discard = self._collector.discard
+
+    @property
+    def evidence(self) -> cabc.Mapping[str, int]:
+        """Evidence channel counts, empty for shim sources."""
+        return types.MappingProxyType({})
 
     @property
     def fallbacks(self) -> cabc.Mapping[str, int]:

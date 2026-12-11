@@ -20,6 +20,7 @@ from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Exit
 from buildlimits.groups import Groups
 from buildlimits.outcome_record_format import OutcomeRecord
+from buildlimits.outcome_request_label import RequestEvidence
 from buildlimits.sccache import ManagedSccache
 from buildlimits.supervisor_outcome_setup import GroupEnding
 
@@ -126,7 +127,7 @@ def test_groups_collect_evidence_for_a_labelled_group_only(
 
     evidence = groups.labels.take("g7", Exit(code=0))
 
-    assert evidence is not None, "the labelled group has evidence"
+    assert isinstance(evidence, RequestEvidence), "the labelled group has evidence"
     assert (evidence.exit, evidence.marker) == ("ok", "probes_only"), evidence
     assert groups.labels.take("g8", Exit(code=0)) is None, "g8 was not labelled"
 

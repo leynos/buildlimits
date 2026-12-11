@@ -39,7 +39,7 @@ def scope_unit(group_id: str, process_id: int) -> str:
     return f"{cgroups.SCOPE_PREFIX}{process_id}-{group_id}{cgroups.SCOPE_SUFFIX}"
 
 
-def _exit_evidence(exit_: Exit | None) -> ExitEvidence:
+def exit_evidence(exit_: Exit | None) -> ExitEvidence:
     """Classify an ending without inventing a status.
 
     Returns
@@ -137,7 +137,7 @@ class MarkerCollector:
             _marker_name(group_id, self._process_id),
             scope_unit(group_id, self._process_id),
         )
-        return RequestEvidence(exit=_exit_evidence(exit_), marker=_evidence_from(read))
+        return RequestEvidence(exit=exit_evidence(exit_), marker=_evidence_from(read))
 
     def discard(self, group_id: str) -> None:
         """Forget a group that never ran, removing any marker it was given."""

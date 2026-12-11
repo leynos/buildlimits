@@ -171,3 +171,57 @@ jobs:
 
       - name: Run the real-sccache checks
         run: make test-sccache-host
+
+  # ADR 014 D9 labels kache requests from the event log kache itself writes, so
+  # this job drives a real daemon and client for each verified release through
+  # `make test-kache-host`. Each release tarball is verified against a checksum
+  # pinned here, not one fetched beside it.
+  kache-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '1.2.2'
+            sha256: 'f2f6555dee50945c2a90a7fb793c2084a00cc6459d08ac2306d38d905064321b'
+          - version: '2.0.0-rc.1'
+            sha256: '2ed2e4228e6adb86382eb4d34a3c4e3305ddfc86963b05f73d9626f39d034bcd'
+    env:
+      KACHE_VERSION: ${{ matrix.version }}
+      KACHE_SHA256: ${{ matrix.sha256 }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.14'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+
+      - name: Install pinned kache
+        run: |
+          archive="kache-x86_64-unknown-linux-musl.tar.gz"
+          curl --fail --silent --show-error --location \
+            --output "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/kunobi-ninja/kache/releases/download/v${KACHE_VERSION}/${archive}"
+          echo "${KACHE_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          mkdir -p "${RUNNER_TEMP}/kache-bin"
+          # 2.x ships a client and an engine; 1.x ships the one binary.
+          tar --extract --gzip --file "${RUNNER_TEMP}/${archive}" \
+            --directory "${RUNNER_TEMP}/kache-bin"
+          echo "${RUNNER_TEMP}/kache-bin" >> "$GITHUB_PATH"
+
+      - name: Check the installed version
+        run: kache --version | grep --fixed-strings "${KACHE_VERSION}"
+
+      - name: Install code
+        run: make build
+
+      - name: Run the real-kache checks
+        run: make test-kache-host

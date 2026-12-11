@@ -11,7 +11,7 @@ import typing as typ
 
 import pytest
 from harness_units import manager_env
-from systemd_harness import Harness, HarnessOptions, kill_group, wait_for
+from systemd_harness import Harness, HarnessOptions, KacheSettings, kill_group, wait_for
 
 from buildlimits.outcome_record_format import OutcomeRecord, StoreRecord, WindowSummary
 
@@ -70,12 +70,14 @@ def replay_report(
 class OutcomeWorld:
     """One isolated record-mode supervisor and its completed fixture requests."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, is_kache: bool = False) -> None:
         """Create only owned harness state; the background starts its units."""
-        self.harness = Harness(
-            2,
-            cached=True,
-            options=HarnessOptions(cache_outcomes="record"),
+        self.is_kache = is_kache
+        options = HarnessOptions(cache_outcomes="record")
+        self.harness = (
+            Harness(2, kache=KacheSettings(enabled=True), options=options)
+            if is_kache
+            else Harness(2, cached=True, options=options)
         )
         self.processes: list[subprocess.Popen[bytes]] = []
         self.old_compile_requests = 0
@@ -90,8 +92,18 @@ class OutcomeWorld:
     def start(self) -> None:
         """Start the real user units and wait for the initial statistics baseline."""
         self.harness.configure_fake_cache()
+        if self.is_kache:
+            # The kache unit is not wrapped, so give it the isolated state home
+            # explicitly or it would write the operator's own outcome store.
+            self.harness.unit_env["XDG_STATE_HOME"] = str(self.harness.state_home)
         self.harness.start()
-        if not wait_for(self._has_baseline, timeout=20):
+        # kache has no statistics reading to await, but a row needs the store's
+        # salt, which arrives on a tick, so wait for the store to exist.
+        if self.is_kache and not wait_for(
+            lambda: self.harness.outcome_store() is not None, timeout=20
+        ):
+            pytest.fail(self.harness.journal())
+        if not self.is_kache and not wait_for(self._has_baseline, timeout=20):
             pytest.fail(self.harness.journal())
 
     def _has_baseline(self) -> bool:

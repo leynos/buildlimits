@@ -21,6 +21,7 @@ process that merely exists.
 """
 
 import contextlib
+import datetime as dt
 import json
 import os
 import pathlib
@@ -152,7 +153,48 @@ def compile_with(argv: list[str], env: cabc.Mapping[str, str]) -> int:
         The compiler's exit status.
     """
     _leak_daemon(env)
-    return subprocess.run(argv, check=False).returncode
+    result = env.get("FAKE_KACHE_RESULT", "miss")
+    code = 0 if result.endswith("hit") else subprocess.run(argv, check=False).returncode
+    record_events(argv, env, result)
+    return code
+
+
+def record_events(argv: list[str], env: cabc.Mapping[str, str], result: str) -> None:
+    """Append the event the real client would write for this request.
+
+    The real client logs one JSON object per request to ``events.jsonl`` in its
+    runtime directory, which is the store. A miss names the files it rebuilt; a
+    hit names none. ``silent`` writes nothing, and ``hit_twice`` writes the hit
+    twice, standing in for a second writer the supervisor did not admit.
+
+    Parameters
+    ----------
+    argv : list[str]
+        The compiler's argument vector, from which the crate and directory are
+        read as the real client does.
+    env : Mapping[str, str]
+        The wrapper's environment, naming the store in ``KACHE_CACHE_DIR``.
+    result : str
+        ``miss``, ``local_hit``, ``hit_twice``, ``error`` or ``silent``.
+    """
+    store = env.get("KACHE_CACHE_DIR")
+    if not store or result == "silent":
+        return
+    name = next(
+        (a.partition("=")[2] for a in argv if a.startswith("--crate-name=")), ""
+    )
+    out = argv[argv.index("--out-dir") + 1] if "--out-dir" in argv else ""
+    event: dict[str, typ.Any] = {
+        "ts": dt.datetime.now(dt.UTC).isoformat(),
+        "crate_name": name,
+        "result": "local_hit" if result.endswith("hit") else result,
+    }
+    if result == "miss":
+        event["rebuilt_paths"] = [f"{out}/lib{name}.rlib"]
+    line = json.dumps(event) + "\n"
+    pathlib.Path(store).mkdir(parents=True, exist_ok=True)
+    with pathlib.Path(store, "events.jsonl").open("a", encoding="utf-8") as log:
+        log.write(line * (2 if result == "hit_twice" else 1))
 
 
 def _leak_daemon(env: cabc.Mapping[str, str]) -> None:

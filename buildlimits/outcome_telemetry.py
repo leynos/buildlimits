@@ -5,6 +5,8 @@ import typing as typ
 from buildlimits.outcome_recorder_types import QueryFinished, QueryStarted
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from buildlimits.metrics import MetricsPort
     from buildlimits.outcome_recorder_types import Outputs
     from buildlimits.tracing import JournalTracer
@@ -18,7 +20,21 @@ _READING_COUNTERS = (
     "readings_failed",
     "child_samples_taken",
     "child_sample_failures",
+    "kache_events_unclaimed",
+    "kache_events_malformed",
+    "kache_log_resyncs",
+    "kache_events_overflow",
+    "kache_log_read_errors",
 )
+
+_EVIDENCE_FIELDS = {
+    "unclaimed": "kache_events_unclaimed",
+    "malformed": "kache_events_malformed",
+    "resyncs": "kache_log_resyncs",
+    "overflow": "kache_events_overflow",
+    "read_errors": "kache_log_read_errors",
+}
+"""The event-log tail's cumulative counts and the summary field of each."""
 
 
 class _QuerySpanPort(typ.Protocol):
@@ -62,6 +78,7 @@ class OutcomeTelemetry:
         self._pending: dict[str, int] = dict.fromkeys(_READING_COUNTERS, 0)
         self._last_label: tuple[str, str] | None = None
         self._next_summary_at: float | None = None
+        self._seen_evidence: dict[str, int] = {}
 
     def publish(self, outputs: Outputs) -> None:
         """Publish completed outcome events, reasons and query transitions."""
@@ -101,6 +118,21 @@ class OutcomeTelemetry:
         """
         self._pending["readings_skipped"] += 1
         self._transition("gate_reason", reason)
+
+    def evidence(self, counts: cabc.Mapping[str, int]) -> None:
+        """Add what the event-log tail counted since the last call.
+
+        The tail's counts are cumulative; the summary event carries each
+        interval's change so a report's totals add up without double counting.
+
+        Examples
+        --------
+        Counts of 2 then 5 report 2 and then 3.
+        """
+        for name, field in _EVIDENCE_FIELDS.items():
+            total = counts.get(name, 0)
+            self._pending[field] += max(0, total - self._seen_evidence.get(name, 0))
+            self._seen_evidence[name] = total
 
     def child_sample(self, *, failed: bool) -> None:
         """Accumulate one full-emit sampling success or failure."""

@@ -87,6 +87,15 @@ def _label_clause(section: cabc.Mapping[str, object]) -> str:
             f"{name} {count}" for name, count in sorted(fallbacks.items())
         )
         clause += f", window fallbacks: {shown}"
+    evidence = section.get("label_evidence")
+    if isinstance(evidence, dict):
+        seen = ", ".join(
+            f"{name} {count}"
+            for name, count in sorted(evidence.items())
+            if isinstance(count, int) and count and name != "events"
+        )
+        if seen:
+            clause += f", kache log: {seen}"
     return clause
 
 

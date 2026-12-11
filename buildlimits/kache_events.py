@@ -1,0 +1,227 @@
+"""Tail kache's ``events.jsonl`` within fixed bounds (ADR 014 D8).
+
+kache appends one JSON object per request to ``<runtime dir>/events.jsonl``.
+This module reads that log incrementally and keeps a bounded buffer of what it
+saw for :mod:`buildlimits.kache_join` to claim. It never rereads consumed bytes,
+never waits for a writer, and treats every irregularity as missing evidence:
+a truncated or rotated log is read again from the top, a partial last line
+waits for its newline, a malformed or overlong line is counted and skipped, and
+a read error leaves the buffer as it was.
+"""
+
+import collections
+import datetime as dt
+import json
+import re
+import typing as typ
+
+from buildlimits.kache_join import KacheEvent
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    import os
+    from pathlib import Path
+
+MAX_READ_BYTES = 1 << 20
+"""The most one refresh reads, so a flood cannot stall a request's end."""
+
+MAX_LINE_BYTES = 1 << 16
+"""The longest line accepted; a longer one is dropped whole."""
+
+MAX_EVENTS = 4096
+"""The most unclaimed events kept; the oldest is dropped past it."""
+
+_UNMAPPED = "unmapped"
+"""The result given to an event whose own result or time was unreadable."""
+
+_FRACTION = re.compile(r"(\.\d{6})\d+")
+
+_COUNTS = (
+    "events",
+    "malformed",
+    "resyncs",
+    "overflow",
+    "unclaimed",
+    "read_errors",
+)
+
+
+def _epoch(text: object) -> float | None:
+    """Read an RFC 3339 time, discarding nanoseconds Python cannot hold.
+
+    Returns
+    -------
+    float | None
+        Seconds since the epoch, or ``None`` when the text is not a time.
+    """
+    if not isinstance(text, str):
+        return None
+    try:
+        return dt.datetime.fromisoformat(_FRACTION.sub(r"\1", text)).timestamp()
+    except ValueError:
+        return None
+
+
+def parse_event(line: str, *, seen_at: float = 0.0) -> KacheEvent | None:
+    """Read one log line as an event, or ``None`` when it names no crate.
+
+    An event that names a crate but lacks a readable result or time is kept
+    with the result ``unmapped`` (and ``seen_at`` as its time), because it is
+    evidence that something wrote in the window that the join must not skip.
+
+    Parameters
+    ----------
+    line : str
+        One line of the log.
+    seen_at : float
+        The time to use when the event carries none.
+
+    Returns
+    -------
+    KacheEvent | None
+        The event, or ``None`` for an unjoinable line.
+
+    Examples
+    --------
+    >>> line = '{"crate_name": "c", "result": "miss", "ts": "2026-01-01T00:00:00Z"}'
+    >>> parse_event(line).result
+    'miss'
+    >>> parse_event("not json") is None
+    True
+    """
+    try:
+        document = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(document, dict):
+        return None
+    name = document.get("crate_name")
+    if not isinstance(name, str) or not name:
+        return None
+    result = document.get("result")
+    moment = _epoch(document.get("ts"))
+    paths = document.get("rebuilt_paths")
+    key = document.get("cache_key")
+    return KacheEvent(
+        name,
+        result if isinstance(result, str) and moment is not None else _UNMAPPED,
+        seen_at if moment is None else moment,
+        tuple(p for p in paths if isinstance(p, str))
+        if isinstance(paths, list)
+        else (),
+        key if isinstance(key, str) else None,
+    )
+
+
+class EventTail:
+    """An incremental reader of one kache event log."""
+
+    def __init__(
+        self,
+        path: Path,
+        *,
+        max_read: int = MAX_READ_BYTES,
+        max_events: int = MAX_EVENTS,
+        max_line: int = MAX_LINE_BYTES,
+    ) -> None:
+        """Start at the end of an existing log, or at the top of a future one."""
+        self._path = path
+        self._max_read = max_read
+        self._max_line = max_line
+        self._buffer: collections.deque[KacheEvent] = collections.deque(
+            maxlen=max_events
+        )
+        self.counts: dict[str, int] = dict.fromkeys(_COUNTS, 0)
+        self.offset = 0
+        self._inode: int | None = None
+        self.is_caught_up = True
+        try:
+            status = path.stat()
+        except OSError:
+            return
+        self._inode = status.st_ino
+        self.offset = status.st_size
+
+    @property
+    def events(self) -> tuple[KacheEvent, ...]:
+        """The unclaimed events, oldest first."""
+        return tuple(self._buffer)
+
+    def read_new(self, *, seen_at: float = 0.0) -> None:
+        """Read what has been appended since the last refresh, within bounds."""
+        try:
+            status = self._path.stat()
+        except FileNotFoundError:
+            return
+        except OSError:
+            self.counts["read_errors"] += 1
+            return
+        self._follow(status)
+        try:
+            with self._path.open("rb") as handle:
+                handle.seek(self.offset)
+                chunk = handle.read(self._max_read)
+        except OSError:
+            self.counts["read_errors"] += 1
+            return
+        self.is_caught_up = self.offset + len(chunk) >= status.st_size
+        self._consume(chunk, seen_at)
+
+    def _follow(self, status: os.stat_result) -> None:
+        """Rewind when the log is new, replaced or shorter than the offset."""
+        if self._inode is None:
+            self.offset = 0
+        elif self._is_replaced(status):
+            self.counts["resyncs"] += 1
+            self.offset = 0
+        self._inode = status.st_ino
+
+    def _is_replaced(self, status: os.stat_result) -> bool:
+        """Say whether the file at the path is no longer the one being read.
+
+        Returns
+        -------
+        bool
+            ``True`` for a new inode or a file shorter than the offset.
+        """
+        return status.st_ino != self._inode or status.st_size < self.offset
+
+    def _consume(self, chunk: bytes, seen_at: float) -> None:
+        """Split a chunk into whole lines and advance past exactly those."""
+        end = chunk.rfind(b"\n") + 1
+        if end == 0:
+            # No newline in a whole bounded read: past the cap it is garbage,
+            # below it the writer simply has not finished the line.
+            if len(chunk) >= self._max_line:
+                self.counts["malformed"] += 1
+                self.offset += len(chunk)
+            return
+        self.offset += end
+        for raw in chunk[:end].splitlines():
+            self._take(raw, seen_at)
+
+    def _take(self, raw: bytes, seen_at: float) -> None:
+        """Buffer one line as an event, or count it as malformed."""
+        if len(raw) > self._max_line:
+            self.counts["malformed"] += 1
+            return
+        event = parse_event(raw.decode("utf-8", "replace"), seen_at=seen_at)
+        if event is None:
+            self.counts["malformed"] += 1
+            return
+        if len(self._buffer) == self._buffer.maxlen:
+            self.counts["overflow"] += 1
+        self._buffer.append(event)
+        self.counts["events"] += 1
+
+    def claim(self, events: cabc.Iterable[KacheEvent]) -> None:
+        """Remove events a request has consumed."""
+        for event in events:
+            if event in self._buffer:
+                self._buffer.remove(event)
+
+    def prune_before(self, moment: float) -> None:
+        """Drop events older than ``moment``, counting each as unclaimed."""
+        while self._buffer and self._buffer[0].at < moment:
+            self._buffer.popleft()
+            self.counts["unclaimed"] += 1

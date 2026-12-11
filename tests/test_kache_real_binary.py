@@ -176,19 +176,31 @@ def _artefacts(output_dir: Path) -> dict[str, bytes]:
     return {path.name: path.read_bytes() for path in sorted(output_dir.iterdir())}
 
 
+def _installation(
+    tmp_path: Path,
+) -> tuple[str, dict[str, str], Path, SupervisorConfig]:
+    """Locate kache and write the fixture source, environment and settings.
+
+    Returns
+    -------
+    tuple[str, dict[str, str], Path, SupervisorConfig]
+        The client path, its environment, the source file and the settings.
+    """
+    executable = shutil.which("kache")
+    assert executable is not None, "kache_host_marks must check binary availability"
+    source = tmp_path / "fixture.rs"
+    source.write_text("pub fn fixture() -> usize { 42 }\n", encoding="utf-8")
+    environment = _base_environment(tmp_path, _toolchain(tmp_path))
+    return executable, environment, source, _settings(executable, environment, tmp_path)
+
+
 def test_real_kache_serves_a_health_checked_cacheable_compilation(
     tmp_path: Path,
 ) -> None:
     """A real kache deployment caches a group the supervisor composed."""
-    executable = shutil.which("kache")
-    assert executable is not None, "kache_host_marks must check binary availability"
-    toolchain_bin = _toolchain(tmp_path)
-    source = tmp_path / "fixture.rs"
-    source.write_text("pub fn fixture() -> usize { 42 }\n", encoding="utf-8")
+    executable, environment, source, settings = _installation(tmp_path)
     output_dir = tmp_path / "out"
     output_dir.mkdir()
-    environment = _base_environment(tmp_path, toolchain_bin)
-    settings = _settings(executable, environment, tmp_path)
     backend = Kache(
         settings.kache_executable, settings.kache_socket, settings.kache_cache_dir
     )
