@@ -35,7 +35,7 @@ def plan(
     )
 
 
-def wait_reaped(child: launch.HeldChild, timeout: float = 10.0) -> int:
+def wait_reaped(child: launch.HeldChild, timeout: float = 20.0) -> int:
     """Poll an owned child until it ends or the bounded deadline expires.
 
     Parameters
@@ -46,7 +46,8 @@ def wait_reaped(child: launch.HeldChild, timeout: float = 10.0) -> int:
         Maximum polling duration in seconds. The deadline bounds a hang rather
         than measuring latency: a disposable ``/bin/true`` normally ends in
         milliseconds, but a host busy with other builds can schedule the child
-        later than a one-second allowance leaves room for.
+        later than a short allowance leaves room for. Twenty seconds stays below the
+        30-second per-test timeout.
 
     Returns
     -------
@@ -91,7 +92,7 @@ def outcome(child: launch.HeldChild) -> tuple[int, str | None]:
             msg = "the launch owns an error channel"
             raise AssertionError(msg)
         message = _setup_outcome(child)
-        status = wait_reaped(child, timeout=10)
+        status = wait_reaped(child)
         return os.waitstatus_to_exitcode(status), message
     finally:
         if not child.reaped:

@@ -33,7 +33,13 @@ def _open_fds() -> set[int]:
     return {int(entry.name) for entry in Path("/proc/self/fd").iterdir()}
 
 
-def _wait_readable(fd: int | None, timeout: float = 1.0) -> None:
+# ``select`` returns the moment the child writes or exits, so the bound only
+# names a child that never runs. A forked child must be scheduled before it can
+# exec, and on a loaded host that took longer than the one second this had.
+_CHILD_WAIT_SECONDS = 20.0
+
+
+def _wait_readable(fd: int | None, timeout: float = _CHILD_WAIT_SECONDS) -> None:
     """Block until a descriptor is readable, or fail the test."""
     assert fd is not None, "the child still has its error pipe"
     ready, _, _ = select.select([fd], [], [], timeout)
@@ -163,7 +169,7 @@ def test_close_closes_remaining_descriptors(tmp_path: Path) -> None:
     child = launch.spawn_held(spec)
     try:
         child.release()
-        wait_reaped(child, timeout=10)
+        wait_reaped(child)
         errors_fd = child.errors
         assert errors_fd is not None, "the error pipe is still open before close"
         assert errors_fd in _open_fds(), "the error descriptor is open"
