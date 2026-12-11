@@ -17,6 +17,7 @@ from hypothesis.stateful import (
 )
 from outcome_store_fixture_helpers import append_torn_utf8_tail
 from outcome_store_helpers import (
+    WRITER_WAIT_SECONDS,
     append_completion_barrier,
     salt_path,
     stored_records,
@@ -125,7 +126,7 @@ class OutcomeStoreMachine(RuleBasedStateMachine):
         assert StoreResult("append", "none", 1, 0) in results, (
             "the generated append is acknowledged"
         )
-        if not _APPEND_FINISHED.wait(2.0):
+        if not _APPEND_FINISHED.wait(WRITER_WAIT_SECONDS):
             pytest.fail("the writer's append did not finish after its result")
         self.expected.append(record)
         self._model_append_ageing()

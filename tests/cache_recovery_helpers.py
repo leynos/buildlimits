@@ -160,6 +160,9 @@ class CacheState:
     # The mutable gauge cell a machine-level test drives, when it has one.
     snapshot: list[Counts] | None = None
     calls: list[list[str]] = dc.field(default_factory=list)
+    # What the scripted control group's ``cgroup.procs`` currently holds, so a
+    # query that finds the service unchanged does not rewrite the file.
+    settled_members: str = ""
 
     @property
     def verbs(self) -> list[str]:
@@ -192,6 +195,7 @@ class CacheState:
         self.group = group
         group.mkdir(parents=True, exist_ok=True)
         (group / "cgroup.procs").write_text("")
+        self.settled_members = ""
 
 
 def refusing_runner(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -221,10 +225,18 @@ def _requested(argv: cabc.Sequence[str], verb: str) -> bool:
 
 
 def _settle(state: CacheState) -> None:
-    """Keep the scripted control group consistent with the service state."""
-    if state.group is not None:
-        members = f"{LIVE_PID}\n" if state.active else ""
+    """Keep the scripted control group consistent with the service state.
+
+    The file is rewritten only when the service changes. Every query settles
+    it, a recovery test makes thousands of them, and each rewrite truncates the
+    file, an open that waits behind unrelated writes on a busy host.
+    """
+    if state.group is None:
+        return
+    members = f"{LIVE_PID}\n" if state.active else ""
+    if members != state.settled_members:
         (state.group / "cgroup.procs").write_text(members)
+        state.settled_members = members
 
 
 def runner_for(state: CacheState) -> ManagerRunner:

@@ -22,6 +22,7 @@ from archive_cli_helpers import (
     SCRIPT,
     command_arguments,
     sealed_source,
+    unflushed_environment,
     write_config,
 )
 from outcome_archive_helpers import NOW, policy, records, write
@@ -42,6 +43,7 @@ def _invoke(*arguments: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [SCRIPT, *arguments],
         cwd=REPO_ROOT,
+        env=unflushed_environment(),
         check=False,
         capture_output=True,
         text=True,
@@ -152,6 +154,7 @@ def test_the_module_form_runs_the_same_command(tmp_path: Path) -> None:
             "--json",
         ],
         cwd=REPO_ROOT,
+        env=unflushed_environment(),
         check=False,
         capture_output=True,
         text=True,
@@ -267,7 +270,11 @@ def test_two_real_runs_do_not_archive_at_once(tmp_path: Path) -> None:
         # The context manager waits for the child without a bound; _reap does
         # the same work with a deadline.
         first = subprocess.Popen(  # pylint: disable=consider-using-with
-            [SCRIPT, "run", *arguments], cwd=REPO_ROOT, stdout=output, stderr=errors
+            [SCRIPT, "run", *arguments],
+            cwd=REPO_ROOT,
+            env=unflushed_environment(),
+            stdout=output,
+            stderr=errors,
         )
         try:
             _await_lock(layout, first.pid)

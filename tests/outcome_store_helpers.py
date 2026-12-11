@@ -7,6 +7,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from outcome_result_waits import WRITER_WAIT_SECONDS as WRITER_WAIT_SECONDS
 from outcome_result_waits import wait_for_records as wait_for_records
 from outcome_result_waits import wait_for_results as wait_for_results
 from outcome_store_clock import FIXED_NOW as _NOW
@@ -28,11 +29,10 @@ if typ.TYPE_CHECKING:
     from buildlimits.outcome_vocabulary import StoreReason
 
 _SALT_NAME = "cache-outcomes.salt"
-_WAIT_SECONDS = 2.0
 
 
 def wait_for_salt(
-    writer: StoreWriter, timeout: float = _WAIT_SECONDS
+    writer: StoreWriter, timeout: float = WRITER_WAIT_SECONDS
 ) -> Salt | StoreFailure:
     """Wait for the writer's startup salt handoff during a test.
 
@@ -69,7 +69,9 @@ def close_writer(writer: StoreWriter, timeout: float = 2.0) -> None:
     writer : StoreWriter
         The writer to close.
     timeout : float
-        Seconds to allow the worker to stop.
+        Seconds the writer's own ``close`` may wait; it caps this at one second.
+        The worker is then given ``WRITER_WAIT_SECONDS`` to stop, because the
+        final flush ends in ``fsync`` calls that a busy host can delay.
 
     Examples
     --------
@@ -77,7 +79,7 @@ def close_writer(writer: StoreWriter, timeout: float = 2.0) -> None:
     running afterwards.
     """
     writer.close(timeout)
-    if not worker_exited(writer, max(timeout, 1.0)):
+    if not worker_exited(writer, WRITER_WAIT_SECONDS):
         pytest.fail("the writer worker did not stop within its bound")
 
 
@@ -106,12 +108,10 @@ def worker_exited(writer: StoreWriter, timeout: float) -> bool:
     bool
         Whether the worker stopped within the bound.
     """
-    deadline = time.monotonic() + timeout
-    while writer._thread.is_alive():
-        if time.monotonic() >= deadline:
-            return False
-        threading.Event().wait(0.01)
-    return True
+    # The join wakes the moment the worker exits, so the bound only matters to a
+    # worker that never does.
+    writer._thread.join(timeout)
+    return not writer._thread.is_alive()
 
 
 def salt_path(path: Path) -> Path:

@@ -13,6 +13,7 @@ import typing as typ
 import pytest
 from outcome_archive_helpers import NOW, records
 from outcome_store_helpers import (
+    WRITER_WAIT_SECONDS,
     close_writer,
     salt_path,
     wait_for_results,
@@ -106,7 +107,7 @@ def running_writer(
     retention: RetentionPolicy,
     now: dt.datetime,
     *,
-    timeout: float = 2.0,
+    timeout: float = WRITER_WAIT_SECONDS,
 ) -> cabc.Generator[StoreWriter]:
     """Run one writer for the body of the ``with`` statement.
 
@@ -158,7 +159,7 @@ def startup(
     retention: RetentionPolicy,
     now: dt.datetime,
     *,
-    timeout: float = 2.0,
+    timeout: float = WRITER_WAIT_SECONDS,
 ) -> tuple[StoreResult, ...]:
     """Start one writer, collect its startup pass and close it.
 

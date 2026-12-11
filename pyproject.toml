@@ -643,6 +643,8 @@ ignore_names = [
     "pytest_collection_modifyitems",
     "teardown",
     "descriptor_leak_guard",
+    # pytest runs this autouse session fixture by request; no test names it.
+    "unflushed_disk",
     # pytest runs this autouse fixture by request; no test names it.
     "_append_completion_barrier",
     # Vulture cannot resolve quoted cast types imported only for type checks.

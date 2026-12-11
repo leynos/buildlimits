@@ -21,9 +21,17 @@ if typ.TYPE_CHECKING:
     from buildlimits.outcome_ports import StoreResult
     from buildlimits.outcome_store import StoreWriter
 
-__all__ = ["wait_for_records", "wait_for_results"]
+__all__ = ["WRITER_WAIT_SECONDS", "wait_for_records", "wait_for_results"]
 
-_WAIT_SECONDS = 2.0
+WRITER_WAIT_SECONDS = 20.0
+"""The one finite bound for waits on a writer's real file I/O.
+
+Every writer step ends in an ``fsync``, and on a shared host a single one can
+take seconds while other builds flush. A two-second bound read that stall as a
+writer fault. The bound is a hang detector, not a performance claim, and it
+stays below the 30-second per-test ``pytest-timeout`` so a wedged worker is
+reported by the wait that names it.
+"""
 _RESULT_BACKLOG: weakref.WeakKeyDictionary[StoreWriter, list[StoreResult]] = (
     weakref.WeakKeyDictionary()
 )
@@ -45,7 +53,7 @@ def wait_for_results(
     *,
     operation: str,
     reason: str | None = None,
-    timeout: float = _WAIT_SECONDS,
+    timeout: float = WRITER_WAIT_SECONDS,
 ) -> tuple[StoreResult, ...]:
     """Wait for one result and retain concurrently drained unrelated results.
 

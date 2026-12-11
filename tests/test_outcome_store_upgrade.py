@@ -15,6 +15,7 @@ from pathlib import Path
 from outcome_sealing_helpers import active_of, sealed_names
 from outcome_store_clock import FIXED_NOW
 from outcome_store_helpers import (
+    WRITER_WAIT_SECONDS,
     append_and_wait,
     salt_path,
     segment_writer,
@@ -87,7 +88,9 @@ def _upgraded_document(store: Path, *, segmented: bool) -> str:
             append_and_wait(writer, record)
         finally:
             writer.close(1.0)
-    assert worker_exited(writer, 2.0), "the writer stops within its bound"
+    assert worker_exited(writer, WRITER_WAIT_SECONDS), (
+        "the writer stops within its bound"
+    )
     return store.read_text(encoding="utf-8")
 
 

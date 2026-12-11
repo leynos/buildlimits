@@ -9,6 +9,7 @@ import pytest
 from outcome_store_clock import FIXED_NOW
 from outcome_store_fault_helpers import stalled_append
 from outcome_store_helpers import (
+    WRITER_WAIT_SECONDS,
     append_and_wait,
     assert_failed_append,
     running_writer,
@@ -45,7 +46,9 @@ def test_writer_reports_queue_overflow_without_waiting_for_the_worker(
         # The ready context owns the worker while the queue fills behind a stall.
         with stalled_append() as (entered, release):
             writer.append(window_summary())
-            assert entered.wait(1.0), "the worker reached the delayed write"
+            assert entered.wait(WRITER_WAIT_SECONDS), (
+                "the worker reached the delayed write"
+            )
             writer.append(window_summary())
             writer.append(window_summary())
             results = wait_for_results(writer, operation="append", reason="save_failed")

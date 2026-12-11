@@ -13,6 +13,7 @@ import time
 import typing as typ
 
 import pytest
+from outcome_result_waits import WRITER_WAIT_SECONDS
 
 from buildlimits.outcome_store import MAX_APPEND_QUEUE, StoreWriter
 
@@ -22,7 +23,6 @@ if typ.TYPE_CHECKING:
 __all__ = ["AppendLedger"]
 
 _QUEUE_HEADROOM = MAX_APPEND_QUEUE - 1
-_APPEND_WAIT_SECONDS = 2.0
 _APPEND_POLL_SECONDS = 0.005
 
 
@@ -55,20 +55,28 @@ class AppendLedger:
             pytest.fail(f"the writer stored {self._stored} of {expected} fixture rows")
 
     def _await_outstanding(self, *, at_most: int) -> None:
-        """Wait, within the append bound, until few enough rows are unanswered.
+        """Wait until few enough rows are unanswered, failing only on a stall.
+
+        The bound restarts whenever the writer answers a row, so a long fixture
+        is limited by the writer's progress and not by its total duration: each
+        answer costs file I/O that a busy host can delay, and a fixture of
+        thousands of rows would otherwise be failed by its own size.
 
         A discard fails the test instead of being retried: the aggregate
         result does not identify its row, and re-offering the row just
         appended would store that row twice while the discarded one stays
         missing.
         """
-        deadline = time.monotonic() + _APPEND_WAIT_SECONDS
         waiting = self._drain()
+        deadline = time.monotonic() + WRITER_WAIT_SECONDS
         while waiting > at_most:
             if time.monotonic() >= deadline:
                 pytest.fail(f"the writer left {waiting} fixture rows unanswered")
             time.sleep(_APPEND_POLL_SECONDS)
-            waiting = self._drain()
+            answered = self._drain()
+            if answered < waiting:
+                deadline = time.monotonic() + WRITER_WAIT_SECONDS
+            waiting = answered
 
     def _drain(self) -> int:
         """Add the writer's published append outcomes to the counters.

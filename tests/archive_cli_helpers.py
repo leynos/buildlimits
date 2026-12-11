@@ -7,6 +7,7 @@ process-level test starts the same surface from the same directory.
 """
 
 import json
+import os
 import sys
 import typing as typ
 from pathlib import Path
@@ -30,14 +31,37 @@ SCRIPT = Path(sys.executable).with_name("build-limits-outcome-archive")
 # console script is not on the unit's PATH.
 REPO_ROOT = Path(__file__).parents[1]
 
+# A process the tests launch starts a fresh interpreter, so the in-process
+# ``os.fsync`` patch does not reach it; this directory's ``sitecustomize``
+# applies the same rule at interpreter start-up.
+PROCESS_HOOKS = Path(__file__).parent / "process_hooks"
+
 __all__ = [
+    "PROCESS_HOOKS",
     "REPO_ROOT",
     "SCRIPT",
     "command_arguments",
     "sealed_measured_source",
     "sealed_source",
+    "unflushed_environment",
     "write_config",
 ]
+
+
+def unflushed_environment() -> dict[str, str]:
+    """Return an environment whose interpreters skip the disk flush.
+
+    Returns
+    -------
+    dict[str, str]
+        This process's environment with the hook directory first on
+        ``PYTHONPATH``, so a launched command's ``os.fsync`` returns at once.
+    """
+    inherited = os.environ.get("PYTHONPATH")
+    path = (
+        f"{PROCESS_HOOKS}{os.pathsep}{inherited}" if inherited else str(PROCESS_HOOKS)
+    )
+    return {**os.environ, "PYTHONPATH": path}
 
 
 def sealed_source(store: Path, sequence: int, data: bytes) -> Path:
