@@ -1,0 +1,240 @@
+"""Drive the package-cache knock-on scenario against a held supervisor pool.
+
+One real Cargo (the *holder*) is parked inside the probe that runs while it
+owns ``.package-cache``. With every compile token held, a second, unrelated
+Cargo (the *waiter*) is started and blocks on the lock. The holder's probe is
+then released through the adapter. If the adapter queues the probe, the waiter
+is stuck behind the compile queue; if the adapter exempts it, both finish while
+the pool is still full (issue #115).
+"""
+
+import dataclasses as dc
+import time
+import typing as typ
+
+from package_cache_scenario import (
+    CargoInvocation,
+    CargoWorld,
+    make_gate,
+    park_probes,
+    start_cargo,
+    stderr_text,
+)
+from rustc_query_host_checks import finish_barriers, require
+from rustc_query_host_support import (
+    ESTATE_RUSTFLAGS,
+    ObservedProcess,
+    ProcessResult,
+    cargo_environment,
+    hold_pool,
+)
+from systemd_harness import Harness, wait_for
+
+if typ.TYPE_CHECKING:
+    import contextlib
+    from pathlib import Path
+
+    from package_cache_probe_gate import ParkedProbe, ProbeGate
+
+LOCK_WAIT_MARKER = "waiting for file lock on package cache"
+"""Cargo's own words when it blocks on ``.package-cache``."""
+PARK_SECONDS = 60
+FINISH_SECONDS = 90
+
+_CONTROL_SOURCE = """#!{python}
+import os
+import sys
+from pathlib import Path
+
+from buildlimits.adapter import run
+from buildlimits.adapter_invocation import Invocation
+from buildlimits.toolchain_env import toolchain_environment
+
+argv = sys.argv[1:]
+env = toolchain_environment(argv, os.environ, str(Path.cwd()))
+sys.exit(run(Invocation(argv, True, env)))
+"""
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Rig:
+    """The running supervisor, Cargo world and gate one scenario shares."""
+
+    owned: contextlib.ExitStack
+    harness: Harness
+    world: CargoWorld
+    gate: ProbeGate
+    environment: dict[str, str]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class KnockOn:
+    """What the two Cargo processes did while the pool stayed full."""
+
+    held_probe: ParkedProbe
+    both_finished_while_pool_held: bool
+    pool_status: dict[str, typ.Any]
+    holder: ProcessResult
+    waiter: ProcessResult
+    waiter_blocked_seconds: float
+
+
+def install_unexempted_adapter(harness: Harness, python: str) -> Path:
+    """Write an adapter entry point that admits every probe, as before #31.
+
+    Parameters
+    ----------
+    harness : Harness
+        Supplies the work directory.
+    python : str
+        Interpreter written into the script's shebang.
+
+    Returns
+    -------
+    Path
+        An executable that sends its argv through compile admission without
+        consulting the query exemption.
+    """
+    script = harness.work / "admit-everything"
+    script.write_text(_CONTROL_SOURCE.format(python=python))
+    script.chmod(0o755)
+    return script
+
+
+def build_rig(
+    owned: contextlib.ExitStack, harness: Harness, world: CargoWorld, target: Path
+) -> Rig:
+    """Wire Cargo's compiler wrapper to the gate, then to ``target``.
+
+    Parameters
+    ----------
+    owned : ExitStack
+        Owns every process the scenario starts.
+    harness : Harness
+        The running one-slot supervisor.
+    world : CargoWorld
+        The isolated Cargo home, registry and two crates.
+    target : Path
+        The executable each released probe runs: the shipped adapter, or the
+        unexempted control.
+
+    Returns
+    -------
+    Rig
+        The shared scenario state.
+    """
+    gate = make_gate(world)
+    environment = cargo_environment(
+        harness,
+        gate.script,
+        harness.work / "unused-timing.jsonl",
+        extra={
+            "CARGO_HOME": str(world.cargo_home),
+            "RUSTFLAGS": ESTATE_RUSTFLAGS,
+            "PROBE_GATE_TARGET": str(target),
+        },
+    )
+    return Rig(owned, harness, world, gate, environment)
+
+
+def _cargo(
+    rig: Rig,
+    subcommand: tuple[str, ...],
+    manifest: Path,
+    *,
+    is_gated: bool = True,
+) -> ObservedProcess:
+    """Start Cargo, with or without the gated compiler wrapper.
+
+    Returns
+    -------
+    ObservedProcess
+        The running command.
+    """
+    environment = {
+        name: value
+        for name, value in rig.environment.items()
+        if is_gated or name != "RUSTC_WRAPPER"
+    }
+    invocation = CargoInvocation("cargo", subcommand, manifest)
+    return start_cargo(rig.owned, rig.world, environment, invocation)
+
+
+def park_lock_holder(rig: Rig) -> tuple[ObservedProcess, ParkedProbe]:
+    """Start the first Cargo and park it inside the probe run under the lock.
+
+    Returns
+    -------
+    tuple[ObservedProcess, ParkedProbe]
+        The holder and its still-parked probe.
+    """
+    holder = _cargo(rig, ("metadata", "--format-version", "1"), rig.world.unresolved)
+    probes = park_probes(
+        holder,
+        rig.gate,
+        rig.world.cargo_home,
+        until=lambda probe: probe.package_cache_held,
+    )
+    require(
+        condition=bool(probes) and probes[-1].package_cache_held,
+        message=f"no probe parked under the lock: {probes}\n{stderr_text(holder)}",
+    )
+    return holder, probes[-1]
+
+
+def start_blocked_waiter(rig: Rig) -> ObservedProcess:
+    """Start an unrelated Cargo with no wrapper and wait until it blocks.
+
+    Returns
+    -------
+    ObservedProcess
+        A ``cargo fetch`` blocked on ``.package-cache``.
+    """
+    waiter = _cargo(rig, ("fetch",), rig.world.locked, is_gated=False)
+    require(
+        condition=wait_for(
+            lambda: LOCK_WAIT_MARKER in stderr_text(waiter).casefold(), PARK_SECONDS
+        ),
+        message=f"the waiter never blocked on the lock:\n{stderr_text(waiter)}",
+    )
+    return waiter
+
+
+def run_knock_on(rig: Rig, dwell: float) -> KnockOn:
+    """Hold the pool, block a waiter on the lock, then release the holder's probe.
+
+    Parameters
+    ----------
+    rig : Rig
+        The shared scenario state.
+    dwell : float
+        Longest to wait, after the probe is released, for both Cargo commands
+        to finish with the pool still full.
+
+    Returns
+    -------
+    KnockOn
+        The observations, taken after the pool has been released and drained.
+    """
+    holder, held_probe = park_lock_holder(rig)
+    release, barriers = hold_pool(rig.owned, rig.harness)
+    waiter = start_blocked_waiter(rig)
+    released_at = time.monotonic()
+    rig.gate.release(held_probe)
+    both_finished = wait_for(
+        lambda: holder.process.poll() is not None and waiter.process.poll() is not None,
+        dwell,
+    )
+    pool_status = rig.harness.status()
+    release.touch()
+    holder_result = holder.finish(FINISH_SECONDS)
+    waiter_result = waiter.finish(FINISH_SECONDS)
+    finish_barriers(barriers)
+    return KnockOn(
+        held_probe=held_probe,
+        both_finished_while_pool_held=both_finished,
+        pool_status=pool_status,
+        holder=holder_result,
+        waiter=waiter_result,
+        waiter_blocked_seconds=waiter_result.ended - released_at,
+    )
