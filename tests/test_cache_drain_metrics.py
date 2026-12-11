@@ -4,6 +4,7 @@ import typing as typ
 
 import pytest
 
+from buildlimits import server_release
 from buildlimits.admission import Group, GroupState, ReturnToken
 from buildlimits.cache_backend import DrainObservation
 from buildlimits.sccache import LiveCacheWorkError, SccacheError
@@ -61,7 +62,8 @@ def test_due_cache_probe_counts_only_real_attempts_and_successful_recovery(
 ) -> None:
     """Live cached work is pending while unknown accounting remains a fault."""
     error, state, recovered, failures = case
-    cache = ScriptedCache([error, DrainObservation(0, is_verified_empty=False)])
+    idle = DrainObservation(0, is_verified_empty=False)
+    cache = ScriptedCache([error, idle, idle])
     supervisor.server.server = typ.cast("DetachedCacheBackend", cache)
     assert supervisor.server.release_drained_tokens() == [], (
         "unaccounted work retains tokens"
@@ -78,14 +80,20 @@ def test_due_cache_probe_counts_only_real_attempts_and_successful_recovery(
     )
     assert cache.calls == 1, "a skipped probe cannot manufacture an attempt"
     monkeypatch.setattr(supervisor.server.drain, "next_poll", 3.0)
-    assert supervisor.server.release_drained_tokens() == [ReturnToken(b"a")], (
-        "a reading with no visible work releases the token"
+    assert supervisor.server.release_drained_tokens() == [], (
+        "a first reading with no visible work starts the settle period"
     )
     records = _progress(metric_sink)
     assert records[-1]["BUILD_LIMITS_DRAIN_STATE"] == recovered, (
         "only an actual non-pending success can report recovery"
     )
     assert cache.calls == len(records) == 2, "one observation per actual cache probe"
+    settled = 3.0 + server_release.RELEASE_SETTLE_SECONDS
+    monkeypatch.setattr(supervisor.server, "clock", lambda: settled)
+    assert supervisor.server.release_drained_tokens() == [ReturnToken(b"a")], (
+        "a settled reading with no visible work releases the token"
+    )
+    assert cache.calls == 3, "the settled release is one more actual probe"
     assert "secret" not in str(records), "cache fault messages never become labels"
 
 

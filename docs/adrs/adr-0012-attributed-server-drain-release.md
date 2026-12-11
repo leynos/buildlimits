@@ -283,7 +283,9 @@ key on `drain_fault_kind`, `server_drain` and the recovery outlook.
   the owner both compile, so a spare slot does not make the release harmless.
   On a saturated host every owner normally has its own tree, which is the case
   the rule targets. The admission property test models every running cached
-  group as owning a compile, so it does not explore this case.
+  group as owning a compile, so it does not explore this case. The addendum
+  below closes the transient form of this case, in which the owner's compile
+  appears within seconds, and leaves the sustained form documented here.
   `tests/test_server_release_properties.py` checks the release count,
   oldest-first order, monotonicity and coverage over a generated range, and the
   regression test in `tests/test_admission_server_drain.py` pins the
@@ -341,3 +343,87 @@ per-group knowledge. That is the strongest statement the server supports, and
 the residual window is documented rather than hidden behind the word
 "accounted". The stop remains the only proof that no accepted request can start
 work, which is why the transaction and start-up still require it.
+
+## Addendum: a surplus must settle before it releases (2026-12-07)
+
+[Issue #104](https://github.com/leynos/buildlimits/issues/104) reported a
+server-drain token returned while its group's orphaned compiler kept running.
+The admission Molecule scenario in dev-env-rocky starts one build, waits for
+its blocking compiler to spawn in the server, kills the build, and only then
+starts the next. Twice it ended with two compiler roots visible and one of two
+tokens held.
+
+The visible count did not lag. `proc_trees.count_children` reads the server's
+control group synchronously, and the fixture's compiler writes its own PID
+marker, so the first build's orphan was visible before the build was killed.
+The release came from the capacity rule itself. While the first group, `g1`,
+waited in `SERVER_DRAIN`, the second, `g2`, had been admitted and its request
+accepted by the server, but its compiler was still waiting to spawn. One
+reading in that window saw one tree and one cached `RUNNING` owner, so `g2` was
+credited with the orphan and `g1`'s token returned. A release is never
+revisited, so when `g2`'s compiler appeared and `g2` was killed in turn, only
+`g2`'s token remained to cover two trees. This is the second known risk above,
+triggered by a gap that lasted less than a second.
+
+### Decision
+
+A live reading alone no longer returns a token. `server_release.settled`
+returns a group that `releasable` selects only once every successful reading for
+`RELEASE_SETTLE_SECONDS` (five seconds) has selected it;
+`DrainState.settling_since` records, for each such group, when its unbroken run
+of selections began. A reading that does not select a group ends its run, and a
+failed reading ends every run, because an unknown load is not a low one. The
+rule still releases the oldest selected groups first: a group still settling
+holds back every newer group behind it, for at most the settle period.
+
+A verified stopped-and-empty reading releases at once. That reading is the
+strict proof that no accepted request can start work, so a settle period would
+only delay `build-limits-recover` and the automatic transaction without adding
+evidence.
+
+While held tokens are only settling, the drain command neither records a
+retention nor clears the standing fault. Recording one would install a
+live-work fault with a root count that may be zero, which is the starvation
+trigger's prompt proof and would stop a cache that attribution is about to
+release from. Clearing one would break the continuous live-work run that the
+staleness trigger measures, so a count oscillating around the owners could
+postpone that fallback for ever. Keeping the last classification preserves
+liveness: a surplus that holds returns its token after the settle period, and a
+surplus that keeps breaking leaves the live-work fault standing until the
+staleness trigger opens the transaction, whose verified stop releases
+everything at once.
+
+The period is a fixed constant, like the recovery thresholds, not an operator
+setting. Five one-second readings comfortably cover a request accepted just
+before a reading spawning its compiler, and an orphan that has really finished
+still returns its token within seconds.
+
+### Options rejected
+
+- **Ignore readings taken soon after a group entered `SERVER_DRAIN`.** The
+  misattributing reading need not be close to `g1`'s entry: what matters is when
+  `g2`'s request was accepted, which the supervisor cannot see. A per-group
+  entry margin would also leave a later, equally short gap unguarded.
+- **Re-retain capacity when the count rises again.** A returned token may
+  already have admitted another request, so re-retaining it would mean
+  withholding a token that admission no longer owns, or refusing work already
+  admitted. It would also turn a capacity argument into an identity claim the
+  server cannot support.
+- **Require a fixed number of consecutive readings instead of a duration.**
+  Readings are skipped while a failed probe backs off, and the poll cadence
+  belongs to the supervisor rather than to the rule, so a reading count would
+  not bound the time the surplus must hold. The duration is measured on the
+  injected monotonic clock.
+
+### Consequences
+
+- An ordinary attributed release now takes five seconds longer. The goal of
+  returning a token within seconds, without a stop, still holds.
+- The sustained form of the owner-absorption risk remains: a cached group that
+  runs without a compile of its own for longer than the settle period, for
+  example while a build script runs in its scope, can still absorb an orphan.
+  Closing that needs per-request attribution inside the cache.
+- The regression tests in `tests/test_server_drain_settle.py` replay the
+  incident's reading sequence through the production command, and a Hypothesis
+  property in `tests/test_server_release_properties.py` checks `settled`
+  against an oracle that rescans the generated reading history.

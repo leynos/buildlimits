@@ -13,11 +13,15 @@ if typ.TYPE_CHECKING:
     from buildlimits.server_watch import ServerWatch
 
 
-def _decide(watch: ServerWatch) -> server_drain.DrainDecision:
-    """Read one decision from a watch without applying it."""
+def _decide(
+    watch: ServerWatch, since: dict[str, float] | None = None
+) -> server_drain.DrainDecision:
+    """Read one decision from a watch at second 10 without applying it."""
     return server_drain.drain_decision(
         watch.server.drain_observation,
         list(watch.admission.groups.values()),
+        since=since or {},
+        now=10.0,
     )
 
 
@@ -42,9 +46,11 @@ def test_a_release_decision_writes_nothing(capsys: pytest.CaptureFixture[str]) -
     """The decision selects a token without applying it or journaling."""
     watch, admission = _read_only_watch(FakeServer(load=0))
 
-    decision = _decide(watch)
+    # Every reading since second 0 found the same surplus, so it has settled.
+    decision = _decide(watch, since={"g1": 0.0})
 
     assert decision.release_count == 1, "the idle reading covers the one token"
+    assert not decision.settling, "nothing is left settling"
     assert decision.remaining is False, "no server-drain group remains after it"
     assert admission.groups["g1"].state is GroupState.SERVER_DRAIN, (
         "the decision did not remove the group"
@@ -91,3 +97,15 @@ def test_a_probe_fault_propagates_without_recording() -> None:
     assert watch.drain.fault is None, "the decision did not record the fault"
     assert watch.drain.attempts == 0, "the decision did not spend an attempt"
     assert admission.tokens_held() == 1, "the decision did not release the token"
+
+
+def test_a_fresh_surplus_settles_without_releasing() -> None:
+    """A first reading with a surplus starts its settle period and returns nothing."""
+    watch, admission = _read_only_watch(FakeServer(load=0))
+
+    decision = _decide(watch)
+
+    assert decision.release_count == 0, "one reading never returns a live token"
+    assert decision.settling == {"g1": 10.0}, "the settle period starts now"
+    assert decision.remaining is False, "no visible work retains the group"
+    assert admission.tokens_held() == 1, "the decision did not return the token"

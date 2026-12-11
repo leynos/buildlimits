@@ -1758,18 +1758,32 @@ g2 running (cached): cargo build in /home/owner/other, 30.0s
 
 Here one tree is the running group's own compilation and one is the ended
 group's orphan. When the orphan ends, the count falls to the running group's
-capacity and the retained token returns on the next one-second poll. If the
-running group finishes first instead, its own token returns and the orphan's
-token stays held, because no cached owner remains to cover it. The
-`cache recovery idle` line is the fallback: if the orphan never ends, reaching
-the stale limit opens the automatic transaction. Its stop still waits for
-cached compiles to finish, and visible roots can delay it for the additional
-600-second roots grace before the cache is verified empty.
+capacity and the retained token returns once that lower count has held for five
+seconds of one-second polls. If the running group finishes first instead, its
+own token returns and the orphan's token stays held, because no cached owner
+remains to cover it. The `cache recovery idle` line is the fallback: if the
+orphan never ends, reaching the stale limit opens the automatic transaction.
+Its stop still waits for cached compiles to finish, and visible roots can delay
+it for the additional 600-second roots grace before the cache is verified empty.
 
 Each prefix is one rendered line; the fault line is wrapped here to fit the
 page. A live reading whose extent cannot be read keeps the older wording
 (`visible compiler roots=unknown`) and installs the operator guidance described
 below, because attribution cannot release anything without a count.
+
+A live reading never returns a token on its own. A running cached group is
+credited with one compiler tree before its compile is visible, so a reading
+taken while its request waits to spawn can make another group's orphan look
+covered. The supervisor therefore returns a server-drain token only after every
+successful reading for five seconds has found the surplus, and an unreadable
+reading starts that period again. While a surplus settles, `drain_fault` keeps
+the wording the last retaining reading installed, or stays empty if none did. A
+verified stopped-and-empty cache, such as the one `build-limits-recover`
+produces, needs no settle period and returns its tokens on the first reading.
+The period is fixed rather than configurable. It delays an ordinary release by
+five seconds, and it does not cover a running group that has no compile of its
+own for longer than that: there, attribution can still return the ended group's
+token early, as it could before.
 
 Elapsed time, idle CPU and a missing compiler process are never proof of
 completion. A visible count is not a proof of completion either: it retains
@@ -1804,9 +1818,10 @@ seconds without a break. A partial release restarts that age for the groups
 that remain, so a newer drain never inherits an older one's proof. The
 zero-root proof remains supported for a reading that establishes it, but the
 sccache probe no longer produces one while a token is retained, because
-attribution releases every token when no work is visible. That release is a
-capacity decision, not proof that no accepted request remains; start-up and the
-recovery transaction still require the strict stopped-and-empty accounting.
+attribution releases every token once no visible work has held for the settle
+period. That release is a capacity decision, not proof that no accepted request
+remains; start-up and the recovery transaction still require the strict
+stopped-and-empty accounting.
 
 Either way the transaction holds new compiles off the cache while it runs, and
 it stops the cache only once no cached compile is running. An automatic stop
