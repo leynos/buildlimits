@@ -30,6 +30,7 @@ from outcome_store_helpers import (
     stored_records,
     wait_for_results,
     wait_for_salt,
+    wait_for_snapshot,
 )
 from outcome_test_helpers import attributed_record
 from segment_test_helpers import store_layout
@@ -274,7 +275,8 @@ def test_the_status_snapshot_never_reads_closed_history(tmp_path: Path) -> None:
 
     with running_writer(path, policy(), NOW) as writer:
         wait_for_results(writer, operation="compact", reason="none")
-        snapshot = writer.retention()
+        # The result precedes the worker's first snapshot, so wait for that.
+        snapshot = wait_for_snapshot(writer)
 
     assert snapshot.has_metadata is True, (
         "an unreadable segment cannot spoil the answer"

@@ -18,10 +18,16 @@ import pytest
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits.outcome_archive_history import ActiveHistory
     from buildlimits.outcome_ports import StoreResult
     from buildlimits.outcome_store import StoreWriter
 
-__all__ = ["WRITER_WAIT_SECONDS", "wait_for_records", "wait_for_results"]
+__all__ = [
+    "WRITER_WAIT_SECONDS",
+    "wait_for_records",
+    "wait_for_results",
+    "wait_for_snapshot",
+]
 
 WRITER_WAIT_SECONDS = 20.0
 """The one finite bound for waits on a writer's real file I/O.
@@ -164,3 +170,36 @@ def _acknowledged(
     return sum(
         result.records for result in results if _matches(result, operation, reason)
     )
+
+
+def wait_for_snapshot(
+    writer: StoreWriter, *, timeout: float = WRITER_WAIT_SECONDS
+) -> ActiveHistory:
+    """Wait until the writer has published a loaded status snapshot.
+
+    A result and a snapshot are separate publications: the worker reports an
+    operation's result when it completes and publishes the status snapshot
+    afterwards, so a status read between the two correctly reports
+    ``not_loaded``. A test that needs the status view waits for it here rather
+    than inferring it from a result.
+
+    Parameters
+    ----------
+    writer : StoreWriter
+        The writer whose status snapshot is read.
+    timeout : float
+        Seconds to allow the worker to publish the snapshot.
+
+    Returns
+    -------
+    ActiveHistory
+        The first snapshot that is no longer ``not_loaded``.
+    """
+    deadline = time.monotonic() + timeout
+    snapshot = writer.retention()
+    while snapshot.reason == "not_loaded":
+        if time.monotonic() >= deadline:
+            pytest.fail("writer did not publish a status snapshot")
+        time.sleep(0.01)
+        snapshot = writer.retention()
+    return snapshot

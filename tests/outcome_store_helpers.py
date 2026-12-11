@@ -10,6 +10,7 @@ import pytest
 from outcome_result_waits import WRITER_WAIT_SECONDS as WRITER_WAIT_SECONDS
 from outcome_result_waits import wait_for_records as wait_for_records
 from outcome_result_waits import wait_for_results as wait_for_results
+from outcome_result_waits import wait_for_snapshot as wait_for_snapshot
 from outcome_store_clock import FIXED_NOW as _NOW
 from outcome_test_helpers import window_summary as window_summary
 
