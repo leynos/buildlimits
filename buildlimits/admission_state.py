@@ -8,10 +8,12 @@ import dataclasses as dc
 import enum
 import typing as typ
 
+from buildlimits.effects import NotifyQueued
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.effects import Exit, GroupId, RequestId
+    from buildlimits.effects import Effect, Exit, GroupId, RequestId
 
 
 class GroupState(enum.Enum):
@@ -163,6 +165,7 @@ class Gauges:
     capacity: int
     queue: collections.deque[RequestId]
     groups: dict[GroupId, Group]
+    token_requested: bool
 
     @property
     def admitting(self) -> bool:
@@ -215,3 +218,23 @@ class Gauges:
             The number of groups holding a token.
         """
         return len(self.groups)
+
+    def _wants_token(self) -> bool:
+        """Report whether a request waits with no token already on its way.
+
+        Returns
+        -------
+        bool
+            Whether the pool should be asked for a token.
+        """
+        return self.admitting and bool(self.queue) and not self.token_requested
+
+    def _positions(self) -> list[Effect]:
+        """Tell every waiting request its new position.
+
+        Returns
+        -------
+        list[Effect]
+            One queue notification per waiting request.
+        """
+        return [NotifyQueued(rid, index) for index, rid in enumerate(self.queue)]

@@ -26,6 +26,7 @@ import collections
 import collections.abc as cabc
 import dataclasses as dc
 
+from buildlimits.admission_selection import Priority
 from buildlimits.admission_state import Counts, Gauges, Group, GroupState
 from buildlimits.effects import (
     Effect,
@@ -78,6 +79,9 @@ class Admission(Gauges):
     closing : bool
         Whether the supervisor is winding down: it launches and terminates
         nothing, and queues what arrives while a group still runs.
+    priority : Priority
+        The bounded-bypass state; its default ``max_bypass`` of zero keeps
+        the queue first-in, first-out.
     cache_allowed : Callable[[], bool]
         Whether composition with the server is permitted now. Defaults to
         always true so an unwired admission keeps the plain ``cached``
@@ -107,13 +111,16 @@ class Admission(Gauges):
     healthy: bool = True
     queue: collections.deque[RequestId] = dc.field(default_factory=collections.deque)
     cacheable: dict[RequestId, bool] = dc.field(default_factory=dict)
+    priority: Priority = dc.field(default_factory=Priority)
     groups: dict[GroupId, Group] = dc.field(default_factory=dict)
     token_requested: bool = False
     closing: bool = False
     cache_allowed: cabc.Callable[[], bool] = dc.field(default=lambda: True, repr=False)
     _next_group: int = 1
 
-    def submit(self, request_id: RequestId, *, cacheable: bool = True) -> list[Effect]:
+    def submit(
+        self, request_id: RequestId, *, cacheable: bool = True, preferred: bool = False
+    ) -> list[Effect]:
         """Queue a new request.
 
         Parameters
@@ -123,6 +130,9 @@ class Admission(Gauges):
         cacheable : bool
             Whether the request may run through the configured cache.
             Rustdoc invocations are not cacheable.
+        preferred : bool
+            Whether the request may be admitted ahead of older ones, within
+            ``priority.max_bypass``; it changes the order of admission only.
 
         Returns
         -------
@@ -136,11 +146,15 @@ class Admission(Gauges):
             return [Refuse(request_id, "restarting")]
         self.queue.append(request_id)
         self.cacheable[request_id] = cacheable
+        self.priority.mark(request_id, preferred=preferred)
         effects: list[Effect] = [NotifyQueued(request_id, len(self.queue) - 1)]
         return effects + self._demand()
 
     def token_arrived(self, token: bytes) -> list[Effect]:
-        """Admit the oldest waiting request with a token read from the pool.
+        """Admit the next waiting request with a token read from the pool.
+
+        That is the head, or a preferred request promoted past older ones
+        within the bypass bound.
 
         Parameters
         ----------
@@ -156,7 +170,7 @@ class Admission(Gauges):
         self.token_requested = False
         if not self.admitting or not self.queue:
             return [ReturnToken(token)]
-        request_id = self.queue.popleft()
+        request_id = self.priority.take(self.queue)
         cached = self.cacheable.pop(request_id) and self.cached
         # Read at the decision itself: a token that waited through a recovery
         # must not be composed with a server the transaction has since stopped.
@@ -220,6 +234,7 @@ class Admission(Gauges):
         if request_id in self.queue:
             self.queue.remove(request_id)
             del self.cacheable[request_id]
+            self.priority.forget(request_id)
             return self._positions()
         for group in self.groups.values():
             if group.request_id == request_id and not group.cancelled:
@@ -323,24 +338,12 @@ class Admission(Gauges):
             and a shutdown when nothing remains.
         """
         self.healthy = False
-        effects: list[Effect] = [Refuse(rid, "unhealthy") for rid in self.queue]
-        self.queue.clear()
-        self.cacheable.clear()
+        effects = self._refuse_waiting("unhealthy")
         for group in self.groups.values():
             if group.state is GroupState.RUNNING:
                 group.cancelled = True
                 effects.append(Terminate(group.group_id))
         return effects + self._maybe_shutdown()
-
-    def _wants_token(self) -> bool:
-        """Report whether a request waits with no token already on its way.
-
-        Returns
-        -------
-        bool
-            Whether the pool should be asked for a token.
-        """
-        return self.admitting and bool(self.queue) and not self.token_requested
 
     def _demand(self) -> list[Effect]:
         """Request a token when requests wait and none is on its way.
@@ -354,16 +357,6 @@ class Admission(Gauges):
             self.token_requested = True
             return [RequestToken()]
         return []
-
-    def _positions(self) -> list[Effect]:
-        """Tell every waiting request its new position.
-
-        Returns
-        -------
-        list[Effect]
-            One queue notification per waiting request.
-        """
-        return [NotifyQueued(rid, index) for index, rid in enumerate(self.queue)]
 
     def begin_closing(self) -> list[Effect]:
         """Stop launching and let every running group finish; idempotent.
@@ -390,7 +383,18 @@ class Admission(Gauges):
         """
         if self.admitting or self.groups:
             return []
-        refused: list[Effect] = [Refuse(rid, "restarting") for rid in self.queue]
+        return [*self._refuse_waiting("restarting"), Shutdown()]
+
+    def _refuse_waiting(self, reason: str) -> list[Effect]:
+        """Refuse and forget every waiting request.
+
+        Returns
+        -------
+        list[Effect]
+            One refusal per waiting request.
+        """
+        refused: list[Effect] = [Refuse(rid, reason) for rid in self.queue]
         self.queue.clear()
         self.cacheable.clear()
-        return [*refused, Shutdown()]
+        self.priority.clear()
+        return refused
