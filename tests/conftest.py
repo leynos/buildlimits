@@ -19,6 +19,7 @@ import contextlib
 import selectors
 import socket
 import typing as typ
+from pathlib import Path
 
 import pytest
 from cache_recovery_harness import HarnessFactory
@@ -32,7 +33,6 @@ from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
 
 def pytest_collection_modifyitems(
@@ -75,6 +75,27 @@ def _isolated_proc_root(
     monkeypatch.setattr(
         oom_rank, "PROC_ROOT", tmp_path_factory.mktemp("proc", numbered=True)
     )
+
+
+# A shim test raises a compile this far above the score it inherits.
+_SCORE_HEADROOM = 20
+
+
+@pytest.fixture
+def base_score() -> int:
+    """Provide the OOM score this process runs at, or skip when it cannot be raised.
+
+    A child inherits it, so a test can ask a shim to raise a compile above it.
+
+    Returns
+    -------
+    int
+        The score, with room above it for a test's own raise.
+    """
+    score = int(Path("/proc/self/oom_score_adj").read_text(encoding="ascii"))
+    if score > oom_rank.MAX_SCORE - _SCORE_HEADROOM:
+        pytest.skip("the test process is already ranked at the top")
+    return score
 
 
 @pytest.fixture

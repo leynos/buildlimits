@@ -20,7 +20,10 @@ if typ.TYPE_CHECKING:
 def test_off_mode_has_no_recording_resource_effects() -> None:
     """The null shell remains inert even when every resource is watched."""
     supervisor = SimpleNamespace(
-        settings=SimpleNamespace(cache_outcomes="off"),
+        settings=SimpleNamespace(
+            cache_outcomes="off", cache_mode="direct", compiler_oom_score_adj=800
+        ),
+        groups=SimpleNamespace(labels=None),
     )
     with (
         mock.patch.object(subprocess, "Popen") as popen,

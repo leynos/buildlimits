@@ -6,6 +6,7 @@ import selectors
 import typing as typ
 from pathlib import Path
 
+from concrete_rustc import concrete_rustc
 from differential_trace_test_helpers import CompletingStatistics, cached_entry
 from outcome_shell_test_support import (
     OutcomeWorldOptions,
@@ -46,15 +47,6 @@ def _groups(selector: selectors.BaseSelector) -> Groups:
     )
 
 
-def _concrete_rustc(root: Path) -> Path:
-    """Create a concrete fake ``rustc`` and return its path."""
-    path = root / "toolchain" / "bin" / "rustc"
-    path.parent.mkdir(parents=True)
-    path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    path.chmod(0o755)
-    return path
-
-
 def _composed(
     selector: selectors.BaseSelector,
     tmp_path: Path,
@@ -77,7 +69,7 @@ def test_groups_compose_the_shim_between_sccache_and_the_arguments(
     selector: selectors.BaseSelector, tmp_path: Path
 ) -> None:
     """A cached launch runs ``sccache <shim> <args>`` with its marker variable."""
-    rustc = _concrete_rustc(tmp_path)
+    rustc = concrete_rustc(tmp_path)
 
     spec, entry, _ = _composed(
         selector, tmp_path, (str(rustc), "--crate-name", "serde")
@@ -115,7 +107,7 @@ def test_groups_collect_evidence_for_a_labelled_group_only(
     selector: selectors.BaseSelector, tmp_path: Path
 ) -> None:
     """An ending reads and consumes its own marker."""
-    rustc = _concrete_rustc(tmp_path)
+    rustc = concrete_rustc(tmp_path)
     spec, _entry, groups = _composed(selector, tmp_path, (str(rustc), "-vV"))
     Path(spec.env["BUILD_LIMITS_REQUEST_MARKER"]).write_text("probe\nprobe\n")
 

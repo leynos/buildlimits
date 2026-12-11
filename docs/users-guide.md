@@ -185,12 +185,23 @@ supervisor's own score changes nothing, because a score is only ever raised.
 This applies in every cache mode: `direct`, `kache`, and `sccache` for the
 client the group runs and for any compile that runs there while the server is
 down. A compile that the sccache server runs for a cache miss is the server's
-child, not the group's, so it keeps the server's score until the compiler shim
-can write it; see [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md).
+child, not the group's, so the supervisor ranks it through the generated
+compiler shim instead (see [Record cache outcomes](#record-cache-outcomes)).
+The shim is used in `sccache` mode whether or not outcomes are recorded. This
+is a change for hosts that never recorded outcomes: their compiler now runs
+through a generated script, which adds about 2 ms per compiler call and
+journals one line, per reason, for a compile it cannot wrap. The shim raises
+the compile's score from `BUILD_LIMITS_OOM_SCORE_ADJ`, passed by the
+supervisor, and leaves a cache hit alone. The score is not part of sccache's
+cache key. Setting `compiler_oom_score_adj = 0` installs no shim unless
+recording is on, which restores the earlier behaviour; it also stops ranking
+the launch child. See
+[ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md).
 
 If the supervisor cannot write the score, compiles run at the score they
 inherit and the build is unaffected. The supervisor writes one journal line the
-first time, naming the group and the reason, and no more:
+first time, naming the group and the reason, and no more. A cache-miss compile
+that the shim cannot rank is reported once as well, in its own words:
 
 ```plaintext
 group 7: cannot raise oom_score_adj to 800: Permission denied; compiles keep their inherited score (not logged again)

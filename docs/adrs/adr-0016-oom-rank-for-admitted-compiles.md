@@ -2,11 +2,12 @@
 
 ## Status
 
-Proposed. The decision is implemented on the issue #112 branch; accept this
-record when that work merges. It complements the control-plane score that
-dev-env-rocky issue 501 sets on the supervisor and the managed cache server,
-and it follows [ADR 006](adr-0006-kache-cache-backend.md) for the in-scope and
-detached backend split.
+Proposed. The decision is implemented on the issue #112 branches (the launch
+child first, the compiler shim second); accept this record when that work
+merges. It complements the control-plane score that dev-env-rocky issue 501
+sets on the supervisor and the managed cache server, and it follows
+[ADR 006](adr-0006-kache-cache-backend.md) for the in-scope and detached
+backend split.
 
 ## Date
 
@@ -87,7 +88,8 @@ every build, so it needs its own decision and is out of scope here.
 
 ## Decision outcome
 
-Adopt Option A now and Option C when issue 107's shim lands.
+Adopt Option A for every compile in a group's scope, and Option C for the
+compile an sccache server runs on a cache miss.
 
 - `buildlimits.oom_rank.raise_score(pid, target)` reads the current score and
   writes `target` only when the current score is lower. It never lowers a score.
@@ -108,14 +110,59 @@ Adopt Option A now and Option C when issue 107's shim lands.
 ### The cache-miss compile
 
 sccache 0.14.0 runs a miss as a direct child of its server, outside the group's
-scope, so it inherits the server's score (100). Option A cannot reach it. Until
-the shim can write the score, a miss compile is level with the server and the
-supervisor. The shim change is small: before it `exec`s the real compiler it
-must run `echo "$BUILD_LIMITS_OOM_SCORE_ADJ" > /proc/self/oom_score_adj`,
-failing open, with the supervisor adding that variable to a cached launch's
-environment (a name outside `CARGO_*`, so sccache does not hash it). That
-follow-up belongs with the shim's change and is not part of this decision's
-implementation.
+scope, so it inherits the server's score (100). Option A cannot reach it, so
+the compiler shim from [ADR 014](adr-0014-per-request-cache-outcome-labels.md)
+ranks it, and the shim is now used in `sccache` mode whether or not outcomes
+are recorded:
+
+- The supervisor adds `BUILD_LIMITS_OOM_SCORE_ADJ` (the score) and
+  `BUILD_LIMITS_OOM_REPORT` (a path) to a cached launch's environment. Neither
+  starts with `CARGO_`, so sccache does not hash them; a real-sccache test
+  shows a different score still hits. A caller's own copy of either is removed.
+- On the real compile (`--out-dir`, no `--print`) the shim reads
+  `/proc/self/oom_score_adj` and, only if the score is lower, writes the
+  target. It writes through its own redirection, so it ranks itself, and the
+  compiler it then `exec`s and everything that forks inherit the score. A probe
+  is never ranked. Every step fails open and the shim removes both variables,
+  so the compile's status, streams and environment are unchanged.
+- A refused write makes the shim create the report file once, if it does not
+  exist. The supervisor looks for it when a group ends and journals one line
+  (`the compiler shim could not raise oom_score_adj to <n>; cache-miss
+  compiles keep the cache server's score (not logged again)`).
+  A request that cannot be wrapped (a rustup proxy, a name other than `rustc`)
+  is journalled once per reason.
+- Ranking does not depend on recording. `RequestLabels` takes a `Ranking` and an
+  `is_recording` flag; without recording it creates no marker, labels nothing,
+  and does no file system work until its first request. A
+  `compiler_oom_score_adj` of 0 would raise nothing, so it installs no shim.
+- The shim format moves to 2, so a changed script gets a new path and a live
+  shim is never rewritten.
+
+### Behaviour change: the shim wraps every sccache compile
+
+Before this decision the shim ADR 014 introduced was used only while
+`cache_outcomes = "record"`. From this decision it wraps every `rustc` compile
+in `sccache` mode, whether or not outcomes are recorded. Operators see:
+
+- A new generated script under `$XDG_RUNTIME_DIR/buildlimits/shims` on a host
+  that never recorded outcomes, and a new path (and so one compiler-path change
+  for sccache) when the shim format moves from 1 to 2.
+- About 2 ms of shell per compiler call, measured in ADR 014's spike, on
+  every request.
+- Two extra variables, `BUILD_LIMITS_OOM_SCORE_ADJ` and
+  `BUILD_LIMITS_OOM_REPORT`, in the cached launch's environment. They are
+  removed by the shim and are not part of the cache key.
+- A request that cannot be wrapped (a rustup proxy the adapter could not
+  resolve, a compiler not named `rustc`) now writes one journal line per
+  reason, where it was previously silent unless recording.
+- No change to hit, miss or fallback behaviour, to the cache, or to outcome
+  records.
+
+Setting `compiler_oom_score_adj = 0` installs no shim unless outcome recording
+is on, which restores the previous behaviour exactly. It also stops raising the
+launch child, because a score of 0 raises nothing above the supervisor's own.
+There is no setting that ranks the launch child but leaves the shim out; kache
+and direct modes never use the shim.
 
 ## Consequences
 
@@ -130,7 +177,8 @@ implementation.
 
 ## Known risks and limitations
 
-- A cache-miss compile keeps the server's score until the shim follow-up.
+- A compile the shim cannot wrap (a rustup proxy that the adapter could not
+  resolve) keeps the server's score; the supervisor says so once.
 - A kernel or container that denies writes to `oom_score_adj` leaves every
   compile at the inherited score; the one journal line names the reason.
 - A score of 1000 makes a compile the first victim of every OOM kill on the
