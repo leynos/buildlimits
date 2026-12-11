@@ -109,6 +109,7 @@ class OutcomeWorld:
         *,
         metadata: str = "fixture",
         env: dict[str, str] | None = None,
+        is_labelled: bool = False,
     ) -> float:
         """Run one cacheable request and return its elapsed admission time.
 
@@ -118,13 +119,38 @@ class OutcomeWorld:
             Elapsed monotonic time for the completed request.
         """
         started = time.monotonic()
-        process = self.harness.compile_rustc(metadata=metadata, env=env)
+        process = self.harness.compile_rustc(
+            metadata=metadata, env=env, is_labelled=is_labelled
+        )
         self.processes.append(process)
         _stdout, stderr = process.communicate(timeout=30)
         elapsed = time.monotonic() - started
         if process.returncode != 0:
             pytest.fail(stderr.decode(errors="replace"))
         return elapsed
+
+    def compile_in_sequence(self, names: tuple[str, ...], *, is_labelled: bool) -> None:
+        """Finish one request per name, in order, recording each outcome."""
+        for count, name in enumerate(names, start=1):
+            self.compile(metadata=name, is_labelled=is_labelled)
+            self.wait_for_outcomes(count)
+
+    def compile_together(self, names: tuple[str, ...], *, is_labelled: bool) -> None:
+        """Hold one request per name live at once and wait for them all to end."""
+        started = [
+            self.harness.compile_rustc(metadata=name, is_labelled=is_labelled)
+            for name in names
+        ]
+        self.processes.extend(started)
+        failures = [
+            stderr.decode(errors="replace")
+            for process in started
+            if (stderr := process.communicate(timeout=30)[1]) is not None
+            and process.returncode != 0
+        ]
+        if failures:
+            pytest.fail("\n".join(failures))
+        self.wait_for_outcomes(len(names))
 
     def wait_for_outcomes(self, count: int) -> list[dict[str, str]]:
         """Wait for both journal events and durable records for a count.
