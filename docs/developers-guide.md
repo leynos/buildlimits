@@ -2113,6 +2113,26 @@ than in a second directory, and health is checked before and after the daemon
 stops. Both `1.2.2` and `2.0.0-rc.1` pass; a new release is adopted by
 repeating that verification and adding it to the set.
 
+`tests/test_kache_label_host.py` runs under the same marker and variable. It
+composes requests through `Supervisor.groups.launch_spec` with `KacheLabels`
+installed, compiles them through the real client and daemon, and joins them to
+the `events.jsonl` kache wrote. It pins the claims of ADR 014 D9: a cold
+request is a `miss` and its replay a `hit`; four concurrent requests of one
+crate yield one `miss` and three `kache_ambiguous`, never a fabricated `hit`;
+and a second kache client the supervisor did not admit makes the request
+`kache_ambiguous`. The `kache-host` job in `.github/workflows/ci.yml` installs
+the pinned release tarballs for both verified versions (1.2.2 and 2.0.0-rc.1),
+checks each against a checksum pinned in the workflow and runs
+`make test-kache-host` with each on `PATH`. Adding a release means verifying
+it, adding it to `SUPPORTED_KACHE_VERSIONS` and extending the job's matrix with
+its checksum.
+
+`tests/test_cache_outcomes_kache_systemd.py` (`make test-systemd-user`) covers
+kache labels through the real supervisor and scopes. Its fake kache client
+appends the event a real one would write (`FAKE_KACHE_RESULT` selects `miss`,
+`local_hit`, `hit_twice` or `silent`), so a miss, a hit, a withheld request and
+a second writer are each seen end to end.
+
 `tests/test_cache_outcomes_systemd.py` runs the recording shell with a scripted
 fake sccache and checks miss/hit labels, the barrier gate, generation reset,
 stalled-query admission, H3 replay and the status line.

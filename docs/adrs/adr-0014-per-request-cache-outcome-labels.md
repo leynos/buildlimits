@@ -30,7 +30,8 @@ The issue proposed reading sccache's per-compile debug log. A verification
 spike on sccache 0.14.0, the version rohga runs, rejected that source; the
 evidence is in D1. This record records the design the user chose instead: run
 the compiler through a thin shim, because sccache itself decides, per request,
-whether a compiler runs.
+whether a compiler runs. kache cannot use that design (D1d) and is labelled
+from the event log it writes (D9).
 
 ## Decision drivers
 
@@ -125,6 +126,41 @@ argv.
 - **One shim path serves one toolchain.** sccache caches a compiler by path
   and modification time. One shim path wrapping 1.100.1 and then 1.99.1 served
   the 1.100.1 artefact to the 1.99.1 request.
+
+### D1d: what kache does with a request
+
+Measured against the kache 2.0.0-rc.1 and 1.2.2 release binaries (checksums
+verified), each with a private daemon, socket and store, driven through a
+logging compiler named `rustc`. Both versions behaved identically.
+
+- **Who runs the compiler.** The kache client runs it as its own child, in the
+  group's own scope, and only on a miss (`compiler_runs: 1` in the event). A
+  hit runs no compiler (`compiler_runs: 0`).
+- **Probe calls.** A cold request calls the compiler for `--print sysroot` and
+  `--version --verbose`, then once to compile. A warm request made no compiler
+  call at all, because kache caches the probes on disk. Touching the compiler
+  made 2.0.0-rc.1 re-run both probes and still serve a hit; 1.2.2 made no call.
+- **Environment.** The client's environment, including a
+  `BUILD_LIMITS_REQUEST_MARKER` value, reached every compiler call.
+- **Concurrency.** Four concurrent identical requests produced one `miss`
+  (one compile) and three `local_hit` events with no compile: kache single
+  flights them.
+- **Failure and the rest.** A compile error produced one compile in scope, the
+  event result `error` and exit 1. `bin` and incremental requests are cached
+  (`miss`, `compiler_runs: 1`), not declined. With no daemon the client
+  compiled directly and still logged a miss.
+- **The event log.** One JSON object per request is appended to
+  `<runtime directory>/events.jsonl`, which is the store when no
+  `KACHE_RUNTIME_DIR` is set. Every event carries `ts`, `crate_name`, `result`,
+  `compiler_runs` and `cache_key`. A `miss` also carries `rebuilt_paths`, the
+  files it wrote. A hit carries no path and no identity: `session_id` is the
+  daemon's, not the request's.
+
+Two consequences rule out the sccache design. An empty marker is the normal
+kache hit and also what a shim that never ran leaves, so a marker can never
+prove a hit; and a compile in the group's own scope is a kache `miss`, not an
+sccache `not_cached`. A shim path would also change kache's compiler key and
+invalidate an existing store on rollout, which sccache's key does not.
 
 ## Decision
 
@@ -229,11 +265,12 @@ bounded map shown by status, so an operator can see why windows still appear.
 
 - The outcome store format becomes version 6. The row shape is unchanged; the
   version marks that `outcome_attribution` may be `request` and that
-  `outcome_reason` may be `shim_unreported` or `exit_unknown`. A reader at
-  version 5 refuses a version 6 header as `version_mismatch` before reading any
-  row, instead of reporting the first new row `corrupt`. A restart settles an
-  older active file before the first append, as ADR 011 D5 specifies, and the
-  encoder refuses to write a `request` row into an older document.
+  `outcome_reason` may be `shim_unreported`, `exit_unknown` or one of the three
+  kache reasons of D9. A reader at version 5 refuses a version 6 header as
+  `version_mismatch` before reading any row, instead of reporting the first new
+  row `corrupt`. A restart settles an older active file before the first
+  append, as ADR 011 D5 specifies, and the encoder refuses to write a `request`
+  row into an older document.
 - Versions 1 to 5 stay readable and decode unchanged. No historical row is
   re-stamped.
 - The snapshot format is unchanged. Its breakdowns are open count maps, so
@@ -247,6 +284,60 @@ bounded map shown by status, so an operator can see why windows still appear.
 `build-limits-metrics` reports `labelled` (rows with a `hit` or `miss` result)
 and `label_rate` beside the existing reason and attribution counts, and status
 shows the rate and the fallback reasons, so an operator needs no journal query.
+
+### D9: kache is labelled from its own event log, never through a shim
+
+A kache request is composed exactly as the caller sent it. At admission the
+supervisor remembers the request (its group, `--crate-name`, absolute
+`--out-dir` and start time); when the group's scope empties it joins the
+request to the events kache wrote in that interval. The join is pure
+(`kache_join.resolve`) and accepts an event only when the log and the admitted
+requests agree one to one:
+
+- **Window.** The candidate events are those with the request's crate name and
+  a time inside its lifetime, widened by one second either side.
+- **Peers.** The other admitted requests of the same crate whose widened
+  lifetimes overlap are its peers.
+- **Bijection guard.** The events in the window may number at most one per
+  request (itself and its peers). More means a writer the supervisor did not
+  admit, and the request is `kache_ambiguous`.
+- **Miss.** A `miss` event names the files it rebuilt. It belongs to the
+  request whose output directory those files sit in; exactly one such event is
+  the request's, more than one is `kache_ambiguous`.
+- **Hit.** A hit has no identity, so it is accepted only for a request with no
+  peer and exactly one event in the window. With a peer it is `kache_ambiguous`.
+- **Claiming.** An event a request consumed is removed, so a later request
+  cannot take it.
+- **Exit.** As for sccache, a failed exit is `failed` and an unknown exit is
+  `exit_unknown` before the log is consulted. The sccache argv classes do not
+  apply, because kache caches `bin` and incremental requests.
+
+Three closed reasons are new: `kache_evidence_missing` (no event: the log is
+absent, unreadable, behind, or the event not yet written), `kache_ambiguous`
+(the log and the admitted requests disagree, or a hit cannot be told apart from
+a peer's) and `kache_unmapped` (the event is not a hit or a miss this record
+maps: `error`, `skip`, a missing `result` or `ts`, or a miss with no paths).
+Each leaves the request `unattributed` with attribution `none`. A hit label
+therefore always rests on exactly one hit event, in the request's window, for
+its crate, with no other writer.
+
+The log is read incrementally from a saved offset, starting at the end of an
+existing file (earlier history is nobody's evidence) or the top of one created
+later. Each read is capped at 1 MiB, a line at 64 KiB and the buffer at 4096
+events. A partial last line waits for its newline; a malformed or overlong line
+is counted and skipped; a log that shrank or whose inode changed is read again
+from the top. Every irregularity ends as missing evidence, never a label.
+
+Residual risk. A foreign kache client that builds the same crate name inside a
+request's window while that request's own event is lost is indistinguishable
+from the genuine event, because a hit carries no identity. The guard catches
+the usual case (two events for one request); this one needs a lost event and a
+coincident stranger, and an upstream request id in the event would close it.
+
+The tail's counters (events left unclaimed, malformed lines, resyncs, buffer
+overflows, read errors) are summarized in the existing `outcome_reading`
+journal event, totalled by `build-limits-metrics` as `kache_evidence`, and
+shown by status, so a foreign writer or a broken log is visible.
 
 ## Consequences
 
@@ -289,6 +380,10 @@ shows the rate and the fallback reasons, so an operator needs no journal query.
   requests.
 - **Label a missing marker as a hit.** Rejected: a fail-open shim that could
   not write would then fabricate hits.
+- **A shim for kache.** Rejected by D1d: a kache hit leaves no marker, so the
+  shim cannot prove one, and a shim path changes kache's compiler key.
+- **Join kache hits by `cache_key`.** Not possible: the supervisor does not know
+  the key before kache computes it, and the key is a diagnostic only.
 
 ## Follow-up
 
@@ -296,5 +391,10 @@ shows the rate and the fallback reasons, so an operator needs no journal query.
   bump on the release pull request.
 - A later change may resolve a rustup proxy without running it if its cost
   matters.
-- The kache backend needs its own evidence source behind the observation port
-  and is out of scope.
+- A request id in kache's `events.jsonl` (for example one the client takes from
+  an environment variable) would let a hit be matched to its request and remove
+  the peer and foreign-writer ambiguity of D9. It needs a change upstream.
+- kache mode still starts the counter-window recorder, which reads sccache's
+  statistics. A request kache labels never uses it, but a kache-only host reads
+  a statistics source it does not run. A later change should skip that reading
+  when every cached request is labelled.

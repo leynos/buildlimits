@@ -124,7 +124,7 @@ with exit status 2, and nothing is half-applied.
 | `cancel_grace_seconds`                  | `10.0`                                         | Seconds between `SIGTERM` and `SIGKILL` for a terminated group                                                                                                                                                                                                                                        |
 | `drain_timeout_seconds`                 | `120.0`                                        | The longest start-up waits for surviving groups to drain                                                                                                                                                                                                                                              |
 | `cache_mode`                            | `sccache`                                      | `sccache` composes admitted compilers with the managed cache; `kache` composes them with an unowned kache daemon; `direct` runs them without a cache. See [Choose a cache backend](#choose-a-cache-backend)                                                                                           |
-| `cache_outcomes`                        | `off`                                          | `record` opts in to observation-only cache outcome recording; it requires `cache_mode = "sccache"`                                                                                                                                                                                                    |
+| `cache_outcomes`                        | `off`                                          | `record` opts in to observation-only cache outcome recording; it requires `cache_mode = "sccache"`, or `cache_mode = "kache"` with `kache_cache_dir` set                                                                                                                                              |
 | `cache_outcomes_max_age_days`           | `30`                                           | Oldest retained outcome age in days; `0` disables age eviction                                                                                                                                                                                                                                        |
 | `cache_outcomes_max_bytes`              | `12582912` (12 MiB)                            | Logical uncompressed bytes retained across active, sealed and archived history; `0` disables the byte bound and requires segmentation. The default is the legacy 12 MiB bound                                                                                                                         |
 | `cache_outcomes_max_records`            | `0`                                            | Cap on retained rows across active and archived history: the planner counts the active file's rows and evicts the oldest closed history to meet it, and the writer applies it to the active file on compaction. `0` keeps the legacy 10,000-row cap in legacy mode and means no cap in segmented mode |
@@ -300,6 +300,39 @@ marker when the group ends and clears any left behind at start-up. Enabling
 this needs only a new build-limits release: no sccache restart and no sccache
 logging changes. The store moves to format version 6; version 5 history stays
 readable and an older active file is sealed before the first version 6 row.
+
+#### kache requests
+
+With `cache_mode = "kache"`, `cache_outcomes = "record"` and `kache_cache_dir`
+set, the supervisor labels each cached request from kache's own event log
+instead of a shim
+([ADR 014](adrs/adr-0014-per-request-cache-outcome-labels.md), D9). A kache
+hit makes no compiler call, so a shim cannot prove one, and the compiler
+command is left exactly as the build sent it.
+
+- kache writes one line per request to `events.jsonl` in its runtime directory,
+  which is the store unless `KACHE_RUNTIME_DIR` is set. When the build sets
+  that variable the supervisor cannot find the log, and the request falls back
+  to the counter window as `events_unavailable`; a request with no
+  `--crate-name` or `--out-dir` falls back as `request_unparsed`. A kache
+  supervisor takes no sccache readings, so such a fallback request is closed
+  only as `window_overflow` once 64 of them have gathered. A kache supervisor
+  takes no sccache readings, so a fallback request is only ever closed as
+  `window_overflow` once 64 of them have gathered; the status line counts them.
+- A request is labelled only when the log and the requests the supervisor
+  admitted agree one to one. A `miss` names the directory it rebuilt, so it is
+  matched to its own request even when several requests of one crate run at
+  once. A `hit` names nothing, so it is labelled only for a request with no
+  concurrent peer of the same crate and exactly one event.
+- Otherwise the row is `unattributed` with one of three reasons:
+  `kache_evidence_missing` (no event was found), `kache_ambiguous` (more events
+  than admitted requests, which means another kache client wrote one, or a hit
+  that cannot be told from a concurrent peer's) or `kache_unmapped` (the event
+  is not a `hit` or `miss`, for example `error`).
+- The supervisor never writes to or deletes the log. The status line adds
+  `kache log: ...` with the events nobody claimed, lines it could not read and
+  log resyncs, and `build-limits-metrics` totals the same counters under
+  `kache_evidence`. Verified kache releases are 1.2.2 and 2.0.0-rc.1.
 
 The metrics report's `cache_outcomes` section groups observed outcomes and
 attribution, reading failures and skipped readings, store operations, child
