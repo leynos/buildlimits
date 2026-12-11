@@ -56,6 +56,7 @@ import tempfile
 import typing as typ
 from pathlib import Path
 
+import pytest
 from cache_recovery_helpers import CacheState
 from cache_recovery_state_machine import RecoveryMachine
 from hypothesis import settings
@@ -76,6 +77,12 @@ if typ.TYPE_CHECKING:
 EVENTS = ("opened", "stopped", "started", "opened_stale", "stopped_on_deadline")
 
 
+# Two hundred examples of sixty steps each write the recovery barrier file at
+# every stop, which is about eight seconds of work on an idle host. The global
+# 30-second timeout is too tight on a loaded one, where it failed the test with
+# a Hypothesis replay error, and the Hypothesis deadline is already disabled for
+# the same reason. A wedged search still fails at this bound.
+@pytest.mark.timeout(120)
 def test_the_recovery_safety_contract_holds_for_any_interleaving(
     tmp_path: Path,
 ) -> None:

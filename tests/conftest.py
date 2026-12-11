@@ -10,12 +10,16 @@ resources, and ``owned`` unwinds whatever a test enters into it, such as
 sockets, pools and ``contextlib.closing`` supervisors, in reverse order after
 the test.
 
+``unflushed_disk`` makes ``os.fsync`` return at once for the whole test
+process, so no test waits on the host's disk.
+
 The module also carries the collection hook that skips tests marked
 ``fizzbee`` unless ``BUILD_LIMITS_MODEL_CHECK=1``; the reason is written once
 there rather than in every module that runs the checker.
 """
 
 import contextlib
+import os
 import selectors
 import socket
 import typing as typ
@@ -249,3 +253,26 @@ def owned() -> cabc.Iterator[contextlib.ExitStack]:
     """
     with contextlib.ExitStack() as stack:
         yield stack
+
+
+@pytest.fixture(scope="session", autouse=True)
+def unflushed_disk() -> cabc.Iterator[None]:
+    """Make ``os.fsync`` return at once for every test in this process.
+
+    The writer and archiver end each store step in an ``fsync``. A test cannot
+    observe durability, only the order and failure of the calls, and the tests
+    that assert those spy on or replace ``os.fsync`` themselves, so none of them
+    needs the flush to reach the disk. On a shared host a real flush can wait
+    tens of seconds behind other builds' writes, which failed tests for the
+    disk's latency and not for anything they check. The fixture is session
+    scoped, so it adds no function-scoped fixture to a Hypothesis test, and each
+    xdist worker patches its own process.
+
+    Yields
+    ------
+    None
+        Control while ``os.fsync`` is the no-op.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, "fsync", lambda _descriptor: None)
+        yield

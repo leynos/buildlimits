@@ -8,16 +8,26 @@ present the pair as a complete measurement.
 
 import dataclasses as dc
 import datetime as dt
+import threading
 import typing as typ
 from pathlib import Path
 from unittest import mock
 
+import pytest
+from outcome_archive_helpers import records
+from outcome_result_waits import wait_for_results, wait_for_snapshot
+from outcome_retention_helpers import policy, running_writer, seed
 from outcome_store_fixture_helpers import loaded_store_files
 from outcome_test_helpers import STORE_EPOCH as NOW
 from outcome_test_helpers import window_summary
 from segment_test_helpers import history_policy
 
-from buildlimits import outcome_records, outcome_store_io, outcome_store_state
+from buildlimits import (
+    outcome_records,
+    outcome_store_io,
+    outcome_store_state,
+    outcome_store_status,
+)
 
 if typ.TYPE_CHECKING:
     from buildlimits.outcome_archive_history import ActiveHistory
@@ -167,3 +177,69 @@ def test_publishing_records_one_coherent_state(tmp_path: Path) -> None:
     assert snapshot.bytes == files.path.stat().st_size, (
         "the snapshot size is the active file's size in the same state"
     )
+
+
+def _observe_the_held_first_publish(
+    path: Path, *, reason: str = "none", timeout: float = 20.0
+) -> tuple[ActiveHistory, ActiveHistory]:
+    """Hold the first status publication back and read status around it.
+
+    Returns
+    -------
+    tuple[ActiveHistory, ActiveHistory]
+        The status read while the publication was held, and the one read after
+        its release.
+    """
+    release = threading.Event()
+    publish = outcome_store_status.publish_snapshot
+
+    def held_publish(files: outcome_store_state.StoreFiles) -> None:
+        """Publish only once the test has looked at the unpublished state."""
+        release.wait()
+        publish(files)
+
+    with (
+        mock.patch.object(outcome_store_status, "publish_snapshot", held_publish),
+        running_writer(path, policy(), NOW) as writer,
+    ):
+        # The release is inside the writer's scope so that a failed wait still
+        # frees the worker before the writer is closed; otherwise shutdown
+        # waits out its bound on the held publication and replaces the failure.
+        try:
+            wait_for_results(
+                writer, operation="compact", reason=reason, timeout=timeout
+            )
+            unpublished = writer.retention()
+            release.set()
+            published = wait_for_snapshot(writer)
+        finally:
+            release.set()
+    return unpublished, published
+
+
+def test_a_result_does_not_wait_for_the_first_snapshot(tmp_path: Path) -> None:
+    """The startup result precedes the snapshot, so a status read waits for it.
+
+    The first publication is held back, which is the order a loaded host can
+    produce unaided: the worker reports the compaction, then publishes. Until
+    it does, the status read is the closed ``not_loaded`` answer, not a stale
+    or partial one.
+    """
+    path = tmp_path / "cache-outcomes.jsonl"
+    rows = records(NOW - dt.timedelta(hours=1), 2)
+    seed(path, rows)
+
+    unpublished, published = _observe_the_held_first_publish(path)
+
+    assert unpublished.reason == "not_loaded", "no snapshot exists before the publish"
+    assert published.has_metadata is True, "the published snapshot is a measured one"
+    assert published.records == len(rows), "the snapshot counts the loaded rows"
+
+
+def test_a_failed_wait_is_not_masked_by_the_held_publication(tmp_path: Path) -> None:
+    """The wait's own failure surfaces; shutdown must not wait on the barrier."""
+    path = tmp_path / "cache-outcomes.jsonl"
+    seed(path, records(NOW - dt.timedelta(hours=1), 2))
+
+    with pytest.raises(pytest.fail.Exception, match="did not report compact"):
+        _observe_the_held_first_publish(path, reason="save_failed", timeout=0.2)

@@ -1,12 +1,12 @@
 """Rollback and close faults in the cache-outcome store writer."""
 
-import time
 from pathlib import Path
 from unittest import mock
 
 import pytest
 from outcome_store_fault_helpers import partial_append, stalled_append
 from outcome_store_helpers import (
+    WRITER_WAIT_SECONDS,
     append_and_wait,
     running_writer,
     stored_records,
@@ -141,15 +141,25 @@ def test_a_refused_rollback_names_the_fragment_it_left(tmp_path: Path) -> None:
 
 
 def test_close_returns_within_its_bound_when_a_write_stalls(tmp_path: Path) -> None:
-    """A stalled worker cannot extend the caller's one-second close bound."""
+    """A stalled worker cannot extend the caller's one-second close bound.
+
+    The bound is read from the join the writer makes, not from a stopwatch: the
+    stall holds until the test releases it, so a close that returned at all did
+    not wait for the worker, and the join's argument is the bound it applied.
+    """
     path = tmp_path / "cache-outcomes.jsonl"
     with running_writer(path, wall_clock=lambda: NOW) as writer:
         with stalled_append() as (entered, release):
             writer.append(window_summary())
-            assert entered.wait(1.0), "the worker entered its stalled write"
-            started = time.monotonic()
-            writer.close(1.0)
-            elapsed = time.monotonic() - started
+            assert entered.wait(WRITER_WAIT_SECONDS), (
+                "the worker entered its stalled write"
+            )
+            with mock.patch.object(
+                writer._thread, "join", wraps=writer._thread.join
+            ) as join:
+                # A caller asking for far longer is still held to one second.
+                writer.close(60.0)
+            is_still_stalled = writer._thread.is_alive()
             # The bound is meant to expire here, which leaves the worker inside
             # the write the stall is holding. Release it and wait for the worker
             # to finish, so the append and compaction it still runs happen
@@ -158,8 +168,9 @@ def test_close_returns_within_its_bound_when_a_write_stalls(tmp_path: Path) -> N
             # worker that waits for a timeslice on a heavily loaded host; pytest
             # bounds the test itself, so a genuinely wedged worker still fails.
             release.set()
-            assert worker_exited(writer, 10.0), (
+            assert worker_exited(writer, WRITER_WAIT_SECONDS), (
                 "the worker stops once the write resumes"
             )
 
-    assert elapsed < 1.25, "close honours the supplied one-second bound"
+    assert is_still_stalled, "close returned while the worker held the write"
+    join.assert_called_once_with(1.0)

@@ -2002,6 +2002,8 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `history_fixtures.py`                     | Generated multi-domain histories, observed-time views and a scan-then-seal interleaving for history tests                                                                                                                                                                                                                                                                                                                                                                                              |
 | `archive_seal_helpers.py`                 | Seals a test performs at a chosen point inside an archive run, leaving the store as the writer would                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `append_ledger_helpers.py`                | A ledger that matches each fixture row to the writer's own answer, so a fixture never misreads a discard as a refusal                                                                                                                                                                                                                                                                                                                                                                                  |
+| `archive_lock_barrier.py`                 | Runs the installed archive command parked at its own lock until the test releases it, for cross-process busy-status tests                                                                                                                                                                                                                                                                                                                                                                              |
+| `process_hooks/sitecustomize.py`          | Start-up hook for launched interpreters: skips the disk flush and, on request, parks a run at its archive lock                                                                                                                                                                                                                                                                                                                                                                                         |
 | `outcome_vocabulary_test_support.py`      | Shared outcome-token aliases for schema and metrics-sink contract tests                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `fizzbee_spike.py`                        | The scratch-directory `run_model` runner, output masking and error-graph readers                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `fizzbee_expectations.py`                 | `Expectation`, `check` and `paired`: what one run or a pass/fail pair must show, enforced per test                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -2460,6 +2462,54 @@ reported no count at all — an error or a stop, whose own detail says what went
 wrong — leaves the whole configuration uncompared rather than merely dropping
 that run: comparing the rest would claim an agreement the matrix never
 established.
+
+### 11.7. Waiting on file I/O
+
+Every writer and archiver step ends in an `fsync`. On a shared host one flush
+can wait seconds, and on a saturated disk much longer, so a test must never
+read that latency as a fault.
+
+- **Do not flush in tests.** The session-scoped `unflushed_disk` fixture in
+  `tests/conftest.py` makes `os.fsync` return at once for the whole test
+  process. A test cannot observe durability, only the order and failure of the
+  calls, and the tests that assert those (`test_outcome_archive_fs*.py`) spy on
+  or replace `os.fsync` themselves. A command a test launches as a separate
+  process gets the same rule through
+  `archive_cli_helpers.unflushed_environment`, which puts `tests/process_hooks`
+  on its `PYTHONPATH`.
+- **Wait for the writer with `WRITER_WAIT_SECONDS`.**
+  `tests/outcome_result_waits.py` names the one finite bound for result, salt,
+  snapshot and worker-exit waits. It is a hang detector below the 30-second
+  per-test timeout, not a performance claim. Do not write a second, shorter
+  bound in a test.
+- **Prefer an event to a poll.** `worker_exited` joins the worker thread, and a
+  test that needs to hold the writer uses `stalled_append`. A result and the
+  status snapshot are separate publications, so a test that reads status after
+  a result uses `wait_for_snapshot`, because a read between the two correctly
+  reports `not_loaded`.
+- **Bound progress, not duration.** `AppendLedger` restarts its bound whenever
+  the writer answers a row, so a fixture of thousands of rows is limited by a
+  stall and not by its size.
+- **Let a failed wait say what the worker was doing.** Every bounded writer
+  wait includes `worker_state` in its message: the stack the worker is parked
+  in, or that it has exited. A stall on a busy disk, a dead worker and a lost
+  answer then read differently. Add it to any new wait.
+- **Assert a contract from the call, not a stopwatch.** The writer's
+  one-second `close` cap is checked from the join it makes, because elapsed
+  wall time on a loaded host says nothing about the bound the code applied.
+- **Hold a real process with a barrier.** `tests/archive_lock_barrier.py`
+  runs the installed archive command parked at its own lock, through the
+  `tests/process_hooks` start-up hook, until the test creates a release file.
+  Do not stop a process after observing it, because the run can finish between
+  the two.
+- **Bound a heavy property test where it lives.** A search that takes seconds
+  on an idle host carries its own `pytest.mark.timeout` with the reason beside
+  it, as the lifecycle and recovery properties do, rather than leaning on the
+  30-second default.
+- **Do not rewrite a scripted file that has not changed.** Every open for
+  writing truncates, and that open can wait behind unrelated writes; the
+  scripted cache double records what `cgroup.procs` holds and writes only on a
+  change.
 
 ## 12. Static-analysis exceptions
 

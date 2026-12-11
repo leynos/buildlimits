@@ -8,8 +8,10 @@ first match, and ``wait_for_records`` counts acknowledged records so a
 two-row operation cannot be mistaken for a one-row one.
 """
 
+import sys
 import threading
 import time
+import traceback
 import typing as typ
 import weakref
 
@@ -18,12 +20,27 @@ import pytest
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits.outcome_archive_history import ActiveHistory
     from buildlimits.outcome_ports import StoreResult
     from buildlimits.outcome_store import StoreWriter
 
-__all__ = ["wait_for_records", "wait_for_results"]
+__all__ = [
+    "WRITER_WAIT_SECONDS",
+    "wait_for_records",
+    "wait_for_results",
+    "wait_for_snapshot",
+    "worker_state",
+]
 
-_WAIT_SECONDS = 2.0
+WRITER_WAIT_SECONDS = 20.0
+"""The one finite bound for waits on a writer's real file I/O.
+
+Every writer step ends in an ``fsync``, and on a shared host a single one can
+take seconds while other builds flush. A two-second bound read that stall as a
+writer fault. The bound is a hang detector, not a performance claim, and it
+stays below the 30-second per-test ``pytest-timeout`` so a wedged worker is
+reported by the wait that names it.
+"""
 _RESULT_BACKLOG: weakref.WeakKeyDictionary[StoreWriter, list[StoreResult]] = (
     weakref.WeakKeyDictionary()
 )
@@ -45,7 +62,7 @@ def wait_for_results(
     *,
     operation: str,
     reason: str | None = None,
-    timeout: float = _WAIT_SECONDS,
+    timeout: float = WRITER_WAIT_SECONDS,
 ) -> tuple[StoreResult, ...]:
     """Wait for one result and retain concurrently drained unrelated results.
 
@@ -83,7 +100,10 @@ def wait_for_results(
             return tuple(observed)
         threading.Event().wait(0.01)
     _RESULT_BACKLOG[writer] = observed
-    return pytest.fail(f"writer did not report {operation} with reason {reason!r}")
+    return pytest.fail(
+        f"writer did not report {operation} with reason {reason!r}; "
+        f"{worker_state(writer)}"
+    )
 
 
 def wait_for_records(
@@ -156,3 +176,57 @@ def _acknowledged(
     return sum(
         result.records for result in results if _matches(result, operation, reason)
     )
+
+
+def wait_for_snapshot(
+    writer: StoreWriter, *, timeout: float = WRITER_WAIT_SECONDS
+) -> ActiveHistory:
+    """Wait until the writer has published a loaded status snapshot.
+
+    A result and a snapshot are separate publications: the worker reports an
+    operation's result when it completes and publishes the status snapshot
+    afterwards, so a status read between the two correctly reports
+    ``not_loaded``. A test that needs the status view waits for it here rather
+    than inferring it from a result.
+
+    Parameters
+    ----------
+    writer : StoreWriter
+        The writer whose status snapshot is read.
+    timeout : float
+        Seconds to allow the worker to publish the snapshot.
+
+    Returns
+    -------
+    ActiveHistory
+        The first snapshot that is no longer ``not_loaded``.
+    """
+    deadline = time.monotonic() + timeout
+    snapshot = writer.retention()
+    while snapshot.reason == "not_loaded":
+        if time.monotonic() >= deadline:
+            pytest.fail(
+                f"writer did not publish a status snapshot; {worker_state(writer)}"
+            )
+        time.sleep(0.01)
+        snapshot = writer.retention()
+    return snapshot
+
+
+def worker_state(writer: StoreWriter) -> str:
+    """Describe what a writer's worker is doing, for a failure message.
+
+    A wait that expires says the writer did not answer, not why. Naming the
+    call the worker is parked in, or that it has exited, separates a stalled
+    file operation from a worker that died and from a lost answer.
+
+    Returns
+    -------
+    str
+        That the worker has exited, or the stack it is running.
+    """
+    thread = writer._thread
+    frame = sys._current_frames().get(thread.ident) if thread.ident else None
+    if frame is None:
+        return "the worker has exited"
+    return "the worker is running:\n" + "".join(traceback.format_stack(frame))
