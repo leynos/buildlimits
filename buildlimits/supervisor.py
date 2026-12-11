@@ -30,6 +30,7 @@ from buildlimits.drain_loop import DrainLoop, LoopEffects
 from buildlimits.groups import Groups
 from buildlimits.journal import log
 from buildlimits.journal_policy import RoutineLineWriter
+from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
 from buildlimits.pool import PoolFailure, Token, TokenPool
 from buildlimits.requesters import RequestObservation, Requests, listen
@@ -354,7 +355,7 @@ class Supervisor:
         effect_dispatch.mark_health_cancellations(self)
         effects = self.admission.health_failed()
         with contextlib.suppress(OSError):
-            log(f"unhealthy: {reason}; draining before exit")
+            log(f"unhealthy: {reason}; draining before exit", priority=Priority.WARNING)
         self._metric("health_changed", health="unhealthy")
         self._apply(effects)
 

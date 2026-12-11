@@ -10,7 +10,7 @@ repository's module-size ceiling.
 import typing as typ
 from pathlib import Path
 
-from kache_guard_helpers import cache_processes, observed_stray
+from kache_guard_helpers import cache_processes, journalled_lines, observed_stray
 
 from buildlimits import kache_guard
 
@@ -58,8 +58,7 @@ def test_a_quiet_reading_is_not_journalled(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A guard that has never found anything says nothing at all."""
-    lines: list[str] = []
-    monkeypatch.setattr(kache_guard, "log", lines.append)
+    lines = journalled_lines(monkeypatch)
 
     kache_guard.Strays().refresh(tmp_path, [])
 

@@ -36,7 +36,7 @@ def test_listener_pressure_survives_a_failed_diagnostic(
     """A failed pressure diagnostic cannot change admission health or watch ownership."""
     with watched_listener(lambda: 0.0) as (selector, listener, pressure):
 
-        def fail(_message: str) -> None:
+        def fail(_message: str, **_kwargs: object) -> None:
             """Refuse an optional journal write while listener ownership is intact."""
             raise BrokenPipeError(errno.EPIPE, "injected pressure diagnostic failure")
 

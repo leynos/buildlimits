@@ -31,6 +31,7 @@ from buildlimits.cache_backend import CacheError, DrainObservation
 from buildlimits.drain_faults import record_fault
 from buildlimits.drain_guidance import FAULT_PREFIXES, FaultKind
 from buildlimits.drain_ports import DrainFaultPorts
+from buildlimits.journal_priority import Priority
 from buildlimits.metrics import gauge_fields
 
 if typ.TYPE_CHECKING:
@@ -302,7 +303,9 @@ def _record_retention(
     state.action_kind = "live_work"
     state.fault_roots = decision.reading.active_compiles
     if changed:
-        journal.write(f"{FAULT_PREFIXES['live_work']}{fault}")
+        journal.write(
+            f"{FAULT_PREFIXES['live_work']}{fault}", priority=Priority.WARNING
+        )
 
 
 def _journal_release(
@@ -319,7 +322,7 @@ def _journal_release(
         released=released,
         cache_name=cache_name,
     )
-    journal.write(line)
+    journal.write(line, priority=Priority.NOTICE)
 
 
 def _clear_drain_fault(state: DrainState) -> None:

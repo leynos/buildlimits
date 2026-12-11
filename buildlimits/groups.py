@@ -22,6 +22,7 @@ from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
 from buildlimits.journal import log
+from buildlimits.journal_priority import Priority
 from buildlimits.oom_rank import OomRanker
 from buildlimits.systemd import SystemdError
 from buildlimits.utc_text import utc_now
@@ -145,11 +146,9 @@ class Groups:
             msg = "groups cannot be placed before the supervisor has started"
             raise RuntimeError(msg)
         entry.group_id = group_id
-        # The supervisor's launch handler marks the admission decision before
-        # any placement work. A direct caller that did not mark it is filled in
-        # here, before the fork, so the timestamp still precedes execution. An
-        # already-marked entry is never re-stamped: a later read would describe
-        # process placement rather than the decision.
+        # The launch handler marks the admission decision first. A direct caller
+        # that did not is stamped here, before the fork; a marked entry is never
+        # re-stamped, since a later read would describe placement.
         if entry.admitted is None:
             entry.admitted = self.clock()
         if entry.admitted_at is None:
@@ -166,7 +165,7 @@ class Groups:
                 f"cannot start {program}: stage=spawn errno={error.errno} "
                 f"nofile={soft}:{hard}"
             )
-            log(f"group {group_id}: {entry.exec_error}")
+            log(f"group {group_id}: {entry.exec_error}", priority=Priority.ERR)
             return None
         fds, entry.fds = entry.fds, []
         close_all(fds)
@@ -176,13 +175,13 @@ class Groups:
             entry.exec_error = child.abandon()
             log(
                 f"group {group_id}: {problem}"
-                + (f"; {entry.exec_error}" if entry.exec_error else "")
+                + (f"; {entry.exec_error}" if entry.exec_error else ""),
+                priority=Priority.ERR,
             )
             return None
-        # Rank the child while it still waits at its barrier: the compiler and
+        # Rank the child while it waits at its barrier, so the compiler and
         # whatever it forks inherit the score. A refusal must not cost the build
-        # its compile, so the returned flag is deliberately not branched on: the
-        # ranker itself reports the failure (journal line, failure count).
+        # its compile: the ranker reports it, so the flag is not branched on.
         self.oom_ranker.rank(
             child.pid, self.settings.compiler_oom_score_adj, group_id=group_id
         )
@@ -202,7 +201,10 @@ class Groups:
         self.running.pop(running.group_id, None)
         if running.exec_error:
             with contextlib.suppress(OSError):
-                log(f"group {running.group_id}: {running.exec_error}")
+                log(
+                    f"group {running.group_id}: {running.exec_error}",
+                    priority=Priority.ERR,
+                )
 
     def release(self, running: Running) -> bool:
         """Watch setup before releasing a child that is already in its scope.
@@ -235,7 +237,8 @@ class Groups:
             detail = f"; {running.exec_error}" if running.exec_error else ""
             log(
                 f"group {running.group_id}: launch release failed: "
-                f"{type(error).__name__}{detail}"
+                f"{type(error).__name__}{detail}",
+                priority=Priority.ERR,
             )
             return False
         return True

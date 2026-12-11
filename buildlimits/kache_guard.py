@@ -26,6 +26,7 @@ from pathlib import Path
 from buildlimits import cgroups
 from buildlimits.cache_modes import is_cache
 from buildlimits.journal import log
+from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -119,7 +120,10 @@ class Strays:
         self._journaled = found
         if found or previously:
             with contextlib.suppress(OSError):
-                log(_line(found))
+                log(
+                    _line(found),
+                    priority=Priority.WARNING if found else Priority.NOTICE,
+                )
 
 
 def guarded(groups: Groups) -> bool:

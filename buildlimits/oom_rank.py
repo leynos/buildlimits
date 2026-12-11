@@ -24,11 +24,13 @@ Examples
 import contextlib
 import dataclasses as dc
 import errno
+import functools
 import os
 import typing as typ
 from pathlib import Path
 
 from buildlimits.journal import Journal
+from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -126,6 +128,9 @@ def failure_reason(error: OSError) -> str:
     return _REASON_BY_ERRNO.get(error.errno or 0, "other")
 
 
+_WARNING_WRITER = functools.partial(Journal().write, priority=Priority.WARNING)
+
+
 @dc.dataclass(slots=True)
 class OomRanker:
     """Raise launch children's scores and report a failure once.
@@ -151,7 +156,7 @@ class OomRanker:
 
     # ``Journal.write`` discards an unwritable stream: a closed journal must
     # cost the build only the line, never its placement.
-    log: cabc.Callable[[str], None] = Journal().write
+    log: cabc.Callable[[str], None] = _WARNING_WRITER
     proc_root: Path = DEFAULT_PROC_ROOT
     failure_observer: cabc.Callable[[str], None] | None = None
     failures: int = 0

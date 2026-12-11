@@ -75,6 +75,10 @@
   records the version 5 timing and correlation fields, the decision and
   availability boundaries, the attempt correlation identity, and the replay and
   reporting contract behind issue #69.
+- [ADR 015: fault priorities in the journal](adrs/adr-0015-fault-priorities-in-the-journal.md)
+  records why each fault, recovery and archive state is written at a syslog
+  priority through the records that already exist, and the states left at info,
+  for issue #110.
 - [ADR 016: OOM rank for admitted compiles](adrs/adr-0016-oom-rank-for-admitted-compiles.md)
   records why the supervisor raises each launch child's `oom_score_adj`, the
   `compiler_oom_score_adj` setting, the once-only failure line, and the

@@ -17,6 +17,26 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
 
+def journalled_lines(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Replace the guard's journal and collect each line it would write.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Fixture used to replace the guard's writer.
+
+    Returns
+    -------
+    list[str]
+        The lines the guard journals from now on, in order.
+    """
+    lines: list[str] = []
+    monkeypatch.setattr(
+        kache_guard, "log", lambda message, **_kwargs: lines.append(message)
+    )
+    return lines
+
+
 def fake_scope(slice_dir: Path, name: str, pids: cabc.Iterable[int]) -> Path:
     """Create a directory that looks like one supervisor-created scope.
 
@@ -87,6 +107,5 @@ def observed_stray(
     """
     fake_scope(slice_dir, "forgotten", [4242])
     cache_processes.update({4242})
-    lines: list[str] = []
-    monkeypatch.setattr(kache_guard, "log", lines.append)
+    lines = journalled_lines(monkeypatch)
     return kache_guard.Strays(), lines
