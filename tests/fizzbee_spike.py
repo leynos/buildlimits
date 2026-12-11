@@ -56,7 +56,9 @@ _VOLATILE = (
         re.compile(r"Time taken to check liveness: .*"),
         "Time taken to check liveness: <duration>",
     ),
-    (re.compile(r"^Logs at /tmp/.*$", re.MULTILINE), "Logs at <logs-dir>"),
+    # The launcher makes its log directory with ``mktemp``, which honours
+    # ``TMPDIR``; naming ``/tmp`` here would pin the fixtures to one host.
+    (re.compile(r"^Logs at .*$", re.MULTILINE), "Logs at <logs-dir>"),
 )
 _NODES = re.compile(r"^Nodes: (\d+)", re.MULTILINE)
 _VALID = re.compile(r"^Valid Nodes: (\d+) Unique states: (\d+)", re.MULTILINE)
