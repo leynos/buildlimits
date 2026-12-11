@@ -197,6 +197,15 @@ def test_unrecognized_wrapper_names_never_skip(rest: list[str], wrapper: str) ->
     )
 
 
+@pytest.fixture(scope="module")
+def wrappers(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, Path]:
+    """Create the executables once; per-example writes stalled on a loaded disk."""
+    cwd = tmp_path_factory.mktemp("mismatch") / "work"
+    actual = temporary_executable(cwd / "actual" / "clippy-driver")
+    configured = temporary_executable(cwd / "configured" / "clippy-driver")
+    return cwd, actual, configured
+
+
 @given(
     rest=st.one_of(
         _SAFE_QUERY_STRATEGY,
@@ -207,12 +216,10 @@ def test_unrecognized_wrapper_names_never_skip(rest: list[str], wrapper: str) ->
 @example(rest=["-vV"])
 @example(rest=["--print=cfg"])
 def test_wrapper_environment_mismatch_never_skips(
-    tmp_path: Path, rest: list[str]
+    wrappers: tuple[Path, Path, Path], rest: list[str]
 ) -> None:
     """A different configured executable cannot authorize a driver token."""
-    cwd = tmp_path / "work"
-    actual = temporary_executable(cwd / "actual" / "clippy-driver")
-    configured = temporary_executable(cwd / "configured" / "clippy-driver")
+    cwd, actual, configured = wrappers
     env = {"RUSTC_WORKSPACE_WRAPPER": str(configured)}
     assert actual != configured, "fixture executables have different identities"
     assert not is_toolchain_query([str(actual), "rustc", *rest], env, str(cwd)), (

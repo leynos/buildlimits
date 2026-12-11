@@ -3,8 +3,13 @@
 import os
 import select
 import signal
+import sys
+import time
+import typing as typ
 from pathlib import Path
+from types import SimpleNamespace
 
+import launch_helpers
 import pytest
 from launch_helpers import plan, wait_reaped
 
@@ -33,11 +38,25 @@ def _open_fds() -> set[int]:
     return {int(entry.name) for entry in Path("/proc/self/fd").iterdir()}
 
 
-def _wait_readable(fd: int | None, timeout: float = 1.0) -> None:
+# ``select`` returns the moment the child writes or exits, so the bound only
+# names a child that never runs. A forked child must be scheduled before it can
+# exec, and on a loaded host that took longer than the one second this had.
+_CHILD_WAIT_SECONDS = 20.0
+_PYTEST_TIMEOUT_SECONDS = 30.0  # mirrors ``timeout`` in pyproject.toml
+
+
+def _wait_readable(fd: int | None, timeout: float = _CHILD_WAIT_SECONDS) -> None:
     """Block until a descriptor is readable, or fail the test."""
     assert fd is not None, "the child still has its error pipe"
     ready, _, _ = select.select([fd], [], [], timeout)
     assert ready, f"descriptor {fd} did not become readable within {timeout}s"
+
+
+def _await_exec(child: launch.HeldChild) -> int:
+    """Wait for the exec outcome, then the reap, within one shared allowance."""
+    deadline = time.monotonic() + _CHILD_WAIT_SECONDS
+    _wait_readable(child.errors, max(0.0, deadline - time.monotonic()))
+    return wait_reaped(child, max(0.0, deadline - time.monotonic()))
 
 
 def test_spawn_held_blocks_the_child_until_release(tmp_path: Path) -> None:
@@ -80,8 +99,7 @@ def test_exec_failure_is_reported(tmp_path: Path) -> None:
     child = launch.spawn_held(spec)
     try:
         child.release()
-        _wait_readable(child.errors)
-        status = wait_reaped(child)
+        status = _await_exec(child)
         message = launch.read_exec_outcome(child)
         assert message is not None, "a failed exec reports a message"
         assert missing.name in message, "the message names the missing program"
@@ -101,11 +119,10 @@ def test_read_exec_outcome_is_none_after_successful_exec(tmp_path: Path) -> None
     child = launch.spawn_held(spec)
     try:
         child.release()
-        _wait_readable(child.errors)
+        _await_exec(child)
         assert launch.read_exec_outcome(child) is None, (
             "a started compiler reports no failure"
         )
-        wait_reaped(child)
     finally:
         child.close()
 
@@ -163,7 +180,7 @@ def test_close_closes_remaining_descriptors(tmp_path: Path) -> None:
     child = launch.spawn_held(spec)
     try:
         child.release()
-        wait_reaped(child, timeout=10)
+        wait_reaped(child)
         errors_fd = child.errors
         assert errors_fd is not None, "the error pipe is still open before close"
         assert errors_fd in _open_fds(), "the error descriptor is open"
@@ -189,4 +206,35 @@ def test_exit_of_decodes_death_by_signal() -> None:
     """A child killed by a signal decodes to that signal with no exit code."""
     assert launch.exit_of(signal.SIGTERM) == (None, signal.SIGTERM), (
         "a signalled child decodes to the signal with no exit code"
+    )
+
+
+def test_the_two_child_waits_stay_inside_the_test_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow start must not leave the reap wait a second full allowance."""
+    clock = [0.0]
+
+    def fake_select(
+        _r: list[int], _w: list[int], _x: list[int], timeout: float
+    ) -> tuple[list[int], list[int], list[int]]:
+        """Report the descriptor ready after a fake 19 s slow start."""
+        clock[0] += min(timeout, 19.0)  # a slow start that does arrive
+        return [7], [], []
+
+    def fake_sleep(seconds: float) -> None:
+        """Advance the fake clock instead of sleeping."""
+        clock[0] += seconds
+
+    fake_time = SimpleNamespace(monotonic=lambda: clock[0], sleep=fake_sleep)
+    monkeypatch.setattr(
+        sys.modules[__name__], "select", SimpleNamespace(select=fake_select)
+    )
+    monkeypatch.setattr(sys.modules[__name__], "time", fake_time)
+    monkeypatch.setattr(launch_helpers, "time", fake_time)
+    stuck = SimpleNamespace(errors=7, pid=1, reap=lambda: None)
+    with pytest.raises(AssertionError, match="was not reaped"):
+        _await_exec(typ.cast("launch.HeldChild", stuck))
+    assert clock[0] < _PYTEST_TIMEOUT_SECONDS, (
+        "both waits together fit inside the per-test timeout"
     )

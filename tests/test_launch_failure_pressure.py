@@ -46,7 +46,7 @@ def _failure(report: int, *, collision: bool) -> object:
         for fd in sources:
             os.close(fd)
         child.release()
-        status = wait_reaped(child, timeout=10)
+        status = wait_reaped(child)
         code = os.waitstatus_to_exitcode(status)
         if code != 127:
             message = f"unexpected launch experiment exit: {code}"

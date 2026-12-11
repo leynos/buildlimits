@@ -47,6 +47,10 @@ if typ.TYPE_CHECKING:
     from buildlimits.outcome_segment_inventory import Inventory
 
 
+# Three traced passes over six thousand rows: about six seconds on an idle host,
+# because tracing slows the compressor and decoder several-fold. The 30-second
+# default timed it out on a loaded host. A wedged pass still fails at this bound.
+@pytest.mark.timeout(120)
 def test_a_generated_history_archives_and_replays_in_order(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

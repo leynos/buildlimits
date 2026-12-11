@@ -95,7 +95,7 @@ def test_a_compiler_that_cannot_start_is_refused_as_exec_failed(
         supervisor.selector.register(child.errors, selectors.EVENT_READ, "errors")
         supervisor.groups.running["g1"] = Running("g1", 1, tmp_path, child)
         supervisor.requests.pending[1] = _pending(server, tmp_path)
-        status = wait_reaped(child, timeout=2.0)
+        status = wait_reaped(child)
 
         supervisor._dispatch(("errors", "g1"))
         supervisor.requests.finish(1, Exit(*launch.exit_of(status)))

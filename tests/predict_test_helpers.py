@@ -6,6 +6,7 @@ import hashlib
 import json
 import typing as typ
 
+import pytest
 from outcome_test_helpers import OBSERVED_AT, cache_key
 from predict_store_helpers import record_events as record_events
 
@@ -92,6 +93,12 @@ def hand_event(
         generation_digest=derived,
         record_evidence=evidence,
     )
+
+
+# About seven seconds of pure computation on an idle host (the weight fit
+# descends 200 steps over the whole walk), which the 30-second default cannot
+# cover on a loaded one. A wedged fit still fails at this bound.
+COMPUTE_HEAVY = pytest.mark.timeout(120)
 
 
 def predict_config(**changes: object) -> Config:

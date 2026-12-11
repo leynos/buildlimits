@@ -130,7 +130,7 @@ def _signal_channel_reuse(report: int) -> object:
     os.set_blocking(error_read, False)
     try:
         child.release()
-        status = wait_reaped(child, timeout=10)
+        status = wait_reaped(child)
         message = launch.read_exec_outcome(child)
         result = os.read(result_read, 4096)
         return {

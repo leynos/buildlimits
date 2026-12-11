@@ -7,7 +7,7 @@ import json
 import typing as typ
 
 import pytest
-from predict_test_helpers import predict_config
+from predict_test_helpers import COMPUTE_HEAVY, predict_config
 
 from buildlimits.predict.dataset import Snapshot, Source
 from buildlimits.predict.ensembles import Ensemble
@@ -69,6 +69,7 @@ def test_stationary_stream_puts_the_base_rate_near_its_true_brier() -> None:
     assert heldout.coverage == pytest.approx(1.0), "the base rate never abstains"
 
 
+@COMPUTE_HEAVY
 def test_last_outcome_wins_on_a_persistent_stream() -> None:
     """When every identity repeats itself, the last outcome beats the base rate."""
     config = predict_config()
@@ -195,6 +196,7 @@ def test_a_drifting_stream_moves_the_adaptive_ensemble_off_equal_weights() -> No
     ), "the drift moved weight away from the uniform allocation"
 
 
+@COMPUTE_HEAVY
 def test_fixed_weights_ignore_held_out_labels() -> None:
     """Mutating only held-out labels leaves the fitted weights unchanged."""
     config = predict_config()
