@@ -2074,8 +2074,17 @@ client and server over the per-request compiler shim (ADR 014) with a private
 cache directory and server socket, and checks a cold miss then a warm hit, four
 concurrent requests in separate directories labelled `hit, hit, miss, miss`, a
 corrupted cache entry labelled `miss`, incremental and `bin` requests labelled
-`declined` from their argv, and that a rustup proxy is never wrapped. CI does
-not install sccache, so this check runs only through `make test-sccache-host`.
+`declined` from their argv, and that a rustup proxy is never wrapped. The
+`sccache-host` job in `.github/workflows/ci.yml` installs the release tarball
+for sccache 0.14.0, verifies it against a checksum pinned in the workflow, and
+runs `make test-sccache-host`. Bumping the supported version means updating the
+pinned version and checksum there too.
+
+`tests/test_cache_outcomes_per_request_systemd.py` (`make test-systemd-user`)
+covers the same path through the real supervisor and scopes. Its fake sccache
+server calls the shim twice for every request and a third time only for a
+scripted miss, and the scripted `client_fallback` result drops the connection
+so the client compiles in the group's own scope, which is labelled `not_cached`.
 
 `tests/test_sccache_outcome_observer.py` runs beside that real-binary test
 under the same marker and the same opt-in variable, so `make test-sccache-host`

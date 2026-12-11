@@ -139,31 +139,42 @@ class CacheOutcomeHarnessMixin:
         """
         return self.work.joinpath("window-fallback-rustc")
 
+    @property
+    def labelled_rustc(self) -> Path:
+        """A fake compiler named ``rustc``, which takes the per-request path."""
+        return self.work.joinpath("labelled", "rustc")
+
     def compile_rustc(
         self,
         *,
         metadata: str = "fixture",
         env: dict[str, str] | None = None,
+        is_labelled: bool = False,
     ) -> subprocess.Popen[bytes]:
         """Start one valid cacheable Rust request through the adapter.
+
+        ``is_labelled`` runs the fake compiler under the name ``rustc``, so the
+        supervisor labels the request per request through the compiler shim.
 
         Returns
         -------
         _RunningAdapter
             The running request process with captured output streams.
         """
-        if not self.fake_rustc.exists():
+        compiler = self.labelled_rustc if is_labelled else self.fake_rustc
+        if not compiler.exists():
             fixture = Path(__file__).with_name("fake_rustc.py")
             implementation = self.work / "fake_rustc_impl.py"
             shutil.copy2(fixture, implementation)
             implementation.chmod(0o700)
-            self.fake_rustc.write_text(
+            compiler.parent.mkdir(exist_ok=True)
+            compiler.write_text(
                 f"#!/usr/bin/bash\n"
                 f"exec -a rustc {shlex.quote(sys.executable)} "
                 f'{shlex.quote(str(implementation))} "$@"\n',
                 encoding="utf-8",
             )
-            self.fake_rustc.chmod(0o700)
+            compiler.chmod(0o700)
         source = self.work / "fixture.rs"
         source.write_text("pub fn fixture() {}\n", encoding="utf-8")
         arguments = [
@@ -176,7 +187,7 @@ class CacheOutcomeHarnessMixin:
             f"metadata={metadata}",
             str(source),
         ]
-        return self.run_adapter(self.fake_rustc, arguments, env)
+        return self.run_adapter(compiler, arguments, env)
 
     def configure_fake_cache(
         self,
