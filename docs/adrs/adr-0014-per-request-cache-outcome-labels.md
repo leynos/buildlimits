@@ -332,7 +332,8 @@ Residual risk. A foreign kache client that builds the same crate name inside a
 request's window while that request's own event is lost is indistinguishable
 from the genuine event, because a hit carries no identity. The guard catches
 the usual case (two events for one request); this one needs a lost event and a
-coincident stranger, and an upstream request id in the event would close it.
+coincident stranger. The join stays best effort, and these limits are tracked in
+[issue #122](https://github.com/leynos/buildlimits/issues/122).
 
 The tail's counters (events left unclaimed, malformed lines, resyncs, buffer
 overflows, read errors) are summarized in the existing `outcome_reading`
@@ -391,9 +392,8 @@ shown by status, so a foreign writer or a broken log is visible.
   bump on the release pull request.
 - A later change may resolve a rustup proxy without running it if its cost
   matters.
-- A request id in kache's `events.jsonl` (for example one the client takes from
-  an environment variable) would let a hit be matched to its request and remove
-  the peer and foreign-writer ambiguity of D9. It needs a change upstream.
+- The best-effort limits of the kache join (a hit carries no request identity)
+  are tracked in [issue #122](https://github.com/leynos/buildlimits/issues/122).
 - kache mode still starts the counter-window recorder, which reads sccache's
   statistics. A request kache labels never uses it, but a kache-only host reads
   a statistics source it does not run. A later change should skip that reading
