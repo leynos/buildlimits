@@ -2490,6 +2490,10 @@ read that latency as a fault.
 - **Bound progress, not duration.** `AppendLedger` restarts its bound whenever
   the writer answers a row, so a fixture of thousands of rows is limited by a
   stall and not by its size.
+- **Let a failed wait say what the worker was doing.** Every bounded writer
+  wait includes `worker_state` in its message: the stack the worker is parked
+  in, or that it has exited. A stall on a busy disk, a dead worker and a lost
+  answer then read differently. Add it to any new wait.
 - **Assert a contract from the call, not a stopwatch.** The writer's
   one-second `close` cap is checked from the join it makes, because elapsed
   wall time on a loaded host says nothing about the bound the code applied.
@@ -2498,6 +2502,10 @@ read that latency as a fault.
   `tests/process_hooks` start-up hook, until the test creates a release file.
   Do not stop a process after observing it, because the run can finish between
   the two.
+- **Bound a heavy property test where it lives.** A search that takes seconds
+  on an idle host carries its own `pytest.mark.timeout` with the reason beside
+  it, as the lifecycle and recovery properties do, rather than leaning on the
+  30-second default.
 - **Do not rewrite a scripted file that has not changed.** Every open for
   writing truncates, and that open can wait behind unrelated writes; the
   scripted cache double records what `cgroup.procs` holds and writes only on a
