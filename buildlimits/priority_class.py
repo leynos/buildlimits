@@ -1,0 +1,192 @@
+"""Classify a compile request as gating or ordinary from its own flags.
+
+Cargo cannot schedule any dependent of a proc-macro or a build script until
+that unit finishes, so a request that waits in the queue as long as any other
+compile delays the whole dependency chain behind it. This module decides, from
+the argument vector and environment the supervisor already holds, whether a
+request is one of those *gating* units.
+
+The grammar is closed and fails closed. A shape this module does not name,
+an argument file whose flags it cannot see, a flag missing its value and any
+repeated singleton flag are all ordinary: a wrong "ordinary" costs one
+request its priority, whereas a wrong "gating" lets an unrelated request skip
+ahead (bounded by the admission core's bypass limit, see
+:mod:`buildlimits.admission_selection`).
+
+The classification is an observation of the request. Whether it changes the
+order of admission is decided elsewhere, behind a configuration switch, so
+recording the class never influences the queue.
+
+Notes
+-----
+Two units the issue names cannot be classified here. A build script *being
+run* is executed by Cargo directly and never reaches the rustc wrapper, and a
+library that is only a build dependency is compiled with the flags of any other
+library. See ADR 014.
+"""
+
+import dataclasses as dc
+import enum
+import posixpath
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+__all__ = ["PriorityClass", "classify"]
+
+_PROC_MACRO = "proc-macro"
+_BUILD_SCRIPT_PREFIX = "build_script_"
+_STDIN = "-"
+_ARGUMENT_FILE_PREFIX = "@"
+_VALUE_FLAGS = ("--crate-type", "--crate-name", "--out-dir")
+
+
+class PriorityClass(enum.StrEnum):
+    """Whether a compile gates the units Cargo can schedule after it.
+
+    The values are the closed tokens the journal and the status document carry,
+    so they must stay free of identifiers.
+    """
+
+    GATING = "gating"
+    ORDINARY = "ordinary"
+
+
+@dc.dataclass(slots=True)
+class _Flags:
+    """The few rustc flags the classifier reads, collected in order."""
+
+    values: dict[str, list[str]] = dc.field(
+        default_factory=lambda: {flag: [] for flag in _VALUE_FLAGS}
+    )
+    reads_stdin: bool = False
+
+
+def classify(
+    argv: cabc.Sequence[str], env: cabc.Mapping[str, str], cwd: str
+) -> PriorityClass:
+    """Classify a compile request.
+
+    Parameters
+    ----------
+    argv : Sequence[str]
+        The requested compiler argument vector, executable first.
+    env : Mapping[str, str]
+        The requester's environment; only ``OUT_DIR`` is read.
+    cwd : str
+        The requester's working directory, against which a relative
+        ``--out-dir`` is resolved.
+
+    Returns
+    -------
+    PriorityClass
+        ``GATING`` for a proc-macro compile, a build-script compile or a
+        build-script probe; ``ORDINARY`` for everything else, including every
+        request the grammar cannot read.
+
+    Examples
+    --------
+    >>> classify(("rustc", "--crate-type", "proc-macro", "lib.rs"), {}, "/w").value
+    'gating'
+    >>> classify(("rustc", "--crate-type=lib", "lib.rs"), {}, "/w").value
+    'ordinary'
+    """
+    flags = _read_flags(argv)
+    if flags is not None and _is_gating(flags, env, cwd):
+        return PriorityClass.GATING
+    return PriorityClass.ORDINARY
+
+
+def _read_flags(argv: cabc.Sequence[str]) -> _Flags | None:
+    """Collect the flags the rules read, or ``None`` when they cannot be read.
+
+    Returns
+    -------
+    _Flags | None
+        The collected flags, or ``None`` for an argument file or a value flag
+        with no value.
+    """
+    flags = _Flags()
+    args = iter(argv[1:])
+    for arg in args:
+        if arg.startswith(_ARGUMENT_FILE_PREFIX):
+            return None
+        flag, has_value, value = arg.partition("=")
+        if flag not in _VALUE_FLAGS:
+            flags.reads_stdin = flags.reads_stdin or arg == _STDIN
+            continue
+        if not has_value:
+            value = next(args, None)
+            if value is None:
+                return None
+        flags.values[flag].append(value)
+    return flags
+
+
+def _is_gating(flags: _Flags, env: cabc.Mapping[str, str], cwd: str) -> bool:
+    """Apply the three gating rules to the collected flags.
+
+    Returns
+    -------
+    bool
+        Whether any rule holds.
+    """
+    crate_types = {
+        kind
+        for value in flags.values["--crate-type"]
+        for kind in value.split(",")
+        if kind
+    }
+    return (
+        _PROC_MACRO in crate_types
+        or _is_build_script(flags.values["--crate-name"], crate_types)
+        or _is_probe(flags, env.get("OUT_DIR", ""), cwd)
+    )
+
+
+def _is_build_script(crate_names: list[str], crate_types: set[str]) -> bool:
+    """Report a ``build_script_*`` crate compiled as a binary.
+
+    Cargo names every build-script crate this way and always builds it as a
+    binary, so no ordinary library satisfies both halves.
+
+    Returns
+    -------
+    bool
+        Whether exactly one crate name carries the prefix and the type is
+        ``bin``.
+    """
+    return (
+        len(crate_names) == 1
+        and crate_names[0].startswith(_BUILD_SCRIPT_PREFIX)
+        and crate_types == {"bin"}
+    )
+
+
+def _is_probe(flags: _Flags, out_dir: str, cwd: str) -> bool:
+    """Report a compile of standard input into the build script's output.
+
+    Returns
+    -------
+    bool
+        Whether the source comes from stdin and the single ``--out-dir`` lies
+        at or under ``OUT_DIR``.
+    """
+    out_dirs = flags.values["--out-dir"]
+    if not (flags.reads_stdin and out_dir and len(out_dirs) == 1):
+        return False
+    base = _absolute(out_dir, cwd)
+    target = _absolute(out_dirs[0], cwd)
+    return target == base or target.startswith(base.rstrip("/") + "/")
+
+
+def _absolute(path: str, cwd: str) -> str:
+    """Resolve a path lexically, touching no filesystem.
+
+    Returns
+    -------
+    str
+        The normalized absolute path.
+    """
+    return posixpath.normpath(posixpath.join(cwd, path))
