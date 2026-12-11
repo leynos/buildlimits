@@ -1,4 +1,9 @@
-"""Opt-in host measurements for recorder-loop, sampler and queue overhead."""
+"""Opt-in quiet-host measurements for recorder-loop, sampler and queue overhead.
+
+These are wall-clock acceptance limits (ADR 007; roadmap 3.1.2), so they run
+only on a quiet host through ``make test-host-latency``. A shared CI runner
+cannot meet them and ``make test-sccache-host`` does not select them.
+"""
 
 import collections.abc as cabc
 import math
@@ -17,11 +22,11 @@ from buildlimits.outcome_process_sampler import MAX_PROCESSES_PER_SAMPLE
 from buildlimits.outcome_store import StoreWriter
 
 pytestmark = [
-    pytest.mark.sccache_host_check,
+    pytest.mark.host_latency,
     pytest.mark.timeout(60),
     pytest.mark.skipif(
-        os.environ.get("BUILD_LIMITS_SCCACHE_HOST_CHECK") != "1",
-        reason="set BUILD_LIMITS_SCCACHE_HOST_CHECK=1 to measure host latency",
+        os.environ.get("BUILD_LIMITS_HOST_LATENCY_CHECK") != "1",
+        reason="set BUILD_LIMITS_HOST_LATENCY_CHECK=1 to measure host latency",
     ),
 ]
 

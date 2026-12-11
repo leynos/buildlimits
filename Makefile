@@ -73,6 +73,7 @@ FIZZ ?= .tools/fizzbee/fizz
 .PHONY: help all audit clean build build-release fizzbee lint lint-python fmt \
         check-fmt check-lock check-python-sources \
         markdownlint nixie spelling test test-systemd-user test-sccache-host \
+        test-host-latency \
         test-kache-host typecheck dead-code duplication install-nose \
         lint-actions validate model-check model-fidelity predict-dataset \
         predict-benchmark outcome-archive-bench $(TOOLS) $(VENV_TOOLS)
@@ -231,6 +232,9 @@ test-systemd-user: build $(VENV_TOOLS) ## Run host acceptance against the system
 
 test-sccache-host: build $(VENV_TOOLS) ## Run opt-in checks against a supported sccache
 	BUILD_LIMITS_SCCACHE_HOST_CHECK=1 $(UV_ENV) $(UV) run pytest -v -m sccache_host_check tests
+
+test-host-latency: build $(VENV_TOOLS) ## Run the opt-in quiet-host latency acceptance
+	BUILD_LIMITS_HOST_LATENCY_CHECK=1 $(UV_ENV) $(UV) run pytest -v -m host_latency tests
 
 test-kache-host: build $(VENV_TOOLS) ## Run opt-in checks against a supported kache
 	BUILD_LIMITS_KACHE_HOST_CHECK=1 $(UV_ENV) $(UV) run pytest -v -m kache_host_check tests

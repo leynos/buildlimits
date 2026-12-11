@@ -48,7 +48,8 @@ investigating a specific failure; reconcile with `make all` before committing.
 | `make typecheck`             | `ty` 0.0.89 against the project interpreter (`--python .venv`)                                    |
 | `make test`                  | pytest under xdist over `tests/` and the package's doctests                                       |
 | `make test-systemd-user`     | The host acceptance scenarios marked `systemd_user`; see §11.4                                    |
-| `make test-sccache-host`     | Opt-in real-binary and outcome latency checks; see §11.4                                          |
+| `make test-sccache-host`     | Opt-in real-sccache checks; see §11.4                                                             |
+| `make test-host-latency`     | Opt-in quiet-host latency acceptance; see §11.4                                                   |
 | `make test-kache-host`       | Opt-in health and cacheable-compilation checks against a real kache; see §11.4                    |
 | `make fizzbee`               | Installs the pinned FizzBee checker into the shared XDG cache; a second run is a no-op            |
 | `make model-fidelity`        | Both drift reports and `tests/test_model_drift.py`; cheap, and run on every pull request          |
@@ -2059,6 +2060,13 @@ skips that test when either precondition is absent. It compares its readings
 with the committed JSONL fixture. Set
 `BUILD_LIMITS_SCCACHE_REGENERATE_FIXTURE=1` to replace the fixture, then review
 the resulting diff before committing it.
+
+`make test-host-latency` sets `BUILD_LIMITS_HOST_LATENCY_CHECK=1` and selects
+the `host_latency` marker, which only `tests/test_outcome_latency.py` carries.
+Its p99 limits (5 ms tick lengthening, 1 ms append enqueue and 2 ms child
+sample) are the quiet-host acceptance of ADR 007 and roadmap 3.1.2. They are
+wall-clock figures, so run them on a quiet host, never on a shared CI runner;
+`make test-sccache-host` does not select them.
 
 `tests/test_request_label_sccache_host.py` runs under the same marker and
 opt-in variable and also needs a real `rustc`. It drives the real sccache

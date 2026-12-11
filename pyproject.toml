@@ -752,6 +752,7 @@ filterwarnings = [
 markers = [
     "kache_host_check: requires opt-in, Linux, and a supported kache",
     "sccache_host_check: requires opt-in, Linux, and a supported sccache",
+    "host_latency: quiet-host latency acceptance; opt in with BUILD_LIMITS_HOST_LATENCY_CHECK=1",
     "systemd_user: needs a running systemd user manager and busctl",
     "fizzbee: runs the pinned FizzBee checker; opt in with BUILD_LIMITS_MODEL_CHECK=1",
 ]
