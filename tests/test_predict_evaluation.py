@@ -5,7 +5,7 @@ import datetime as dt
 import typing as typ
 
 import pytest
-from predict_test_helpers import hand_event, predict_config
+from predict_test_helpers import COMPUTE_HEAVY, hand_event, predict_config
 from test_predict_independence import correlated_rows
 
 from buildlimits.predict.bootstrap import block_bootstrap
@@ -106,6 +106,7 @@ def test_a_predictor_below_the_scored_minimum_is_not_ranked() -> None:
     assert ranking[0] != demoted, "the best score does not buy the lead"
 
 
+@COMPUTE_HEAVY
 def test_a_real_improvement_is_named_in_the_verdict() -> None:
     """A predictor whose interval clears zero is reported as beating the rate."""
     result = _persistent_result()
@@ -114,6 +115,7 @@ def test_a_real_improvement_is_named_in_the_verdict() -> None:
     assert "last-outcome" in result.verdict, "the persistent signal is named"
 
 
+@COMPUTE_HEAVY
 def test_the_base_rate_comparisons_share_the_configured_level() -> None:
     """Several chances to beat the rate may not inflate the verdict."""
     config = predict_config()
@@ -126,6 +128,7 @@ def test_the_base_rate_comparisons_share_the_configured_level() -> None:
     )
 
 
+@COMPUTE_HEAVY
 def test_the_verdict_needs_enough_paired_rows() -> None:
     """An interval over too few rows cannot support a claim of improvement."""
     result = _persistent_result(minimum_scored_events=100_000)
@@ -135,6 +138,7 @@ def test_the_verdict_needs_enough_paired_rows() -> None:
     assert result.best_single is None, "no single predictor was eligible"
 
 
+@COMPUTE_HEAVY
 def test_the_verdict_needs_more_than_one_block() -> None:
     """Rows that form a single block show no sampling variability to judge.
 
@@ -174,6 +178,7 @@ def test_evidence_in_two_windows_meets_the_minimum() -> None:
     assert _is_evidence(interval, config), "two blocks carry evidence"
 
 
+@COMPUTE_HEAVY
 def test_one_block_withholds_a_claim_of_improvement() -> None:
     """The same stream beats the rate once it spans two blocks."""
     result = _persistent_result(block_size=200)
