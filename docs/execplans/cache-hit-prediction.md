@@ -3084,8 +3084,9 @@ milestone that adds each module.
   - `tests/test_cache_outcomes_systemd.py`, with
     `tests/features/cache_outcomes_on_systemd.feature` below.
 - Opt-in performance test: `tests/test_outcome_latency.py`, marked
-  `sccache_host_check`. It records p99 tick lengthening and append-enqueue time
-  into `Outcomes & retrospective`, against the performance tolerance.
+  `host_latency` and run by `make test-host-latency` (originally
+  `sccache_host_check`). It records p99 tick lengthening and append-enqueue
+  time into `Outcomes & retrospective`, against the performance tolerance.
 - Feature, marked `systemd_user`:
 
   ```gherkin

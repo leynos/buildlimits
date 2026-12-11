@@ -311,9 +311,10 @@ closes those items.
 
   - Requires the merged EP-M1 to EP-M8 implementation and its recorded
     sequential-gate evidence.
-  - Run the outstanding quiet-host latency acceptance against the ExecPlan
-    bounds, then present H1-H3 results, coverage and sample limitations to the
-    owner. The observation-port proposal does not substitute for this evidence.
+  - Run the outstanding quiet-host latency acceptance
+    (`make test-host-latency`) against the ExecPlan bounds, then present H1-H3
+    results, coverage and sample limitations to the owner. The
+    observation-port proposal does not substitute for this evidence.
   - Success: the quiet-host result is recorded and the owner explicitly decides
     whether EP-M9 proceeds, narrows or stops. Until then EP-M9 remains gated.
 
