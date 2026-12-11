@@ -245,7 +245,7 @@ test-kache-host: build $(VENV_TOOLS) ## Run opt-in checks against a supported ka
 # Each model lives in its own directory because configurations.toml is read from
 # one directory and its `source_text()` concatenates every `*.fizz` there. One
 # model per directory keeps that concatenation to a single file.
-MODEL_DIRS ?= models/admission/coupling models/admission/transaction
+MODEL_DIRS ?= models/admission/coupling models/admission/transaction models/admission/priority
 
 # The command reports per model, which is what makes a failure legible in a job
 # log; the tests carry the checks a per-directory report cannot make, namely that

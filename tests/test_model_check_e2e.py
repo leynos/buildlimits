@@ -36,62 +36,10 @@ import typing as typ
 
 import pytest
 from modelcheck_artefacts import MODELS, Record, read_records
+from modelcheck_matrix import CONTROLS, MUTANTS, PROBES, PROPERTIES
 
 from modelcheck import domain, materialize
 from modelcheck.adapters.configuration import TomlConfigurations
-
-PROPERTIES = {
-    "coupling": ("S1", "S2", "L4a"),
-    "transaction": ("S2", "L1", "L3", "L4b"),
-}
-"""The properties each model claims on ``head``, in declaration order."""
-
-PROBES = {
-    "coupling": (
-        "GroupRunning",
-        "GroupDraining",
-        "CachedAndUncachedRunTogether",
-        "StopTakenProbe",
-        "RefusalTaken",
-    ),
-    "transaction": (
-        "StopIssued",
-        "TokenReleasedByAccounting",
-        "ReachesRestarting",
-        "GroupServerDrain",
-    ),
-}
-"""The non-vacuity probes each model requires ``head`` to satisfy."""
-
-MUTANTS = {
-    "coupling": {
-        "head-no-cached-guard": "S1",
-        "head-no-manager-guard": "S1",
-    },
-    "transaction": {
-        "head-no-stale-proof": "L1",
-        "head-no-grace-deadline": "L1",
-        "head-unknown-roots": "L1",
-        "head-no-accounting-release": "L1",
-        "head-unfair-leader-exits": "L3",
-    },
-}
-"""Each mutant and the property it must still break."""
-
-CONTROLS = {
-    "coupling": {},
-    "transaction": {
-        "head-retention-idle-queue": "L1",
-    },
-}
-"""Each control and the property it must show still holds.
-
-A control disables the same mechanism a mutant does, but in an environment
-where the contract permits the result. ``head-retention-idle-queue`` keeps the
-token retained for ever while the queue empties between requests, which RFC
-0001 RC5 says is not a starvation failure, so L1 must hold. Without it the
-demand qualification would be prose with no run behind it.
-"""
 
 FIXPOINT = "fixpoint"
 """The subject of a bound-comparison row, which judges no expectation.
@@ -106,7 +54,7 @@ the per-subject maps these tests read; its own evidence is asserted by
 
 @pytest.fixture(scope="module")
 def records() -> dict[str, list[Record]]:
-    """Provide both models' matrix records once, keyed by model name."""
+    """Provide every model's matrix records once, keyed by model name."""
     return {model: read_records(model) for model in MODELS}
 
 
