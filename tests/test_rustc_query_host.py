@@ -199,6 +199,7 @@ def test_dylint_resolution_and_second_metadata_pass_while_compile_waits(
             command_suffix=["--", "--offline"],
             tool_versions=versions,
             extra_environment={
+                "RUSTFLAGS": ESTATE_RUSTFLAGS,
                 "DYLINT_DRIVER_PATH": str(driver_root),
                 "DYLINT_LIBRARY_PATH": library_path,
             },

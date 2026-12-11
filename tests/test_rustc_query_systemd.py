@@ -143,6 +143,15 @@ def _assert_queries_are_exempt(
             {},
             b"fake-target-info",
         ),
+        (
+            "dylint-estate-probe",
+            (str(scenario.dylint), str(scenario.rustc), *_ESTATE_PROBE),
+            {
+                "RUSTC_WORKSPACE_WRAPPER": str(scenario.dylint),
+                "DYLINT_RUSTFLAGS": "",
+            },
+            b"fake-target-info",
+        ),
     )
     for name, argv, extra_env, expected in queries:
         marker = scenario.harness.work / f"{name}-query.json"
