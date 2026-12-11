@@ -19,6 +19,7 @@ from pathlib import Path
 from buildlimits import (
     cache_modes,
     config_mode_keys,
+    config_priority,
     config_retention,
     config_values,
     oom_rank,
@@ -143,6 +144,12 @@ class SupervisorConfig:
         the retained byte budget.
     cache_outcomes_archive_preset : int
         XZ compression preset from 0 (fastest) to 9 (smallest).
+    admission_priority : str
+        ``off`` for first-in, first-out admission, or ``gating`` to let
+        proc-macro and build-script compiles overtake ordinary ones (ADR 014).
+    priority_max_bypass : int
+        How many times a request may be overtaken before it is protected;
+        inert while ``admission_priority`` is ``off``.
     recovery_marker : Path
         The restart barrier. The managed service refuses to start while this
         path exists, so recovery cannot leave the cache running with its
@@ -189,6 +196,8 @@ class SupervisorConfig:
     cache_outcomes_max_records: int = 0
     cache_outcomes_archive_headroom_bytes: int = DEFAULT_HEADROOM_BYTES
     cache_outcomes_archive_preset: int = 6
+    admission_priority: str = "off"
+    priority_max_bypass: int = config_priority.DEFAULT_MAX_BYPASS
     recovery_marker: Path = dc.field(
         default_factory=lambda: runtime_dir() / "cache-recovery"
     )
@@ -350,6 +359,7 @@ def _range_rules(
             'cache_outcomes="record" requires cache_mode="sccache"',
         ),
         *config_retention.retention_rules(header_floor),
+        *config_priority.priority_rules(),
         (
             lambda config: (
                 min(config.cancel_grace_seconds, config.drain_timeout_seconds) > 0

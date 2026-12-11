@@ -308,9 +308,10 @@ def _waiting_line(item: dict[str, object]) -> str:
     str
         The line.
     """
+    marker = " (gating)" if item.get("priority") == "gating" else ""
     return (
         f"waiting {item.get('waiting_seconds')}s: {item.get('label')} in "
-        f"{item.get('directory')}"
+        f"{item.get('directory')}{marker}"
     )
 
 

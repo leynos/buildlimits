@@ -3,15 +3,9 @@
 from pathlib import Path
 
 import pytest
+from config_support import load_config_text
 
 from buildlimits import config
-
-
-def _load(tmp_path: Path, text: str) -> config.SupervisorConfig:
-    """Write one document and load it."""
-    path = tmp_path / "s.toml"
-    path.write_text(text)
-    return config.load(path)
 
 
 def test_the_score_defaults_without_a_file(tmp_path: Path) -> None:
@@ -24,7 +18,7 @@ def test_the_score_defaults_without_a_file(tmp_path: Path) -> None:
 @pytest.mark.parametrize("score", [0, 100, 650, 1000])
 def test_a_score_in_range_is_read_from_the_file(tmp_path: Path, score: int) -> None:
     """Every score the kernel's range allows above zero is accepted."""
-    settings = _load(tmp_path, f"compiler_oom_score_adj = {score}\n")
+    settings = load_config_text(tmp_path, f"compiler_oom_score_adj = {score}\n")
     assert settings.compiler_oom_score_adj == score, "the file's score is used"
 
 
@@ -40,4 +34,4 @@ def test_an_invalid_score_is_refused(tmp_path: Path, literal: str) -> None:
     privilege; one above 1000 is not a score.
     """
     with pytest.raises(config.ConfigError, match="compiler_oom_score_adj"):
-        _load(tmp_path, f"compiler_oom_score_adj = {literal}\n")
+        load_config_text(tmp_path, f"compiler_oom_score_adj = {literal}\n")
