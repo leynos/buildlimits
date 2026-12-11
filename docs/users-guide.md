@@ -2186,7 +2186,7 @@ fault kind the model does not account for. It runs on every pull request.
 make model-check
 ```
 
-runs the full matrix in both model halves and takes minutes. Each
+runs the full matrix in all three model halves and takes minutes. Each
 configuration's expectations are judged, and `--fixpoint` re-runs every
 configuration that should pass at twice its declared `max_actions` bound, so a
 run truncated at its bound is reported rather than passed. Unequal
@@ -2202,6 +2202,7 @@ Both targets are wrappers. The tool itself is available directly, through
 ```bash
 uv run python -m modelcheck check models/admission/coupling --fizz .tools/fizzbee/fizz
 uv run python -m modelcheck check models/admission/transaction --fizz .tools/fizzbee/fizz
+uv run python -m modelcheck check models/admission/priority --fizz .tools/fizzbee/fizz
 uv run python -m modelcheck drift models/admission/coupling
 ```
 
@@ -2253,10 +2254,11 @@ other status as one would report green for a model that was never checked.
 
 A run copies its specification into a fresh directory under the git-ignored
 `.model-check/` and writes its output there, so the run itself writes no
-tracked file. `make model-check` also writes `.model-check/coupling.json` and
-`.model-check/transaction.json`, which the end-to-end tests read. It passes
-`--save-traces` as well, so each counterexample's normalized path is kept under
-`models/admission/<half>/traces/`. That directory is tracked: the seven
+tracked file. `make model-check` also writes `.model-check/coupling.json`,
+`.model-check/transaction.json` and `.model-check/priority.json`, which the
+end-to-end tests read. It passes `--save-traces` as well, so each
+counterexample's normalized path is kept under
+`models/admission/<half>/traces/`. That directory is tracked: the nine
 `head-*.json` traces are committed evidence for the incidents the model
 reproduces, and a run rewrites the ones it produces rather than adding
 untracked files beside them. A trace for a configuration or stage that has no
