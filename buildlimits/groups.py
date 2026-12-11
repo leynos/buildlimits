@@ -19,6 +19,7 @@ from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
 from buildlimits.journal import log
+from buildlimits.oom_rank import OomRanker
 from buildlimits.request_labels import NO_LABELS, scope_unit
 from buildlimits.systemd import SystemdError
 from buildlimits.utc_text import utc_now
@@ -93,6 +94,8 @@ class Groups:
         Groups whose scope has not yet emptied, by group identifier.
     slice_dir : Path or None
         The compilers' slice, known once the supervisor passes its barrier.
+    oom_ranker : OomRanker
+        Raises each launch child's ``oom_score_adj``; see :mod:`buildlimits.oom_rank`.
     guard : kache_guard.Strays
         The last reading of kache processes no admitted scope covers. It is
         only refreshed when the configured backend is in-scope, because only
@@ -114,6 +117,7 @@ class Groups:
     guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
     labels: LabelSource = NO_LABELS
+    oom_ranker: OomRanker = dc.field(default_factory=OomRanker)
 
     def place(self, entry: Pending, group_id: str, *, cached: bool) -> Running | None:
         """Start a held launch child for a request and move it into a scope.
@@ -177,6 +181,11 @@ class Groups:
                 + (f"; {entry.exec_error}" if entry.exec_error else "")
             )
             return None
+        # Rank the child while it waits at its barrier, so the compiler and
+        # its children inherit the score; a refusal only reaches the journal.
+        self.oom_ranker.rank(
+            child.pid, self.settings.compiler_oom_score_adj, group_id=group_id
+        )
         running = Running(group_id, entry.request_id, self.slice_dir / unit, child)
         self.running[group_id] = running
         return running

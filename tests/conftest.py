@@ -25,6 +25,7 @@ from cache_recovery_harness import HarnessFactory
 from fizzbee_spike import missing_opt_in_reason
 from restart_world import RestartWorld
 
+from buildlimits import oom_rank
 from buildlimits.config import SupervisorConfig
 from buildlimits.metrics import Metrics
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
@@ -59,6 +60,21 @@ def pytest_collection_modifyitems(
     for item in items:
         if item.get_closest_marker("fizzbee") is not None:
             item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_proc_root(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep an in-process placement from raising a real process's OOM score.
+
+    A test that places a fake launch child reports a made-up pid, which could
+    name a live process of the same user. An empty stand-in ``/proc`` makes
+    the ranking fail harmlessly instead.
+    """
+    monkeypatch.setattr(
+        oom_rank, "PROC_ROOT", tmp_path_factory.mktemp("proc", numbered=True)
+    )
 
 
 @pytest.fixture
