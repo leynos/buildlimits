@@ -193,8 +193,8 @@ def _fallback_build(world: World) -> None:
 
 @then("the build was not started through the kache client")
 def _no_client(world: World) -> None:
-    """Check the compiler's parent is not the kache wrapper."""
-    world.assert_parent_lacks("kache")
+    """Check the compiler's parent is not the fake kache client, by script name."""
+    world.assert_parent_lacks("fake_kache.py")
 
 
 @then("the build's standard error says kache is not serving compilations")
