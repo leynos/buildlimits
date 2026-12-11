@@ -643,6 +643,10 @@ ignore_names = [
     "pytest_collection_modifyitems",
     "teardown",
     "descriptor_leak_guard",
+    # http.server calls the first by name and reads the second when it spawns a
+    # worker thread per request; the loopback registry only overrides them.
+    "log_message",
+    "daemon_threads",
     # pytest runs this autouse fixture by request; no test names it.
     "_append_completion_barrier",
     # Vulture cannot resolve quoted cast types imported only for type checks.
