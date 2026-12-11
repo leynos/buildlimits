@@ -79,7 +79,7 @@
   records why the supervisor raises each launch child's `oom_score_adj`, the
   `compiler_oom_score_adj` setting, the once-only failure line, and the
   cache-miss compile that needs the compiler shim.
-- [ADR 014: priority admission for gating compiles](adrs/adr-0014-priority-admission-for-gating-compiles.md)
+- [ADR 017: priority admission for gating compiles](adrs/adr-0017-priority-admission-for-gating-compiles.md)
   records why proc-macro and build-script compiles are admitted ahead of older
   ordinary compiles by bounded bypass, how they are classified, and why the
   behaviour ships behind a default-off switch for issue #109.
