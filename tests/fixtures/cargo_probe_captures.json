@@ -1,8 +1,15 @@
 {
   "_comment": "Argument vectors captured from cargo 1.100.1 via a logging RUSTC_WRAPPER on 2026-12-10 (home directory scrubbed). rustc 1.100.1 stable and nightly; trybuild 1.0.125 flag set supplied through --config build.rustflags.",
+  "_provenance": "Every capture below was produced locally by a logging RUSTC_WRAPPER driven by Cargo 1.100.1 with flags supplied through --config build.rustflags. None is a production capture: the argument vectors observed on rohga on 2026-12-10 are described in issue #113 but are not recorded in this repository or in that issue's body or comments, so no production provenance can be claimed.",
   "probes": [
     {
       "name": "estate-rustflags-stable",
+      "kind": "local-flagged",
+      "provenance": "local-cargo-1.100.1-logging-wrapper",
+      "description": "estate flags (-D warnings, mold link-arg, -Zthreads=8) on stable rustc",
+      "pre_fix_exempt": false,
+      "current_exempt": true,
+      "covering_test": "test_captured_cargo_probes_are_exempt",
       "argv": [
         "/home/user/.cargo/bin/sccache",
         "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc",
@@ -35,6 +42,12 @@
     },
     {
       "name": "estate-rustflags-nightly-zthreads",
+      "kind": "local-flagged",
+      "provenance": "local-cargo-1.100.1-logging-wrapper",
+      "description": "estate flags with nightly -Zthreads=8",
+      "pre_fix_exempt": false,
+      "current_exempt": true,
+      "covering_test": "test_captured_cargo_probes_are_exempt",
       "argv": [
         "/home/user/.cargo/bin/sccache",
         "/home/user/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/rustc",
@@ -67,6 +80,12 @@
     },
     {
       "name": "trybuild-cfg-target",
+      "kind": "local-flagged",
+      "provenance": "local-cargo-1.100.1-logging-wrapper",
+      "description": "trybuild flag set with an explicit host target",
+      "pre_fix_exempt": false,
+      "current_exempt": true,
+      "covering_test": "test_captured_cargo_probes_are_exempt",
       "argv": [
         "/home/user/.cargo/bin/sccache",
         "/home/user/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/rustc",
@@ -104,6 +123,12 @@
     },
     {
       "name": "lint-and-linker-wasm-target",
+      "kind": "local-flagged",
+      "provenance": "local-cargo-1.100.1-logging-wrapper",
+      "description": "lint levels, --cap-lints and -Clinker on a wasm target",
+      "pre_fix_exempt": false,
+      "current_exempt": true,
+      "covering_test": "test_captured_cargo_probes_are_exempt",
       "argv": [
         "/home/user/.cargo/bin/sccache",
         "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc",
@@ -142,6 +167,12 @@
     },
     {
       "name": "plain-baseline",
+      "kind": "local-baseline",
+      "provenance": "local-cargo-1.100.1-logging-wrapper",
+      "description": "bare Cargo probe; control that was exempt before the change",
+      "pre_fix_exempt": true,
+      "current_exempt": true,
+      "covering_test": "test_captured_cargo_probes_are_exempt",
       "argv": [
         "/home/user/.cargo/bin/sccache",
         "/home/user/.rustup/toolchains/nightly-x86_64-unknown-linux-gnu/bin/rustc",
