@@ -386,6 +386,7 @@ Each module owns one decision. This table is the single module inventory.
 | `groups`, `group_drain`, `group_recovery`                                          | Compiler scopes; terminate, escalate and empty checks; consumed-exit recovery                                                                                                                                                                                                                                                                     |
 | `supervisor_placement`                                                             | Admitted compiler placement, terminal scope outcome and stop-mode classification                                                                                                                                                                                                                                                                  |
 | `launch`, `launch_setup`                                                           | Held launch child and bounded setup diagnostics                                                                                                                                                                                                                                                                                                   |
+| `oom_rank`                                                                         | `raise_score` and `OomRanker`: raise a held launch child's `oom_score_adj` before release, never lowering it and journalling a failure once; ADR 016                                                                                                                                                                                              |
 | `relocation`, `descriptors`                                                        | Pure descriptor placement planner; inherited-descriptor cleanup and plan execution                                                                                                                                                                                                                                                                |
 | `attributes`                                                                       | The caller's umask, niceness and resource limits                                                                                                                                                                                                                                                                                                  |
 | `pool`                                                                             | The token device, read on a thread of its own                                                                                                                                                                                                                                                                                                     |
@@ -542,7 +543,7 @@ Each module owns one decision. This table is the single module inventory.
 | `request_marker`                                                                   | Parses and bounds the per-request marker files the shim writes (ADR 014)                                                                                                                                                                                                                                                                          |
 | `outcome_request_label`                                                            | Pure classification of one request from argv class, exit and shim evidence                                                                                                                                                                                                                                                                        |
 | `outcome_recorder_request`                                                         | Reducer path for request-labelled launches, outside the counter window                                                                                                                                                                                                                                                                            |
-| `request_labels`                                                                   | Shim and marker composition and evidence collection for cached groups                                                                                                                                                                                                                                                                             |
+| `request_labels`                                                                   | Shim composition (ranking, and markers while recording) and evidence collection for cached groups                                                                                                                                                                                                                                                 |
 | `outcome_recorder_driver`                                                          | Executes statistics-port commands and returns effects to the supervisor                                                                                                                                                                                                                                                                           |
 | `outcome_process_sampler`                                                          | Bounded control-group inspection and per-process metadata caching                                                                                                                                                                                                                                                                                 |
 | `outcome_sampling`, `outcome_recorder_sampling`                                    | Sampling cadence, failure back-off and pure recorder sample folding                                                                                                                                                                                                                                                                               |
@@ -713,6 +714,18 @@ it, because `StartTransientUnit` returns before the move. Only then does
 `launch._become_compiler` disables the inherited wake-up descriptor, closes
 unrelated inherited descriptors, applies the relocation plan within the
 reachable hard `RLIMIT_NOFILE`, then applies the caller's attributes.
+
+While the child waits, `Groups.place` also calls `OomRanker.rank` for its pid.
+The child's `oom_score_adj` is raised to `compiler_oom_score_adj` (default 800)
+so the kernel's OOM killer prefers a compile to the supervisor and the cache
+server, which run at the user manager's floor of 100. The score is inherited by
+everything the compiler forks. The write is never fatal: a failure returns
+`False` and is journalled once per supervisor process. A cache-miss compile run
+by the sccache server is not a descendant of the child and keeps the server's
+score; see [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md). Tests
+point `oom_rank.PROC_ROOT` at an empty directory (an autouse fixture in
+`tests/conftest.py`) so a placement test with a made-up pid can never raise a
+real process's score.
 
 `relocation.relocation_plan` is pure: it validates the source-to-target
 mapping, places descriptors directly, and parks at most one cycle source in the
@@ -1279,17 +1292,20 @@ drain, because a compilation in flight at the boundary would move counters into
 the next window. A window overflow resets the baseline in `outcome_recorder`.
 
 Request-labelled launches (ADR 014) bypass the window. `Groups.labels` is a
-`LabelSource`: `NO_LABELS` for every mode but sccache recording, and
-`RequestLabels` otherwise. `RequestLabels.plan` wraps the concrete `rustc` in
-its shim and sets `BUILD_LIMITS_REQUEST_MARKER`, a name that deliberately does
-not start with `CARGO_` so sccache never hashes it.
-`LaunchPayload. is_request_labelled` makes `outcome_recorder` track the launch
-outside the window; the group-recovery path collects the marker and exit as
-`RequestEvidence` on `Ended`, and `outcome_request_label.label_request` maps it
-to a result. A launch that cannot be wrapped composes exactly as before and is
-counted in `RequestLabels.fallbacks`. Store format version 6 changes no row
-shape; it only admits the `request` attribution, and `encode_line` refuses it
-beneath an older header.
+`LabelSource`: `NO_LABELS` for every mode but `sccache`, and `RequestLabels`
+there. It always ranks the cache-miss compile through the shim (ADR 016,
+`Ranking`, `BUILD_LIMITS_OOM_SCORE_ADJ`), and labels requests only when
+recording (`is_recording`); a score of 0 installs `NO_LABELS` unless recording.
+`RequestLabels.plan` wraps the concrete `rustc` in its shim and sets
+`BUILD_LIMITS_REQUEST_MARKER`, a name that deliberately does not start with
+`CARGO_` so sccache never hashes it. `LaunchPayload. is_request_labelled` makes
+`outcome_recorder` track the launch outside the window; the group-recovery path
+collects the marker and exit as `RequestEvidence` on `Ended`, and
+`outcome_request_label.label_request` maps it to a result. A launch that cannot
+be wrapped composes exactly as before and is counted in
+`RequestLabels.fallbacks`. Store format version 6 changes no row shape; it only
+admits the `request` attribution, and `encode_line` refuses it beneath an older
+header.
 
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a
@@ -2063,6 +2079,13 @@ corrupted cache entry labelled `miss`, incremental and `bin` requests labelled
 for sccache 0.14.0, verifies it against a checksum pinned in the workflow, and
 runs `make test-sccache-host`. Bumping the supported version means updating the
 pinned version and checksum there too.
+
+`tests/test_miss_rank_sccache_host.py` runs under the same marker and shares
+`tests/sccache_label_world.py` with the label check. It puts a recording
+wrapper in front of the real `rustc` and reads the `oom_score_adj` each real
+compile started with: a miss runs at the configured score, an unranked miss
+inherits the server's, a different score still hits the cache, and a refused
+write (a score of 5000) leaves the build intact and writes the report file.
 
 `tests/test_cache_outcomes_per_request_systemd.py` (`make test-systemd-user`)
 covers the same path through the real supervisor and scopes. Its fake sccache

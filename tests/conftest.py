@@ -19,19 +19,20 @@ import contextlib
 import selectors
 import socket
 import typing as typ
+from pathlib import Path
 
 import pytest
 from cache_recovery_harness import HarnessFactory
 from fizzbee_spike import missing_opt_in_reason
 from restart_world import RestartWorld
 
+from buildlimits import oom_rank
 from buildlimits.config import SupervisorConfig
 from buildlimits.metrics import Metrics
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
 
 def pytest_collection_modifyitems(
@@ -59,6 +60,42 @@ def pytest_collection_modifyitems(
     for item in items:
         if item.get_closest_marker("fizzbee") is not None:
             item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_proc_root(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep an in-process placement from raising a real process's OOM score.
+
+    A test that places a fake launch child reports a made-up pid, which could
+    name a live process of the same user. An empty stand-in ``/proc`` makes
+    the ranking fail harmlessly instead.
+    """
+    monkeypatch.setattr(
+        oom_rank, "PROC_ROOT", tmp_path_factory.mktemp("proc", numbered=True)
+    )
+
+
+# A shim test raises a compile this far above the score it inherits.
+_SCORE_HEADROOM = 20
+
+
+@pytest.fixture
+def base_score() -> int:
+    """Provide the OOM score this process runs at, or skip when it cannot be raised.
+
+    A child inherits it, so a test can ask a shim to raise a compile above it.
+
+    Returns
+    -------
+    int
+        The score, with room above it for a test's own raise.
+    """
+    score = int(Path("/proc/self/oom_score_adj").read_text(encoding="ascii"))
+    if score > oom_rank.MAX_SCORE - _SCORE_HEADROOM:
+        pytest.skip("the test process is already ranked at the top")
+    return score
 
 
 @pytest.fixture

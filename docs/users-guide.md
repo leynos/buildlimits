@@ -133,6 +133,7 @@ with exit status 2, and nothing is half-applied.
 | `kache_executable`                      | `kache`                                        | The kache client used in `kache` mode; see [Choose a cache backend](#choose-a-cache-backend)                                                                                                                                                                                                          |
 | `kache_socket`                          | **required** in `kache` mode                   | The separately managed kache daemon's socket, exported as `KACHE_SOCKET_PATH`; there is no default                                                                                                                                                                                                    |
 | `kache_cache_dir`                       | unset                                          | The kache store, exported as `KACHE_CACHE_DIR` and checked by health                                                                                                                                                                                                                                  |
+| `compiler_oom_score_adj`                | `800`                                          | The `oom_score_adj` each admitted compile is raised to, from 0 to 1000; see [Rank compiles for the OOM killer](#rank-compiles-for-the-oom-killer)                                                                                                                                                     |
 
 _Table 2: Supervisor configuration keys._
 
@@ -165,6 +166,48 @@ cache_mode = "sccache"
 cache_recovery = "manual"
 cache_outcomes = "off"
 ```
+
+### Rank compiles for the OOM killer
+
+When a builder runs out of memory, the kernel's OOM killer should pick a
+compile before it picks the supervisor or the managed cache server. Losing a
+compile costs one retry; losing the control plane stalls every build.
+
+The supervisor raises each admitted compile's `oom_score_adj` to
+`compiler_oom_score_adj` (default `800`) before the compiler starts. The
+compiler and every process it forks inherit it. The control plane keeps the
+score its own unit sets, normally 100, the user manager's floor, so a compile
+is always the preferred victim. The setting takes a whole number from 0 to
+1000. A negative score is refused at start-up because it would rank a compile
+below the control plane and needs privilege. A value at or below the
+supervisor's own score changes nothing, because a score is only ever raised.
+
+This applies in every cache mode: `direct`, `kache`, and `sccache` for the
+client the group runs and for any compile that runs there while the server is
+down. A compile that the sccache server runs for a cache miss is the server's
+child, not the group's, so the supervisor ranks it through the generated
+compiler shim instead (see [Record cache outcomes](#record-cache-outcomes)).
+The shim is used in `sccache` mode whether or not outcomes are recorded. This
+is a change for hosts that never recorded outcomes: their compiler now runs
+through a generated script, which adds about 2 ms per compiler call and
+journals one line, per reason, for a compile it cannot wrap. The shim raises
+the compile's score from `BUILD_LIMITS_OOM_SCORE_ADJ`, passed by the
+supervisor, and leaves a cache hit alone. The score is not part of sccache's
+cache key. Setting `compiler_oom_score_adj = 0` installs no shim unless
+recording is on, which restores the earlier behaviour; it also stops ranking
+the launch child. See
+[ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md).
+
+If the supervisor cannot write the score, compiles run at the score they
+inherit and the build is unaffected. The supervisor writes one journal line the
+first time, naming the group and the reason, and no more. A cache-miss compile
+that the shim cannot rank is reported once as well, in its own words:
+
+```plaintext
+group 7: cannot raise oom_score_adj to 800: Permission denied; compiles keep their inherited score (not logged again)
+```
+
+Check a running compile with `cat /proc/PID/oom_score_adj`.
 
 ### Record cache outcomes
 

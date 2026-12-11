@@ -80,6 +80,10 @@
   marker file that label each request without a quiet point, the closed
   classification table, the version 6 store and the counter-window fallback
   behind issue #107.
+- [ADR 016: OOM rank for admitted compiles](adrs/adr-0016-oom-rank-for-admitted-compiles.md)
+  records why the supervisor raises each launch child's `oom_score_adj`, the
+  `compiler_oom_score_adj` setting, the once-only failure line, and the
+  cache-miss compile that needs the compiler shim.
 
 ## Conventions
 

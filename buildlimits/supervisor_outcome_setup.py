@@ -19,7 +19,7 @@ from buildlimits.outcome_recorder_types import (
 from buildlimits.outcome_retention import policy_from_settings
 from buildlimits.outcome_retention_report import RetentionLimits
 from buildlimits.outcome_sightings import request_metadata
-from buildlimits.request_labels import NO_LABELS, RequestLabels
+from buildlimits.request_labels import NO_LABELS, Ranking, RequestLabels
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -251,14 +251,15 @@ def build_shell(supervisor: Supervisor) -> OutcomeShellPort:
         An active, null, or fail-closed shell for the configured mode.
     """
     if supervisor.settings.cache_outcomes != "record":
+        _enable_request_labels(supervisor, is_recording=False)
         return NullOutcomeShell()
     try:
         from buildlimits.supervisor_outcomes import OutcomeShell
 
-        _enable_request_labels(supervisor)
+        _enable_request_labels(supervisor, is_recording=True)
         return OutcomeShell(supervisor)
     except Exception:  # ruff: ignore[blind-except] - recorder construction must not block supervisor startup.
-        supervisor.groups.labels = NO_LABELS
+        _enable_request_labels(supervisor, is_recording=False)
         with contextlib.suppress(Exception):
             log("cache outcome recorder disabled during initialization")
         with contextlib.suppress(Exception):
@@ -270,15 +271,27 @@ def build_shell(supervisor: Supervisor) -> OutcomeShellPort:
         return FailedOutcomeShell()
 
 
-def _enable_request_labels(supervisor: Supervisor) -> None:
-    """Route sccache requests through their shim while recording is on.
+def _enable_request_labels(supervisor: Supervisor, *, is_recording: bool) -> None:
+    """Route sccache requests through their shim, to rank and to label them.
 
-    Only the sccache backend runs a compiler through a shim, so any other
-    mode keeps the counter window for every request.
+    Only the sccache backend runs a compiler through a shim, so any other mode
+    keeps the counter window for every request and ranks through the launch
+    child alone. A source that neither records nor ranks is never installed.
     """
-    if supervisor.settings.cache_mode != "sccache":
+    settings = supervisor.settings
+    if settings.cache_mode != "sccache":
+        supervisor.groups.labels = NO_LABELS
         return
-    supervisor.groups.labels = RequestLabels(supervisor.settings.socket_path.parent)
+    runtime = settings.socket_path.parent
+    # A score of zero never raises anything above the supervisor's own.
+    score = settings.compiler_oom_score_adj
+    ranking = Ranking(score, runtime / "oom-rank.report") if score else None
+    if not (is_recording or ranking):
+        supervisor.groups.labels = NO_LABELS
+        return
+    supervisor.groups.labels = RequestLabels(
+        runtime, ranking=ranking, is_recording=is_recording
+    )
 
 
 def exists_or_unknown(path: Path) -> bool:

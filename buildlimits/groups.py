@@ -8,10 +8,8 @@ only performs them and reports what the operating system did.
 
 import contextlib
 import dataclasses as dc
-import resource
 import selectors
 import typing as typ
-from pathlib import Path
 
 from buildlimits import cgroups, group_drain, kache_guard, launch
 from buildlimits.cache_backend import CacheBackend, DirectCache
@@ -21,6 +19,7 @@ from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
 from buildlimits.journal import log
+from buildlimits.oom_rank import OomRanker
 from buildlimits.request_labels import NO_LABELS, scope_unit
 from buildlimits.systemd import SystemdError
 from buildlimits.utc_text import utc_now
@@ -28,6 +27,7 @@ from buildlimits.utc_text import utc_now
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import datetime as dt
+    from pathlib import Path
 
     from buildlimits.config import SupervisorConfig
     from buildlimits.request_labels import LabelSource
@@ -94,6 +94,8 @@ class Groups:
         Groups whose scope has not yet emptied, by group identifier.
     slice_dir : Path or None
         The compilers' slice, known once the supervisor passes its barrier.
+    oom_ranker : OomRanker
+        Raises each launch child's ``oom_score_adj``; see :mod:`buildlimits.oom_rank`.
     guard : kache_guard.Strays
         The last reading of kache processes no admitted scope covers. It is
         only refreshed when the configured backend is in-scope, because only
@@ -115,6 +117,7 @@ class Groups:
     guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
     labels: LabelSource = NO_LABELS
+    oom_ranker: OomRanker = dc.field(default_factory=OomRanker)
 
     def place(self, entry: Pending, group_id: str, *, cached: bool) -> Running | None:
         """Start a held launch child for a request and move it into a scope.
@@ -162,12 +165,7 @@ class Groups:
         except OSError as error:
             # The request's descriptors stay with it and close when the
             # caller refuses it.
-            soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-            program = ascii(Path(spec.argv[0]).name[:160])[1:-1]
-            entry.exec_error = (
-                f"cannot start {program}: stage=spawn errno={error.errno} "
-                f"nofile={soft}:{hard}"
-            )
+            entry.exec_error = launch.spawn_failure(spec, error)
             log(f"group {group_id}: {entry.exec_error}")
             self.labels.discard(group_id)
             return None
@@ -183,6 +181,11 @@ class Groups:
                 + (f"; {entry.exec_error}" if entry.exec_error else "")
             )
             return None
+        # Rank the child while it waits at its barrier, so the compiler and
+        # its children inherit the score; a refusal only reaches the journal.
+        self.oom_ranker.rank(
+            child.pid, self.settings.compiler_oom_score_adj, group_id=group_id
+        )
         running = Running(group_id, entry.request_id, self.slice_dir / unit, child)
         self.running[group_id] = running
         return running
