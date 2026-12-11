@@ -637,6 +637,28 @@ tokens, and that nothing launches while unhealthy. The same module pins the
 import boundary: `admission`, `effects` and `attributes` import no wire,
 framing, reply or request module.
 
+### 5.1. Queue order and priority
+
+`admission_selection` owns who takes the next token. `choose` is a pure
+function of the queue, the preferred set and the bypass counts; `Priority`
+holds that state, and `Admission.token_arrived` asks `Priority.take` instead of
+popping the head. With `max_bypass = 0`, the default, it always pops the head,
+so queue order is unchanged. Otherwise the oldest preferred request is promoted
+only when every request ahead of it has been overtaken fewer than `max_bypass`
+times, and each overtaken request's count rises by one. A request at the bound
+therefore stops all later promotion, which gives RFC 0002's Q3 and RFC 0001's
+L2; ADR 014 has the induction.
+
+`buildlimits.priority_class.classify` decides whether a request is preferred.
+It reads only the `argv`, `env` and `cwd` already on the wire, and fails closed
+to ordinary. `Pending` classifies once when it is recorded, so the class is
+always available to metrics and status, and `supervisor_accept` passes it to
+`Admission.submit(preferred=...)`. `config_priority` derives the bound from
+`admission_priority` and `priority_max_bypass`. Recording never reads back into
+admission: the only path from a class to the queue is the `preferred` flag. Any
+later producer of that flag, such as the timed-build class of issue 71, reuses
+`Priority` and its proof; see section 11.6 for the model.
+
 ## 6. Supervisor shell
 
 `Supervisor.serve` runs one `selectors` loop. Registered descriptors carry a

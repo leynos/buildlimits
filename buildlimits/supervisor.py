@@ -2,7 +2,6 @@
 
 import contextlib
 import dataclasses
-import errno
 import selectors
 import time
 import typing as typ
@@ -11,10 +10,12 @@ from buildlimits import (
     cache_backends,
     cgroups,
     config,
+    config_priority,
     effect_dispatch,
     group_recovery,
     startup,
     status,
+    supervisor_accept,
     supervisor_observability,
     supervisor_outcome_setup,
     supervisor_outcomes,
@@ -117,7 +118,11 @@ class Supervisor:
         # The managed server, touched only by the detached-only lifecycle.
         server = built.managed
         detached = not self.backend.in_scope_work
-        self.admission = Admission(cache_detached=detached, capacity=settings.slots)
+        self.admission = Admission(
+            cache_detached=detached,
+            capacity=settings.slots,
+            priority=config_priority.priority_for(settings),
+        )
         self.selector = selectors.DefaultSelector()
         self.requests = Requests(
             self.selector,
@@ -244,35 +249,9 @@ class Supervisor:
             case supervisor_signals.SIGNALS_TAG:
                 self._reap_leaders()
 
-    def _accept(self) -> None:
-        """Accept one connection and queue its compile request.
-
-        Raises
-        ------
-        OSError
-            If acceptance fails for a reason other than temporary pressure.
-        """
-        if self.listener is None:
-            return
-        try:
-            entry = self.requests.accept(self.listener, self.status)
-        except OSError as error:
-            if error.errno in {errno.EAGAIN, errno.EWOULDBLOCK}:
-                return
-            if error.errno not in {errno.EMFILE, errno.ENFILE}:
-                raise
-            self.pressure.pause(
-                self.listener,
-                error.errno,
-                self.requests.descriptors,
-                self.requests.retained,
-            )
-            return
-        if entry is not None:
-            effects = self.admission.submit(
-                entry.request_id, cacheable=entry.request.cacheable
-            )
-            self._apply(effects)
+    # Acceptance is bound rather than defined: it owns the listener's error
+    # policy, which lives beside the submission it feeds.
+    _accept = supervisor_accept.accept
 
     def _failed_replies(self) -> None:
         """Cancel disconnected requesters before any queued child can launch."""

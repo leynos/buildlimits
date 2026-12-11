@@ -5,8 +5,9 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS (the delivery request is the standing authorization to
-implement; no separate approval gate applies)
+Status: COMPLETE for the implementation plateau; the rohga before-and-after
+measurement is an operational follow-up (the delivery request is the standing
+authorization to implement; no separate approval gate applies)
 
 Branch: `issue-109-priority-admission`
 
@@ -138,13 +139,17 @@ carry a one-third contingency over the survey estimate below.
   wiring, and the model-check tooling read.
 - [x] (2026-12-11 11:55Z) FizzBee v0.5.4 installed by `make fizzbee` into the
   shared XDG cache; the repository already has `models/` and `modelcheck/`.
-- [ ] `EP-M1` ExecPlan and ADR 014 written and committed.
-- [ ] `EP-M2` the pure classifier (`buildlimits/priority_class.py`) with tests.
-- [ ] `EP-M3` the bounded-bypass selection in the admission core, behind a
+- [x] (2026-12-11) `EP-M1` ExecPlan and ADR 014 written and committed.
+- [x] (2026-12-11) `EP-M2` the pure classifier
+      (`buildlimits/priority_class.py`) with tests.
+- [x] (2026-12-11) `EP-M3` the bounded-bypass selection in the admission core,
+      behind a
   disabled-by-default field, with Hypothesis properties.
-- [ ] `EP-M4` configuration, supervisor wiring and per-class observation
+- [x] (2026-12-11) `EP-M4` configuration, supervisor wiring and per-class
+      observation
   (journal field, report split, status counts).
-- [ ] `EP-M5` the FizzBee priority model, its drift and nightly wiring, and a
+- [x] (2026-12-11) `EP-M5` the FizzBee priority model, its drift and nightly
+      wiring, and a
   recorded model-check run.
 - [ ] `EP-M6` documentation closure, gates, and the draft pull request.
 
@@ -211,7 +216,23 @@ carry a one-third contingency over the survey estimate below.
 
 ## Outcomes & retrospective
 
-To be completed at delivery.
+Delivered behind `admission_priority = "off"` (default). The classifier,
+bounded-bypass selection, configuration, supervisor wiring, per-class
+observation and the third FizzBee half all landed; no wire or adapter change.
+The model check holds S2, Q3 and L2 and reproduces both seeded faults (a finite
+Q3 counterexample and an L2 starvation lasso). Fixpoint state counts are stable
+(1632 and 248). The Hypothesis machine proves the same bound against the real
+`Admission`, with a seeded-fault test that must fail.
+
+Outstanding: the acceptance measurement on `rohga` (queue wait of gating versus
+ordinary compiles before and after enabling the switch) cannot be taken from
+this branch and is recorded as the follow-up that decides a default flip. The
+reserved slot (D2) and wall-clock ageing (D1) stay deferred.
+
+Lessons: `config.py` and `admission.py` sat at the 400-line ceiling, so the
+change needed `config_keys` and `supervisor_accept` extractions first; budget
+for that on any further setting. The outcome-store writer tests are sensitive
+to host load and failed intermittently here (see Artefacts).
 
 ## Context and orientation
 
@@ -458,7 +479,16 @@ the default is off and nothing persistent changes.
 
 ## Artefacts and notes
 
-To be filled with the red/green and model-check transcripts.
+- Model check: `make model-check` (with `TMPDIR=/tmp`, because
+  `tests/test_fizzbee_fixtures.py` normalizes only `Logs at /tmp/`) passes 37
+  tests; the priority matrix meets 11 expectations, 0 unmet.
+- Gates: `make check-fmt lint typecheck markdownlint nixie` pass. `make test`
+  passes everything except an intermittent set of outcome-store writer tests
+  (`the writer left N fixture rows unanswered`,
+  `the writer worker did not stop within its bound`), which vary from run to
+  run, pass alone when the host is quiet, and fail identically on the previous
+  commit, which touches none of that code. The host load average was 17 to 35
+  throughout.
 
 ## Interfaces and dependencies
 

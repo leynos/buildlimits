@@ -41,6 +41,7 @@ def finished_fields(
         "reason": "exec_failed" if entry.exec_error is not None else reason,
         "cancellation": entry.cancellation,
         "cache_path": entry.cache_path,
+        "priority_class": entry.priority_class.value,
         "wait_seconds": (now if admitted is None else admitted) - entry.arrived,
         "runtime_seconds": 0.0 if admitted is None else now - admitted,
     }

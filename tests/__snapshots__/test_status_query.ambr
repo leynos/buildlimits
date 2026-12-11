@@ -4,6 +4,8 @@
     'admission': dict({
       'draining': 0,
       'queued': 0,
+      'queued_gating': 0,
+      'queued_ordinary': 0,
       'ready': True,
       'reason': '3 of 3 slots available',
       'running': 0,
