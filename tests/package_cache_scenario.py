@@ -1,0 +1,204 @@
+"""Run real Cargo behind the probe gate and report what each probe saw."""
+
+import dataclasses as dc
+import os
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed Cargo argv, no shell.
+import sys
+import time
+import typing as typ
+
+from package_cache_probe_gate import ParkedProbe, ProbeGate
+from package_cache_registry import LoopbackRegistry, registry_project
+from rustc_query_host_support import (
+    CLEAN_COMPILER_ENVIRONMENT,
+    ObservedCommand,
+    ObservedProcess,
+    start_observed,
+)
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    import contextlib
+    from pathlib import Path
+
+RUN_SECONDS = 120
+"""Longest a gated Cargo command may run before the scenario gives up."""
+
+_INHERITED_CARGO_SETTINGS = (
+    "RUSTUP_TOOLCHAIN",
+    "CARGO_HOME",
+    "CARGO_TARGET_DIR",
+    "CARGO_BUILD_JOBS",
+    "CARGO_LOG",
+    "CARGO_NET_OFFLINE",
+)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class CargoWorld:
+    """A private Cargo home wired to a loopback registry, plus two crates."""
+
+    root: Path
+    cargo_home: Path
+    registry: LoopbackRegistry
+    unresolved: Path
+    locked: Path
+
+    @property
+    def environment(self) -> dict[str, str]:
+        """A host environment with every inherited compiler override removed."""
+        inherited = {
+            name: value
+            for name, value in os.environ.items()
+            if name not in CLEAN_COMPILER_ENVIRONMENT
+            and name not in _INHERITED_CARGO_SETTINGS
+        }
+        return inherited | {
+            "CARGO_HOME": str(self.cargo_home),
+            "CARGO_TARGET_DIR": str(self.root / "target"),
+            "CARGO_TERM_COLOR": "never",
+        }
+
+
+def build_world(root: Path, registry: LoopbackRegistry, cargo: Path) -> CargoWorld:
+    """Create an isolated Cargo home and one crate with, one without, a lock file.
+
+    Parameters
+    ----------
+    root : Path
+        Empty directory that owns every file the scenario writes.
+    registry : LoopbackRegistry
+        The running registry the Cargo home is pointed at.
+    cargo : Path
+        The Cargo executable used to write the locked crate's ``Cargo.lock``.
+
+    Returns
+    -------
+    CargoWorld
+        Paths and environment for the scenario.
+    """
+    root.mkdir(exist_ok=True)
+    cargo_home = root / "cargo-home"
+    registry.configure_cargo_home(cargo_home)
+    world = CargoWorld(
+        root=root,
+        cargo_home=cargo_home,
+        registry=registry,
+        unresolved=registry_project(root / "unresolved", "unresolved"),
+        locked=registry_project(root / "locked", "locked"),
+    )
+    # No compiler wrapper is set, so generating the lock file never reaches the
+    # gate or a supervisor: only the scenario's own commands do.
+    subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell.
+        [str(cargo), "generate-lockfile", "--manifest-path", str(world.locked)],
+        env=world.environment,
+        check=True,
+        capture_output=True,
+        timeout=RUN_SECONDS,
+    )
+    return world
+
+
+@dc.dataclass(frozen=True, slots=True)
+class CargoInvocation:
+    """One Cargo command against one crate."""
+
+    cargo: str
+    subcommand: tuple[str, ...]
+    manifest: Path
+    extra_environment: cabc.Mapping[str, str] = dc.field(default_factory=dict)
+
+
+def stderr_text(observed: ObservedProcess) -> str:
+    """Read what the observed command has printed to stderr so far.
+
+    Returns
+    -------
+    str
+        The captured stderr lines, joined in arrival order.
+    """
+    return "".join(line for _, line in list(observed.stderr_lines))
+
+
+def park_probes(
+    observed: ObservedProcess,
+    gate: ProbeGate,
+    cargo_home: Path,
+    *,
+    until: cabc.Callable[[ParkedProbe], bool] | None = None,
+) -> list[ParkedProbe]:
+    """Release parked probes in order until the command ends or ``until`` holds.
+
+    Parameters
+    ----------
+    observed : ObservedProcess
+        The running Cargo command.
+    gate : ProbeGate
+        The gate Cargo's ``RUSTC_WRAPPER`` points at.
+    cargo_home : Path
+        Cargo home whose lock files are sampled at each probe.
+    until : Callable[[ParkedProbe], bool] | None
+        Stops the loop *without releasing* the first probe it accepts, so the
+        caller can hold that probe parked.
+
+    Returns
+    -------
+    list[ParkedProbe]
+        Every probe seen, in arrival order; the last is unreleased when
+        ``until`` stopped the loop.
+    """
+    probes: list[ParkedProbe] = []
+    deadline = time.monotonic() + RUN_SECONDS
+    while observed.process.poll() is None and time.monotonic() < deadline:
+        probe = gate.wait_for_probe(cargo_home, lambda: stderr_text(observed), 0.5)
+        if probe is None:
+            continue
+        probes.append(probe)
+        if until is not None and until(probe):
+            break
+        gate.release(probe)
+    return probes
+
+
+def gated_cargo(
+    owned: contextlib.ExitStack,
+    world: CargoWorld,
+    gate: ProbeGate,
+    invocation: CargoInvocation,
+) -> ObservedProcess:
+    """Start Cargo with every compiler probe routed through the gate.
+
+    Returns
+    -------
+    ObservedProcess
+        The running command with timestamped stderr.
+    """
+    manifest = invocation.manifest
+    environment = world.environment | {"RUSTC_WRAPPER": str(gate.script)}
+    environment |= invocation.extra_environment
+    return start_observed(
+        owned,
+        ObservedCommand(
+            argv=[
+                invocation.cargo,
+                *invocation.subcommand,
+                "--manifest-path",
+                str(manifest),
+            ],
+            cwd=manifest.parent,
+            environment=environment,
+            stdout_path=world.root
+            / f"{manifest.parent.name}-{invocation.subcommand[0]}.out",
+        ),
+    )
+
+
+def make_gate(world: CargoWorld) -> ProbeGate:
+    """Create the probe gate beside the world's files.
+
+    Returns
+    -------
+    ProbeGate
+        A gate whose script is ready to be a ``RUSTC_WRAPPER``.
+    """
+    return ProbeGate(world.root / "gate", sys.executable)

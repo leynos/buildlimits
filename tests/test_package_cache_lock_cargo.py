@@ -1,0 +1,136 @@
+"""Pin which Cargo phase holds ``.package-cache`` around a compiler probe.
+
+Issue #115: RFC 0003 assumed Cargo holds the host-wide package-cache lock while
+it waits on a rustc probe. Cargo 1.100.1 does, but only for one ``rustc -vV``
+that resolution issues once it has to resolve afresh. These tests park every
+probe of a real Cargo against a loopback registry and sample the lock at each
+one, so a Cargo release that moves the lock is noticed here rather than in a
+stalled build.
+"""
+
+import contextlib
+import shutil
+import typing as typ
+from pathlib import Path
+
+import pytest
+from package_cache_registry import LoopbackRegistry
+from package_cache_scenario import (
+    CargoInvocation,
+    CargoWorld,
+    build_world,
+    gated_cargo,
+    make_gate,
+    park_probes,
+)
+from rustc_query_host_support import ESTATE_RUSTFLAGS
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from package_cache_probe_gate import ParkedProbe
+
+pytestmark = pytest.mark.timeout(300)
+
+SUBCOMMANDS = {
+    "metadata": ("metadata", "--format-version", "1"),
+    "fetch": ("fetch",),
+    "check": ("check",),
+}
+"""Commands that resolve, download and probe, in increasing depth."""
+
+
+@pytest.fixture
+def cargo_path() -> Path:
+    """Skip when the host has no Cargo to observe."""
+    cargo = shutil.which("cargo")
+    if cargo is None or shutil.which("rustc") is None:
+        pytest.skip("Cargo and rustc are required to observe the package-cache lock")
+    return Path(cargo)
+
+
+@pytest.fixture
+def world(tmp_path: Path, cargo_path: Path) -> cabc.Iterator[CargoWorld]:
+    """Provide an isolated Cargo home served by a loopback registry."""
+    with LoopbackRegistry(tmp_path / "registry") as registry:
+        yield build_world(tmp_path / "world", registry, cargo_path)
+
+
+def _probes_for(
+    world: CargoWorld, cargo_path: Path, name: str, manifest: Path
+) -> list[ParkedProbe]:
+    """Run one Cargo command to completion and return its parked probes."""
+    gate = make_gate(world)
+    invocation = CargoInvocation(
+        cargo=str(cargo_path),
+        subcommand=SUBCOMMANDS[name],
+        manifest=manifest,
+        extra_environment={"RUSTFLAGS": ESTATE_RUSTFLAGS},
+    )
+    with contextlib.ExitStack() as owned:
+        observed = gated_cargo(owned, world, gate, invocation)
+        probes = park_probes(observed, gate, world.cargo_home)
+        result = observed.finish(60)
+    assert result.status == 0, result.stderr
+    return probes
+
+
+def _queries(probes: list[ParkedProbe]) -> list[ParkedProbe]:
+    """Keep the version and target-information probes, dropping real compiles.
+
+    Compiles hold ``.package-cache-mutate`` shared, so only the queries are
+    compared against that lock.
+
+    Returns
+    -------
+    list[ParkedProbe]
+        The probes the admission exemption concerns.
+    """
+    return [
+        probe
+        for probe in probes
+        if probe.is_version_query or probe.is_target_info_query
+    ]
+
+
+@pytest.mark.parametrize("name", SUBCOMMANDS)
+def test_fresh_resolution_runs_one_version_probe_under_the_lock(
+    world: CargoWorld, cargo_path: Path, name: str
+) -> None:
+    """Without a ``Cargo.lock`` exactly one bare ``rustc -vV`` holds the lock."""
+    probes = _probes_for(world, cargo_path, name, world.unresolved)
+    held = [probe for probe in probes if probe.package_cache_held]
+    assert [probe.argv[1:] for probe in held] == [("-vV",)], probes
+    assert "index" in held[0].cargo_stderr, "resolution had begun updating the index"
+    assert not any(probe.package_cache_mutate_held for probe in _queries(probes)), (
+        "no query probe sits inside .package-cache-mutate"
+    )
+
+
+@pytest.mark.parametrize("name", SUBCOMMANDS)
+def test_target_information_probe_never_holds_the_lock(
+    world: CargoWorld, cargo_path: Path, name: str
+) -> None:
+    """The ``___`` probe that carries estate flags runs outside the lock."""
+    probes = _probes_for(world, cargo_path, name, world.unresolved)
+    target_info = [probe for probe in probes if probe.is_target_info_query]
+    assert target_info, "Cargo asked for target information"
+    assert all("-Clink-arg=-fuse-ld=mold" in probe.argv for probe in target_info), (
+        "the probe carried the estate's RUSTFLAGS"
+    )
+    assert not any(probe.package_cache_held for probe in target_info), (
+        "target information is queried outside the package-cache lock"
+    )
+
+
+@pytest.mark.parametrize("name", SUBCOMMANDS)
+def test_locked_project_runs_no_probe_under_the_lock(
+    world: CargoWorld, cargo_path: Path, name: str
+) -> None:
+    """With a current ``Cargo.lock`` no probe holds either package lock."""
+    probes = _probes_for(world, cargo_path, name, world.locked)
+    assert _queries(probes), "Cargo still probes the compiler"
+    assert not any(probe.package_cache_held for probe in probes), probes
+    assert not any(probe.package_cache_mutate_held for probe in _queries(probes)), (
+        probes
+    )
