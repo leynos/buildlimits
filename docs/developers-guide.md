@@ -429,6 +429,7 @@ Each module owns one decision. This table is the single module inventory.
 | `toolchain_env`                                                                    | Filesystem-only compiler lookup, loader-path repair and public `locate_executable` helper                                                                                                                                                                                                                                                         |
 | `rustc_query`, `rustc_query_grammar`, `rustc_query_workspace`, `rustc_cargo_probe` | Public dispatch and normalization; rustc argument grammar; wrapper identity; Cargo stdin grammar                                                                                                                                                                                                                                                  |
 | `service`, `service_readiness`, `config`                                           | The supervisor entry point, `READY=1` and `STATUS=` notifications, and settings                                                                                                                                                                                                                                                                   |
+| `config_mode_keys`                                                                 | `foreign_key_error(values)`: the written-key rule for settings that only mean something under one cache mode or recording state; `config.from_mapping` runs it before range validation and raises `ConfigError` with the message it returns                                                                                                       |
 | `config_retention`                                                                 | Retention settings, the `RetentionRule` alias and `retention_rules(header_floor)`; the old module-level `RETENTION_RULES` tuple is gone                                                                                                                                                                                                           |
 | `config_values`                                                                    | Type coercion from parsed TOML values to supervisor field types                                                                                                                                                                                                                                                                                   |
 | `status`, `status_client`, `status_render`, `status_cli`                           | The status document, its transport, rendering and command                                                                                                                                                                                                                                                                                         |
@@ -595,6 +596,20 @@ status redaction or error-reporting helper.
 `nonblocking_child` is the supervisor loop's only sanctioned helper-process
 mechanism. Its live query pipe uses the reserve in
 `descriptor_budget.DESCRIPTOR_RESERVE`.
+
+`config_mode_keys` holds the one configuration rule that depends on which keys
+the operator wrote rather than on the values the supervisor ended up with.
+`config.py` keeps the range checks over a finished configuration and sits at
+the module-size ceiling, so the written-key rule lives beside it and returns
+its message instead of raising. `foreign_key_error` first delegates the
+retention and recording checks to `config_retention.reject_written_keys`. It
+then looks at the cache mode: an unknown mode and `direct` yield no error here
+(the mode validator owns the unknown mode's message, and `direct` owns no keys
+to clash with). For `sccache` and `kache` it returns an error naming a written
+key that belongs to the other backend and the mode that key requires.
+`config.from_mapping` calls it before range validation and turns a message into
+a `ConfigError`. Add a setting that only one cache mode can use to `_MODE_KEYS`
+there, not to `config.py`.
 
 ## 5. Admission core
 
