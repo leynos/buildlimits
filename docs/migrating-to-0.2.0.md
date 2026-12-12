@@ -12,15 +12,17 @@ verified XZ archives and applies the retention policy; it too is opt-in, and a
 host that writes none of its keys keeps the single-file store it has today. The
 same command also gains a `retain` subcommand that enforces retention without
 archiving sealed sources. The wheel still contains only `buildlimits`, and no
-existing threshold, configuration key, status document or metric field changes.
-The retention and archive keys are new and optional, and the report, state and
-metric additions are additive: `operation`, `clock_skew`,
-`clock_baseline_unreadable`, `clock_boot_state`, `sealed_replacing`,
-`baseline_written`, `markers_cleared`, `sealed_repair` and `stale_marker`, the
-`maintenance_state_written`, `maintenance_baseline_written` and
-`maintenance_markers_cleared` event fields, the `retention_run` event and the
-`last-retain.json` document. A reader that ignores the new fields sees the same
-values it did before.
+existing threshold or configuration key changes. The retention and archive keys
+are new and optional, and the report, state, status and metric additions are
+additive: `labelled`, `label_rate` and the status line
+`N labelled of M outcomes` (see
+[Per-request cache-outcome labels](#per-request-cache-outcome-labels)),
+`operation`, `clock_skew`, `clock_baseline_unreadable`, `clock_boot_state`,
+`sealed_replacing`, `baseline_written`, `markers_cleared`, `sealed_repair` and
+`stale_marker`, the `maintenance_state_written`, `maintenance_baseline_written`
+and `maintenance_markers_cleared` event fields, the `retention_run` event and
+the `last-retain.json` document. A reader that ignores the new fields sees the
+same values it did before.
 
 The supervisor's journal does change. A plain line per admission and per clean
 finish is no longer written by default, and repeated drain successes are
@@ -65,6 +67,7 @@ behaviour is described under
 | Journal switch | None                                              | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                                                                    |
 | Prediction     | None                                              | Adds opt-in `predict-dataset` and `predict-benchmark`                                                                                |
 | OOM ranking    | A compile inherits its launcher's `oom_score_adj` | Raised to `compiler_oom_score_adj` (default 800) before release                                                                      |
+| Cache labels   | Counter-window labels only                        | Adds per-request labels, store format version 6 and the `labelled` and `label_rate` fields                                           |
 
 _Table 1: What 0.2.0 adds._
 
@@ -84,6 +87,35 @@ procedure in the
 The source distribution includes `modelcheck/` and `models/`. That is
 deliberate: the model is verification apparatus that a maintainer reads, and
 the package metadata does not change.
+
+## Per-request cache-outcome labels
+
+With `cache_outcomes = "record"` and `cache_mode = "sccache"`, each cached
+request is now labelled from its own evidence instead of a counter window
+([ADR 014](adrs/adr-0014-per-request-cache-outcome-labels.md)). Nothing needs
+configuring; a host that records outcomes picks the change up with the release.
+What an operator may notice:
+
+- **Store format version 6.** Rows may carry the attribution `request` and the
+  reasons `shim_unreported` and `exit_unknown`. Version 5 and older history
+  stays readable, and an older active file is sealed before the first version 6
+  row. A reader at version 5 refuses a version 6 document as
+  `version_mismatch`, so upgrade readers before writers.
+- **Status and metrics.** The status line reports `N labelled of M outcomes`
+  and the counts of requests that fell back to the counter window, by reason
+  (`compiler_unresolved`, `compiler_unsupported`, `shim_unavailable`). The
+  metrics report's `cache_outcomes` section gains `labelled` and `label_rate`.
+- **Files.** The supervisor writes a small shell shim per concrete `rustc` under
+  `$XDG_RUNTIME_DIR/buildlimits/shims` and one marker file per live group under
+  `$XDG_RUNTIME_DIR/buildlimits/markers`, and clears leftover markers at
+  start-up. Nothing is written to the sccache directory, and no sccache restart
+  is needed.
+- **Rustup proxies.** A request whose compiler is a rustup proxy costs the
+  adapter one `rustc --print sysroot` call (about 31 ms) before admission. A
+  concrete compiler costs nothing.
+
+Rolling back needs no data change beyond restoring a version 5 store, as for
+any store version bump.
 
 ## Prerequisites
 

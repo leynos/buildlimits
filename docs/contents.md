@@ -25,7 +25,9 @@
 - [Migrating to 0.2.0](migrating-to-0.2.0.md) signposts the FizzBee model
   check, its prerequisites, the `make fizzbee`, `make model-fidelity` and
   `make model-check` targets, the `python -m modelcheck` command, the optional
-  outcome archiver and segmented store, and what a rollback removes.
+  outcome archiver and segmented store, per-request cache-outcome labels (store
+  format version 6, the `labelled` and `label_rate` fields and the shim and
+  marker files), and what a rollback removes.
 
 ## Decisions
 

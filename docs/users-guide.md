@@ -1170,12 +1170,12 @@ to a prediction only when it became available strictly earlier than that
 prediction's decision; a decision at exactly the availability instant does not
 see it. A completion time is retained for provenance and is never used instead.
 
-The store format is version 5 and the snapshot format is version 7. Version 1
-to 6 documents still load, with the newer evidence reported as `unrecorded` or
-absent rather than guessed. A history whose rows predate the availability
-marker reports `insufficient label-availability times` until new rows are
-recorded, and one whose rows predate the admission field reports
-`insufficient admission times`.
+The store format is version 6 and the snapshot format is version 7. Store
+documents of versions 1 to 5 and snapshots of versions 1 to 6 still load, with
+the newer evidence reported as `unrecorded` or absent rather than guessed. A
+history whose rows predate the availability marker reports
+`insufficient label-availability times` until new rows are recorded, and one
+whose rows predate the admission field reports `insufficient admission times`.
 
 A hit or miss label is dated when the statistics reading that produced it
 returned, not when the compilation finished. sccache exposes no label before
