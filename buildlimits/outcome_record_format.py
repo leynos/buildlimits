@@ -49,8 +49,10 @@ type ChildSighting = typ.Literal["seen", "ambiguous", "not_seen", "unavailable"]
 type LabelTimeProvenance = typ.Literal["verified"]
 
 FORMAT_NAME = "buildlimits-cache-outcomes"
-FORMAT_VERSION = 5
-SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2, 3, 4, FORMAT_VERSION})
+FORMAT_VERSION = 6
+SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2, 3, 4, 5, FORMAT_VERSION})
+REQUEST_ATTRIBUTION_VERSION = 6
+"""The first version whose rows may be attributed to their own request."""
 MAX_RECORD_BYTES = 16 * 1024
 MAX_STORE_BYTES = 16 * 1024 * 1024
 # The largest document an in-place compaction may write. A policy that lets
@@ -60,7 +62,7 @@ MAX_COMPACT_BYTES = 12 * 1024 * 1024
 _ORIGINS = frozenset({"registry", "git", "path", "unknown"})
 _CHILD_SIGHTINGS = frozenset({"seen", "ambiguous", "not_seen", "unavailable"})
 _PARSER_CLASSES = frozenset({"cacheable", "not_compile", "declined"})
-_ATTRIBUTIONS = frozenset({"solo", "unanimous", "inferred", "none"})
+_ATTRIBUTIONS = frozenset({"solo", "unanimous", "inferred", "request", "none"})
 _PROVENANCES = frozenset({"verified"})
 
 
@@ -235,6 +237,8 @@ _ACCEPTED_OUTCOME_SHAPES: dict[int, frozenset[frozenset[str]]] = {
     2: frozenset({frozenset(_V1_OUTCOME_FIELDS), frozenset(_V2_OUTCOME_FIELDS)}),
     3: frozenset({frozenset(_V2_OUTCOME_FIELDS), frozenset(_V3_OUTCOME_FIELDS)}),
     4: frozenset({frozenset(_V3_OUTCOME_FIELDS), frozenset(_V4_OUTCOME_FIELDS)}),
+    5: frozenset({frozenset(_OUTCOME_FIELDS)}),
+    # Version 6 changes no row shape: it only admits the ``request`` attribution.
     FORMAT_VERSION: frozenset({frozenset(_OUTCOME_FIELDS)}),
 }
 _SUMMARY_FIELDS = {field.name for field in dc.fields(WindowSummary)} | {"kind"}

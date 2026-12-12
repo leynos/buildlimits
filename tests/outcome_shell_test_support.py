@@ -16,6 +16,7 @@ from buildlimits.outcome_retention import (
     DEFAULT_MAX_AGE_DAYS,
     LEGACY_MAX_BYTES,
 )
+from buildlimits.request_labels import NO_LABELS
 from buildlimits.supervisor_outcome_setup import NullOutcomeShell, OutcomeShellPort
 from buildlimits.supervisor_outcomes import (
     OutcomeDependencies,
@@ -361,11 +362,11 @@ def make_outcome_world(
         admission=admission,
         server=SimpleNamespace(cache_allowed=lambda: True),
         recovery=SimpleNamespace(describe=lambda _now: {"phase": "idle"}),
-        # The production admission boundary stamps an entry from this clock,
-        # so a test that marks an admission reads the same source the shell
-        # would have read in production.
+        # Production stamps an entry from this clock, so tests read the same
+        # source the shell would; labels stay off unless a test installs them.
         groups=SimpleNamespace(
-            wall_clock=options.wall_clock or (lambda: dt.datetime.now(dt.UTC))
+            wall_clock=options.wall_clock or (lambda: dt.datetime.now(dt.UTC)),
+            labels=NO_LABELS,
         ),
     )
     supervisor.clock = (lambda: 0.0) if options.clock is None else options.clock
@@ -393,8 +394,7 @@ def make_outcome_world(
         admission,
         metrics,
         typ.cast("PendingStatistics", selected_statistics),
-        # An injected writer is cast to the default fake only so callers that
-        # replace it own the concrete type they passed.
+        # Cast only so callers that inject a writer own the type they passed.
         typ.cast("FakeWriter", writer),
         supervisor,
     )

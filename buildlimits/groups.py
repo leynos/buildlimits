@@ -8,7 +8,6 @@ only performs them and reports what the operating system did.
 
 import contextlib
 import dataclasses as dc
-import os
 import resource
 import selectors
 import typing as typ
@@ -22,6 +21,7 @@ from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
 from buildlimits.journal import log
+from buildlimits.request_labels import NO_LABELS, scope_unit
 from buildlimits.systemd import SystemdError
 from buildlimits.utc_text import utc_now
 
@@ -30,6 +30,7 @@ if typ.TYPE_CHECKING:
     import datetime as dt
 
     from buildlimits.config import SupervisorConfig
+    from buildlimits.request_labels import LabelSource
     from buildlimits.requesters import Pending
     from buildlimits.systemd import UserManager
 
@@ -97,6 +98,10 @@ class Groups:
         The last reading of kache processes no admitted scope covers. It is
         only refreshed when the configured backend is in-scope, because only
         such a backend can start a kache process from inside a group.
+    labels : LabelSource
+        Per-request shim and marker state while sccache outcome recording is
+        on; otherwise a source that never labels, so every cached group
+        composes exactly as before.
     """
 
     settings: SupervisorConfig
@@ -109,6 +114,7 @@ class Groups:
     slice_dir: Path | None = None
     guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
+    labels: LabelSource = NO_LABELS
 
     def place(self, entry: Pending, group_id: str, *, cached: bool) -> Running | None:
         """Start a held launch child for a request and move it into a scope.
@@ -163,12 +169,14 @@ class Groups:
                 f"nofile={soft}:{hard}"
             )
             log(f"group {group_id}: {entry.exec_error}")
+            self.labels.discard(group_id)
             return None
         fds, entry.fds = entry.fds, []
         close_all(fds)
-        unit = f"{cgroups.SCOPE_PREFIX}{os.getpid()}-{group_id}{cgroups.SCOPE_SUFFIX}"
+        unit = scope_unit(group_id)
         problem = self._place_in_scope(child, unit)
         if problem is not None:
+            self.labels.discard(group_id)
             entry.exec_error = child.abandon()
             log(
                 f"group {group_id}: {problem}"
@@ -189,6 +197,7 @@ class Groups:
         """
         running.exec_error = running.child.abandon()
         self.running.pop(running.group_id, None)
+        self.labels.discard(running.group_id)
         if running.exec_error:
             with contextlib.suppress(OSError):
                 log(f"group {running.group_id}: {running.exec_error}")
@@ -221,6 +230,7 @@ class Groups:
                     self.selector.unregister(errors)
             running.exec_error = running.child.abandon()
             self.running.pop(running.group_id, None)
+            self.labels.discard(running.group_id)
             detail = f"; {running.exec_error}" if running.exec_error else ""
             log(
                 f"group {running.group_id}: launch release failed: "
@@ -325,7 +335,8 @@ class Groups:
         request = entry.request
         argv = compiler_argv(request.argv)
         if cached:
-            argv, env = self.backend.compose(argv, request.env)
+            plan = self.labels.plan(entry, argv)
+            argv, env = self.backend.compose(plan.argv, plan.env)
         else:
             env = dict(request.env)
         return launch.LaunchSpec(

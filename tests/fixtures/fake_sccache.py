@@ -36,6 +36,7 @@ import threading
 import time
 import typing as typ
 
+from fake_sccache_probes import probe_compiler
 from fake_sccache_statistics import (
     COUNTER_NAMES as _COUNTER_NAMES,
 )
@@ -102,6 +103,14 @@ def _handle(conn: socket.socket, state: ServerState, socket_path: str) -> None:
             return
         _announce(request.get("ready"))
         result = _next_result(socket_path, state)
+        if result == "client_fallback":
+            # Drop the connection without a reply: the client then compiles in
+            # its own scope, as sccache does with SCCACHE_IGNORE_SERVER_IO_ERROR.
+            return
+        marker = request.get("marker")
+        if marker:
+            # sccache calls the compiler twice to hash a request, hit or miss.
+            probe_compiler(request, marker)
         if result == "hit":
             _sleep_for_configured_result(socket_path, "hit_delay_seconds")
             child = subprocess.CompletedProcess(request["argv"], 0, b"", b"")
@@ -114,7 +123,7 @@ def _handle(conn: socket.socket, state: ServerState, socket_path: str) -> None:
                     cwd=request["cwd"],
                     capture_output=True,
                     check=False,
-                    env=_compiler_environment(socket_path),
+                    env=_compiler_environment(socket_path, marker),
                 )
             finally:
                 _release(request.get("jobserver"))
@@ -191,6 +200,10 @@ def request_fields(env: cabc.Mapping[str, str]) -> dict[str, str]:
         fields["jobserver"] = jobserver
     if ready := env.get("FAKE_SCCACHE_READY"):
         fields["ready"] = ready
+    # Real sccache hands the client's environment to the compiler it runs, so
+    # the per-request marker variable (ADR 014) reaches the shim the same way.
+    if marker := env.get("BUILD_LIMITS_REQUEST_MARKER"):
+        fields["marker"] = marker
     return fields
 
 
@@ -241,7 +254,9 @@ def _configuration(socket_path: str) -> dict[str, object]:
     return value if isinstance(value, dict) else {}
 
 
-def _compiler_environment(socket_path: str) -> dict[str, str]:
+def _compiler_environment(
+    socket_path: str, marker: str | None = None
+) -> dict[str, str]:
     """Apply harness-owned fake compiler delays to a server-side child.
 
     Returns
@@ -250,6 +265,8 @@ def _compiler_environment(socket_path: str) -> dict[str, str]:
         The fake server environment with only configured test controls added.
     """
     environment = os.environ.copy()
+    if marker:
+        environment["BUILD_LIMITS_REQUEST_MARKER"] = marker
     configuration = _configuration(socket_path)
     metadata = configuration.get("rustc_sleep_emit_metadata")
     duration = configuration.get("rustc_emit_seconds")
@@ -281,6 +298,7 @@ def _next_result(socket_path: str, state: ServerState) -> str:
     if isinstance(result, str) and result in {
         "hit",
         "miss",
+        "client_fallback",
         "not_cacheable",
         "not_compile",
     }:
@@ -360,7 +378,11 @@ def client(argv: list[str], env: cabc.Mapping[str, str] | None = None) -> int:
         request.update(request_fields(env))
         stream.write(json.dumps(request).encode() + b"\n")
         stream.flush()
-        reply = json.loads(stream.readline())
+        reply_line = stream.readline()
+    if not reply_line:
+        # The server answered nothing: compile in this client's own scope.
+        return subprocess.run(argv, check=False).returncode
+    reply = json.loads(reply_line)
     sys.stdout.buffer.write(reply["stdout"].encode("latin-1"))
     sys.stderr.buffer.write(reply["stderr"].encode("latin-1"))
     return int(reply["code"])

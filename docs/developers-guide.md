@@ -48,7 +48,8 @@ investigating a specific failure; reconcile with `make all` before committing.
 | `make typecheck`             | `ty` 0.0.89 against the project interpreter (`--python .venv`)                                    |
 | `make test`                  | pytest under xdist over `tests/` and the package's doctests                                       |
 | `make test-systemd-user`     | The host acceptance scenarios marked `systemd_user`; see §11.4                                    |
-| `make test-sccache-host`     | Opt-in real-binary and outcome latency checks; see §11.4                                          |
+| `make test-sccache-host`     | Opt-in real-sccache checks; see §11.4                                                             |
+| `make test-host-latency`     | Opt-in quiet-host latency acceptance; see §11.4                                                   |
 | `make test-kache-host`       | Opt-in health and cacheable-compilation checks against a real kache; see §11.4                    |
 | `make fizzbee`               | Installs the pinned FizzBee checker into the shared XDG cache; a second run is a no-op            |
 | `make model-fidelity`        | Both drift reports and `tests/test_model_drift.py`; cheap, and run on every pull request          |
@@ -537,6 +538,12 @@ Each module owns one decision. This table is the single module inventory.
 | `outcome_recorder_effects`                                                         | Joining reducer and port effects, closing a terminal ticket, and the two typestate projections                                                                                                                                                                                                                                                    |
 | `outcome_recorder`                                                                 | Pure quiet-point reading sequencer and attribution state transitions                                                                                                                                                                                                                                                                              |
 | `outcome_recorder_reading`                                                         | Validates terminal readings, updates baselines and schedules bounded retries                                                                                                                                                                                                                                                                      |
+| `compiler_shim`                                                                    | Generates the per-compiler POSIX shell shim sccache runs; refuses rustup proxies (ADR 014)                                                                                                                                                                                                                                                        |
+| `compiler_resolution`                                                              | Adapter-side resolution of a rustup proxy to its concrete compiler (ADR 014)                                                                                                                                                                                                                                                                      |
+| `request_marker`                                                                   | Parses and bounds the per-request marker files the shim writes (ADR 014)                                                                                                                                                                                                                                                                          |
+| `outcome_request_label`                                                            | Pure classification of one request from argv class, exit and shim evidence                                                                                                                                                                                                                                                                        |
+| `outcome_recorder_request`                                                         | Reducer path for request-labelled launches, outside the counter window                                                                                                                                                                                                                                                                            |
+| `request_labels`                                                                   | Shim and marker composition and evidence collection for cached groups                                                                                                                                                                                                                                                                             |
 | `outcome_recorder_driver`                                                          | Executes statistics-port commands and returns effects to the supervisor                                                                                                                                                                                                                                                                           |
 | `outcome_process_sampler`                                                          | Bounded control-group inspection and per-process metadata caching                                                                                                                                                                                                                                                                                 |
 | `outcome_sampling`, `outcome_recorder_sampling`                                    | Sampling cadence, failure back-off and pure recorder sample folding                                                                                                                                                                                                                                                                               |
@@ -1271,6 +1278,19 @@ The quiet-point gate in `outcome_gate` no longer requires an empty queue; every
 reading, baseline included, still requires no cached movement or detached
 drain, because a compilation in flight at the boundary would move counters into
 the next window. A window overflow resets the baseline in `outcome_recorder`.
+
+Request-labelled launches (ADR 014) bypass the window. `Groups.labels` is a
+`LabelSource`: `NO_LABELS` for every mode but sccache recording, and
+`RequestLabels` otherwise. `RequestLabels.plan` wraps the concrete `rustc` in
+its shim and sets `BUILD_LIMITS_REQUEST_MARKER`, a name that deliberately does
+not start with `CARGO_` so sccache never hashes it.
+`LaunchPayload. is_request_labelled` makes `outcome_recorder` track the launch
+outside the window; the group-recovery path collects the marker and exit as
+`RequestEvidence` on `Ended`, and `outcome_request_label.label_request` maps it
+to a result. A launch that cannot be wrapped composes exactly as before and is
+counted in `RequestLabels.fallbacks`. Store format version 6 changes no row
+shape; it only admits the `request` attribution, and `encode_line` refuses it
+beneath an older header.
 
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a
@@ -2040,6 +2060,31 @@ skips that test when either precondition is absent. It compares its readings
 with the committed JSONL fixture. Set
 `BUILD_LIMITS_SCCACHE_REGENERATE_FIXTURE=1` to replace the fixture, then review
 the resulting diff before committing it.
+
+`make test-host-latency` sets `BUILD_LIMITS_HOST_LATENCY_CHECK=1` and selects
+the `host_latency` marker, which only `tests/test_outcome_latency.py` carries.
+Its p99 limits (5 ms tick lengthening, 1 ms append enqueue and 2 ms child
+sample) are the quiet-host acceptance of ADR 007 and roadmap 3.1.2. They are
+wall-clock figures, so run them on a quiet host, never on a shared CI runner;
+`make test-sccache-host` does not select them.
+
+`tests/test_request_label_sccache_host.py` runs under the same marker and
+opt-in variable and also needs a real `rustc`. It drives the real sccache
+client and server over the per-request compiler shim (ADR 014) with a private
+cache directory and server socket, and checks a cold miss then a warm hit, four
+concurrent requests in separate directories labelled `hit, hit, miss, miss`, a
+corrupted cache entry labelled `miss`, incremental and `bin` requests labelled
+`declined` from their argv, and that a rustup proxy is never wrapped. The
+`sccache-host` job in `.github/workflows/ci.yml` installs the release tarball
+for sccache 0.14.0, verifies it against a checksum pinned in the workflow, and
+runs `make test-sccache-host`. Bumping the supported version means updating the
+pinned version and checksum there too.
+
+`tests/test_cache_outcomes_per_request_systemd.py` (`make test-systemd-user`)
+covers the same path through the real supervisor and scopes. Its fake sccache
+server calls the shim twice for every request and a third time only for a
+scripted miss, and the scripted `client_fallback` result drops the connection
+so the client compiles in the group's own scope, which is labelled `not_cached`.
 
 `tests/test_sccache_outcome_observer.py` runs beside that real-binary test
 under the same marker and the same opt-in variable, so `make test-sccache-host`

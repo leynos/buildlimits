@@ -415,6 +415,27 @@ full_name = ["buildlimits.outcome_window.OutcomeWindow.append"]
 path = ["buildlimits/outcome_window.py"]
 reason = "OutcomeRecorder._launch appends through Progress.window, a generic dataclass field that Skylos does not resolve; the bounded-window and recorder overflow tests exercise this method."
 
+# Groups reaches the per-request label source through the stored
+# ``groups.labels`` attribute, which Skylos cannot resolve (ADR 014).
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = [
+    "buildlimits.request_labels.RequestLabels.plan",
+    "buildlimits.request_labels.RequestLabels.collect",
+    "buildlimits.request_labels.RequestLabels.discard",
+    "buildlimits.request_labels.NoLabels.plan",
+    "buildlimits.request_labels.NoLabels.collect",
+    "buildlimits.request_labels.NoLabels.discard",
+]
+path = ["buildlimits/request_labels.py"]
+reason = "Groups.place, Groups.launch_spec and group_recovery.empty_groups call these through the stored Groups.labels source, a LabelSource protocol member Skylos does not resolve. The request-label wiring and concurrency tests exercise each."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["buildlimits.request_labels._exit_evidence"]
+path = ["buildlimits/request_labels.py"]
+reason = "RequestLabels.collect, the declared entry point above, classifies each ending through it; the request-label tests exercise every exit shape."
+
 # These collaborator calls are live, but Skylos cannot resolve the stored
 # supervisor, child-list, or report-union dispatch. Keep each allowance exact.
 [[tool.skylos.dead_code.entrypoints]]
@@ -731,6 +752,7 @@ filterwarnings = [
 markers = [
     "kache_host_check: requires opt-in, Linux, and a supported kache",
     "sccache_host_check: requires opt-in, Linux, and a supported sccache",
+    "host_latency: quiet-host latency acceptance; opt in with BUILD_LIMITS_HOST_LATENCY_CHECK=1",
     "systemd_user: needs a running systemd user manager and busctl",
     "fizzbee: runs the pinned FizzBee checker; opt in with BUILD_LIMITS_MODEL_CHECK=1",
 ]
@@ -748,6 +770,13 @@ packages = ["buildlimits"]
 
 # Reasoned exceptions to the shared duplication gate. Each entry names every
 # location of one family, so a further copy still blocks.
+
+[[tool.duplication_gate.allow]]
+members = [
+    "tests/test_outcome_request_store.py",
+    "buildlimits/metrics_schema.py",
+]
+reason = "Only token shape is shared: the store test asserts the request attribution and the new outcome reasons against the closed vocabulary it imports, and the vocabulary is frozenset literals. Merging them would couple the schema to a test."
 
 [[tool.duplication_gate.allow]]
 members = [

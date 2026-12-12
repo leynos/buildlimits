@@ -98,6 +98,7 @@ def empty_groups(supervisor: Supervisor) -> None:
             group_id,
             is_cached=group.cached,
             is_clean=not group.may_orphan_server_work,
+            evidence=supervisor.groups.labels.collect(group_id, group.exit),
         )
         supervisor.groups.remove(group_id)
         supervisor._apply(supervisor.admission.group_emptied(group_id))

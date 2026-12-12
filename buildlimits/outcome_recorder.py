@@ -10,6 +10,11 @@ from buildlimits.outcome_recorder_outputs import (
     _emit_unattributed,
 )
 from buildlimits.outcome_recorder_reading import _finish_failure, _finish_reading
+from buildlimits.outcome_recorder_request import (
+    end_request_launch,
+    new_launch,
+    retain_request_launch,
+)
 from buildlimits.outcome_recorder_sampling import sampled as _sampled
 from buildlimits.outcome_recorder_types import (
     CloseQuery,
@@ -28,7 +33,6 @@ from buildlimits.outcome_recorder_types import (
     Sampled,
     StartQuery,
     Stopping,
-    _Launch,
 )
 from buildlimits.outcome_recorder_types import (
     LaunchFailed as LaunchFailed,
@@ -42,7 +46,6 @@ from buildlimits.outcome_recorder_types import (
 from buildlimits.outcome_recorder_types import (
     SampleFailed as SampleFailed,
 )
-from buildlimits.outcome_sightings import ChildSightings
 from buildlimits.outcome_stats import ReadFailure, parse_statistics
 from buildlimits.outcome_window import OutcomeWindow
 
@@ -95,6 +98,19 @@ def _advance_enabled(
             return _sample(state, event)
 
 
+def _has_no_windowed_demand(progress: Progress) -> bool:
+    """Report whether only request-labelled launches exist, so no read serves.
+
+    Returns
+    -------
+    bool
+        ``True`` when a reading would have no windowed launch to label.
+    """
+    if not progress.has_request_launches:
+        return False
+    return progress.baseline is None and not progress.window.entries
+
+
 def _launch(state: RecorderState, event: Launched) -> tuple[RecorderState, Outputs]:
     """Retain cached metadata and mark any query interval as straddled.
 
@@ -109,14 +125,10 @@ def _launch(state: RecorderState, event: Launched) -> tuple[RecorderState, Outpu
     """
     if not event.is_cached or isinstance(state, Disabled):
         return state, Outputs()
+    if event.payload.is_request_labelled:
+        return retain_request_launch(state, event), Outputs()
 
-    launch = _Launch(
-        event.group_id,
-        event.payload,
-        event.now,
-        sightings=ChildSightings(has_metadata=event.payload.metadata is not None),
-        admitted_at=event.admitted_at,
-    )
+    launch = new_launch(event)
     progress = state.progress
     window = progress.window.append(launch)
     active = (*progress.active, launch)
@@ -167,6 +179,8 @@ def _ended(state: RecorderState, event: Ended) -> tuple[RecorderState, Outputs]:
     )
     if active is None or active.runtime_seconds is not None:
         return state, Outputs()
+    if active.payload.is_request_labelled:
+        return end_request_launch(state, active, event)
     ended = dc.replace(
         active,
         runtime_seconds=max(0.0, event.now - active.started_at),
@@ -219,6 +233,10 @@ def _open_gate(state: RecorderState, event: GateOpen) -> tuple[RecorderState, Ou
         return state, Outputs()
     progress = state.progress
     if event.now < progress.next_read_at:
+        return state, Outputs()
+    if _has_no_windowed_demand(progress):
+        # Request-labelled launches need no baseline, and nothing windowed is
+        # waiting for one, so a reading here would serve no launch.
         return state, Outputs()
     if quiet_point(event.inputs) is not None:
         return state, Outputs()
@@ -323,8 +341,13 @@ def _stop(state: RecorderState, event: Stopping) -> tuple[RecorderState, Outputs
     """
     if isinstance(state, Disabled):
         return state, Outputs()
+    unfinished = tuple(
+        item
+        for item in state.progress.active
+        if item.payload.is_request_labelled and item.runtime_seconds is None
+    )
     emission = _emit_unattributed(
-        state.progress.window.entries,
+        (*state.progress.window.entries, *unfinished),
         "supervisor_stopped",
         _EmissionMoment(event.now, event.observed_at),
     )
