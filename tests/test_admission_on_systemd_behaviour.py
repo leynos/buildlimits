@@ -295,10 +295,7 @@ def _server_done(world: World) -> None:
 @when("the managed sccache server stops")
 def _server_stops(world: World) -> None:
     """Stop the managed sccache server."""
-    world.h.stop_sccache()
-    assert wait_for(lambda: world.h.status()["caching"] is False, timeout=15), (
-        "the supervisor notices that the server has gone"
-    )
+    world.stop_cache_server()
 
 
 @when("a build runs while the server is down")

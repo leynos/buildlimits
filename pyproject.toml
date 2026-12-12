@@ -650,6 +650,10 @@ ignore_names = [
     "unflushed_disk",
     # pytest runs this autouse fixture by request; no test names it.
     "_append_completion_barrier",
+    # pytest runs this autouse fixture by request; no test names it.
+    "_isolated_proc_root",
+    # Production reads this seam; a placement test replaces it with a double.
+    "oom_ranker",
     # Vulture cannot resolve quoted cast types imported only for type checks.
     "RecorderEvent",
     "OutcomeStorePort",

@@ -16,7 +16,13 @@ import tomllib
 import typing as typ
 from pathlib import Path
 
-from buildlimits import cache_modes, config_retention, config_values
+from buildlimits import (
+    cache_modes,
+    config_mode_keys,
+    config_retention,
+    config_values,
+    oom_rank,
+)
 from buildlimits.outcome_retention import (
     DEFAULT_HEADROOM_BYTES,
     DEFAULT_MAX_AGE_DAYS,
@@ -45,15 +51,6 @@ _CACHE_MODE_ERROR = f"cache_mode must be one of {', '.join(CACHE_MODES)}"
 # starts a second one inside the group's scope. Requiring the socket to be
 # written down makes the probed daemon the one every group runs against.
 _KACHE_SOCKET_ERROR = "kache_socket must be set when cache_mode is 'kache'"
-
-# Settings that only mean something in one cache mode. ``cache_recovery`` is
-# deliberately absent: ``starved`` is the default, so rejecting it in kache
-# mode would make the default configuration invalid on every kache host. It
-# stays accepted and inert instead; see ADR 006.
-_MODE_KEYS: dict[str, frozenset[str]] = {
-    "sccache": frozenset({"sccache_executable", "sccache_unit", "sccache_socket"}),
-    "kache": frozenset({"kache_executable", "kache_socket", "kache_cache_dir"}),
-}
 
 
 class ConfigError(Exception):
@@ -157,6 +154,11 @@ class SupervisorConfig:
         admitted group as ``KACHE_SOCKET_PATH``. Validation requires it when
         ``cache_mode`` is ``kache``; ``None`` is valid only in the other
         modes, where the key is inert.
+    compiler_oom_score_adj : int
+        The ``oom_score_adj`` each admitted compile is raised to, so the
+        kernel's OOM killer prefers it to the supervisor and the cache server.
+        A score at or below the supervisor's own changes nothing, because a
+        score is only ever raised.
     kache_cache_dir : Path or None
         The kache store health checks, exported to every admitted group as
         ``KACHE_CACHE_DIR``. ``None`` leaves the check to kache's own
@@ -198,6 +200,7 @@ class SupervisorConfig:
     # None means "kache's own store"; health cannot check it, so a host that
     # moves the store between filesystems must name it here.
     kache_cache_dir: Path | None = None
+    compiler_oom_score_adj: int = oom_rank.DEFAULT_SCORE
 
 
 def load(path: Path | None, *, header_floor: int | None = None) -> SupervisorConfig:
@@ -265,51 +268,11 @@ def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:
             msg = f"setting {key!r} has the wrong type"
             raise ConfigError(msg)
         values[key] = converted
-    _reject_foreign_keys(values)
+    mode_error = config_mode_keys.foreign_key_error(values)
+    if mode_error is not None:
+        raise ConfigError(mode_error)
     # _coerce has converted each value to its field's declared type.
     return SupervisorConfig(**typ.cast("dict[str, typ.Any]", values))
-
-
-def _reject_foreign_keys(values: cabc.Mapping[str, object]) -> None:
-    """Reject a written setting that the chosen cache mode cannot use.
-
-    Every key is optional, so what is invalid is decided by the keys the
-    operator actually wrote, not by a difference from the defaults. A key that
-    would look accepted and then do nothing is worse than an error: it hides a
-    mode that was not the one intended.
-
-    Only a clash between two cache backends is an error. ``direct`` names no
-    backend, so it owns no keys and a backend's settings are merely inert
-    there, as ``sccache_socket`` has always been.
-
-    Parameters
-    ----------
-    values : Mapping[str, object]
-        The converted settings, keyed as written in the document.
-
-    Raises
-    ------
-    ConfigError
-        If one backend's setting was written while another backend is
-        selected.
-    """
-    retention_error = config_retention.reject_written_keys(values)
-    if retention_error is not None:
-        raise ConfigError(retention_error)
-    mode = values.get("cache_mode", "sccache")
-    if mode not in _MODE_KEYS:
-        # ``validate`` owns an unknown mode's message, and ``direct`` owns no
-        # keys to clash with.
-        return
-    for owner, keys in _MODE_KEYS.items():
-        if owner == mode:
-            continue
-        for key in keys & values.keys():
-            msg = (
-                f"setting {key!r} is only valid when cache_mode is "
-                f"{owner!r}, not {mode!r}"
-            )
-            raise ConfigError(msg)
 
 
 def validate(
@@ -392,6 +355,17 @@ def _range_rules(
                 min(config.cancel_grace_seconds, config.drain_timeout_seconds) > 0
             ),
             "grace and drain timeouts must be positive",
+        ),
+        (
+            lambda config: (
+                oom_rank.MIN_SCORE
+                <= config.compiler_oom_score_adj
+                <= oom_rank.MAX_SCORE
+            ),
+            (
+                "compiler_oom_score_adj must be between "
+                f"{oom_rank.MIN_SCORE} and {oom_rank.MAX_SCORE}"
+            ),
         ),
         (
             lambda config: config.compilers_slice.endswith(".slice"),
