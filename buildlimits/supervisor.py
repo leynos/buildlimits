@@ -22,6 +22,7 @@ from buildlimits import (
     supervisor_polling,
     supervisor_shutdown,
     supervisor_signals,
+    supervisor_stop_report,
     supervisor_wiring,
 )
 from buildlimits.admission import Admission
@@ -146,11 +147,11 @@ class Supervisor:
         self.pool: TokenPool | None = None
         self.listener: socket.socket | None = None
         self.exit_status: int | None = None
+        self.stop_watch = supervisor_stop_report.new_watch(settings)
         self._stopping = False
         self._stop_requested = False
         self._graceful_stop_requested = False
-        self._signals_read = -1
-        self._signals_write = -1
+        self._signals_read = self._signals_write = -1
         self._signals_previous: tuple[int, object] = (-1, None)  # restored on close
         self.loop = DrainLoop(
             sleep=timing.sleep,
@@ -162,9 +163,7 @@ class Supervisor:
         self.outcomes: supervisor_outcome_setup.OutcomeShellPort = (
             supervisor_outcomes.NullOutcomeShell()
         )
-        self._next_server_poll = 0.0
-        self._next_health_poll = 0.0
-        self._next_cache_poll = 0.0
+        self._next_server_poll = self._next_health_poll = self._next_cache_poll = 0.0
         observers = supervisor_observability.configure(self)
         self.pressure = observers.pressure
         self.gauges = observers.gauges
@@ -344,6 +343,7 @@ class Supervisor:
         supervisor_polling.poll_services(self, now)
         supervisor_observability.sample(self, now)
         supervisor_observability.publish_due(self, now)
+        supervisor_stop_report.report_due(self, now)
         if not self.admission.healthy and not self.admission.groups:
             self._shutdown()
 

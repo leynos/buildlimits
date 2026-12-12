@@ -3038,6 +3038,9 @@ reason = "The three modules import the same shared outcome-store helpers; an imp
 members = ["tests/test_outcome_archive_clock_guard.py", "tests/test_outcome_retention_clock.py"]
 reason = "Both clock suites draw the same fixtures from the shared outcome_clock_helpers support module; an import list cannot be factored further without obscuring where each name comes from."
 
+[[tool.duplication_gate.allow]]
+members = ["tests/test_supervisor_startup.py", "tests/graceful_stop_helpers.py"]
+reason = "Import preamble coincidence: both modules import the same supervisor, systemd and typing names to build a Supervisor. Only import statements match; no logic is shared, and a helper cannot share imports."
 [[tool.duplication_gate.unit]]
 unit = "buildlimits/outcome_archive_verify.py"
 reason = "Both spans are the same min/max update: one counts a source as it scans, the other writes a trimmed archive. They live in one module because they are the read and write halves of the same verification contract, and collecting the update behind a helper would add a call per row to the bounded-memory loop."
