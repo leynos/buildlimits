@@ -303,9 +303,9 @@ def _record_retention(
     state.action_kind = "live_work"
     state.fault_roots = decision.reading.active_compiles
     if changed:
-        journal.write(
-            f"{FAULT_PREFIXES['live_work']}{fault}", priority=Priority.WARNING
-        )
+        # Routine on a busy host: a cancelled build leaves a compiler tree for
+        # seconds. The over-threshold case warns where recovery opens for it.
+        journal.write(f"{FAULT_PREFIXES['live_work']}{fault}", priority=Priority.INFO)
 
 
 def _journal_release(

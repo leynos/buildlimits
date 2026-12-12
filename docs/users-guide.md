@@ -2232,7 +2232,8 @@ journal stream. A terminal or a redirected file never shows the prefix.
 | `cache recovery: <fault>`                                                          | warning  |
 | `cache recovery: stopping the managed cache with compiler roots still visible ...` | warning  |
 | a reclaim that could not complete after an interrupted recovery                    | warning  |
-| `holding tokens ...` and the other drain fault lines                               | warning  |
+| `holding tokens ...` after a failed drain check, and the other drain fault lines   | warning  |
+| `holding tokens for ...` after a reading that succeeded but left tokens held       | info     |
 | `drain recovery is pending automatically; ...` (fallback guidance)                 | warning  |
 | `unhealthy: ...; draining before exit`                                             | warning  |
 | `request accept pressure: ...`                                                     | warning  |
