@@ -70,6 +70,26 @@ class RestartWorld:
         harness.start()
         return harness
 
+    def supervisor_draining_in(self, slots: int, drain_timeout: float) -> Harness:
+        """Start an isolated cached supervisor with a short drain timeout.
+
+        A stop is reported as slow after one drain timeout and as blocked after
+        five, so a short one makes a long stop observable in seconds.
+
+        Returns
+        -------
+        Harness
+            The started harness.
+        """
+        harness = Harness(
+            slots,
+            cached=True,
+            options=HarnessOptions(drain_timeout_seconds=drain_timeout),
+        )
+        self.harnesses.append(harness)
+        harness.start()
+        return harness
+
     def build(
         self, harness: Harness, script: str, *, env: dict[str, str] | None = None
     ) -> subprocess.Popen[bytes]:
