@@ -18,6 +18,7 @@ import typing as typ
 from pathlib import Path
 
 from buildlimits.compiler_shim import is_rustup_proxy
+from buildlimits.toolchain_env import toolchain_environment
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -162,10 +163,15 @@ def request_environment(
     -------
     dict[str, str]
         A copy of ``env`` with ``BUILD_LIMITS_COMPILER`` set when the concrete
-        compiler differs from ``argv[0]``.
+        compiler differs from ``argv[0]``, and the loader path repaired for
+        that compiler as rustup would have repaired it.
     """
     sent = {name: value for name, value in env.items() if name != COMPILER_VARIABLE}
     found = concrete_compiler(argv, sent, cwd, run=run)
     if found is not None and found != argv[0]:
         sent[COMPILER_VARIABLE] = found
+        # Rustup prepends the toolchain's lib directory to a poisoned loader
+        # path; the shim runs the concrete compiler directly, so it must
+        # arrive already repaired.
+        sent = toolchain_environment((found, *argv[1:]), sent, cwd)
     return sent

@@ -165,3 +165,25 @@ def test_request_environment_drops_a_stale_caller_value(tmp_path: Path) -> None:
     )
 
     assert "BUILD_LIMITS_COMPILER" not in env, "only the adapter's own answer is sent"
+
+
+def test_resolving_a_proxy_keeps_rustups_loader_path_repair(tmp_path: Path) -> None:
+    """The shim runs the concrete compiler, so its loader path must be repaired.
+
+    The adapter's own repair inspects the proxy and leaves a poisoned
+    ``LD_LIBRARY_PATH`` alone; rustup would prepend the toolchain's ``lib``.
+    Bypassing the proxy must not drop that, or ``rustc`` cannot load its driver.
+    """
+    toolchain = _toolchain(tmp_path, "stable")
+    (toolchain / "lib").mkdir()
+    (toolchain / "lib" / "librustc_driver-abc.so").write_bytes(b"")
+    proxy = _proxy(tmp_path)
+
+    env = _resolution().request_environment(
+        (str(proxy), "-vV"),
+        {"PATH": "/usr/bin", "LD_LIBRARY_PATH": "/poisoned"},
+        str(tmp_path),
+        run=_Runner(stdout=f"{toolchain}\n"),
+    )
+
+    assert env["LD_LIBRARY_PATH"] == f"{toolchain / 'lib'}:/poisoned", env
