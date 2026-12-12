@@ -3041,6 +3041,9 @@ reason = "Both clock suites draw the same fixtures from the shared outcome_clock
 [[tool.duplication_gate.allow]]
 members = ["tests/test_supervisor_startup.py", "tests/graceful_stop_helpers.py"]
 reason = "Import preamble coincidence: both modules import the same supervisor, systemd and typing names to build a Supervisor. Only import statements match; no logic is shared, and a helper cannot share imports."
+[[tool.duplication_gate.allow]]
+members = ["tests/test_stop_blocked_systemd.py", "tests/test_restart_during_placement_systemd.py"]
+reason = "Import preamble coincidence: both real-systemd scenarios import the same shared restart-world helpers and the systemd marks. Only import statements match; no scenario logic is shared."
 [[tool.duplication_gate.unit]]
 unit = "buildlimits/outcome_archive_verify.py"
 reason = "Both spans are the same min/max update: one counts a source as it scans, the other writes a trimmed archive. They live in one module because they are the read and write halves of the same verification contract, and collecting the update behind a helper would add a call per row to the bounded-memory loop."
