@@ -1,0 +1,251 @@
+"""Join admitted kache requests to kache's own event log (ADR 014 D8).
+
+kache publishes one event per request in ``events.jsonl`` but gives a hit no
+identity of its own: the event names a crate and a time, nothing that ties it
+to the client that made it. The supervisor therefore never *finds* a request's
+event; it only accepts one when the log and the requests it admitted agree
+one to one. Anything else is withheld under a closed reason, because a label
+that could belong to another writer is worse than none.
+
+The module is pure. The caller supplies the requests, the unclaimed events and
+the slack, and receives a verdict and the events it consumed.
+"""
+
+import dataclasses as dc
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from buildlimits.outcome_request_label import KacheVerdict as Verdict
+
+_HIT_RESULTS = frozenset({"local_hit", "remote_hit"})
+_MISS_RESULT = "miss"
+
+
+@dc.dataclass(frozen=True, slots=True)
+class KacheEvent:
+    """The three fields of one kache event the join needs.
+
+    Attributes
+    ----------
+    crate_name : str
+        The crate the event reports, as the compiler was given it.
+    result : str
+        kache's own result word, for example ``miss`` or ``local_hit``.
+    at : float
+        When kache wrote the event, in seconds since the epoch.
+    out_paths : tuple[str, ...]
+        The files a miss rebuilt. A hit carries none.
+    cache_key : str | None
+        kache's key, kept as a diagnostic and never as an identity.
+    """
+
+    crate_name: str
+    result: str
+    at: float
+    out_paths: tuple[str, ...]
+    cache_key: str | None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class AdmittedRequest:
+    """One kache request the supervisor admitted, with its lifetime.
+
+    Attributes
+    ----------
+    group_id : str
+        The admission group, which is the request's identity here.
+    crate_name : str
+        The ``--crate-name`` of the request.
+    out_dir : str
+        The absolute ``--out-dir`` of the request.
+    started : float
+        When the supervisor composed the request, in seconds since the epoch.
+    ended : float | None
+        When the group's scope emptied, or ``None`` while it is live.
+    is_awaiting : bool
+        Whether the request ended without an event of its own. A late event may
+        still be its, so it stays a peer of any request that starts within the
+        slack of its end.
+    """
+
+    group_id: str
+    crate_name: str
+    out_dir: str
+    started: float
+    ended: float | None
+    is_awaiting: bool = False
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Resolution:
+    """What the join decided for one request.
+
+    Attributes
+    ----------
+    verdict : Verdict
+        The label, or the closed reason it is withheld.
+    claimed : tuple[KacheEvent, ...]
+        The events consumed, which no later request may take.
+    """
+
+    verdict: Verdict
+    claimed: tuple[KacheEvent, ...]
+
+
+def _overlaps(first: AdmittedRequest, second: AdmittedRequest, slack: float) -> bool:
+    """Say whether ``second`` could have written an event ``first`` might claim.
+
+    Two requests that were running together could each own either event. A
+    request that ended before ``first`` began is no rival unless it is still
+    awaiting its own event and ended within the slack, because a late event of
+    its could then fall in ``first``'s window.
+
+    Returns
+    -------
+    bool
+        ``True`` when ``second`` is a rival of ``first``.
+    """
+    first_end = float("inf") if first.ended is None else first.ended
+    second_end = float("inf") if second.ended is None else second.ended
+    is_concurrent = first.started <= second_end and second.started <= first_end
+    is_late = (
+        second.is_awaiting and second.started <= first.started <= second_end + slack
+    )
+    is_early = (
+        second.is_awaiting and first.started <= second.started <= first_end + slack
+    )
+    return is_concurrent or is_late or is_early
+
+
+def _in_window(request: AdmittedRequest, event: KacheEvent, slack: float) -> bool:
+    """Say whether an event is the request's name and inside its slackened life.
+
+    Returns
+    -------
+    bool
+        ``True`` for an event the request may own.
+    """
+    end = float("inf") if request.ended is None else request.ended
+    return (
+        event.crate_name == request.crate_name
+        and request.started - slack <= event.at <= end + slack
+    )
+
+
+def _directory_of(path: str) -> str:
+    """Return the directory part of a rebuilt output path.
+
+    Returns
+    -------
+    str
+        Everything before the last slash.
+    """
+    return path.rpartition("/")[0]
+
+
+def _is_ours(request: AdmittedRequest, event: KacheEvent) -> bool:
+    """Say whether a miss event rebuilt files in this request's output directory.
+
+    Returns
+    -------
+    bool
+        ``True`` when any rebuilt file sits in the request's directory.
+    """
+    return any(_directory_of(path) == request.out_dir for path in event.out_paths)
+
+
+def _verdict_of(event: KacheEvent, *, is_directory_match: bool) -> Verdict:
+    """Map the one event a request owns to a label or a closed reason.
+
+    A miss counts only when its own paths name the request's directory: a miss
+    without them, or with other ones, proves nothing about this request.
+
+    Returns
+    -------
+    Verdict
+        A label, or ``kache_unmapped`` for a result that is not one.
+    """
+    if event.result in _HIT_RESULTS:
+        return "hit"
+    if event.result == _MISS_RESULT and is_directory_match:
+        return "miss"
+    return "kache_unmapped"
+
+
+def resolve(
+    request: AdmittedRequest,
+    peers: cabc.Sequence[AdmittedRequest],
+    events: cabc.Sequence[KacheEvent],
+    slack: float,
+) -> Resolution:
+    """Decide one request's verdict from the events and the other requests.
+
+    The requests of the same crate whose lives overlap this one's are its peers.
+    Together they are the only writers the supervisor admitted, so the events
+    in the window may number at most one per request; more means a writer the
+    supervisor did not admit, and every such request is withheld. A miss is
+    matched by the directory it rebuilt into. A hit has no such identity, so it
+    is accepted only when this request has no peer and exactly one event.
+
+    Parameters
+    ----------
+    request : AdmittedRequest
+        The request being resolved.
+    peers : Sequence[AdmittedRequest]
+        Every other admitted request the caller still remembers.
+    events : Sequence[KacheEvent]
+        The events nobody has claimed yet.
+    slack : float
+        Seconds either side of a request's life in which its event may fall.
+
+    Returns
+    -------
+    Resolution
+        The verdict and the events consumed.
+
+    Examples
+    --------
+    >>> request = AdmittedRequest("g", "c", "/o", 10.0, 12.0)
+    >>> hit = KacheEvent("c", "local_hit", 11.0, (), None)
+    >>> resolve(request, (), (hit,), 1.0).verdict
+    'hit'
+    >>> resolve(request, (), (), 1.0).verdict
+    'kache_evidence_missing'
+    """
+    window = tuple(event for event in events if _in_window(request, event, slack))
+    rivals = tuple(
+        peer
+        for peer in peers
+        if peer.crate_name == request.crate_name and _overlaps(request, peer, slack)
+    )
+    if len(window) > 1 + len(rivals):
+        return Resolution("kache_ambiguous", ())
+    ours = tuple(event for event in window if _is_ours(request, event))
+    if len(ours) > 1:
+        return Resolution("kache_ambiguous", ())
+    if ours:
+        return Resolution(_verdict_of(ours[0], is_directory_match=True), ours)
+    return _anonymous(window, has_rivals=bool(rivals))
+
+
+def _anonymous(window: tuple[KacheEvent, ...], *, has_rivals: bool) -> Resolution:
+    """Resolve a request none of whose events names its output directory.
+
+    Such an event is a hit, or a miss kache reported without paths. Neither
+    carries an identity, so it is accepted only for a request with no peer.
+
+    Returns
+    -------
+    Resolution
+        The sole event's verdict, or the reason none can be given.
+    """
+    if has_rivals:
+        return Resolution("kache_ambiguous", ())
+    if not window:
+        return Resolution("kache_evidence_missing", ())
+    (only,) = window
+    if only.out_paths:
+        return Resolution("kache_ambiguous", ())
+    return Resolution(_verdict_of(only, is_directory_match=False), window)

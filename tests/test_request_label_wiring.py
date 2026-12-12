@@ -7,9 +7,9 @@ import typing as typ
 from pathlib import Path
 
 from differential_trace_test_helpers import CompletingStatistics, cached_entry
+from labelled_launch_support import closed_rows, launch_and_end
 from outcome_shell_test_support import (
     OutcomeWorldOptions,
-    admitted_launch,
     make_outcome_world,
 )
 from outcome_test_helpers import outcome_module
@@ -18,9 +18,8 @@ from request_helpers import launch_pending
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Exit
 from buildlimits.groups import Groups
-from buildlimits.outcome_record_format import OutcomeRecord
+from buildlimits.outcome_request_label import RequestEvidence
 from buildlimits.sccache import ManagedSccache
-from buildlimits.supervisor_outcome_setup import GroupEnding
 
 if typ.TYPE_CHECKING:
     from buildlimits.supervisor_outcomes import OutcomeShell
@@ -122,6 +121,7 @@ def test_groups_collect_evidence_for_a_labelled_group_only(
     evidence = groups.labels.collect("g7", Exit(code=0))
 
     assert evidence is not None, "the labelled group has evidence"
+    assert isinstance(evidence, RequestEvidence), "a shim request reports a marker"
     assert (evidence.exit, evidence.marker) == ("ok", "probes_only"), evidence
     assert groups.labels.collect("g8", Exit(code=0)) is None, "g8 was not labelled"
 
@@ -153,33 +153,19 @@ def _end_labelled_request(tmp_path: Path, marker: str) -> tuple[typ.Any, Outcome
             wall_clock=lambda: ENDED_AT,
         ),
     )
-    shell = typ.cast("OutcomeShell", world.shell)
-    shell.on_tick(0.0)  # the store salt arrives on a tick, and a row needs its key
     entry = _compiling_entry()
     entry.admitted_at = ADMITTED_AT
-    entry.is_request_labelled = True
-    launch = admitted_launch(world.admission, 1)
-    entry.group_id = launch.group_id
-    shell.launched(entry, launch.group_id)
-    shell.emptied(
-        GroupEnding(
-            launch.group_id,
-            is_cached=True,
-            is_clean=True,
-            evidence=outcome_module("outcome_request_label").RequestEvidence(
-                exit="ok", marker=marker
-            ),
-        )
+    evidence = outcome_module("outcome_request_label").RequestEvidence(
+        exit="ok", marker=marker
     )
+    shell = launch_and_end(world, entry, evidence)
     return world, shell
 
 
 def test_the_shell_labels_a_request_from_its_ending(tmp_path: Path) -> None:
     """A request-labelled launch is published with no statistics reading at all."""
     world, shell = _end_labelled_request(tmp_path, "server_compile")
-    shell.close(timeout=0.1)
-
-    rows = [r for r in world.writer.records if isinstance(r, OutcomeRecord)]
+    rows = closed_rows(world, shell)
     assert [(r.outcome, r.outcome_attribution) for r in rows] == [
         ("miss", "request")
     ], "the miss is labelled from the shim's evidence alone"

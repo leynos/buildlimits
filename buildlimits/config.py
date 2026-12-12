@@ -380,12 +380,7 @@ def _range_rules(
             lambda config: config.cache_outcomes in CACHE_OUTCOMES,
             f"cache_outcomes must be one of {', '.join(CACHE_OUTCOMES)}",
         ),
-        (
-            lambda config: (
-                config.cache_outcomes != "record" or config.cache_mode == "sccache"
-            ),
-            'cache_outcomes="record" requires cache_mode="sccache"',
-        ),
+        (config_values.can_record, config_values.RECORDING_ERROR),
         *config_retention.retention_rules(header_floor),
         (
             lambda config: (

@@ -7,6 +7,7 @@ import typing as typ
 
 from buildlimits import outcome_key, outcome_parser, outcome_shell_keys
 from buildlimits.journal import log
+from buildlimits.label_sources import label_source
 from buildlimits.outcome_gate import QuietInputs
 from buildlimits.outcome_record_encode import header_floor_bytes
 from buildlimits.outcome_record_format import MAX_COMPACT_BYTES
@@ -19,7 +20,7 @@ from buildlimits.outcome_recorder_types import (
 from buildlimits.outcome_retention import policy_from_settings
 from buildlimits.outcome_retention_report import RetentionLimits
 from buildlimits.outcome_sightings import request_metadata
-from buildlimits.request_labels import NO_LABELS, RequestLabels
+from buildlimits.request_labels import NO_LABELS
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -33,7 +34,7 @@ if typ.TYPE_CHECKING:
         ServerProcessPort,
         StatisticsPort,
     )
-    from buildlimits.outcome_request_label import RequestEvidence
+    from buildlimits.outcome_request_label import AnyEvidence
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
 
@@ -89,7 +90,7 @@ class GroupEnding:
     group_id: str
     is_cached: bool
     is_clean: bool
-    evidence: RequestEvidence | None = None
+    evidence: AnyEvidence | None = None
 
 
 def is_gate_due(progress: Progress, now: float, next_gate_at: float) -> bool:
@@ -271,14 +272,8 @@ def build_shell(supervisor: Supervisor) -> OutcomeShellPort:
 
 
 def _enable_request_labels(supervisor: Supervisor) -> None:
-    """Route sccache requests through their shim while recording is on.
-
-    Only the sccache backend runs a compiler through a shim, so any other
-    mode keeps the counter window for every request.
-    """
-    if supervisor.settings.cache_mode != "sccache":
-        return
-    supervisor.groups.labels = RequestLabels(supervisor.settings.socket_path.parent)
+    """Route cached requests through their evidence source while recording is on."""
+    supervisor.groups.labels = label_source(supervisor.settings)
 
 
 def exists_or_unknown(path: Path) -> bool:

@@ -59,10 +59,3 @@ def _assert_labelled(
 def _labels(outcome_world: OutcomeWorld, kind: str, first: str, second: str) -> None:
     """Check the labels, in journal order for ``events`` and in any for ``results``."""
     _assert_labelled(outcome_world, (first, second), is_ordered=kind == "events")
-
-
-@then(parsers.parse("build-limits-status counts {count:d} labelled outcomes"))
-def _status_counts(outcome_world: OutcomeWorld, count: int) -> None:
-    """Check the status snapshot reports the label rate's numerator."""
-    section = outcome_world.harness.status()["cache_outcomes"]
-    assert section["labelled"] == count, section

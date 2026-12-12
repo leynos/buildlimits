@@ -7,6 +7,7 @@ import typing as typ
 
 from buildlimits.metrics_pressure_report import pressure_sections
 from buildlimits.metrics_records import of_event, present_samples
+from buildlimits.metrics_report_kache import kache_section
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -168,6 +169,7 @@ def _cache_outcomes(records: cabc.Sequence[Record]) -> dict[str, object]:
         "reasons": counts_by(outcome_records, "outcome_reason"),
         "child_sightings": counts_by(outcome_records, "child_sighting"),
         "readings": _readings_section(reading_records),
+        **kache_section(reading_records),
         "store": _store_section(store_records),
     }
 

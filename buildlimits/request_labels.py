@@ -17,7 +17,7 @@ from pathlib import Path
 from buildlimits import cgroups
 from buildlimits.compiler_resolution import COMPILER_VARIABLE
 from buildlimits.compiler_shim import MARKER_VARIABLE, ShimError, install_shim
-from buildlimits.outcome_request_label import RequestEvidence
+from buildlimits.outcome_request_label import AnyEvidence, RequestEvidence
 from buildlimits.request_marker import MarkerDirectory
 
 if typ.TYPE_CHECKING:
@@ -58,11 +58,14 @@ class LabelSource(typ.Protocol):
     fallbacks: dict[str, int]
     """Launches left to the counter window, by closed reason."""
 
+    evidence: dict[str, int]
+    """What the source's evidence channel saw, by closed name; may stay empty."""
+
     def plan(self, entry: Pending, argv: tuple[str, ...], /) -> LabelPlan:
         """Compose one cached request, recording on ``entry`` whether it is labelled."""
         ...
 
-    def collect(self, group_id: str, exit_: Exit | None, /) -> RequestEvidence | None:
+    def collect(self, group_id: str, exit_: Exit | None, /) -> AnyEvidence | None:
         """Read one group's evidence once, or ``None`` when it has none."""
         ...
 
@@ -76,6 +79,7 @@ class NoLabels:
     def __init__(self) -> None:
         """Start with no fallbacks, since nothing is ever composed."""
         self.fallbacks: dict[str, int] = {}
+        self.evidence: dict[str, int] = {}
 
     def plan(self, entry: Pending, argv: tuple[str, ...]) -> LabelPlan:  # ruff: ignore[no-self-use] - protocol member.
         """Leave the request exactly as the caller sent it.
@@ -143,7 +147,7 @@ def _locate(program: str, env: cabc.Mapping[str, str]) -> Path | None:
     return path if path is not None and path.is_absolute() and path.is_file() else None
 
 
-def _exit_evidence(exit_: Exit | None) -> ExitEvidence:
+def exit_evidence(exit_: Exit | None) -> ExitEvidence:
     """Classify an ending without inventing a status.
 
     Returns
@@ -166,6 +170,7 @@ class RequestLabels:
         self._markers = MarkerDirectory(runtime_dir / "markers")
         self._groups: set[str] = set()
         self.fallbacks: dict[str, int] = {}
+        self.evidence: dict[str, int] = {}
         # Markers left by an earlier supervisor process belong to no live group.
         self._markers.sweep()
 
@@ -254,7 +259,7 @@ class RequestLabels:
             return None
         self._groups.discard(group_id)
         marker = self._markers.read(f"{os.getpid()}-{group_id}", scope_unit(group_id))
-        return RequestEvidence(exit=_exit_evidence(exit_), marker=marker)
+        return RequestEvidence(exit=exit_evidence(exit_), marker=marker)
 
     def discard(self, group_id: str) -> None:
         """Forget a group that never ran, removing any marker it was given."""

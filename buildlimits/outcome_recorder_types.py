@@ -22,7 +22,7 @@ if typ.TYPE_CHECKING:
         Ticket,
     )
     from buildlimits.outcome_record_format import ChildSighting, Origin, StoreRecord
-    from buildlimits.outcome_request_label import RequestEvidence
+    from buildlimits.outcome_request_label import AnyEvidence
     from buildlimits.outcome_vocabulary import (
         CacheResult,
         OutcomeReason,
@@ -125,7 +125,7 @@ class Ended:
     is_clean: bool
     now: float
     observed_at: dt.datetime | None = None
-    evidence: RequestEvidence | None = None
+    evidence: AnyEvidence | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
