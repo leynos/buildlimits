@@ -31,7 +31,6 @@ UNIT_PATTERN = f"{UNIT_PREFIX}*"
 _MANAGER = "org.freedesktop.systemd1.Manager"
 _UNIT_SIGNATURE = "a(ssssssouso)"
 _JOB_SIGNATURE = "a(usssoo)"
-_MAX_ROWS = 64
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -125,8 +124,8 @@ def read_units(runner: Runner = systemd.run) -> UnitReading:
     except (_ManagerAnswerError, systemd.SystemdError) as error:
         return UnitReading(error=ascii(str(error)[:240])[1:-1])
     return UnitReading(
-        failed=tuple(_present(_fault(row) for row in failed))[:_MAX_ROWS],
-        jobs=tuple(_present(_job(row) for row in jobs))[:_MAX_ROWS],
+        failed=tuple(_present(_fault(row) for row in failed)),
+        jobs=tuple(_present(_job(row) for row in jobs)),
     )
 
 

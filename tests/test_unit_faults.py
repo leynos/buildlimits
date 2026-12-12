@@ -70,6 +70,24 @@ def test_only_buildlimits_jobs_are_reported() -> None:
     ], "the supervisor's stop job alone"
 
 
+def test_a_last_failed_unit_is_never_dropped_behind_many_others() -> None:
+    """65 matching rows are all reported, so a late archive failure shows."""
+    failed = [_unit_row(f"buildlimits-watchdog-{n}.service") for n in range(64)]
+    jobs = [
+        _job_row(f"buildlimits-job-{n}.service", "stop", "waiting") for n in range(64)
+    ]
+    reading = unit_faults.read_units(
+        manager(
+            [*failed, _unit_row(ARCHIVE)],
+            [*jobs, _job_row(SUPERVISOR, "stop", "running")],
+        )
+    )
+    assert len(reading.failed) == 65, "no failed unit is omitted"
+    assert reading.failed[-1].name == ARCHIVE, "the 65th row is the archive failure"
+    assert len(reading.jobs) == 65, "no pending job is omitted"
+    assert reading.jobs[-1].unit == SUPERVISOR, "the 65th job is the supervisor's"
+
+
 def test_the_query_names_the_failed_state_and_the_unit_pattern() -> None:
     """The manager filters, so a host with many units answers only ours."""
     calls: list[list[str]] = []
