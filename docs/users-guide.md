@@ -202,6 +202,15 @@ first time, naming the group and the reason, and no more:
 group 7: cannot raise oom_score_adj to 800: Permission denied; compiles keep their inherited score (not logged again)
 ```
 
+The journal line appears once, but every refused ranking is counted. The
+supervisor writes an `oom_rank_failure` metric record for each one, carrying
+only the bounded `oom_rank_reason`: `denied` (the kernel or container refuses
+the write), `gone` (the compile exited before it could be ranked), `invalid`
+(the score file held no number) or `other`. `build-limits-metrics` totals them
+as `oom_rank_failure_count` and splits them by reason in `oom_rank_failures`
+under `transitions`. A host that shows a steady `denied` count is running its
+compiles at the inherited score.
+
 Check a running compile with `cat /proc/PID/oom_score_adj`.
 
 ### Record cache outcomes
@@ -2041,8 +2050,8 @@ window succeeds with a warning.
 Reports include terminal request rates, outcome and reason counts, nearest-rank
 p50, p90, p99 and maximum wait and runtime, queue-depth and held token
 summaries, cache-path counts and the direct-fallback ratio. They also summarize
-reachability and health transitions, pool failures, supervisor starts, and
-adapter outcomes and connection attempts.
+reachability and health transitions, pool failures, refused OOM rankings,
+supervisor starts, and adapter outcomes and connection attempts.
 
 Adapter outcomes include `exempt` for a recognized toolchain query. The adapter
 records that outcome before exec without wait or runtime fields, so exempt

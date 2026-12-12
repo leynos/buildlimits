@@ -104,6 +104,14 @@ Adopt Option A now and Option C when issue 107's shim lands.
   compiles keep their inherited score (not logged again)`.
   A host that refuses the write refuses it for every compile, so one line is
   the signal and a line per compile would only bury it.
+- The count is not lost with the line. `OomRanker` calls an optional
+  `failure_observer` with a bounded reason on every failed ranking, and the
+  supervisor wires it to one `oom_rank_failure` metric record, following the
+  `DrainLoop.failure_observer` precedent. The record's only field is the closed
+  token `oom_rank_reason` (`denied`, `gone`, `invalid` or `other`, chosen from
+  the errno alone), so no path, pid or group identifier reaches the journal.
+  `build-limits-metrics` reports `oom_rank_failure_count` and
+  `oom_rank_failures` under `transitions`.
 
 ### The cache-miss compile
 
@@ -125,8 +133,9 @@ implementation.
   compilation.
 - Raising a score is permitted only for same-user processes, so the supervisor
   and its launch children must share a user, which is already the deployment.
-- The unit tests replace `/proc` with a stand-in and the acceptance suite reads
-  `/proc/<pid>/oom_score_adj` of real compilers under a real user manager.
+- The unit tests give the ranker a stand-in `/proc` through its `proc_root`
+  field and the acceptance suite reads `/proc/<pid>/oom_score_adj` of real
+  compilers under a real user manager.
 
 ## Known risks and limitations
 

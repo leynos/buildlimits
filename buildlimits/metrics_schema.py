@@ -25,6 +25,8 @@ EVENTS = frozenset({
     "pool_failure",
     "health_changed",
     "internal_error",
+    # One record per refused OOM ranking: how many compiles ran unranked.
+    "oom_rank_failure",
     "cache_reachability",
     "cache_load_unknown",
     "adapter_finished",
@@ -160,6 +162,9 @@ VOCABULARIES = {
     "cache_backend": frozenset({"direct", "sccache", "kache"}),
     "health": frozenset({"healthy", "unhealthy", "stopping", "restarting"}),
     "operation": frozenset({"read", "return", "device"}),
+    # Why a launch child's ``oom_score_adj`` could not be raised; mirrors
+    # ``oom_rank.failure_reason`` so no path, pid or free-form text escapes.
+    "oom_rank_reason": frozenset({"denied", "gone", "invalid", "other"}),
     "accept_state": frozenset({"paused", "resume_failed", "resumed"}),
     "accept_errno": frozenset({"emfile", "enfile", "none"}),
     # ``accounted_cache`` is retained for journals recorded before the live

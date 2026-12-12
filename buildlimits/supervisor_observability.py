@@ -72,6 +72,11 @@ def configure(supervisor: Supervisor) -> ObservationPorts:
     supervisor.groups.drain_metrics = drain
     supervisor.server.drain_metrics = drain
     supervisor.loop.drain_metrics = drain
+    # A refused OOM ranking is journalled once but counted every time, so the
+    # number of compiles that ran unranked stays visible after the first line.
+    supervisor.groups.oom_ranker.failure_observer = lambda reason: supervisor._metric(
+        "oom_rank_failure", oom_rank_reason=reason
+    )
     return ObservationPorts(pressure=pressure, gauges=gauges)
 
 
