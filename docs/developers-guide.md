@@ -716,10 +716,11 @@ server, which run at the user manager's floor of 100. The score is inherited by
 everything the compiler forks. The write is never fatal: a failure returns
 `False` and is journalled once per supervisor process. A cache-miss compile run
 by the sccache server is not a descendant of the child and keeps the server's
-score; see [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md). Tests
-point `oom_rank.PROC_ROOT` at an empty directory (an autouse fixture in
-`tests/conftest.py`) so a placement test with a made-up pid can never raise a
-real process's score.
+score; see [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md). The
+`/proc` the score is written through is the ranker's `proc_root` field, so a
+test injects a stand-in directory instead of patching module state. A placement
+test that reports a made-up pid must use one above the kernel's largest
+`pid_max` (2**22), so the real `/proc` can never hold it.
 
 `relocation.relocation_plan` is pure: it validates the source-to-target
 mapping, places descriptors directly, and parks at most one cycle source in the

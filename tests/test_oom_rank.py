@@ -45,11 +45,10 @@ def _score_file(proc_root: Path, pid: int, value: int) -> Path:
 
 
 @pytest.fixture
-def proc_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point the ranking at a stand-in ``/proc`` owned by the test."""
+def proc_root(tmp_path: Path) -> Path:
+    """Provide a stand-in ``/proc`` the test hands to the ranking explicitly."""
     root = tmp_path / "proc"
     root.mkdir()
-    monkeypatch.setattr(oom_rank, "PROC_ROOT", root)
     return root
 
 
@@ -75,7 +74,7 @@ def test_a_score_is_raised_and_never_lowered(
     rewritten.
     """
     path = _score_file(proc_root, CHILD_PID, current)
-    oom_rank.raise_score(CHILD_PID, 800)
+    oom_rank.raise_score(CHILD_PID, 800, proc_root=proc_root)
     assert path.read_text(encoding="ascii").strip() == expected, (
         "the child ranks at the larger of its score and the target"
     )
@@ -83,9 +82,8 @@ def test_a_score_is_raised_and_never_lowered(
 
 def test_a_missing_process_is_an_os_error(proc_root: Path) -> None:
     """A process that cannot be read surfaces as the error the caller handles."""
-    del proc_root
     with pytest.raises(OSError, match="oom_score_adj"):
-        oom_rank.raise_score(CHILD_PID, 800)
+        oom_rank.raise_score(CHILD_PID, 800, proc_root=proc_root)
 
 
 @given(current=SCORE_RANGE, target=SCORE_RANGE)
@@ -104,9 +102,8 @@ def test_the_score_is_never_lowered_and_reaches_the_target(
 
 def test_a_failed_write_is_reported_once(proc_root: Path) -> None:
     """A persistent failure names its cause once, not on every compile."""
-    del proc_root
     lines: list[str] = []
-    ranker = oom_rank.OomRanker(log=lines.append)
+    ranker = oom_rank.OomRanker(log=lines.append, proc_root=proc_root)
 
     first = ranker.rank(CHILD_PID, 800, group_id="g1")
     second = ranker.rank(CHILD_PID, 800, group_id="g2")
@@ -123,7 +120,10 @@ def test_a_successful_write_is_silent(proc_root: Path) -> None:
     _score_file(proc_root, CHILD_PID, 100)
     lines: list[str] = []
     assert (
-        oom_rank.OomRanker(log=lines.append).rank(CHILD_PID, 800, group_id="g1") is True
+        oom_rank.OomRanker(log=lines.append, proc_root=proc_root).rank(
+            CHILD_PID, 800, group_id="g1"
+        )
+        is True
     ), "the compile was ranked"
     assert not lines, lines
 
@@ -203,23 +203,38 @@ def test_a_failed_ranking_does_not_stop_the_compile(
     assert ranker.calls, "the ranking was attempted"
 
 
+def test_a_placement_raises_the_held_child_through_the_injected_proc_root(
+    monkeypatch: pytest.MonkeyPatch, selector: selectors.BaseSelector, proc_root: Path
+) -> None:
+    """A real ranker given a stand-in ``/proc`` writes the configured score."""
+    path = _score_file(proc_root, CHILD_PID, 100)
+    groups, entry = _placed(selector, monkeypatch, _RecordingRanker())
+    groups.oom_ranker = oom_rank.OomRanker(proc_root=proc_root)
+
+    assert groups.place(entry, "g1", cached=False) is not None, "the group was placed"
+    assert path.read_text(encoding="ascii").strip() == "650", (
+        "the held child was raised to the configured score"
+    )
+
+
 def test_an_unwritable_journal_does_not_fail_the_ranking(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, proc_root: Path
 ) -> None:
     """The diagnostic is best effort: a closed journal costs only the line."""
     monkeypatch.setattr(sys, "stderr", broken_stream())
+    ranker = oom_rank.OomRanker(proc_root=proc_root)
 
-    assert oom_rank.OomRanker().rank(CHILD_PID, 800, group_id="g1") is False, (
+    assert ranker.rank(CHILD_PID, 800, group_id="g1") is False, (
         "a refused write is reported as unranked, never raised"
     )
 
 
 def test_an_unwritable_journal_does_not_stop_a_placement(
-    monkeypatch: pytest.MonkeyPatch, selector: selectors.BaseSelector
+    monkeypatch: pytest.MonkeyPatch, selector: selectors.BaseSelector, proc_root: Path
 ) -> None:
     """A refused score and a closed journal still launch and register the child."""
     groups, entry = _placed(selector, monkeypatch, _RecordingRanker())
-    groups.oom_ranker = oom_rank.OomRanker()
+    groups.oom_ranker = oom_rank.OomRanker(proc_root=proc_root)
     monkeypatch.setattr(sys, "stderr", broken_stream())
 
     running = groups.place(entry, "g1", cached=False)

@@ -180,8 +180,9 @@ class Groups:
             )
             return None
         # Rank the child while it still waits at its barrier: the compiler and
-        # whatever it forks inherit the score, and a refusal must not cost the
-        # build its compile, so the result only reaches the journal.
+        # whatever it forks inherit the score. A refusal must not cost the build
+        # its compile, so the returned flag is deliberately not branched on: the
+        # ranker itself reports the failure (journal line, failure count).
         self.oom_ranker.rank(
             child.pid, self.settings.compiler_oom_score_adj, group_id=group_id
         )

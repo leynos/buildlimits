@@ -38,11 +38,12 @@ DEFAULT_SCORE = 800
 # would rank the compile *below* the control plane, so it is never valid here.
 MIN_SCORE = 0
 MAX_SCORE = 1000
-# Replaced by tests, so no in-process test can raise a real process's score.
-PROC_ROOT = Path("/proc")
+# A constant default, never rebound: a test that must not touch a live process
+# hands its own stand-in to :class:`OomRanker` instead of patching this.
+DEFAULT_PROC_ROOT = Path("/proc")
 
 
-def raise_score(pid: int, target: int, *, proc_root: Path | None = None) -> None:
+def raise_score(pid: int, target: int, *, proc_root: Path = DEFAULT_PROC_ROOT) -> None:
     """Raise a process's ``oom_score_adj`` to at least ``target``.
 
     A score already at or above ``target`` is left alone, because lowering it
@@ -55,8 +56,8 @@ def raise_score(pid: int, target: int, *, proc_root: Path | None = None) -> None
         The process to rank; it must be a same-user process.
     target : int
         The minimum score the process must end with.
-    proc_root : Path | None
-        The ``/proc`` to write through; the module's ``PROC_ROOT`` by default.
+    proc_root : Path
+        The ``/proc`` to write through; the real one by default.
 
     Raises
     ------
@@ -74,7 +75,7 @@ def raise_score(pid: int, target: int, *, proc_root: Path | None = None) -> None
     ...     path.read_text().strip()
     '800'
     """
-    path = (proc_root or PROC_ROOT) / str(pid) / "oom_score_adj"
+    path = proc_root / str(pid) / "oom_score_adj"
     try:
         current = int(path.read_text(encoding="ascii"))
     except ValueError as error:
@@ -103,6 +104,9 @@ class OomRanker:
     ----------
     log : Callable[[str], None]
         Receives the one journal line.
+    proc_root : Path
+        The ``/proc`` the scores are written through; a test injects a
+        stand-in so no in-process placement can touch a live process.
     failures : int
         How many rankings have failed since the supervisor started.
     """
@@ -110,6 +114,7 @@ class OomRanker:
     # ``Journal.write`` discards an unwritable stream: a closed journal must
     # cost the build only the line, never its placement.
     log: cabc.Callable[[str], None] = Journal().write
+    proc_root: Path = DEFAULT_PROC_ROOT
     failures: int = 0
 
     def rank(self, pid: int, target: int, *, group_id: str) -> bool:
@@ -130,7 +135,7 @@ class OomRanker:
             Whether the child now ranks at or above ``target``.
         """
         try:
-            raise_score(pid, target)
+            raise_score(pid, target, proc_root=self.proc_root)
         except OSError as error:
             self.failures += 1
             if self.failures == 1:
