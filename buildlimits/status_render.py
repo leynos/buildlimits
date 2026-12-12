@@ -58,6 +58,7 @@ def render(state: cabc.Mapping[str, object]) -> str:
     queued = _entries(state, "queued")
     groups = _entries(state, "groups")
     return "\n".join([
+        *_stop_lines(state),
         *_admission_lines(state),
         summary,
         *_descriptor_lines(state),
@@ -79,6 +80,22 @@ def render(state: cabc.Mapping[str, object]) -> str:
         *([_waiting_line(item) for item in queued] or ["no requests waiting"]),
         *([_group_line(item) for item in groups] or ["no compiler groups"]),
     ])
+
+
+def _stop_lines(state: cabc.Mapping[str, object]) -> list[str]:
+    """Say so first when a stop has outlasted its drain timeout.
+
+    Returns
+    -------
+    list[str]
+        One line for a slow or blocked stop, none otherwise or when the
+        supervisor is too old to report a stage.
+    """
+    stage = state.get("stop_stage")
+    if stage not in {"slow", "blocked"}:
+        return []
+    wait = "waiting for running compiler groups; nothing is cancelled"
+    return [f"stop {stage}: {wait}, and the journal names the counts"]
 
 
 def _admission_lines(state: cabc.Mapping[str, object]) -> list[str]:

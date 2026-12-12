@@ -48,3 +48,4 @@ def report_due(supervisor: Supervisor, now: float) -> None:
     seconds = typ.cast("float", watch.elapsed(now))
     line = waiting_line(stage, seconds, supervisor.admission.counts())
     log(line, priority=_PRIORITY[stage])
+    supervisor._metric("stop_progress", stop_stage=stage.value, stop_seconds=seconds)
