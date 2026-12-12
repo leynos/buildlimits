@@ -372,6 +372,7 @@ Each module owns one decision. This table is the single module inventory.
 | `supervisor`                                                                       | Event loop that carries out admission's effects                                                                                                                                                                                                                                                                                                   |
 | `supervisor_polling`                                                               | Poll cadence and ordered server, pool and cache checks; no token-release decisions                                                                                                                                                                                                                                                                |
 | `supervisor_signals`, `supervisor_shutdown`                                        | `SIGCHLD` self-pipe wake-up; graceful and immediate stop sequencing                                                                                                                                                                                                                                                                               |
+| `supervisor_stop_report`, `stop_watch`, `stop_bounds`                              | Stop clock, staged slow and blocked reports, and the numbers tying a stop to start-up                                                                                                                                                                                                                                                             |
 | `supervisor_outcome_setup`, `supervisor_outcomes`                                  | Resource-free disabled shell and failure-isolated recording shell. `mint_generation()` returns a random 32-character lowercase hexadecimal token per supervisor process, path-free and host-free; `launch_payload(entry, salt, generation)` is the single constructor of a cached launch's `LaunchPayload`, including its `supervisor_generation` |
 | `supervisor_wiring`                                                                | Builds the cache watch and recovery machine, including their late-resolved mutual probes                                                                                                                                                                                                                                                          |
 | `supervisor_observability`                                                         | Wires cached pressure, periodic gauges and drain observation into existing owners                                                                                                                                                                                                                                                                 |
@@ -715,6 +716,21 @@ preserves that retry reason, and the token returns once. Without a stop, the
 failure remains `launch-failed`. A pending immediate stop is consumed before
 the failed placement can emit `Shutdown`: `SIGINT` refuses queued requests as
 `unhealthy` and prevents adapters from retrying the failed placement.
+
+### Reporting a long stop
+
+`stop_watch` holds the pure schedule: `StopBounds.from_drain_timeout()` derives
+the slow bound (one drain timeout), the blocked bound (five) and the report
+interval (`min(60, drain / 2)`) from the one configured drain timeout, and
+`StopWatch` keeps the start and the next report time. `stop_bounds` names the
+numbers that tie the stop to start-up and the adapters, and
+`tests/test_stop_bounds_contract.py` pins them. `supervisor_stop_report` is the
+shell: `graceful_stop()` and `stop()` call `begin()`, and each
+`Supervisor._tick()` calls `report_due()`, which writes the counts-only line at
+warning or error priority and emits `stop_progress`. The status document reads
+the stage with `stop_watch.stage()` and reports `none` outside a stop. Nothing
+here terminates a group or sets an exit status
+([ADR 018](adrs/adr-0018-bounded-supervisor-stop-reporting.md)).
 
 ## 7. Launching a compiler
 
