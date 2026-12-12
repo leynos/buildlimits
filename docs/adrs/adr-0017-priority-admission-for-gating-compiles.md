@@ -92,9 +92,13 @@ argument, a malformed flag or any shape not named below is ordinary.
    so no ordinary library satisfies both. The issue asks to classify "by flags,
    not by crate names"; this rule reads a flag value, but never a specific
    crate's name.
-3. The input is stdin (`-`) and `--out-dir` resolves under the request's
-   `OUT_DIR`. This is the shape of autocfg-style probes, which compile a
-   snippet from standard input into the build script's output directory.
+3. The input is stdin (`-`) and every stated destination stays in the
+   request's `OUT_DIR`: a single `--out-dir` resolving under it, a single `-o`
+   naming a file under it or standard output (`-o -`), or both. This is the
+   shape of autocfg-style probes, which compile a snippet from standard input
+   into the build script's output directory, and of rustix-style feature
+   probes, which discard the output with `-o -`. A stdin compile that states no
+   destination, or one outside `OUT_DIR`, is ordinary.
 
 Two things the issue lists cannot be classified and are out of scope. A build
 script being _run_ is executed by Cargo directly and never reaches the rustc

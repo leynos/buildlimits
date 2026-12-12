@@ -2187,11 +2187,12 @@ off and restarting the supervisor restores that order.
 
 A request is gating when its own argument vector says so: `--crate-type`
 includes `proc-macro`; or it compiles a `build_script_*` crate as a binary; or
-it is a Cargo probe, reading source from standard input while writing under
-`OUT_DIR`. Anything the classifier cannot read with certainty, such as an
-`@argfile`, counts as ordinary. Running a build script is not a compile and
-never reaches the wrapper, and a build-dependency library looks like any other
-library, so neither is promoted.
+it is a build-script feature probe, reading source from standard input while
+writing under `OUT_DIR` or discarding its output to standard output (`-o -`).
+Anything the classifier cannot read with certainty, such as an `@argfile`,
+counts as ordinary. Running a build script is not a compile and never reaches
+the wrapper, and a build-dependency library looks like any other library, so
+neither is promoted.
 
 Priority never exempts a request from token accounting: a gating compile waits
 for and holds a token like any other, and a predicted cache hit is not treated

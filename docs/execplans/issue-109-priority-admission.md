@@ -194,15 +194,17 @@ carry a one-third contingency over the survey estimate below.
   2026-12-11, journeyman.
 - D4. Decision: the gating class covers three compile shapes: `--crate-type`
   containing `proc-macro`; a `build_script_` crate name compiled as `bin`; and
-  a stdin-input probe whose `--out-dir` lies under the request's `OUT_DIR`.
-  Everything else, including `@argfile` invocations, is ordinary. Rationale:
-  each is decidable from flags and environment alone, fails closed, and matches
-  what Cargo and autocfg emit. The issue asks to classify "only by flags, not
-  by crate names"; the `build_script_` prefix is read from the `--crate-name`
-  flag value because Cargo always names build-script crates that way and pairs
-  the name with `--crate-type bin`; no ordinary crate's name can satisfy both.
-  A running build script and build-dependency libraries cannot be seen (see
-  Risks). Date/Author: 2026-12-11, journeyman.
+  a stdin-input probe whose `--out-dir` lies under the request's `OUT_DIR`, or
+  (added 2026-12-12 after the rohga queue showed rustix-style probes) whose
+  `-o` is standard output or a file under `OUT_DIR`. Everything else, including
+  `@argfile` invocations, is ordinary. Rationale: each is decidable from flags
+  and environment alone, fails closed, and matches what Cargo and autocfg emit.
+  The issue asks to classify "only by flags, not by crate names"; the
+  `build_script_` prefix is read from the `--crate-name` flag value because
+  Cargo always names build-script crates that way and pairs the name with
+  `--crate-type bin`; no ordinary crate's name can satisfy both. A running
+  build script and build-dependency libraries cannot be seen (see Risks).
+  Date/Author: 2026-12-11, journeyman.
 - D5. Decision: classification is always computed and recorded; only the
   selection rule is gated by the switch. Rationale: the issue requires a before
   and after comparison split by class. Recording with the switch off gives the

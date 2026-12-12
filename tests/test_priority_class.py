@@ -47,6 +47,23 @@ def _probe(*extra: str) -> list[str]:
     ]
 
 
+def _stdout_probe(*extra: str) -> list[str]:
+    """Return a rustix-style probe: source on stdin, output discarded to stdout."""
+    return [
+        RUSTC,
+        "--crate-type=rlib",
+        "--emit=metadata",
+        "--target",
+        "x86_64-unknown-linux-gnu",
+        "-o",
+        "-",
+        "-D",
+        "warnings",
+        *extra,
+        "-",
+    ]
+
+
 @pytest.mark.parametrize(
     ("argv", "env", "expected"),
     [
@@ -92,6 +109,60 @@ def _probe(*extra: str) -> list[str]:
             {"OUT_DIR": OUT_DIR + "/"},
             PriorityClass.GATING,
             id="probe-with-a-trailing-slash-out-dir",
+        ),
+        pytest.param(
+            _stdout_probe(),
+            {"OUT_DIR": OUT_DIR},
+            PriorityClass.GATING,
+            id="stdout-probe",
+        ),
+        pytest.param(
+            _stdout_probe("--cap-lints=allow", "--edition=2021"),
+            {"OUT_DIR": OUT_DIR, "TARGET": "x86_64-unknown-linux-gnu"},
+            PriorityClass.GATING,
+            id="stdout-probe-with-more-flags",
+        ),
+        pytest.param(
+            [RUSTC, "--emit=metadata", "-o", OUT_DIR + "/probe.rmeta", "-"],
+            {"OUT_DIR": OUT_DIR},
+            PriorityClass.GATING,
+            id="probe-output-file-under-out-dir",
+        ),
+        pytest.param(
+            _stdout_probe(),
+            {},
+            PriorityClass.ORDINARY,
+            id="stdout-probe-without-an-out-dir-variable",
+        ),
+        pytest.param(
+            [RUSTC, "--emit=metadata", "-o", "/not/out/dir/probe.rmeta", "-"],
+            {"OUT_DIR": OUT_DIR},
+            PriorityClass.ORDINARY,
+            id="probe-output-file-outside-out-dir",
+        ),
+        pytest.param(
+            [RUSTC, "--crate-type=rlib", "--emit=metadata", "-"],
+            {"OUT_DIR": OUT_DIR},
+            PriorityClass.ORDINARY,
+            id="stdin-compile-with-no-stated-destination",
+        ),
+        pytest.param(
+            [*_stdout_probe()[:-1], "--out-dir", "/not/out/dir", "-"],
+            {"OUT_DIR": OUT_DIR},
+            PriorityClass.ORDINARY,
+            id="stdout-output-but-out-dir-elsewhere",
+        ),
+        pytest.param(
+            [RUSTC, "--crate-type=rlib", "-o", "-", "src/lib.rs"],
+            {"OUT_DIR": OUT_DIR},
+            PriorityClass.ORDINARY,
+            id="stdout-output-of-a-source-file",
+        ),
+        pytest.param(
+            [RUSTC, "--emit=metadata", "-o"],
+            {"OUT_DIR": OUT_DIR},
+            PriorityClass.ORDINARY,
+            id="output-flag-missing-its-value",
         ),
         pytest.param(
             _cargo("serde", "src/lib.rs", "lib"),

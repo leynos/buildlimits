@@ -39,7 +39,8 @@ _PROC_MACRO = "proc-macro"
 _BUILD_SCRIPT_PREFIX = "build_script_"
 _STDIN = "-"
 _ARGUMENT_FILE_PREFIX = "@"
-_VALUE_FLAGS = ("--crate-type", "--crate-name", "--out-dir")
+_OUTPUT_FILE = "-o"
+_VALUE_FLAGS = ("--crate-type", "--crate-name", "--out-dir", _OUTPUT_FILE)
 
 
 class PriorityClass(enum.StrEnum):
@@ -165,20 +166,42 @@ def _is_build_script(crate_names: list[str], crate_types: set[str]) -> bool:
 
 
 def _is_probe(flags: _Flags, out_dir: str, cwd: str) -> bool:
-    """Report a compile of standard input into the build script's output.
+    """Report a compile of standard input whose output stays in ``OUT_DIR``.
+
+    Autocfg writes its probe under ``OUT_DIR`` with ``--out-dir``; rustix-style
+    probes discard the output with ``-o -``. Either way the compile reads
+    standard input and states where its output goes, and nothing it writes
+    leaves ``OUT_DIR``.
 
     Returns
     -------
     bool
-        Whether the source comes from stdin and the single ``--out-dir`` lies
-        at or under ``OUT_DIR``.
+        Whether the source comes from stdin, at most one of each destination
+        flag is given, at least one is given, and every destination is
+        standard output or lies at or under ``OUT_DIR``.
     """
     out_dirs = flags.values["--out-dir"]
-    if not (flags.reads_stdin and out_dir and len(out_dirs) == 1):
+    outputs = flags.values[_OUTPUT_FILE]
+    destinations = [*out_dirs, *outputs]
+    if not (flags.reads_stdin and out_dir and destinations):
+        return False
+    if len(out_dirs) > 1 or len(outputs) > 1:
         return False
     base = _absolute(out_dir, cwd)
-    target = _absolute(out_dirs[0], cwd)
-    return target == base or target.startswith(base.rstrip("/") + "/")
+    return all(_is_under(_absolute(path, cwd), base) for path in out_dirs) and all(
+        path == _STDIN or _is_under(_absolute(path, cwd), base) for path in outputs
+    )
+
+
+def _is_under(path: str, base: str) -> bool:
+    """Report whether a normalized path is the base or lies beneath it.
+
+    Returns
+    -------
+    bool
+        Whether ``path`` equals ``base`` or has it as a directory prefix.
+    """
+    return path == base or path.startswith(base.rstrip("/") + "/")
 
 
 def _absolute(path: str, cwd: str) -> str:
