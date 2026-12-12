@@ -68,8 +68,19 @@ def test_a_marker_is_read_only_up_to_its_bound(tmp_path: Path) -> None:
     path = markers.path_for("4242-g9")
     path.write_text("probe\n" * 100_000, encoding="utf-8")
 
-    assert markers.read("4242-g9", SCOPE) == "probes_only", "the first lines count"
+    assert markers.read("4242-g9", SCOPE) == "unreported", (
+        "a cut marker is incomplete evidence, never a hit"
+    )
     assert not path.exists(), "an oversized marker is still removed"
+
+
+def test_a_compile_beyond_the_bound_is_never_read_as_a_hit(tmp_path: Path) -> None:
+    """Probes followed by a compile past the cut must not become ``probes_only``."""
+    markers = _marker().MarkerDirectory(tmp_path / "markers")
+    path = markers.path_for("4242-g10")
+    path.write_text("probe\n" * 100_000 + f"compile {SCOPE}\n", encoding="utf-8")
+
+    assert markers.read("4242-g10", SCOPE) == "unreported", "the compile was cut off"
 
 
 def test_the_directory_is_private_and_sweeps_leftovers(tmp_path: Path) -> None:

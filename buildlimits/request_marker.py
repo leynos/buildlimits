@@ -109,7 +109,10 @@ class MarkerDirectory:
         """
         path = self.path_for(name)
         try:
-            return parse_marker(_read_bounded(path), scope_unit)
+            text = _read_bounded(path)
+            # A cut marker may have lost the compile line, so what is left
+            # cannot prove a hit.
+            return "unreported" if text is None else parse_marker(text, scope_unit)
         except OSError:
             return "unreported"
         finally:
@@ -132,17 +135,17 @@ class MarkerDirectory:
         return removed
 
 
-def _read_bounded(path: Path) -> str:
+def _read_bounded(path: Path) -> str | None:
     """Read at most the marker bound, refusing a symbolic link.
 
     Returns
     -------
-    str
-        The text, without a trailing partial line when the file was cut.
+    str | None
+        The text, or ``None`` when the file was longer than the bound.
     """
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(descriptor, "rb") as handle:
         data = handle.read(MAX_MARKER_BYTES + 1)
-    truncated = len(data) > MAX_MARKER_BYTES
-    text = data[:MAX_MARKER_BYTES].decode("utf-8", errors="replace")
-    return text.rpartition("\n")[0] + "\n" if truncated else text
+    if len(data) > MAX_MARKER_BYTES:
+        return None
+    return data.decode("utf-8", errors="replace")
