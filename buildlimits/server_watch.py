@@ -35,6 +35,7 @@ from buildlimits.cache_modes import (
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.drain_ports import DrainCommandPorts
 from buildlimits.journal import Journal, log
+from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, gauge_fields
 from buildlimits.recovery_starvation import RetainedDrainAge
 from buildlimits.sccache import StartupAccountingError
@@ -335,9 +336,12 @@ class ServerWatch:
     def _announce_reachability(self, *, reachable: bool, fault: str | None) -> None:
         """Journal and meter a reachability reading, once per change."""
         if fault is not None and fault != self._fault:
-            log(f"{fault}; compiling directly")
+            log(f"{fault}; compiling directly", priority=Priority.WARNING)
         elif fault is None and reachable != self.admission.cached:
-            log(_reachability_line(self.cache_mode, reachable=reachable))
+            log(
+                _reachability_line(self.cache_mode, reachable=reachable),
+                priority=Priority.NOTICE if reachable else Priority.WARNING,
+            )
         if reachable != self._reachable:
             self.metrics.emit(
                 "cache_reachability",

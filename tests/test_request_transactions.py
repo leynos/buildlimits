@@ -94,7 +94,7 @@ def _rejection_logging_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
             requests = Requests(selector, clock=lambda: 0.0)
             baseline = open_fds()
 
-            def fail(_message: str) -> None:
+            def fail(_message: str, **_kwargs: object) -> None:
                 """Fail a nonessential journal write after decoding was rejected."""
                 raise BrokenPipeError(errno.EPIPE, "injected journal failure")
 

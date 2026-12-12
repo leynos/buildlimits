@@ -11,6 +11,7 @@ import typing as typ
 from pathlib import Path
 
 from groups_helpers import FakeGroups
+from kache_guard_helpers import journalled_lines
 from pool_helpers import attach_pool
 from request_helpers import crate_pending
 from supervisor_helpers import supervisor
@@ -48,8 +49,7 @@ def test_admission_reads_the_slice_for_strays_before_placing_the_group(
     stale.mkdir()
     (stale / "cgroup.procs").write_text("4242\n", encoding="ascii")
     monkeypatch.setattr(kache_guard, "_is_kache", lambda pid: pid == 4242)
-    lines: list[str] = []
-    monkeypatch.setattr(kache_guard, "log", lines.append)
+    lines = journalled_lines(monkeypatch)
 
     groups = FakeGroups(
         order=[],

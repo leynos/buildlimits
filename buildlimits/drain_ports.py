@@ -12,6 +12,8 @@ with a handful of fakes instead of constructing
 import dataclasses as dc
 import typing as typ
 
+from buildlimits.journal_priority import Priority
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -71,8 +73,8 @@ class DrainAgePort(typ.Protocol):
 class JournalPort(typ.Protocol):
     """The diagnostic sink the drain policy writes through."""
 
-    def write(self, message: str) -> None:
-        """Write one diagnostic line, without failing the policy."""
+    def write(self, message: str, *, priority: Priority = Priority.INFO) -> None:
+        """Write one diagnostic line at ``priority``, without failing the policy."""
         ...
 
 

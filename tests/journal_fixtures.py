@@ -19,12 +19,12 @@ import json
 import socket
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - builds CompletedProcess results only; nothing is run.
 import typing as typ
+from pathlib import Path
 
 from buildlimits import metrics_query
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
 type JournalRunner = cabc.Callable[
     [cabc.Sequence[str]], subprocess.CompletedProcess[str]
@@ -67,6 +67,22 @@ def journal_lines(
         }
         lines.append(json.dumps(envelope))
     return "\n".join(lines)
+
+
+def priority_cases() -> list[tuple[str, dict[str, object], str]]:
+    """Read the fixture of metric records and the PRIORITY each is sent with.
+
+    Returns
+    -------
+    list[tuple[str, dict[str, object], str]]
+        Each event, its fields and the syslog priority number journald records.
+    """
+    names = {"err": "3", "warning": "4", "notice": "5", "info": "6"}
+    fixture = Path(__file__).parent / "fixtures" / "journal_priorities.json"
+    return [
+        (case["event"], case["fields"], names[case["priority"]])
+        for case in json.loads(fixture.read_text(encoding="utf-8"))
+    ]
 
 
 def journal_runner(output: str) -> JournalRunner:

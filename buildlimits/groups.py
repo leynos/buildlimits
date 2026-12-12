@@ -22,6 +22,7 @@ from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
 from buildlimits.journal import log
+from buildlimits.journal_priority import Priority
 from buildlimits.systemd import SystemdError
 from buildlimits.utc_text import utc_now
 
@@ -162,7 +163,7 @@ class Groups:
                 f"cannot start {program}: stage=spawn errno={error.errno} "
                 f"nofile={soft}:{hard}"
             )
-            log(f"group {group_id}: {entry.exec_error}")
+            log(f"group {group_id}: {entry.exec_error}", priority=Priority.ERR)
             return None
         fds, entry.fds = entry.fds, []
         close_all(fds)
@@ -172,7 +173,8 @@ class Groups:
             entry.exec_error = child.abandon()
             log(
                 f"group {group_id}: {problem}"
-                + (f"; {entry.exec_error}" if entry.exec_error else "")
+                + (f"; {entry.exec_error}" if entry.exec_error else ""),
+                priority=Priority.ERR,
             )
             return None
         running = Running(group_id, entry.request_id, self.slice_dir / unit, child)
@@ -191,7 +193,10 @@ class Groups:
         self.running.pop(running.group_id, None)
         if running.exec_error:
             with contextlib.suppress(OSError):
-                log(f"group {running.group_id}: {running.exec_error}")
+                log(
+                    f"group {running.group_id}: {running.exec_error}",
+                    priority=Priority.ERR,
+                )
 
     def release(self, running: Running) -> bool:
         """Watch setup before releasing a child that is already in its scope.
@@ -224,7 +229,8 @@ class Groups:
             detail = f"; {running.exec_error}" if running.exec_error else ""
             log(
                 f"group {running.group_id}: launch release failed: "
-                f"{type(error).__name__}{detail}"
+                f"{type(error).__name__}{detail}",
+                priority=Priority.ERR,
             )
             return False
         return True

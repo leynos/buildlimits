@@ -751,6 +751,13 @@ packages = ["buildlimits"]
 
 [[tool.duplication_gate.allow]]
 members = [
+    "buildlimits/metrics_schema.py",
+    "tests/test_journal_metric_priority.py",
+]
+reason = "Token-shape coincidence between data and its test: the schema is a run of string-literal vocabulary tables and the test is a parametrized table over their events, so the detector sees two runs of literals and calls. No logic is shared, and a helper would couple the test to the schema's literals."
+
+[[tool.duplication_gate.allow]]
+members = [
     "buildlimits/predict/snapshot_codec.py",
     "buildlimits/predict/snapshot_store.py",
 ]

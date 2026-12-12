@@ -10,6 +10,7 @@ import typing as typ
 from buildlimits.cache_modes import is_cache, mode_name, mode_unavailable
 from buildlimits.status_render_outcomes import outcome_lines
 from buildlimits.status_render_retention import retention_lines
+from buildlimits.status_render_units import unit_lines
 from buildlimits.status_sections import section_of
 
 if typ.TYPE_CHECKING:
@@ -74,6 +75,7 @@ def render(state: cabc.Mapping[str, object]) -> str:
         *_recovery_lines(state),
         *outcome_lines(state),
         *retention_lines(state),
+        *unit_lines(state),
         *([_waiting_line(item) for item in queued] or ["no requests waiting"]),
         *([_group_line(item) for item in groups] or ["no compiler groups"]),
     ])

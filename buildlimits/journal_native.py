@@ -4,6 +4,8 @@ import socket
 import typing as typ
 from pathlib import Path
 
+from buildlimits.journal_priority import metric_priority
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -130,7 +132,7 @@ class JournalSink:
         """
         fields = {
             "MESSAGE": message,
-            "PRIORITY": "6",
+            "PRIORITY": str(int(metric_priority(record))),
         }
         if self.identifier is not None:
             fields["SYSLOG_IDENTIFIER"] = self.identifier

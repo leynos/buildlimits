@@ -5,6 +5,7 @@ import typing as typ
 
 from buildlimits import drain_faults, server_drain
 from buildlimits.drain_ports import DrainFaultPorts
+from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     from buildlimits.cache_backend import CacheError
@@ -15,12 +16,14 @@ class Journal:
     """A journal port that keeps every line and counts its writes."""
 
     lines: list[str] = dc.field(default_factory=list)
+    priorities: list[Priority] = dc.field(default_factory=list)
     writes: int = 0
 
-    def write(self, message: str) -> None:
-        """Keep one diagnostic line and count the write."""
+    def write(self, message: str, *, priority: Priority = Priority.INFO) -> None:
+        """Keep one diagnostic line with its priority and count the write."""
         self.writes += 1
         self.lines.append(message)
+        self.priorities.append(priority)
 
 
 def fault_ports(journal: Journal) -> DrainFaultPorts:

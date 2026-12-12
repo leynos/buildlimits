@@ -11,6 +11,7 @@ import selectors
 import typing as typ
 
 from buildlimits.journal import log
+from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics
 
 if typ.TYPE_CHECKING:
@@ -88,7 +89,8 @@ class ListenerPressure:
                 log(
                     f"request accept pressure: errno={number} "
                     f"nofile={limits.soft}:{limits.hard} retained={retained}; "
-                    "retrying after a tick"
+                    "retrying after a tick",
+                    priority=Priority.WARNING,
                 )
 
     def resume(self, listener: socket.socket | None) -> None:
