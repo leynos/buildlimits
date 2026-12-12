@@ -8,18 +8,21 @@ systemd acceptance scenario.
 """
 
 import dataclasses as dc
+import errno
 import selectors
 import sys
 import tempfile
 import types
 import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from broken_stream import broken_stream
 from hypothesis import given
 from hypothesis import strategies as st
 from request_helpers import launch_pending
+from test_users_guide_examples import _marked_example
 
 from buildlimits import cgroups, config, launch, oom_rank
 from buildlimits.config import SupervisorConfig
@@ -223,3 +226,17 @@ def test_an_unwritable_journal_does_not_stop_a_placement(
 
     assert running is not None, "the placement is not aborted by the diagnostic"
     assert groups.running["g1"] is running, "and the held child is tracked"
+
+
+def test_the_guides_journal_line_is_the_one_the_ranker_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The published example is the ranker's first-failure diagnostic."""
+    refusal = PermissionError(errno.EACCES, "Permission denied")
+    monkeypatch.setattr(oom_rank, "raise_score", mock.Mock(side_effect=refusal))
+    lines: list[str] = []
+
+    oom_rank.OomRanker(log=lines.append).rank(CHILD_PID, 800, group_id="7")
+
+    published = _marked_example("buildlimits-oom-rank-journal-line", "plaintext")
+    assert lines == [published], (lines, published)

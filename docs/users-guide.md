@@ -197,6 +197,7 @@ If the supervisor cannot write the score, compiles run at the score they
 inherit and the build is unaffected. The supervisor writes one journal line the
 first time, naming the group and the reason, and no more:
 
+<!-- tested-example: buildlimits-oom-rank-journal-line -->
 ```plaintext
 group 7: cannot raise oom_score_adj to 800: Permission denied; compiles keep their inherited score (not logged again)
 ```
