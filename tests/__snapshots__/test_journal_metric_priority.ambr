@@ -1,0 +1,13 @@
+# serializer version: 1
+# name: test_the_priority_never_changes_the_record_fields
+  dict({
+    'BUILD_LIMITS_EVENT': 'cache_recovery',
+    'BUILD_LIMITS_PHASE': 'stopping',
+    'BUILD_LIMITS_RECOVERY_EXHAUSTIONS': '1',
+    'BUILD_LIMITS_SCHEMA': '1',
+    'BUILD_LIMITS_SOURCE': 'supervisor',
+    'MESSAGE': 'build-limits metric cache_recovery',
+    'PRIORITY': '3',
+    'SYSLOG_IDENTIFIER': 'build-limits-supervisor',
+  })
+# ---

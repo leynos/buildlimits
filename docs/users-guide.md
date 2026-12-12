@@ -2215,7 +2215,7 @@ state is written at info (6).
 An `unsettled` archive run warns every time it happens, because one run cannot
 know whether the previous one was also unsettled; a repeat shows as repeated
 warnings on consecutive nights. The archiver's own report still ends with
-`status: failed` for the same run.
+`status: unsettled` for the same run.
 
 The diagnostic lines the supervisor writes to standard error take the same
 priority through a leading `<N>` that systemd reads when standard error is its

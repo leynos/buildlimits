@@ -1,5 +1,6 @@
 """Each fault, recovery and archive record reaches journald at its priority."""
 
+import typing as typ
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,9 @@ from buildlimits import journal_priority
 from buildlimits.journal_native import MAX_DATAGRAM_BYTES, JournalSink
 from buildlimits.metrics import Metrics
 from buildlimits.metrics_schema import EVENTS
+
+if typ.TYPE_CHECKING:
+    from syrupy.assertion import SnapshotAssertion
 
 
 def _priority_sent(
@@ -38,16 +42,14 @@ def test_a_record_carries_the_priority_of_its_meaning(
     assert sent["PRIORITY"] == expected, f"{event} {fields} -> {sent['PRIORITY']}"
 
 
-def test_the_priority_never_changes_the_record_fields(tmp_path: Path) -> None:
-    """A faulted record keeps exactly the fields it had before this change."""
+def test_the_priority_never_changes_the_record_fields(
+    tmp_path: Path, snapshot: SnapshotAssertion
+) -> None:
+    """A faulted record is exactly the datagram it was, plus its PRIORITY."""
     sent = _priority_sent(
         tmp_path, "cache_recovery", {"phase": "stopping", "recovery_exhaustions": 1}
     )
-    journal_owned = {name for name in sent if not name.startswith("BUILD_LIMITS_")}
-    assert journal_owned == {"MESSAGE", "PRIORITY", "SYSLOG_IDENTIFIER"}, (
-        "no field is added beside the three the sink already wrote"
-    )
-    assert sent["BUILD_LIMITS_RECOVERY_EXHAUSTIONS"] == "1", "the fields are intact"
+    assert sent == snapshot, "no field is dropped or added, and no value changes"
 
 
 def test_a_trace_span_stays_at_info(tmp_path: Path) -> None:
