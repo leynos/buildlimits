@@ -53,3 +53,23 @@ def test_an_uncacheable_request_is_not_resolved(
     adapter._main(rustdoc_call, cacheable=False)
 
     assert "BUILD_LIMITS_COMPILER" not in captured[0].env, "no resolution was sent"
+
+
+def test_a_cache_layer_is_stripped_before_the_compiler_is_resolved(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``sccache /cargo/bin/rustc`` resolves the rustup proxy, not ``sccache``."""
+    captured = _capture_runs(monkeypatch)
+    seen: list[tuple[str, ...]] = []
+    monkeypatch.setattr(
+        adapter,
+        "request_environment",
+        lambda argv, env, cwd, **_k: seen.append(tuple(argv)) or dict(env),
+    )
+    monkeypatch.chdir(tmp_path)
+    original = ["sccache", "/cargo/bin/rustc", "--crate-name", "x"]
+
+    adapter._main(list(original), cacheable=True)
+
+    assert seen == [("/cargo/bin/rustc", "--crate-name", "x")], "the proxy is resolved"
+    assert list(captured[0].argv) == original, "the request identity is unchanged"

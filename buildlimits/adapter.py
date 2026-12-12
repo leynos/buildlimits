@@ -335,7 +335,7 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
             # The supervisor wraps a concrete compiler, never a rustup proxy
             # (ADR 014 D2); only the adapter can ask the proxy in the
             # caller's own directory and environment.
-            env = request_environment(argv, env, cwd)
+            env = request_environment(compiler_argv(tuple(argv)), env, cwd)
         return run(Invocation(argv, cacheable, env))
     except (
         AdapterError,
