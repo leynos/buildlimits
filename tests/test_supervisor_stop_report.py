@@ -1,6 +1,7 @@
 """A graceful stop that outlasts the drain timeout is reported, never killed."""
 
 import dataclasses as dc
+import types
 import typing as typ
 
 import pytest
@@ -26,6 +27,7 @@ class World:
     groups: RecordingGroups
     now: list[float]
     lines: list[tuple[Priority, str]]
+    events: list[tuple[str, dict[str, object]]]
 
     def tick_at(self, seconds: float) -> None:
         """Move the clock to ``seconds`` and run one supervisor tick."""
@@ -43,6 +45,13 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> cabc.Iterator[Worl
     now = [0.0]
     supervisor, groups = build_running(tmp_path, lambda: now[0])
     lines: list[tuple[Priority, str]] = []
+    events: list[tuple[str, dict[str, object]]] = []
+    supervisor.metrics = typ.cast(
+        "typ.Any",
+        types.SimpleNamespace(
+            emit=lambda event, **fields: events.append((event, fields)) or True
+        ),
+    )
     monkeypatch.setattr(
         supervisor_stop_report,
         "log",
@@ -51,7 +60,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> cabc.Iterator[Worl
             message,
         )),
     )
-    yield World(supervisor, groups, now, lines)
+    yield World(supervisor, groups, now, lines, events)
     supervisor.selector.close()
 
 
@@ -126,3 +135,38 @@ def test_no_stop_means_no_report(world: World) -> None:
     """A supervisor that is not stopping writes no stop line, however long."""
     world.tick_at(10 * DRAIN)
     assert world.lines == [], "only a stop is ever reported"
+
+
+def test_each_report_is_also_a_stop_progress_record(world: World) -> None:
+    """The structured record carries the stage and the elapsed seconds."""
+    _begin_stop(world)
+    world.tick_at(DRAIN)
+    world.tick_at(5 * DRAIN)
+    progress = [
+        (fields["stop_stage"], fields["stop_seconds"])
+        for event, fields in world.events
+        if event == "stop_progress"
+    ]
+    assert progress == [("slow", DRAIN), ("blocked", 5 * DRAIN)], (
+        "one record per report, in the stage the report named"
+    )
+
+
+def test_the_status_names_the_stage_of_the_stop(world: World) -> None:
+    """The status reports none, draining, slow and blocked as the stop ages."""
+    stages = [world.supervisor.status()["stop_stage"]]
+    _begin_stop(world)
+    for seconds in (DRAIN - 1, DRAIN, 5 * DRAIN):
+        world.tick_at(seconds)
+        stages.append(world.supervisor.status()["stop_stage"])
+    assert stages == ["none", "draining", "slow", "blocked"], "the stage follows time"
+
+
+def test_the_status_text_names_a_slow_or_blocked_stop() -> None:
+    """The operator command says so when a stop has outlasted its bounds."""
+    from buildlimits.status_render import render
+
+    text = render({"capacity": 1, "held": 1, "healthy": True, "stop_stage": "blocked"})
+    assert text.splitlines()[0].startswith("stop blocked:"), "the stage leads"
+    quiet = render({"capacity": 1, "held": 1, "healthy": True, "stop_stage": "none"})
+    assert "stop " not in quiet, "no stop, no line"

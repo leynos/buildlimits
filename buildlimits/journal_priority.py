@@ -106,6 +106,10 @@ RULES: tuple[Rule, ...] = (
     Rule("server_drain_released", Priority.NOTICE),
     # Admission and the control loop.
     Rule("health_changed", Priority.WARNING, "health", _tokens("unhealthy")),
+    # A stop that outlasts the drain timeout is slow; at five timeouts it is
+    # blocked and needs an operator (ADR 018).
+    Rule("stop_progress", Priority.WARNING, "stop_stage", _tokens("slow")),
+    Rule("stop_progress", Priority.ERR, "stop_stage", _tokens("blocked")),
     Rule("cache_reachability", Priority.WARNING, "reachable", _tokens("0")),
     Rule("pool_failure", Priority.WARNING),
     Rule("oom_rank_failure", Priority.WARNING),
