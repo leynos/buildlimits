@@ -9,6 +9,7 @@ systemd acceptance scenario.
 
 import dataclasses as dc
 import errno
+import os
 import selectors
 import sys
 import tempfile
@@ -100,7 +101,7 @@ def test_the_score_is_never_lowered_and_reaches_the_target(
         )
 
 
-def test_a_failed_write_is_reported_once(proc_root: Path) -> None:
+def test_an_unreadable_process_is_reported_once(proc_root: Path) -> None:
     """A persistent failure names its cause once, not on every compile."""
     lines: list[str] = []
     ranker = oom_rank.OomRanker(log=lines.append, proc_root=proc_root)
@@ -113,6 +114,105 @@ def test_a_failed_write_is_reported_once(proc_root: Path) -> None:
     assert "g1" in lines[0], "the line names the first group affected"
     assert "800" in lines[0], "the line names the score it could not set"
     assert "inherited score" in lines[0], "the line says the compile still runs"
+
+
+class _RefusedWrite:
+    """Makes the open or the write of one score file fail like a refusing kernel."""
+
+    def __init__(self, path: Path, step: str) -> None:
+        """Remember the file to refuse and which step refuses it."""
+        self.path = path
+        self.step = step
+        self.real_open = os.open
+        self.real_write = os.write
+        self.descriptor: int | None = None
+
+    def open(self, file: Path, flags: int, *args: int) -> int:
+        """Refuse a write-open of the score file, or remember its descriptor."""
+        if Path(file) == self.path and flags & os.O_WRONLY:
+            if self.step == "open":
+                raise PermissionError(errno.EACCES, "Permission denied")
+            self.descriptor = self.real_open(file, flags, *args)
+            return self.descriptor
+        return self.real_open(file, flags, *args)
+
+    def write(self, descriptor: int, data: bytes) -> int:
+        """Refuse a write to the score file's descriptor."""
+        if descriptor == self.descriptor:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return self.real_write(descriptor, data)
+
+
+@pytest.fixture(params=["open", "write"])
+def refused_score(
+    request: pytest.FixtureRequest, proc_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Provide a readable score file at 100 whose raise the kernel refuses."""
+    path = _score_file(proc_root, CHILD_PID, 100)
+    refusal = _RefusedWrite(path, request.param)
+    monkeypatch.setattr(oom_rank.os, "open", refusal.open)
+    monkeypatch.setattr(oom_rank.os, "write", refusal.write)
+    return path
+
+
+def test_a_refused_write_is_an_os_error_and_leaves_the_score(
+    refused_score: Path, proc_root: Path
+) -> None:
+    """A score the kernel will not raise surfaces as the error the caller handles."""
+    with pytest.raises(OSError, match="Permission denied") as raised:
+        oom_rank.raise_score(CHILD_PID, 800, proc_root=proc_root)
+
+    assert raised.value.errno == errno.EACCES, "the refusal keeps its cause"
+    assert refused_score.read_text(encoding="ascii").strip() == "100", (
+        "a refused raise leaves the inherited score"
+    )
+
+
+def test_a_refused_write_is_reported_once_and_does_not_rank(
+    refused_score: Path, proc_root: Path
+) -> None:
+    """The ranker turns a refused write into ``False`` and one journal line."""
+    del refused_score
+    lines: list[str] = []
+    ranker = oom_rank.OomRanker(log=lines.append, proc_root=proc_root)
+
+    results = [ranker.rank(CHILD_PID, 800, group_id=f"g{n}") for n in (1, 2)]
+
+    assert results == [False, False], "a refused write never reports success"
+    assert ranker.failures == 2, "every refusal is counted"
+    assert len(lines) == 1, lines
+    assert "Permission denied" in lines[0], "the line names the cause"
+
+
+@pytest.fixture
+def garbled_proc_root(proc_root: Path) -> Path:
+    """Provide a stand-in ``/proc`` whose score file holds no number."""
+    path = proc_root / str(CHILD_PID) / "oom_score_adj"
+    path.parent.mkdir()
+    path.write_text("abc\n", encoding="ascii")
+    return proc_root
+
+
+def test_an_unparsable_score_is_an_invalid_argument_error(
+    garbled_proc_root: Path,
+) -> None:
+    """Content that is not a score is an ``EINVAL`` ``OSError``, never a ``ValueError``."""
+    with pytest.raises(OSError, match="unreadable score") as raised:
+        oom_rank.raise_score(CHILD_PID, 800, proc_root=garbled_proc_root)
+
+    assert raised.value.errno == errno.EINVAL, "the wrapped error names EINVAL"
+
+
+def test_an_unparsable_score_does_not_escape_the_ranker(
+    garbled_proc_root: Path,
+) -> None:
+    """A ``ValueError`` from the kernel's file would otherwise fail the launch."""
+    lines: list[str] = []
+    ranker = oom_rank.OomRanker(log=lines.append, proc_root=garbled_proc_root)
+
+    assert ranker.rank(CHILD_PID, 800, group_id="g1") is False, "the child is unranked"
+    assert ranker.failures == 1, "the failure is counted"
+    assert len(lines) == 1, lines
 
 
 def test_a_successful_write_is_silent(proc_root: Path) -> None:
@@ -177,14 +277,15 @@ def _placed(
     return groups, launch_pending(("rustc", "-vV"), cacheable=False)
 
 
+@pytest.mark.parametrize("cached", [False, True], ids=["direct", "cached"])
 def test_placement_ranks_the_launch_child_at_the_configured_score(
-    monkeypatch: pytest.MonkeyPatch, selector: selectors.BaseSelector
+    monkeypatch: pytest.MonkeyPatch, selector: selectors.BaseSelector, *, cached: bool
 ) -> None:
-    """The held child is ranked with the configured score before it is released."""
+    """The held child is ranked with the configured score on either path."""
     ranker = _RecordingRanker()
     groups, entry = _placed(selector, monkeypatch, ranker)
 
-    assert groups.place(entry, "g1", cached=False) is not None, "the group was placed"
+    assert groups.place(entry, "g1", cached=cached) is not None, "the group was placed"
     assert ranker.calls == [_Request(CHILD_PID, 650, "g1")], ranker.calls
 
 
