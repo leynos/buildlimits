@@ -335,8 +335,12 @@ class ServerWatch:
 
     def _announce_reachability(self, *, reachable: bool, fault: str | None) -> None:
         """Journal and meter a reachability reading, once per change."""
-        if fault is not None and fault != self._fault:
-            log(f"{fault}; compiling directly", priority=Priority.WARNING)
+        if fault is not None:
+            # A tolerated first failure leaves composition on, so the line says
+            # which state holds; the withdrawal is written when it happens.
+            if fault != self._fault or reachable != self.admission.cached:
+                outcome = "still caching" if reachable else "compiling directly"
+                log(f"{fault}; {outcome}", priority=Priority.WARNING)
         elif fault is None and reachable != self.admission.cached:
             log(
                 _reachability_line(self.cache_mode, reachable=reachable),
