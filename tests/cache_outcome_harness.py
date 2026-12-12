@@ -162,11 +162,14 @@ class CacheOutcomeHarnessMixin:
             The running request process with captured output streams.
         """
         compiler = self.labelled_rustc if is_labelled else self.fake_rustc
-        if not compiler.exists():
-            fixture = Path(__file__).with_name("fake_rustc.py")
-            implementation = self.work / "fake_rustc_impl.py"
-            shutil.copy2(fixture, implementation)
+        implementation = self.work / "fake_rustc_impl.py"
+        if not implementation.exists():
+            # Both wrappers share one implementation; rewriting it while an
+            # earlier request is still starting its interpreter could truncate
+            # the script that request is about to read.
+            shutil.copy2(Path(__file__).with_name("fake_rustc.py"), implementation)
             implementation.chmod(0o700)
+        if not compiler.exists():
             compiler.parent.mkdir(exist_ok=True)
             compiler.write_text(
                 f"#!/usr/bin/bash\n"

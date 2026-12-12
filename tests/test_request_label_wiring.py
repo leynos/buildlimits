@@ -1,5 +1,6 @@
 """The supervisor composes the shim, collects evidence and labels a request."""
 
+import contextlib
 import dataclasses as dc
 import datetime as dt
 import selectors
@@ -144,7 +145,9 @@ def _compiling_entry() -> typ.Any:  # ruff: ignore[any-type] - a Pending built f
     return entry
 
 
-def _end_labelled_request(tmp_path: Path, marker: str) -> tuple[typ.Any, OutcomeShell]:
+def _end_labelled_request(
+    tmp_path: Path, marker: str, owned: contextlib.ExitStack
+) -> tuple[typ.Any, OutcomeShell]:
     """Launch and end one request-labelled group with the given shim evidence."""
     world = make_outcome_world(
         tmp_path,
@@ -154,6 +157,8 @@ def _end_labelled_request(tmp_path: Path, marker: str) -> tuple[typ.Any, Outcome
         ),
     )
     shell = typ.cast("OutcomeShell", world.shell)
+    # Owned before the shell is exercised, so a failed launch still closes it.
+    owned.callback(shell.close, 0.1)
     shell.on_tick(0.0)  # the store salt arrives on a tick, and a row needs its key
     entry = _compiling_entry()
     entry.admitted_at = ADMITTED_AT
@@ -174,9 +179,11 @@ def _end_labelled_request(tmp_path: Path, marker: str) -> tuple[typ.Any, Outcome
     return world, shell
 
 
-def test_the_shell_labels_a_request_from_its_ending(tmp_path: Path) -> None:
+def test_the_shell_labels_a_request_from_its_ending(
+    tmp_path: Path, owned: contextlib.ExitStack
+) -> None:
     """A request-labelled launch is published with no statistics reading at all."""
-    world, shell = _end_labelled_request(tmp_path, "server_compile")
+    world, shell = _end_labelled_request(tmp_path, "server_compile", owned)
     shell.close(timeout=0.1)
 
     rows = [r for r in world.writer.records if isinstance(r, OutcomeRecord)]
@@ -187,9 +194,11 @@ def test_the_shell_labels_a_request_from_its_ending(tmp_path: Path) -> None:
     assert rows[0].observed_at == ENDED_AT, "dated when the ending was read"
 
 
-def test_the_status_counts_labelled_outcomes_and_fallbacks(tmp_path: Path) -> None:
+def test_the_status_counts_labelled_outcomes_and_fallbacks(
+    tmp_path: Path, owned: contextlib.ExitStack
+) -> None:
     """An operator can see the label rate and why windows remain."""
-    _world, shell = _end_labelled_request(tmp_path, "probes_only")
+    _world, shell = _end_labelled_request(tmp_path, "probes_only", owned)
 
     described = shell.describe()
 

@@ -137,11 +137,13 @@ class OutcomeWorld:
 
     def compile_together(self, names: tuple[str, ...], *, is_labelled: bool) -> None:
         """Hold one request per name live at once and wait for them all to end."""
-        started = [
-            self.harness.compile_rustc(metadata=name, is_labelled=is_labelled)
-            for name in names
-        ]
-        self.processes.extend(started)
+        started: list[subprocess.Popen[bytes]] = []
+        for name in names:
+            # Own each process the moment it exists, so a later launch that
+            # raises cannot orphan an earlier one.
+            process = self.harness.compile_rustc(metadata=name, is_labelled=is_labelled)
+            self.processes.append(process)
+            started.append(process)
         failures = [
             stderr.decode(errors="replace")
             for process in started

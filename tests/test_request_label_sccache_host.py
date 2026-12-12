@@ -2,11 +2,12 @@
 
 The shim design rests on how sccache 0.14 calls its compiler, so this opt-in
 check runs the real client and server over a real ``rustc`` with a private
-cache directory and server socket. Run it with ``make test-sccache-host``.
-CI does not install sccache, so this check does not run there.
+cache directory and server socket. Run it with ``make test-sccache-host``;
+the ``sccache-host`` CI job installs the pinned release and runs it.
 """
 
 import collections.abc as cabc
+import contextlib
 import dataclasses as dc
 import os
 import shutil
@@ -62,11 +63,14 @@ class _World:
         )
         self.labels = RequestLabels(root / "runtime")
         _, self.env = self.backend.compose(("rustc",), self.env)
-        self._control("--start-server", is_checked=True)
+        self._clients: list[subprocess.Popen[bytes]] = []
+        self._count = 0
+        # Resolve the compiler before the server exists: a failure here must
+        # not leave a server running with an idle timeout of zero.
         found = concrete_compiler(("rustc",), self.env, str(root))
         assert found is not None, "rustc resolves to a concrete compiler"
         self.rustc = found
-        self._count = 0
+        self._control("--start-server", is_checked=True)
 
     def _control(self, flag: str, *, is_checked: bool) -> None:
         """Run one sccache control command against the private server."""
@@ -79,7 +83,12 @@ class _World:
         )
 
     def close(self) -> None:
-        """Stop the private server."""
+        """Kill and reap any client still running, then stop the private server."""
+        for client in self._clients:
+            if client.poll() is None:
+                client.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                client.wait(timeout=10)
         self._control("--stop-server", is_checked=False)
 
     def project(self, name: str) -> Path:
@@ -122,13 +131,16 @@ class _World:
         """Launch one request through the shim and the real client."""
         plan = self.labels.compose(request.argv, self.env, request.group_id)
         composed, env = self.backend.compose(plan.argv, plan.env)
-        return subprocess.Popen(  # pylint: disable=consider-using-with  # reaped by finish.
+        client = subprocess.Popen(  # pylint: disable=consider-using-with  # owned by close.
             list(composed),
             cwd=request.project,
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+        # Registered at once, so a failed wait or a later launch cannot orphan it.
+        self._clients.append(client)
+        return client
 
     def finish(self, request: _Request, process: subprocess.Popen[bytes]) -> str:
         """Wait for one request and return its closed result."""

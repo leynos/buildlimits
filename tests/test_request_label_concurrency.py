@@ -8,6 +8,8 @@ quiet. Nothing here sleeps or races: each group blocks on a read that the test
 releases only once every group exists.
 """
 
+import collections.abc as cabc
+import contextlib
 import dataclasses as dc
 import os
 import subprocess
@@ -35,7 +37,7 @@ if typ.TYPE_CHECKING:
 _FAKE_SCCACHE = """#!/bin/sh
 compiler=$1
 shift
-read -r _ <&3
+read -r _ || exit 1
 case "$FAKE_PLAN" in
   bypass) exit 0 ;;
   probefail)
@@ -113,35 +115,54 @@ def _label_all(tmp_path: Path) -> dict[str, tuple[str, str]]:
     )
     labels = RequestLabels(tmp_path / "runtime")
     read_end, write_end = os.pipe()
-    children: dict[str, subprocess.Popen[bytes]] = {}
     state = recorder.Idle()
+    with _owned_children() as children:
+        try:
+            for index, request in enumerate(_REQUESTS):
+                argv = (str(rustc), "--crate-name", "serde", "--out-dir", f"/o/{index}")
+                plan = labels.compose(
+                    argv, {"PATH": os.environ["PATH"]}, request.group_id
+                )
+                assert plan.is_labelled, "every request is composed with its shim"
+                composed, env = backend.compose(plan.argv, plan.env)
+                env["FAKE_PLAN"] = request.plan
+                state, _ = recorder.advance(
+                    state,
+                    recorder.Launched(
+                        group_id=request.group_id,
+                        is_cached=True,
+                        payload=_payload(),
+                        now=float(index),
+                    ),
+                )
+                # The barrier is the child's standard input: pass_fds would keep
+                # the pipe at its own number, which the script cannot rely on.
+                # Each child is registered the moment it exists.
+                children[request.group_id] = subprocess.Popen(  # pylint: disable=consider-using-with  # owned by _owned_children.
+                    list(composed), env=env, stdin=read_end, stdout=subprocess.DEVNULL
+                )
+            # Every group now exists and none has been released, so there was
+            # never a moment at which no cached group was moving.
+            assert len(children) == len(_REQUESTS), "all groups were admitted together"
+            os.write(write_end, b"go\n" * len(_REQUESTS))
+            return _end_all(recorder, labels, state, children)
+        finally:
+            os.close(read_end)
+            os.close(write_end)
+
+
+@contextlib.contextmanager
+def _owned_children() -> cabc.Generator[dict[str, subprocess.Popen[bytes]]]:
+    """Own every started child: kill and reap whatever is still running on exit."""
+    children: dict[str, subprocess.Popen[bytes]] = {}
     try:
-        for index, request in enumerate(_REQUESTS):
-            argv = (str(rustc), "--crate-name", "serde", "--out-dir", f"/o/{index}")
-            plan = labels.compose(argv, {"PATH": os.environ["PATH"]}, request.group_id)
-            assert plan.is_labelled, "every request is composed with its shim"
-            composed, env = backend.compose(plan.argv, plan.env)
-            env["FAKE_PLAN"] = request.plan
-            state, _ = recorder.advance(
-                state,
-                recorder.Launched(
-                    group_id=request.group_id,
-                    is_cached=True,
-                    payload=_payload(),
-                    now=float(index),
-                ),
-            )
-            children[request.group_id] = subprocess.Popen(  # pylint: disable=consider-using-with  # reaped by _end_all.
-                list(composed), env=env, pass_fds=(read_end,), stdout=subprocess.DEVNULL
-            )
-        # Every group now exists and none has been released, so there was never
-        # a moment at which no cached group was moving.
-        assert len(children) == len(_REQUESTS), "all groups were admitted together"
-        os.write(write_end, b"go\n" * len(_REQUESTS))
-        return _end_all(recorder, labels, state, children)
+        yield children
     finally:
-        os.close(read_end)
-        os.close(write_end)
+        for child in children.values():
+            if child.poll() is None:
+                child.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                child.wait(timeout=10)
 
 
 def _payload() -> LaunchPayload:
