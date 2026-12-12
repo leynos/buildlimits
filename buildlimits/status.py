@@ -87,7 +87,10 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
         # Recovery never takes a waiting request's place, so the queue is
         # reported exactly as admission holds it.
         "cache_recovery": recovery,
-        "admission": _admission_document(supervisor, counts, recovery),
+        "admission": {
+            **_admission_document(supervisor, counts, recovery),
+            **_queued_by_class(supervisor.requests.pending, admission.queue),
+        },
         "queued": queued_requests(supervisor.requests.pending, admission.queue, now),
         "groups": _group_documents(supervisor, now),
         "descriptors": _descriptor_metrics(supervisor),
@@ -160,6 +163,22 @@ def _admission_document(
         "server_drain": counts.server_drain,
         "queued": counts.queued,
     }
+
+
+def _queued_by_class(
+    pending: cabc.Mapping[int, Pending], queue: cabc.Iterable[int]
+) -> dict[str, int]:
+    """Split the recorded waiting requests by priority class.
+
+    Returns
+    -------
+    dict[str, int]
+        The gating and ordinary counts, both present so a reader never has to
+        tell "none" from "not reported".
+    """
+    waiting = [pending[request_id] for request_id in queue if request_id in pending]
+    gating = sum(1 for entry in waiting if entry.is_gating)
+    return {"queued_gating": gating, "queued_ordinary": len(waiting) - gating}
 
 
 def _group_documents(supervisor: Supervisor, now: float) -> list[dict[str, object]]:
@@ -281,6 +300,7 @@ def queued_requests(
             "label": pending[request_id].request.label,
             "directory": pending[request_id].request.cwd,
             "waiting_seconds": round(now - pending[request_id].arrived, 1),
+            "priority": pending[request_id].priority_class.value,
         }
         for request_id in queue
         if request_id in pending

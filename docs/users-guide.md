@@ -133,6 +133,8 @@ with exit status 2, and nothing is half-applied.
 | `sccache_executable`                    | `sccache`                                      | The sccache client used in `sccache` mode                                                                                                                                                                                                                                                             |
 | `sccache_unit`                          | `buildlimits-sccache.service`                  | The managed cache's user unit                                                                                                                                                                                                                                                                         |
 | `sccache_socket`                        | `$XDG_RUNTIME_DIR/buildlimits/sccache.sock`    | The managed cache's socket                                                                                                                                                                                                                                                                            |
+| `admission_priority`                    | `off`                                          | `off` keeps first-in, first-out admission; `gating` lets proc-macro and build-script compiles overtake ordinary ones; see [Admit gating compiles first](#admit-gating-compiles-first)                                                                                                                 |
+| `priority_max_bypass`                   | `4`                                            | How many times a request may be overtaken before it is protected; 1 to 1000, inert while `admission_priority` is `off`                                                                                                                                                                                |
 | `cache_recovery`                        | `starved`                                      | `starved` or `manual`; see [Recover a retained managed cache](#recover-a-retained-managed-cache)                                                                                                                                                                                                      |
 | `recovery_marker`                       | `$XDG_RUNTIME_DIR/buildlimits/cache-recovery`  | The restart barrier the managed cache unit honours                                                                                                                                                                                                                                                    |
 | `kache_executable`                      | `kache`                                        | The kache client used in `kache` mode; see [Choose a cache backend](#choose-a-cache-backend)                                                                                                                                                                                                          |
@@ -2132,6 +2134,39 @@ settings and restart the launchers that hold the old environment. Leave the
 supervisor running until those processes have gone, so that no compiler still
 pointing at the adapters is stranded.
 
+## Admit gating compiles first
+
+Some compiles gate others: a build cannot start compiling its dependants until
+a proc-macro crate and a build script have been built, so their queue time is
+on the critical path. With `admission_priority = "gating"` the supervisor lets
+such a request overtake ordinary compiles in the admission queue. The setting
+defaults to `off`, which leaves admission first-in, first-out; turning it back
+off and restarting the supervisor restores that order.
+
+A request is gating when its own argument vector says so: `--crate-type`
+includes `proc-macro`; or it compiles a `build_script_*` crate as a binary; or
+it is a Cargo probe, reading source from standard input while writing under
+`OUT_DIR`. Anything the classifier cannot read with certainty, such as an
+`@argfile`, counts as ordinary. Running a build script is not a compile and
+never reaches the wrapper, and a build-dependency library looks like any other
+library, so neither is promoted.
+
+Priority never exempts a request from token accounting: a gating compile waits
+for and holds a token like any other, and a predicted cache hit is not treated
+differently. It is also bounded. A request overtaken `priority_max_bypass`
+times is protected and is admitted before anything later, so ordinary compiles
+cannot be starved however many gating compiles arrive. The bound counts
+overtakings rather than seconds, so it holds whatever the compile durations are.
+
+The class is recorded whether or not the switch is on. `request_admitted` and
+`request_finished` carry `priority_class` (`gating` or `ordinary`), and
+`build-limits-metrics` adds a `priority` section with the finished counts and
+wait percentiles for each class when the window names a class. In
+`build-limits-status`, `admission.queued_gating` and
+`admission.queued_ordinary` split the queue, each entry of `queued` carries a
+`priority`, and the text output marks a waiting gating request. Comparing the
+two classes' waits before and after enabling the switch is the way to judge it.
+
 ## Check the admission model
 
 Admission behaviour over time — draining the cache while a queue is busy,
@@ -2191,7 +2226,7 @@ fault kind the model does not account for. It runs on every pull request.
 make model-check
 ```
 
-runs the full matrix in both model halves and takes minutes. Each
+runs the full matrix in all three model halves and takes minutes. Each
 configuration's expectations are judged, and `--fixpoint` re-runs every
 configuration that should pass at twice its declared `max_actions` bound, so a
 run truncated at its bound is reported rather than passed. Unequal
@@ -2207,6 +2242,7 @@ Both targets are wrappers. The tool itself is available directly, through
 ```bash
 uv run python -m modelcheck check models/admission/coupling --fizz .tools/fizzbee/fizz
 uv run python -m modelcheck check models/admission/transaction --fizz .tools/fizzbee/fizz
+uv run python -m modelcheck check models/admission/priority --fizz .tools/fizzbee/fizz
 uv run python -m modelcheck drift models/admission/coupling
 ```
 
@@ -2258,10 +2294,11 @@ other status as one would report green for a model that was never checked.
 
 A run copies its specification into a fresh directory under the git-ignored
 `.model-check/` and writes its output there, so the run itself writes no
-tracked file. `make model-check` also writes `.model-check/coupling.json` and
-`.model-check/transaction.json`, which the end-to-end tests read. It passes
-`--save-traces` as well, so each counterexample's normalized path is kept under
-`models/admission/<half>/traces/`. That directory is tracked: the seven
+tracked file. `make model-check` also writes `.model-check/coupling.json`,
+`.model-check/transaction.json` and `.model-check/priority.json`, which the
+end-to-end tests read. It passes `--save-traces` as well, so each
+counterexample's normalized path is kept under
+`models/admission/<half>/traces/`. That directory is tracked: the nine
 `head-*.json` traces are committed evidence for the incidents the model
 reproduces, and a run rewrites the ones it produces rather than adding
 untracked files beside them. A trace for a configuration or stage that has no

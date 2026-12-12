@@ -16,7 +16,13 @@ import tomllib
 import typing as typ
 from pathlib import Path
 
-from buildlimits import cache_modes, config_retention, config_values
+from buildlimits import (
+    cache_modes,
+    config_keys,
+    config_priority,
+    config_retention,
+    config_values,
+)
 from buildlimits.outcome_retention import (
     DEFAULT_HEADROOM_BYTES,
     DEFAULT_MAX_AGE_DAYS,
@@ -45,15 +51,6 @@ _CACHE_MODE_ERROR = f"cache_mode must be one of {', '.join(CACHE_MODES)}"
 # starts a second one inside the group's scope. Requiring the socket to be
 # written down makes the probed daemon the one every group runs against.
 _KACHE_SOCKET_ERROR = "kache_socket must be set when cache_mode is 'kache'"
-
-# Settings that only mean something in one cache mode. ``cache_recovery`` is
-# deliberately absent: ``starved`` is the default, so rejecting it in kache
-# mode would make the default configuration invalid on every kache host. It
-# stays accepted and inert instead; see ADR 006.
-_MODE_KEYS: dict[str, frozenset[str]] = {
-    "sccache": frozenset({"sccache_executable", "sccache_unit", "sccache_socket"}),
-    "kache": frozenset({"kache_executable", "kache_socket", "kache_cache_dir"}),
-}
 
 
 class ConfigError(Exception):
@@ -146,6 +143,12 @@ class SupervisorConfig:
         the retained byte budget.
     cache_outcomes_archive_preset : int
         XZ compression preset from 0 (fastest) to 9 (smallest).
+    admission_priority : str
+        ``off`` for first-in, first-out admission, or ``gating`` to let
+        proc-macro and build-script compiles overtake ordinary ones (ADR 017).
+    priority_max_bypass : int
+        How many times a request may be overtaken before it is protected;
+        inert while ``admission_priority`` is ``off``.
     recovery_marker : Path
         The restart barrier. The managed service refuses to start while this
         path exists, so recovery cannot leave the cache running with its
@@ -187,6 +190,8 @@ class SupervisorConfig:
     cache_outcomes_max_records: int = 0
     cache_outcomes_archive_headroom_bytes: int = DEFAULT_HEADROOM_BYTES
     cache_outcomes_archive_preset: int = 6
+    admission_priority: str = "off"
+    priority_max_bypass: int = config_priority.DEFAULT_MAX_BYPASS
     recovery_marker: Path = dc.field(
         default_factory=lambda: runtime_dir() / "cache-recovery"
     )
@@ -265,51 +270,11 @@ def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:
             msg = f"setting {key!r} has the wrong type"
             raise ConfigError(msg)
         values[key] = converted
-    _reject_foreign_keys(values)
+    error = config_keys.foreign_key_error(values)
+    if error is not None:
+        raise ConfigError(error)
     # _coerce has converted each value to its field's declared type.
     return SupervisorConfig(**typ.cast("dict[str, typ.Any]", values))
-
-
-def _reject_foreign_keys(values: cabc.Mapping[str, object]) -> None:
-    """Reject a written setting that the chosen cache mode cannot use.
-
-    Every key is optional, so what is invalid is decided by the keys the
-    operator actually wrote, not by a difference from the defaults. A key that
-    would look accepted and then do nothing is worse than an error: it hides a
-    mode that was not the one intended.
-
-    Only a clash between two cache backends is an error. ``direct`` names no
-    backend, so it owns no keys and a backend's settings are merely inert
-    there, as ``sccache_socket`` has always been.
-
-    Parameters
-    ----------
-    values : Mapping[str, object]
-        The converted settings, keyed as written in the document.
-
-    Raises
-    ------
-    ConfigError
-        If one backend's setting was written while another backend is
-        selected.
-    """
-    retention_error = config_retention.reject_written_keys(values)
-    if retention_error is not None:
-        raise ConfigError(retention_error)
-    mode = values.get("cache_mode", "sccache")
-    if mode not in _MODE_KEYS:
-        # ``validate`` owns an unknown mode's message, and ``direct`` owns no
-        # keys to clash with.
-        return
-    for owner, keys in _MODE_KEYS.items():
-        if owner == mode:
-            continue
-        for key in keys & values.keys():
-            msg = (
-                f"setting {key!r} is only valid when cache_mode is "
-                f"{owner!r}, not {mode!r}"
-            )
-            raise ConfigError(msg)
 
 
 def validate(
@@ -387,6 +352,7 @@ def _range_rules(
             'cache_outcomes="record" requires cache_mode="sccache"',
         ),
         *config_retention.retention_rules(header_floor),
+        *config_priority.priority_rules(),
         (
             lambda config: (
                 min(config.cancel_grace_seconds, config.drain_timeout_seconds) > 0

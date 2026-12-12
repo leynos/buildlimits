@@ -1,0 +1,233 @@
+---
+# W1's priority half: the waiting queue's order, bounded bypass and queue
+# progress for issue #109 (ADR 017, RFC 0002 section 3B). The coupling and
+# transaction halves are untouched. Admission is transcribed to one token and a
+# queue of up to three requests, because the bound is a property of the order in
+# which the queue is served, and a pool of one token is the smallest that makes
+# every admission a choice among waiting requests.
+#
+# Read `docs/rfcs/rfc-0001-fizzbee-model-of-admission-and-recovery.md` for the
+# fairness table (F1-F7) and the property names. S2 restates the token
+# accounting over this half's state; L2 is RFC 0001's queue progress property;
+# Q3 is RFC 0002's bypass bound.
+#
+# The cache is absent on purpose. Priority changes only which request takes a
+# token, and composition is decided at the arrival by `cached` and
+# `cache_allowed()`, which the coupling half already transcribes. Group endings
+# are collapsed into one action: the draining and server-drain accounting that
+# follows a leader's exit is the coupling and transaction halves' subject.
+#
+# One ordinary request is tracked. It is the first ordinary request submitted,
+# and L2 asks whether it is eventually admitted however many preferred
+# requests keep arriving behind it. `tracked_overtaken` counts the later
+# arrivals that were admitted while it waited, computed from queue positions
+# alone, so Q3 does not rest on the bypass counters the mechanism keeps for
+# itself.
+options:
+  max_actions: 60
+  max_concurrent_actions: 1
+liveness: "strict"
+deadlock_detection: true
+---
+
+# The bounds are the W1 environment, not tunable facts. BYPASS_LIMIT is the
+# production `priority_max_bypass`, shrunk to the smallest value that lets a
+# request be bypassed, refused further promotion, and then served.
+CAPACITY = 1
+BYPASS_LIMIT = 2
+QUEUE_LIMIT = 3
+CANCEL_LIMIT = 1
+
+# The seeded fault. When False the promotion ignores the bypass counts, which
+# is the bound this model exists to check; every report names the configuration
+# it ran.
+BYPASS_GUARD = True
+
+action Init:
+  # Each queue entry records whether it is preferred, how many times it has
+  # been bypassed and whether it is the tracked request. Counts saturate one
+  # above the limit: no decision reads a larger value, and a count that grew
+  # for ever would leave a finite state graph with no cycle to find.
+  queue = []
+  free = CAPACITY
+  running = 0
+  token_requested = False
+  tracked = "none"
+  tracked_overtaken = 0
+  # Probes: whether a promotion happened, and whether one was refused because
+  # a request ahead had no bypass left.
+  promoted = False
+  promotion_refused = False
+  cancels_used = 0
+
+# ---------------------------------------------------------------------------
+# Admission: submissions, arrivals and cancellations.
+# ---------------------------------------------------------------------------
+
+atomic action SubmitOrdinary:  # maps: buildlimits.admission.Admission.submit
+  # maps: buildlimits.effects.NotifyQueued
+  # maps: buildlimits.effects.RequestToken
+  # Submissions are never forced (F7): the environment may stop submitting,
+  # but may not let the queue grow past what an incident can hold.
+  require len(queue) < QUEUE_LIMIT
+  is_tracked = tracked == "none"
+  if is_tracked:
+    tracked = "waiting"
+  queue = queue + [record(preferred=False, bypass=0, tracked=is_tracked)]
+  # `submit` calls `_demand`, which requests a token whenever the queue is
+  # non-empty and none is outstanding.
+  token_requested = True
+
+atomic action SubmitPreferred:  # maps: buildlimits.admission.Admission.submit
+  # maps: buildlimits.effects.NotifyQueued
+  # maps: buildlimits.effects.RequestToken
+  require len(queue) < QUEUE_LIMIT
+  queue = queue + [record(preferred=True, bypass=0, tracked=False)]
+  token_requested = True
+
+atomic fair action TokenReturns:  # fairness: F5
+  # maps: buildlimits.admission.Admission.token_arrived
+  # maps: buildlimits.effects.ReturnToken
+  # The token's requests were all cancelled while it was in flight.
+  require token_requested and len(queue) == 0
+  token_requested = False
+
+atomic fair action TokenArrives:  # fairness: F5
+  # maps: buildlimits.admission.Admission.token_arrived
+  # maps: buildlimits.effects.Launch
+  # maps: buildlimits.effects.NotifyQueued
+  # maps: buildlimits.effects.RequestToken
+  require token_requested and free > 0 and len(queue) > 0
+
+  # `admission_selection.choose`: the oldest preferred request is promoted
+  # unless some request ahead of it has no bypass left; otherwise the head.
+  first = 0
+  seen = False
+  for i in range(len(queue)):
+    if queue[i].preferred and not seen:
+      first = i
+      seen = True
+  index = 0
+  refused = False
+  if seen and first > 0:
+    blocked = False
+    for j in range(first):
+      if BYPASS_GUARD and queue[j].bypass >= BYPASS_LIMIT:
+        blocked = True
+    if blocked:
+      refused = True
+    else:
+      index = first
+  if refused:
+    promotion_refused = True
+  if index > 0:
+    promoted = True
+
+  # The independent oracle: a request admitted from behind the tracked one
+  # overtakes it, whatever the counters say.
+  tracked_at = -1
+  for i in range(len(queue)):
+    if queue[i].tracked:
+      tracked_at = i
+  if tracked_at >= 0 and index > tracked_at:
+    tracked_overtaken = min(tracked_overtaken + 1, BYPASS_LIMIT + 1)
+  if queue[index].tracked:
+    tracked = "admitted"
+
+  # `Priority.take`: remove the chosen request and charge a bypass to each
+  # request it skipped.
+  remaining = []
+  for i in range(len(queue)):
+    if i < index:
+      bumped = min(queue[i].bypass + 1, BYPASS_LIMIT + 1)
+      remaining = remaining + [record(preferred=queue[i].preferred, bypass=bumped, tracked=queue[i].tracked)]
+    elif i > index:
+      remaining = remaining + [queue[i]]
+  queue = remaining
+  free = free - 1
+  running = running + 1
+  # `_demand` asks again if anything still waits.
+  token_requested = len(remaining) > 0
+
+atomic action CancelHead:  # maps: buildlimits.admission.Admission.cancel
+  # maps: buildlimits.effects.NotifyQueued
+  # A requester that disconnects while waiting. Cancelling the oldest and the
+  # newest waiting request covers both ends of the order; the counts of those
+  # that remain are untouched, as in `Admission.cancel`.
+  require cancels_used < CANCEL_LIMIT and len(queue) > 0
+  if queue[0].tracked:
+    tracked = "cancelled"
+  queue = queue[1:]
+  cancels_used = cancels_used + 1
+
+atomic action CancelTail:  # maps: buildlimits.admission.Admission.cancel
+  # maps: buildlimits.effects.NotifyQueued
+  require cancels_used < CANCEL_LIMIT and len(queue) > 1
+  if queue[len(queue) - 1].tracked:
+    tracked = "cancelled"
+  queue = queue[:len(queue) - 1]
+  cancels_used = cancels_used + 1
+
+# ---------------------------------------------------------------------------
+# Groups: a running group ends and returns its token.
+# ---------------------------------------------------------------------------
+
+atomic fair action GroupEnds:  # fairness: F2
+  # maps: buildlimits.admission.Admission.leader_exited
+  # maps: buildlimits.admission.Admission.group_emptied
+  # maps: buildlimits.effects.Terminate
+  # maps: buildlimits.effects.NotifyFinished
+  # maps: buildlimits.effects.ReturnToken
+  # The leader exits and its scope empties in one step. How a cached group's
+  # ending can retain its token is the coupling half's subject.
+  require running > 0
+  running = running - 1
+  free = free + 1
+
+# ---------------------------------------------------------------------------
+# Properties.
+# ---------------------------------------------------------------------------
+
+always assertion S2:
+  # Tokens sum to capacity, and a non-empty queue always has a token
+  # requested for it. Selection changes who takes a token, never how many
+  # exist.
+  return (free + running == CAPACITY
+          and free >= 0
+          and running >= 0
+          and len(queue) <= QUEUE_LIMIT
+          and (len(queue) == 0 or token_requested))
+
+always assertion Q3:
+  # RFC 0002's bypass bound: no request is passed over more than the limit.
+  # The tracked request's overtakes are counted from queue positions, and
+  # every waiting request's counter is checked as well, so a promotion that
+  # skipped an exhausted request is a finite counterexample either way.
+  return (tracked_overtaken <= BYPASS_LIMIT
+          and all([entry.bypass <= BYPASS_LIMIT for entry in queue]))
+
+always eventually assertion L2:
+  # RFC 0001's queue progress for the tracked ordinary request: it leaves the
+  # queue, admitted or cancelled, however many preferred requests arrive.
+  return tracked != "waiting"
+
+# ---------------------------------------------------------------------------
+# Probes. They are not properties; they are the evidence that the passing
+# configuration explored the behaviour the properties are about.
+# ---------------------------------------------------------------------------
+
+exists assertion PreferredPromoted:
+  return promoted
+
+exists assertion OrdinaryBypassed:
+  # Q3 is about a request being passed over; a pass where nobody was would be
+  # vacuous.
+  return tracked_overtaken > 0
+
+exists assertion PromotionRefused:
+  # The bound has to bite for its absence to matter: a promotion declined
+  # because the request ahead had no bypass left.
+  return promotion_refused
+
+exists assertion TrackedAdmitted:
+  return tracked == "admitted"

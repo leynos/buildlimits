@@ -1,11 +1,12 @@
 name: W1 model check
 
-# The full matrix explores both halves of the W1 model to exhaustion: roughly
-# 66,000 states for the coupling half and 15,000 for the transaction half.
+# The full matrix explores every half of the W1 model to exhaustion: roughly
+# 66,000 states for the coupling half, 15,000 for the transaction half and
+# 1,600 for the priority half.
 # `make model-check` passes `--fixpoint`, so each configuration that should
 # pass also runs at twice its action bound; that doubles those rows, to about
-# five minutes for the coupling half and one minute for the transaction half on
-# the development host. The total is still well inside the plan's nightly
+# five minutes for the coupling half, one minute for the transaction half and
+# seconds for the priority half on the development host. The total is still well inside the plan's nightly
 # budget and well outside what every pull request should pay, so it runs
 # nightly and on demand. `.github/workflows/model-fidelity.yml` is the
 # pull-request half of the same obligation.

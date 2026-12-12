@@ -1,0 +1,185 @@
+# Architectural decision record (ADR) 017: priority admission for gating compiles
+
+## Status
+
+Proposed. The decision is implemented on the issue #109 branch; accept this
+record when that work merges. It builds on the bounded-bypass design in
+[RFC 0002 section 3B](../rfcs/rfc-0002-cache-hit-prediction.md) and the
+queue-progress property L2 of
+[RFC 0001](../rfcs/rfc-0001-fizzbee-model-of-admission-and-recovery.md). The
+shipped behaviour is disabled by default.
+
+## Date
+
+2026-12-11.
+
+## Context and problem statement
+
+Admission is first-come, first-served across every compile on the host. On
+`rohga` at 2026-12-10T00:20Z, `build-limits-status` showed four of four tokens
+held and a set of requests each waiting about 280 seconds: `serde_derive`,
+`synstructure`, `zerovec_derive`, `tracing_attributes`, the
+`build_script_build` of `serde_json`, an `autocfg` probe and others. Cargo
+cannot schedule any dependent of a proc-macro or build script until that unit
+finishes, so a wait on `serde_derive` is paid again by everything that derives
+`Serialize` in the build, although the compile itself takes a second or two.
+Nested Cargo preparation on the host takes hours for this reason.
+
+[Issue #109](https://github.com/leynos/buildlimits/issues/109) asks that such
+dependency-gating units be admitted ahead of ordinary library compiles without
+starving anything. [Issue #71](https://github.com/leynos/buildlimits/issues/71)
+asks for the same mechanism for timed test builds and requires the two to be
+designed together. RFC 0002 section 3B already designs the mechanism for
+predicted cache hits: a preferred request may skip older requests while none of
+them has been skipped K times.
+
+## Decision drivers
+
+- Every group keeps exactly one pool token (RFC 0002 Q1); predicted cache hits
+  and gating units are never exempted from token accounting.
+- No request may starve, with a bound that is provable rather than hoped for.
+- Observation and recording must not influence admission.
+- The admission core is pure and has no clock, and FizzBee has no notion of
+  time, so the bound must be expressible without one.
+- Adapter and supervisor can be different versions across a restart.
+- The two follow-on consumers (#71 timed builds, RFC 0002 predicted hits) must
+  be able to reuse the mechanism.
+
+## Options considered
+
+### Option A: bounded bypass by count (chosen)
+
+`Admission.token_arrived` admits the oldest _preferred_ request unless some
+request it would skip has already been bypassed K times; otherwise it admits
+the head. Each skipped request's bypass count is incremented. With K equal to 0
+the rule is first-in, first-out.
+
+### Option B: priority that rises with waiting time
+
+An ordinary request's priority rises with seconds waited. This matches the
+issue's wording, but needs a clock inside the pure core, gives a bound in
+seconds only if admissions occur at a known rate (a busy shared pool does not
+guarantee one), and cannot be expressed in FizzBee, which has no time. It stays
+possible later by injecting a clock into the same selection signature. Rejected
+for this change.
+
+### Option C: a separate gating lane or reserved slot
+
+A reserved token for gating units changes which tokens a class may accept,
+which interacts with the cache-recovery hold and the server-drain accounting,
+and the issue itself says to decide it from measurement. Deferred as a
+separate, later decision that needs its own model extension.
+
+### Option D: classify in the adapter and send the class on the wire
+
+This adds a protocol field that an older supervisor must ignore, and it puts
+policy in the process that cannot see the queue. Rejected: the supervisor
+already receives `argv`, `env` and `cwd`.
+
+## Decision outcome
+
+### Classification
+
+The supervisor classifies each `compile` request when it accepts it, in
+`buildlimits/priority_class.py`. A request is _gating_ when any rule holds, and
+_ordinary_ otherwise. The grammar is closed and fails closed: an `@argfile`
+argument, a malformed flag or any shape not named below is ordinary.
+
+1. `--crate-type` (or `--crate-type=`) names `proc-macro`, alone or in a
+   comma-separated list.
+2. `--crate-name` begins `build_script_` and `--crate-type` is `bin`. Cargo
+   names every build-script crate this way and always compiles it as a binary,
+   so no ordinary library satisfies both. The issue asks to classify "by flags,
+   not by crate names"; this rule reads a flag value, but never a specific
+   crate's name.
+3. The input is stdin (`-`) and `--out-dir` resolves under the request's
+   `OUT_DIR`. This is the shape of autocfg-style probes, which compile a
+   snippet from standard input into the build script's output directory.
+
+Two things the issue lists cannot be classified and are out of scope. A build
+script being _run_ is executed by Cargo directly and never reaches the rustc
+wrapper, so admission cannot see it. A library that is only a build dependency
+(`phf_codegen`, `phf_shared`) is compiled with the same flags as any library.
+
+Classification is computed for every request regardless of the switch and is
+recorded, so the baseline can be measured before the behaviour is enabled.
+
+### Selection and the bound
+
+`buildlimits/admission_selection.py` exports a pure function
+`choose(queue, preferred, bypass, max_bypass)` returning the index to admit. Let
+`first` be the index of the oldest preferred request. It returns `first` when
+`first` is positive and every request ahead of it has a bypass count below
+`max_bypass`, and 0 otherwise. `Admission` removes that index, increments the
+bypass count of every request ahead of it, and otherwise behaves exactly as
+before: token accounting, composition with the cache (decided at token arrival
+by `cached` and `cache_allowed()`), cancellation and shutdown are untouched.
+
+The bound follows by induction. A request R's bypass count increases only when
+a promotion skips R, and a promotion is refused once R's count reaches K, so R
+is bypassed at most K times. After that the rule can only return an index at or
+before R's, so R's position never grows. R is therefore admitted after at most
+(its position on arrival) plus K admissions, which is RFC 0001's L2 under fair
+token arrival. A preferred request is itself delayed only by an exhausted
+ordinary request ahead of it, and only until that request is admitted.
+
+### The switch
+
+`admission_priority` takes `off` (the default) or `gating`;
+`priority_max_bypass` (default 4, the value RFC 0002 proposes) is K. With
+`off`, the supervisor sets `Admission.max_bypass` to 0 and the queue is
+first-in, first-out as before. The model check passing is a precondition to
+enabling the behaviour; the issue's measured acceptance on `rohga` is the
+precondition to enabling it by default.
+
+### Observation
+
+`request_admitted` and `request_finished` gain a `priority_class` token
+(`gating` or `ordinary`), a closed vocabulary with no identifiers. The report
+splits queue wait percentiles by class, and the status document shows waiting
+counts by class and each queued request's class. These are read-only consumers:
+nothing in selection reads them.
+
+## Goals and non-goals
+
+### Goals
+
+- Serve gating compiles ahead of older ordinary compiles, boundedly.
+- Make the bound provable, tested by property and checked in FizzBee.
+- Make the effect measurable, by class, before and after.
+
+### Non-goals
+
+- A general priority or weighting scheme, per-repository fairness or
+  deadline-aware scheduling (the #71 out-of-scope list applies here too).
+- Changing capacity, token accounting, cache composition, recovery or the wire
+  protocol.
+- The reserved slot, the timed class of #71 and the predicted-hit class of
+  RFC 0002. They supply their own preferred flag to the same function.
+
+## Known risks and limitations
+
+- A build-dependency library cannot be classified by flags, so part of the 280
+  second population in the incident is not helped. The measurement acceptance
+  will say how much is.
+- A misclassified request gains at most K bypasses over each ordinary request;
+  the bound is the control.
+- The bound is on admissions, not seconds. A very slow host admits slowly, so
+  the wall-clock effect of K scales with the admission rate.
+
+## Verification
+
+- Hypothesis state machine and pure properties in
+  `tests/test_admission_priority_properties.py`, with an oracle computed from
+  the admission log alone.
+- A third FizzBee model, `models/admission/priority`, asserts the bound (Q3)
+  and queue progress (L2) and fails for the seeded fault that removes the
+  bypass guard. See the developers' guide section on model checking.
+
+## References
+
+- [RFC 0001: FizzBee model of admission and recovery](../rfcs/rfc-0001-fizzbee-model-of-admission-and-recovery.md)
+- [RFC 0002: cache-hit prediction](../rfcs/rfc-0002-cache-hit-prediction.md),
+  section 3B
+- [ADR 008: model-check tooling outside the wheel](adr-0008-model-check-outside-the-wheel.md)
+- [ExecPlan: issue-109-priority-admission](../execplans/issue-109-priority-admission.md)

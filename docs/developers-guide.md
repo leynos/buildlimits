@@ -637,6 +637,28 @@ tokens, and that nothing launches while unhealthy. The same module pins the
 import boundary: `admission`, `effects` and `attributes` import no wire,
 framing, reply or request module.
 
+### 5.1. Queue order and priority
+
+`admission_selection` owns who takes the next token. `choose` is a pure
+function of the queue, the preferred set and the bypass counts; `Priority`
+holds that state, and `Admission.token_arrived` asks `Priority.take` instead of
+popping the head. With `max_bypass = 0`, the default, it always pops the head,
+so queue order is unchanged. Otherwise the oldest preferred request is promoted
+only when every request ahead of it has been overtaken fewer than `max_bypass`
+times, and each overtaken request's count rises by one. A request at the bound
+therefore stops all later promotion, which gives RFC 0002's Q3 and RFC 0001's
+L2; ADR 017 has the induction.
+
+`buildlimits.priority_class.classify` decides whether a request is preferred.
+It reads only the `argv`, `env` and `cwd` already on the wire, and fails closed
+to ordinary. `Pending` classifies once when it is recorded, so the class is
+always available to metrics and status, and `supervisor_accept` passes it to
+`Admission.submit(preferred=...)`. `config_priority` derives the bound from
+`admission_priority` and `priority_max_bypass`. Recording never reads back into
+admission: the only path from a class to the queue is the `preferred` flag. Any
+later producer of that flag, such as the timed-build class of issue 71, reuses
+`Priority` and its proof; see section 11.6 for the model.
+
 ## 6. Supervisor shell
 
 `Supervisor.serve` runs one `selectors` loop. Registered descriptors carry a
@@ -2287,11 +2309,12 @@ requirements for a reader who is only running the checks.
 
 The W1 model is split into a coupling half (`models/admission/coupling`,
 properties S1, S2 and L4a) and a transaction half
-(`models/admission/transaction`, properties S2, L1, L3 and L4b). S2 appears in
-both because each half restates the token accounting over its own state. One
-model per directory is a requirement, not tidiness: `source_text()`
-concatenates every `*.fizz` file in a directory, so two models side by side
-would be read as one.
+(`models/admission/transaction`, properties S2, L1, L3 and L4b). A third,
+priority half (`models/admission/priority`, properties S2, Q3 and L2) was added
+for issue #109 and is described below. S2 appears in all three because each
+half restates the token accounting over its own state. One model per directory
+is a requirement, not tidiness: `source_text()` concatenates every `*.fizz`
+file in a directory, so two models side by side would be read as one.
 
 Each half omits the production paths the other transcribes and records them
 under `[exclusions]` with a reason, so no single directory's drift report
@@ -2303,6 +2326,32 @@ excluded by both halves and mapped by neither is reported as a gap, so
 subtracting every exclusion from the inventory would hide exactly the loss the
 claim exists to find. Prefer that test to reading one report and assuming the
 rest is handled.
+
+The priority half is the queue's order and nothing else. It transcribes
+`admission_selection.choose` and `Priority.take` over one token and a queue of
+at most three requests, with a bypass limit of two (production defaults to
+four; a small limit keeps the state space small while still letting a request
+be bypassed more than once, refused further promotion and then served). Group
+endings are one action, and the cache is absent, because priority changes only
+which request takes a token and the coupling half already transcribes
+composition. One ordinary request is tracked. Q3, the bypass bound of RFC 0002,
+is checked twice: against every waiting request's counter and against
+`tracked_overtaken`, which counts later arrivals admitted ahead of the tracked
+request from queue positions alone, so a counter that drifts cannot hide a
+violation. L2 is RFC 0001's queue progress: the tracked request leaves the
+queue however many preferred requests keep arriving, under weak fairness of
+token arrival (F5) and of group endings (F2). Counts saturate one above the
+limit, because no decision reads a larger value and a count that grew for ever
+would leave no cycle for a lasso to be found in.
+
+Its matrix is `head` (S2, Q3, L2 hold; promotion, a bypassed request, a refused
+promotion and an admitted tracked request are all reachable), two seeded faults
+that remove the bypass guard (`head-no-bypass-guard` must break Q3 with a
+finite path and `head-starved-ordinary` must break L2 with a lasso), and the
+control `head-fifo`, whose limit of zero is the production default and which
+must still make queue progress. The model does not cover the classifier or
+wall-clock time; `tests/test_priority_class.py` and the Hypothesis machine in
+`tests/test_admission_priority_properties.py` carry those.
 
 `check` exits 0 when every configuration meets its expectations, 1 when one
 does not, and 2 when the tool itself failed; `--bounds` names the declared
