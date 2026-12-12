@@ -5,99 +5,28 @@ cancel an admitted compile or refuse a waiting build for it. These tests drive
 the shell the signal handlers drive: the handler records, the next tick acts.
 """
 
-import dataclasses as dc
 import typing as typ
 
 import pytest
-from cache_unit_fake import STOPPED, CacheUnit
-from pool_helpers import attach_pool
+from graceful_stop_helpers import RecordingGroups, build_running
 from request_helpers import crate_pending
 
-from buildlimits import kache_guard
-from buildlimits.admission import Group, GroupState
-from buildlimits.cache_backend import CacheBackend, DirectCache
-from buildlimits.config import SupervisorConfig
+from buildlimits.admission import GroupState
 from buildlimits.effects import Exit
 from buildlimits.pool import Token
-from buildlimits.supervisor import Supervisor
 from buildlimits.supervisor_shutdown import settle_token_request
-from buildlimits.systemd import UserManager
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
-    from buildlimits.groups import Groups
-
-
-@dc.dataclass(slots=True)
-class RecordingGroups:
-    """A groups double that records which groups were terminated.
-
-    The status path asks the registry which configuration and which backend it
-    stands for, to decide whether a stray cache process could exist at all.
-    The defaults answer ``direct`` with an in-scope backend, so the guard stays
-    off; the fixture replaces both with the supervisor's own, so the double
-    keeps reporting the configuration it is standing in for.
-
-    Attributes
-    ----------
-    terminated : list[str]
-        The identifiers of the groups this double was asked to terminate.
-    running : dict[str, object]
-        The scripted groups, keyed by identifier.
-    settings : SupervisorConfig
-        The configuration the registry reports to the status path.
-    backend : CacheBackend
-        The backend the registry reports, which decides whether the stray-cache
-        guard runs at all.
-    slice_dir : Path or None
-        The compilers' slice the guard would scan, or ``None`` for no scope.
-    guard : kache_guard.Strays
-        The stray-process report the status document reads.
-    terminate : collections.abc.Callable[[str], None]
-        The termination entry point, bound in ``__post_init__`` to append to
-        ``terminated`` instead of signalling a scope.
-    """
-
-    terminated: list[str] = dc.field(default_factory=list)
-    running: dict[str, object] = dc.field(default_factory=dict)
-    settings: SupervisorConfig = dc.field(
-        default_factory=lambda: SupervisorConfig(cache_mode="direct")
-    )
-    backend: CacheBackend = dc.field(default_factory=DirectCache)
-    slice_dir: Path | None = None
-    guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
-    terminate: cabc.Callable[[str], None] = dc.field(init=False)
-
-    def __post_init__(self) -> None:
-        """Record a termination instead of signalling a scope."""
-        self.terminate = self.terminated.append
-
-    def advance(self, draining: object) -> list[str]:
-        """Report no group as emptied."""
-        del draining
-        return []
-
-    def remove(self, group_id: str) -> None:
-        """Forget nothing: the scripted groups own no scope."""
-        del group_id
+    from buildlimits.supervisor import Supervisor
 
 
 @pytest.fixture
 def running(tmp_path: Path) -> cabc.Iterator[tuple[Supervisor, RecordingGroups]]:
     """Build a supervisor with one running group (g1) and one waiting request (2)."""
-    unit = CacheUnit(barrier=tmp_path / "cache-recovery", state=STOPPED)
-    supervisor = Supervisor(
-        SupervisorConfig(recovery_marker=unit.barrier),
-        UserManager(unit.runner),
-        clock=lambda: -1.0,
-    )
-    groups = RecordingGroups(settings=supervisor.settings, backend=supervisor.backend)
-    supervisor.groups = typ.cast("Groups", groups)
-    attach_pool(supervisor)
-    supervisor.admission.groups["g1"] = Group("g1", 1, b"+", cached=False)
-    supervisor.requests.pending[1] = crate_pending(1, "g1")
+    supervisor, groups = build_running(tmp_path, lambda: -1.0)
     supervisor.admission.submit(2)
     supervisor.requests.pending[2] = crate_pending(2)
     yield supervisor, groups

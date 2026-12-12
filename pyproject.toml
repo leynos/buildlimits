@@ -2980,6 +2980,9 @@ reason = "Both clock suites draw the same fixtures from the shared outcome_clock
 [[tool.duplication_gate.allow]]
 members = ["tests/test_cache_recovery_abandon.py", "tests/test_recovery_stale_hold_priority.py"]
 reason = "Matching import lists: each module names the recovery test helpers it uses, and sharing them through a re-export module would hide each module's real dependencies."
+[[tool.duplication_gate.allow]]
+members = ["tests/test_supervisor_startup.py", "tests/graceful_stop_helpers.py"]
+reason = "Import preamble coincidence: both modules import the same supervisor, systemd and typing names to build a Supervisor. Only import statements match; no logic is shared, and a helper cannot share imports."
 [[tool.duplication_gate.unit]]
 unit = "buildlimits/outcome_archive_verify.py"
 reason = "Both spans are the same min/max update: one counts a source as it scans, the other writes a trimmed archive. They live in one module because they are the read and write halves of the same verification contract, and collecting the update behind a helper would add a call per row to the bounded-memory loop."
