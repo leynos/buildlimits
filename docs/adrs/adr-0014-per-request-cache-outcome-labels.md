@@ -134,11 +134,14 @@ For a cached sccache request the supervisor composes `sccache <shim> <args>`
 instead of `sccache <rustc> <args>`. The shim is a generated POSIX `sh` script
 with the concrete compiler's absolute path baked in. It lives at
 `<runtime dir>/shims/<digest>/<basename>`, where the digest covers the shim
-format version and the resolved path, so two toolchains never share a path and
-a changed script gets a new path rather than a rewritten one. A shim is created
-once with a temporary file and an atomic rename, and an existing file is reused
-only if its bytes are exactly the expected script. A live shim is never
-rewritten in place.
+format version, the resolved path and the compiler file's identity (inode, size
+and modification time), so two toolchains never share a path, a compiler
+replaced in place (`rustup update`, a package upgrade) gets a new shim that
+sccache cannot confuse with the old compiler, and a changed script gets a new
+path rather than a rewritten one. Superseded shims are left in place and
+cleared when the runtime directory is. A shim is created once with a temporary
+file and an atomic rename, and an existing file is reused only if its bytes are
+exactly the expected script. A live shim is never rewritten in place.
 
 The compiler must be concrete and named `rustc`:
 

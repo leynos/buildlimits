@@ -141,9 +141,12 @@ exec "$real" "$@"
 def shim_path(root: Path, compiler: str) -> Path:
     """Return the path of the shim for one concrete compiler.
 
-    The digest covers the shim format and the compiler's resolved path, so two
-    toolchains never share a path and a changed script never rewrites a live
-    one.
+    The digest covers the shim format, the compiler's path and its file
+    identity (inode, size and modification time). sccache reuses compiler
+    information while a path and its modification time are unchanged, so a
+    compiler replaced in place (``rustup update``, a package upgrade) must get
+    a new immutable shim rather than a stale one. Two toolchains never share a
+    path, and a changed script never rewrites a live one.
 
     Parameters
     ----------
@@ -157,9 +160,24 @@ def shim_path(root: Path, compiler: str) -> Path:
     Path
         ``<root>/<digest>/<basename>``.
     """
-    seed = f"{SHIM_FORMAT}\0{compiler}".encode()
+    seed = f"{SHIM_FORMAT}\0{compiler}\0{_file_identity(compiler)}".encode()
     digest = hashlib.sha256(seed).hexdigest()[:_DIGEST_LENGTH]
     return root / digest / Path(compiler).name
+
+
+def _file_identity(compiler: str) -> str:
+    """Describe the compiler file's identity.
+
+    Returns
+    -------
+    str
+        Inode, size and modification time, or a fixed token when unreadable.
+    """
+    try:
+        status = Path(compiler).stat()
+    except OSError:
+        return "unreadable"
+    return f"{status.st_ino}:{status.st_size}:{status.st_mtime_ns}"
 
 
 def install_shim(root: Path, compiler: str) -> Path:
