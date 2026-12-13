@@ -7,7 +7,8 @@ import pytest
 from rustup_proxy_support import make_rustup_proxy
 
 from buildlimits.effects import Exit
-from buildlimits.request_labels import RequestLabels, scope_unit
+from buildlimits.request_collector import scope_unit
+from buildlimits.request_labels import RequestLabels
 
 SCRIPT = "#!/bin/sh\nexit 0\n"
 

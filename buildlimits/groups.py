@@ -20,7 +20,8 @@ from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
 from buildlimits.journal import log
 from buildlimits.oom_rank import OomRanker
-from buildlimits.request_labels import NO_LABELS, scope_unit
+from buildlimits.request_collector import scope_unit
+from buildlimits.request_labels import NO_LABELS
 from buildlimits.systemd import SystemdError
 from buildlimits.utc_text import utc_now
 
