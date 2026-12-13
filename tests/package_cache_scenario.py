@@ -24,7 +24,7 @@ if typ.TYPE_CHECKING:
 RUN_SECONDS = 120
 """Longest a gated Cargo command may run before the scenario gives up."""
 
-_INHERITED_CARGO_SETTINGS = (
+INHERITED_CARGO_SETTINGS = (
     "RUSTUP_TOOLCHAIN",
     "CARGO_HOME",
     "CARGO_TARGET_DIR",
@@ -32,6 +32,40 @@ _INHERITED_CARGO_SETTINGS = (
     "CARGO_LOG",
     "CARGO_NET_OFFLINE",
 )
+
+
+_RIG_OWNED_SETTINGS = frozenset({"CARGO_HOME", "CARGO_TARGET_DIR"})
+"""Settings the rig sets itself, so they are not the host's to drop."""
+
+
+def strip_inherited_settings(environment: cabc.Mapping[str, str]) -> dict[str, str]:
+    """Drop the host's Cargo settings, keeping the ones the rig chose.
+
+    The preparation step and the measured commands must run under the same
+    settings, or a host that exports ``CARGO_NET_OFFLINE`` makes the measured
+    ``cargo fetch`` fail for a reason that has nothing to do with the lock.
+
+    Parameters
+    ----------
+    environment : Mapping[str, str]
+        An environment built from the host's, with the rig's own values set.
+
+    Returns
+    -------
+    dict[str, str]
+        The environment without any name in ``INHERITED_CARGO_SETTINGS``,
+        except the Cargo home and target directory the rig assigned.
+
+    Examples
+    --------
+    >>> strip_inherited_settings({"CARGO_NET_OFFLINE": "true", "PATH": "/bin"})
+    {'PATH': '/bin'}
+    """
+    return {
+        name: value
+        for name, value in environment.items()
+        if name not in INHERITED_CARGO_SETTINGS or name in _RIG_OWNED_SETTINGS
+    }
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -51,7 +85,7 @@ class CargoWorld:
             name: value
             for name, value in os.environ.items()
             if name not in CLEAN_COMPILER_ENVIRONMENT
-            and name not in _INHERITED_CARGO_SETTINGS
+            and name not in INHERITED_CARGO_SETTINGS
         }
         return inherited | {
             "CARGO_HOME": str(self.cargo_home),

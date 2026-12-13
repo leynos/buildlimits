@@ -19,6 +19,7 @@ from package_cache_scenario import (
     park_probes,
     start_cargo,
     stderr_text,
+    strip_inherited_settings,
 )
 from rustc_query_host_checks import finish_barriers, require
 from rustc_query_host_support import (
@@ -124,15 +125,17 @@ def build_rig(
         The shared scenario state.
     """
     gate = make_gate(world)
-    environment = cargo_environment(
-        harness,
-        gate.script,
-        harness.work / "unused-timing.jsonl",
-        extra={
-            "CARGO_HOME": str(world.cargo_home),
-            "RUSTFLAGS": ESTATE_RUSTFLAGS,
-            "PROBE_GATE_TARGET": str(target),
-        },
+    environment = strip_inherited_settings(
+        cargo_environment(
+            harness,
+            gate.script,
+            harness.work / "unused-timing.jsonl",
+            extra={
+                "CARGO_HOME": str(world.cargo_home),
+                "RUSTFLAGS": ESTATE_RUSTFLAGS,
+                "PROBE_GATE_TARGET": str(target),
+            },
+        )
     )
     return Rig(owned, harness, world, gate, environment)
 
