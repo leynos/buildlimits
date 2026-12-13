@@ -1,0 +1,83 @@
+"""Keep build-tree lease descriptors out of everything the adapters start.
+
+rust-cleanup's launcher takes a flock per build tree, makes the descriptors
+inheritable so the lease outlives a killed launcher, and publishes their
+numbers in ``RUST_CLEANUP_LEASE_FDS`` as comma-separated decimal integers.
+Cargo and its children inherit them. An adapter's own children must not: an
+``sccache`` client that auto-starts a server would leave a daemon holding the
+lock, and the lease would then never be released.
+
+Closing them is safe here because Cargo and the launcher keep their own copies
+of each descriptor; the kernel keeps the lease until the last copy goes. The
+adapters set ``FD_CLOEXEC`` on this process's copy before they start anything,
+which also removes it from the descriptors sent to the supervisor for the
+admitted compiler.
+"""
+
+import contextlib
+import fcntl
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+LEASE_FDS_VARIABLE = "RUST_CLEANUP_LEASE_FDS"
+
+# The launcher never publishes a standard stream, so naming one is an error
+# rather than an instruction to change how the compiler's output is wired.
+FIRST_LEASE_DESCRIPTOR = 3
+# ``fcntl`` takes a C int, so a larger number cannot name a descriptor.
+LAST_DESCRIPTOR = 2**31 - 1
+
+
+def close_on_exec(env: cabc.Mapping[str, str]) -> list[str]:
+    """Mark every descriptor named by the lease variable close-on-exec.
+
+    Parameters
+    ----------
+    env : Mapping[str, str]
+        The environment to read ``RUST_CLEANUP_LEASE_FDS`` from.
+
+    Returns
+    -------
+    list[str]
+        The entries that were not usable descriptor numbers, so the caller can
+        report them. A well-formed number that is no longer open is stale, not
+        malformed, and is skipped silently.
+
+    Examples
+    --------
+    >>> close_on_exec({})
+    []
+    >>> close_on_exec({"RUST_CLEANUP_LEASE_FDS": "junk,1"})
+    ['junk', '1']
+    """
+    configured = env.get(LEASE_FDS_VARIABLE, "")
+    if not configured:
+        return []
+    ignored: list[str] = []
+    for entry in configured.split(","):
+        descriptor = _descriptor(entry)
+        if descriptor is None:
+            ignored.append(entry)
+            continue
+        # A closed descriptor is stale, and the launcher's numbers are not
+        # trusted enough to fail a compile over.
+        with contextlib.suppress(OSError):
+            flags = fcntl.fcntl(descriptor, fcntl.F_GETFD)
+            fcntl.fcntl(descriptor, fcntl.F_SETFD, flags | fcntl.FD_CLOEXEC)
+    return ignored
+
+
+def _descriptor(entry: str) -> int | None:
+    """Parse one entry as a descriptor above the standard streams.
+
+    Returns
+    -------
+    int | None
+        The descriptor number, or ``None`` when the entry cannot name one.
+    """
+    if not (entry.isascii() and entry.isdigit()):
+        return None
+    number = int(entry)
+    return number if FIRST_LEASE_DESCRIPTOR <= number <= LAST_DESCRIPTOR else None

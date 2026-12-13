@@ -401,6 +401,7 @@ Each module owns one decision. This table is the single module inventory.
 | `protocol`, `replies`, `framing`, `frame_payload`, `wire`                          | Versioned JSON frames with passed descriptors                                                                                                                                                                                                                                                                                                     |
 | `adapter`, `adapter_*`, `heartbeat`, `rustdoc`, `timing`                           | Cargo-facing entry points, restart handling, signal handling, progress and rustdoc                                                                                                                                                                                                                                                                |
 | `adapter_invocation`, `adapter_retry`                                              | Invocation state and deadline-preserving busy and restart retries                                                                                                                                                                                                                                                                                 |
+| `lease_fds`                                                                        | Marks rust-cleanup lease descriptors close-on-exec at adapter start-up                                                                                                                                                                                                                                                                            |
 | `tracing`, `tracing_export`, `tracing_sdk_export`                                  | Bounded spans, the fixed journal schema and synchronous native-journal export                                                                                                                                                                                                                                                                     |
 | `outcome_telemetry`                                                                | Maps recorder effects to bounded metrics and spans                                                                                                                                                                                                                                                                                                |
 | `outcome_replay`, `outcome_replay_scoring`                                         | H2 and H3 report types with their threshold verdicts, and the streaming folds that count their evidence                                                                                                                                                                                                                                           |
@@ -1889,7 +1890,29 @@ Keep these rules when changing it:
   for `--version` and skips when no installed toolchain fails to start under
   its rustlib path.
 
-### 10.2. Rustc query admission
+### 10.2. Lease descriptors
+
+`lease_fds.close_on_exec(env)` reads `RUST_CLEANUP_LEASE_FDS` (the format
+rust-cleanup's `lease_handoff.child_environment` writes: comma-separated
+decimal integers) and sets `FD_CLOEXEC` on each named descriptor of this
+process. `adapter.rustc_main` and `adapter.rustdoc_main` call it first, before
+rustdoc resolution, the toolchain environment or any spawn, so an `sccache`
+client's auto-started server cannot inherit a lease descriptor and pin the
+lease. It also removes the descriptors from the set `descriptors` sends to the
+supervisor, so an admitted compiler does not receive them.
+
+Keep these rules when changing it:
+
+- It only adds `FD_CLOEXEC`; it never closes a descriptor, because Cargo and the
+  launcher hold their own copies and the kernel releases the lock with the last
+  one.
+- It changes no descriptor the variable does not name, and never one below 3.
+  Unusable entries are returned for the caller to report and never raise; a
+  closed descriptor is skipped silently.
+- The report is a stderr warning, not a journal record: the adapter runs in
+  Cargo's process tree, not under the supervisor's journal stream.
+
+### 10.3. Rustc query admission
 
 `rustc_main` may run a narrowly allow-listed query without requesting a compile
 slot. `rustdoc_main` does not use this classifier. The contract and source
