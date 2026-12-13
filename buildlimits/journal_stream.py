@@ -3,12 +3,16 @@
 Both the routine-line policy and the fault priorities need to know whether a
 stream is systemd's journal stream, because only that stream understands a
 leading ``<N>`` syslog priority. The probe lives here so neither of them has to
-import the other.
+import the other, and so does :func:`line_prefix`, the one place that turns a
+fault priority into that prefix for a stream: the priority table itself stays
+pure policy in :mod:`buildlimits.journal_priority`.
 """
 
 import enum
 import os
 import typing as typ
+
+from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -91,3 +95,41 @@ def journal_stream(
     if (status.st_dev, status.st_ino) == named:
         return JournalStream.JOURNAL
     return JournalStream.OTHER
+
+
+def line_prefix(
+    priority: Priority,
+    stream: typ.TextIO,
+    environ: cabc.Mapping[str, str] | None = None,
+) -> str:
+    """Prefix a diagnostic line with its priority where the journal reads it.
+
+    Parameters
+    ----------
+    priority : Priority
+        The priority the line is written at.
+    stream : IO[str]
+        The stream the line is written to.
+    environ : Mapping[str, str] | None
+        The environment naming systemd's journal stream; ``os.environ`` when
+        ``None``.
+
+    Returns
+    -------
+    str
+        ``<N>`` for a non-default priority written to the journal stream, and
+        an empty string otherwise, so a terminal or a redirected file never
+        shows a literal ``<4>``.
+
+    Examples
+    --------
+    >>> import io
+    >>> line_prefix(Priority.WARNING, io.StringIO(), {})
+    ''
+    """
+    if priority is Priority.INFO:
+        return ""
+    resolved = os.environ if environ is None else environ
+    if journal_stream(stream, resolved) is not JournalStream.JOURNAL:
+        return ""
+    return f"<{int(priority)}>"

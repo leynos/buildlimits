@@ -6,8 +6,12 @@ This module is the single table that says which state is written at which
 priority. Two outputs consult it: the native metric records
 (:func:`metric_priority`, which becomes journald's ``PRIORITY`` field) and the
 diagnostic lines the supervisor writes to standard error
-(:func:`line_prefix`, which becomes a leading ``<N>`` that systemd parses when
-standard error is its journal stream).
+(:func:`buildlimits.journal_stream.line_prefix`, which becomes a leading
+``<N>`` that systemd parses when standard error is its journal stream).
+
+This module is pure policy: it reads no environment and touches no stream.
+Deciding whether a stream is the journal's belongs to
+:mod:`buildlimits.journal_stream`.
 
 Priorities annotate records that already exist: they add no line and no field,
 so the identifier-free vocabularies of ADR 013 are untouched. The table is
@@ -16,10 +20,7 @@ also documented for operators in the users' guide; a test ties the two.
 
 import dataclasses as dc
 import enum
-import os
 import typing as typ
-
-from buildlimits.journal_stream import JournalStream, journal_stream
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -231,41 +232,3 @@ def metric_priority(record: cabc.Mapping[str, str]) -> Priority:
         if _matches(rule, record):
             priority = min(priority, rule.priority)
     return priority
-
-
-def line_prefix(
-    priority: Priority,
-    stream: typ.TextIO,
-    environ: cabc.Mapping[str, str] | None = None,
-) -> str:
-    """Prefix a diagnostic line with its priority where the journal reads it.
-
-    Parameters
-    ----------
-    priority : Priority
-        The priority the line is written at.
-    stream : IO[str]
-        The stream the line is written to.
-    environ : Mapping[str, str] | None
-        The environment naming systemd's journal stream; ``os.environ`` when
-        ``None``.
-
-    Returns
-    -------
-    str
-        ``<N>`` for a non-default priority written to the journal stream, and
-        an empty string otherwise, so a terminal or a redirected file never
-        shows a literal ``<4>``.
-
-    Examples
-    --------
-    >>> import io
-    >>> line_prefix(Priority.WARNING, io.StringIO(), {})
-    ''
-    """
-    if priority is Priority.INFO:
-        return ""
-    resolved = os.environ if environ is None else environ
-    if journal_stream(stream, resolved) is not JournalStream.JOURNAL:
-        return ""
-    return f"<{int(priority)}>"

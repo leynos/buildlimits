@@ -10,7 +10,8 @@ import sys
 import typing as typ
 from pathlib import Path
 
-from buildlimits.journal_priority import Priority, line_prefix
+from buildlimits.journal_priority import Priority
+from buildlimits.journal_stream import line_prefix
 
 if typ.TYPE_CHECKING:
     from buildlimits.effects import Exit

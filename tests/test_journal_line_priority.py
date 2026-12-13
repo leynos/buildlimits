@@ -21,8 +21,8 @@ from buildlimits.config import SupervisorConfig
 from buildlimits.descriptor_budget import DescriptorBudget
 from buildlimits.drain_faults import DRAIN_FAILURE_LIMIT, record_fault
 from buildlimits.groups import Groups
-from buildlimits.journal_priority import Priority, line_prefix
-from buildlimits.journal_stream import JOURNAL_STREAM_VARIABLE
+from buildlimits.journal_priority import Priority
+from buildlimits.journal_stream import JOURNAL_STREAM_VARIABLE, line_prefix
 from buildlimits.metrics import Metrics
 from buildlimits.recovery_barrier import RecoveryBarrier
 from buildlimits.sccache import SccacheError
