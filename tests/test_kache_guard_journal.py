@@ -13,6 +13,7 @@ from pathlib import Path
 from kache_guard_helpers import cache_processes, journalled_lines, observed_stray
 
 from buildlimits import kache_guard
+from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import pytest
@@ -33,6 +34,7 @@ def test_a_stray_is_journalled_once_per_change(
 
     assert len(lines) == 1, "two identical readings journal one line"
     assert "4242" in lines[0], f"the line names the process: {lines[0]}"
+    assert lines.priorities == [Priority.WARNING], "a stray is a warning"
 
 
 def test_a_cleared_stray_is_journalled(
@@ -51,6 +53,9 @@ def test_a_cleared_stray_is_journalled(
     assert len(lines) == 2, "the clearing is a change and is journalled"
     assert lines[1] == "no stray kache process remains outside the admitted scopes", (
         lines[1]
+    )
+    assert lines.priorities == [Priority.WARNING, Priority.NOTICE], (
+        "a stray warns and its clearing is a notice"
     )
 
 
