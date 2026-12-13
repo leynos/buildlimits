@@ -1177,12 +1177,15 @@ history whose rows predate the availability marker reports
 `insufficient label-availability times` until new rows are recorded, and one
 whose rows predate the admission field reports `insufficient admission times`.
 
-A hit or miss label is dated when the statistics reading that produced it
-returned, not when the compilation finished. sccache exposes no label before
-that reading, so the recorded time is the earliest moment the label could have
-been known, and the benchmark never releases it earlier than that. The current
-store row states `label_time_provenance: "verified"`, because the recorder that
-wrote it is the one that dates every row at its reading. A version 1 or 2 row
+A counter-window hit or miss label is dated when the statistics reading that
+produced it returned, not when the compilation finished. sccache exposes no
+label before that reading, so the recorded time is the earliest moment the
+label could have been known. A request-labelled hit or miss does not use a
+reading: it is dated from the shim's marker evidence, when the group's scope
+emptied and the supervisor read its marker. In both cases the benchmark never
+releases a label earlier than its recorded time. The current store row states
+`label_time_provenance: "verified"`, because the recorder that wrote it is the
+one that dates every row, whichever way it was labelled. A version 1 or 2 row
 cannot prove which code dated it, so the dataset command marks every one of its
 label times unverified. The benchmark withholds an unverified label rather than
 scoring it, and reports the count as `unverified_label_time` in both the
