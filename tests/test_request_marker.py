@@ -26,6 +26,13 @@ def _written(markers: MarkerDirectory, name: str, text: str) -> Path:
     return path
 
 
+def _directory(tmp_path: Path) -> MarkerDirectory:
+    """Return a prepared marker directory under ``tmp_path``."""
+    markers = _marker().MarkerDirectory(tmp_path / "markers")
+    markers.prepare()
+    return markers
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -57,7 +64,7 @@ def test_a_scope_name_that_is_a_prefix_does_not_match() -> None:
 
 def test_reading_a_marker_leaves_it_in_place(tmp_path: Path) -> None:
     """A read is a query: the file stays until something removes it."""
-    markers = _marker().MarkerDirectory(tmp_path / "markers")
+    markers = _directory(tmp_path)
     path = _written(markers, "4242-g7", "probe\nprobe\n")
 
     assert markers.read("4242-g7", SCOPE) == "probes_only", "the report is read"
@@ -69,7 +76,7 @@ def test_removing_a_marker_deletes_it_and_tolerates_a_missing_one(
     tmp_path: Path,
 ) -> None:
     """Removal is its own explicit step, and repeating it is harmless."""
-    markers = _marker().MarkerDirectory(tmp_path / "markers")
+    markers = _directory(tmp_path)
     path = _written(markers, "4242-g7", "probe\n")
 
     markers.remove("4242-g7")
@@ -80,7 +87,7 @@ def test_removing_a_marker_deletes_it_and_tolerates_a_missing_one(
 
 def test_taking_a_marker_reads_it_once_and_removes_it(tmp_path: Path) -> None:
     """A marker is single-use, so the directory stays bounded by live groups."""
-    markers = _marker().MarkerDirectory(tmp_path / "markers")
+    markers = _directory(tmp_path)
     path = _written(markers, "4242-g7", "probe\nprobe\n")
 
     assert markers.take("4242-g7", SCOPE) == "probes_only", "the report is read"
@@ -90,14 +97,14 @@ def test_taking_a_marker_reads_it_once_and_removes_it(tmp_path: Path) -> None:
 
 def test_a_missing_marker_is_unreported(tmp_path: Path) -> None:
     """A shim that never ran leaves no file, which is never a hit."""
-    markers = _marker().MarkerDirectory(tmp_path / "markers")
+    markers = _directory(tmp_path)
 
     assert markers.take("4242-g8", SCOPE) == "unreported", "a missing marker is silent"
 
 
 def test_a_marker_is_read_only_up_to_its_bound(tmp_path: Path) -> None:
     """A runaway writer cannot make the supervisor read an unbounded file."""
-    markers = _marker().MarkerDirectory(tmp_path / "markers")
+    markers = _directory(tmp_path)
     path = _written(markers, "4242-g9", "probe\n" * 100_000)
 
     assert markers.take("4242-g9", SCOPE) == "unreported", (
@@ -108,7 +115,7 @@ def test_a_marker_is_read_only_up_to_its_bound(tmp_path: Path) -> None:
 
 def test_a_compile_beyond_the_bound_is_never_read_as_a_hit(tmp_path: Path) -> None:
     """Probes followed by a compile past the cut must not become ``probes_only``."""
-    markers = _marker().MarkerDirectory(tmp_path / "markers")
+    markers = _directory(tmp_path)
     _written(markers, "4242-g10", "probe\n" * 100_000 + f"compile {SCOPE}\n")
 
     assert markers.take("4242-g10", SCOPE) == "unreported", "the compile was cut off"
@@ -116,7 +123,7 @@ def test_a_compile_beyond_the_bound_is_never_read_as_a_hit(tmp_path: Path) -> No
 
 def test_the_directory_is_private_and_sweeps_leftovers(tmp_path: Path) -> None:
     """Start-up removes markers an earlier process left behind."""
-    markers = _marker().MarkerDirectory(tmp_path / "markers")
+    markers = _directory(tmp_path)
     first = markers.path_for("1-g1")
     first.write_text("probe\n", encoding="utf-8")
     second = markers.path_for("1-g2")
@@ -131,7 +138,25 @@ def test_the_directory_is_private_and_sweeps_leftovers(tmp_path: Path) -> None:
 
 def test_a_marker_name_cannot_escape_the_directory(tmp_path: Path) -> None:
     """The name is built from supervisor-owned values but is still checked."""
-    markers = _marker().MarkerDirectory(tmp_path / "markers")
+    markers = _directory(tmp_path)
 
     with pytest.raises(ValueError, match="marker name"):
         markers.path_for("../outside")
+
+
+def test_constructing_a_directory_touches_nothing_until_it_is_prepared(
+    tmp_path: Path,
+) -> None:
+    """Construction is a query on names: no directory is made, no file removed."""
+    root = tmp_path / "markers"
+    root.mkdir()
+    leftover = root / "1-g1"
+    leftover.write_text("probe\n", encoding="utf-8")
+
+    _marker().MarkerDirectory(root)
+    absent = _marker().MarkerDirectory(tmp_path / "absent")
+
+    assert leftover.exists(), "constructing never sweeps"
+    assert not (tmp_path / "absent").exists(), "constructing never creates"
+    absent.prepare()
+    assert ((tmp_path / "absent").stat().st_mode & 0o777) == 0o700, "owner only"

@@ -161,12 +161,22 @@ class RequestLabels:
     """Per-request evidence for cached groups composed through a shim."""
 
     def __init__(self, runtime_dir: Path) -> None:
-        """Prepare the shim root and the marker directory under ``runtime_dir``."""
+        """Name the shim root and marker directory under ``runtime_dir``.
+
+        Construction touches nothing on disk; call :meth:`start` before the
+        first request is composed.
+        """
         self._shims = runtime_dir / "shims"
         self._markers = MarkerDirectory(runtime_dir / "markers")
         self._groups: set[str] = set()
         self.fallbacks: dict[str, int] = {}
-        # Markers left by an earlier supervisor process belong to no live group.
+
+    def start(self) -> None:
+        """Create the marker directory and clear markers an earlier run left.
+
+        Markers left by an earlier supervisor process belong to no live group.
+        """
+        self._markers.prepare()
         self._markers.sweep()
 
     def plan(self, entry: Pending, argv: tuple[str, ...]) -> LabelPlan:

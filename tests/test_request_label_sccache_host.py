@@ -62,6 +62,7 @@ class _World:
             executable=shutil.which("sccache") or "sccache",
         )
         self.labels = RequestLabels(root / "runtime")
+        self.labels.start()
         _, self.env = self.backend.compose(("rustc",), self.env)
         self._clients: list[subprocess.Popen[bytes]] = []
         self._count = 0

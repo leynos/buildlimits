@@ -114,6 +114,7 @@ def _label_all(tmp_path: Path) -> dict[str, tuple[str, str]]:
         "unit.service", tmp_path / "sccache.sock", executable=str(sccache)
     )
     labels = RequestLabels(tmp_path / "runtime")
+    labels.start()
     read_end, write_end = os.pipe()
     state = recorder.Idle()
     with _owned_children() as children:

@@ -278,7 +278,9 @@ def _enable_request_labels(supervisor: Supervisor) -> None:
     """
     if supervisor.settings.cache_mode != "sccache":
         return
-    supervisor.groups.labels = RequestLabels(supervisor.settings.socket_path.parent)
+    labels = RequestLabels(supervisor.settings.socket_path.parent)
+    labels.start()
+    supervisor.groups.labels = labels
 
 
 def exists_or_unknown(path: Path) -> bool:

@@ -78,9 +78,12 @@ class MarkerDirectory:
     """A private directory of single-use request markers."""
 
     def __init__(self, root: Path) -> None:
-        """Create the directory, owner-only, if it does not exist."""
+        """Name the directory without touching the file system."""
         self._root = root
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def prepare(self) -> None:
+        """Create the directory, owner-only, if it does not exist."""
+        self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     def path_for(self, name: str) -> Path:
         """Return the marker path for ``name``.

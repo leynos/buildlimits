@@ -24,7 +24,9 @@ def _compiler(root: Path, name: str, basename: str = "rustc") -> Path:
 
 def _labels(tmp_path: Path) -> RequestLabels:
     """Build the labeller over a private runtime directory."""
-    return RequestLabels(tmp_path / "runtime")
+    labels = RequestLabels(tmp_path / "runtime")
+    labels.start()
+    return labels
 
 
 def test_a_concrete_rustc_is_replaced_by_its_shim(tmp_path: Path) -> None:
@@ -121,6 +123,7 @@ def test_a_failed_install_falls_back_instead_of_failing_the_build(
     runtime.mkdir()
     (runtime / "shims").write_text("a file where the directory should be")
     labels = RequestLabels(runtime)
+    labels.start()
 
     plan = labels.compose((str(compiler), "-vV"), {}, "g1")
 
@@ -203,3 +206,19 @@ def test_discarding_a_group_that_never_ran_removes_its_marker(tmp_path: Path) ->
 
     assert not marker.exists(), "the unused marker is removed without being read"
     assert labels.collect("g1", Exit(code=0)) is None, "and nothing is left to collect"
+
+
+def test_constructing_the_labels_deletes_nothing_until_they_start(
+    tmp_path: Path,
+) -> None:
+    """Sweeping is the supervisor's explicit start-up step, not a constructor effect."""
+    markers = tmp_path / "runtime" / "markers"
+    markers.mkdir(parents=True)
+    leftover = markers / "1-g1"
+    leftover.write_text("probe\n", encoding="utf-8")
+
+    labels = RequestLabels(tmp_path / "runtime")
+    assert leftover.exists(), "construction leaves an earlier run's marker alone"
+
+    labels.start()
+    assert not leftover.exists(), "start-up clears it"
