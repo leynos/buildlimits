@@ -441,6 +441,9 @@ Each module owns one decision. This table is the single module inventory.
 | `recover_client`, `recover_cli`                                                    | The recovery request and the `build-limits-recover` command                                                                                                                                                                                                                                                                                       |
 | `metrics*`, `journal`, `journal_native`                                            | Metric vocabulary, periodic gauge accumulator, native journal queries and reports                                                                                                                                                                                                                                                                 |
 | `journal_policy`                                                                   | Which supervisor lines are written, and at which syslog priority                                                                                                                                                                                                                                                                                  |
+| `journal_priority`                                                                 | The pure table of fault, recovery and archive states and the syslog priority each is written at; `metric_priority` reads it, and it reads no environment                                                                                                                                                                                          |
+| `journal_stream`                                                                   | Whether a stream is systemd's journal stream, and `line_prefix`, which turns a priority into the leading `<N>` only there                                                                                                                                                                                                                         |
+| `unit_faults`, `status_render_units`                                               | Failed `buildlimits-*` units and pending jobs read from the user manager through `busctl`, and their lines in the status text                                                                                                                                                                                                                     |
 | `outcome_vocabulary`                                                               | Closed cache-outcome and reading-reason vocabularies                                                                                                                                                                                                                                                                                              |
 | `outcome_stats`                                                                    | Pure parsing of supported sccache statistics into validated counters                                                                                                                                                                                                                                                                              |
 | `outcome_attribution`                                                              | Pure whole-window classification of labelled sccache counter windows                                                                                                                                                                                                                                                                              |
@@ -1412,6 +1415,25 @@ prefix, keeping the line visible rather than printing a literal `<7>`. The
 variable is the switch because `LogLevelMax=` on the user unit did not filter
 these lines under systemd 257. Anything an operator may need to act on keeps
 the default priority and is always written.
+
+### Fault priorities
+
+`journal_priority.RULES` is the one table of states and priorities (ADR 015).
+It is pure policy: `metric_priority` maps a validated native record to a
+`Priority`, and `journal_native` writes it as the record's `PRIORITY`. A
+diagnostic line takes its priority at its call site through
+`journal.log(priority=...)`; `journal_stream.line_prefix` turns that into a
+leading `<N>` only when the stream is systemd's journal stream, so a terminal
+or a file never shows it. Add a rule and its row in the users' guide table
+together: `tests/test_journal_metric_priority.py` fails when the table and the
+code differ, and when an event is neither ruled nor declared routine. A state
+that is routine on a busy host, such as a token held for a few seconds after a
+cancelled build, stays at info; only a state an operator should look for is a
+warning, and only one that needs them is an error.
+
+`unit_faults.read_units` asks the user manager for failed `buildlimits-*` units
+and pending jobs, never raises, and returns an error string instead; the status
+command adds its lines without changing the exit status.
 
 `request_observation.RequestObservation` bundles the places one request reports
 a terminal outcome: `metrics` is the failure-isolated emitter and `lines` is

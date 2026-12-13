@@ -12,15 +12,15 @@ verified XZ archives and applies the retention policy; it too is opt-in, and a
 host that writes none of its keys keeps the single-file store it has today. The
 same command also gains a `retain` subcommand that enforces retention without
 archiving sealed sources. The wheel still contains only `buildlimits`, and no
-existing threshold, configuration key, status document or metric field changes.
-The retention and archive keys are new and optional, and the report, state and
-metric additions are additive: `operation`, `clock_skew`,
-`clock_baseline_unreadable`, `clock_boot_state`, `sealed_replacing`,
-`baseline_written`, `markers_cleared`, `sealed_repair` and `stale_marker`, the
-`maintenance_state_written`, `maintenance_baseline_written` and
-`maintenance_markers_cleared` event fields, the `retention_run` event and the
-`last-retain.json` document. A reader that ignores the new fields sees the same
-values it did before.
+existing threshold, configuration key or metric field changes, and the status
+document only gains an additive `units` object (below). The retention and
+archive keys are new and optional, and the report, state and metric additions
+are additive: `operation`, `clock_skew`, `clock_baseline_unreadable`,
+`clock_boot_state`, `sealed_replacing`, `baseline_written`, `markers_cleared`,
+`sealed_repair` and `stale_marker`, the `maintenance_state_written`,
+`maintenance_baseline_written` and `maintenance_markers_cleared` event fields,
+the `retention_run` event and the `last-retain.json` document. A reader that
+ignores the new fields sees the same values it did before.
 
 The supervisor's journal does change. A plain line per admission and per clean
 finish is no longer written by default, and repeated drain successes are
@@ -49,22 +49,24 @@ behaviour is described under
 
 ## What changes
 
-| Area           | In 0.1.0                                          | In 0.2.0                                                                                                                             |
-| -------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Wheel contents | `buildlimits`                                     | `buildlimits` (unchanged)                                                                                                            |
-| Source tree    | `buildlimits/`, `tests/`                          | Adds `modelcheck/` and `models/`                                                                                                     |
-| Make targets   | Build, test, lint, release                        | Adds `fizzbee`, `model-fidelity`, `model-check` and `outcome-archive-bench`                                                          |
-| Command line   | `build-limits-*` scripts                          | Adds `python -m modelcheck check` and `drift`, and `build-limits-outcome-archive` with its `run`, `retain` and `inspect` subcommands |
-| Configuration  | Supervisor keys as documented                     | Adds optional `cache_outcomes_max_*` and `cache_outcomes_archive_*` keys                                                             |
-| Store layout   | One active `cache-outcomes.jsonl`                 | Adds sealed and archive segments when archiving is enabled                                                                           |
-| Dependencies   | Runtime and development set                       | Unchanged; the checker is an external pinned binary                                                                                  |
-| CI             | Pull-request and release                          | Adds a fidelity job per pull request and a nightly run                                                                               |
-| Journal lines  | One line per admission and per finish             | Routine lines only when requested                                                                                                    |
-| Drain release  | A token after verified stopped-and-empty only     | Attribution from the live compiler-tree count, with the stop proof kept for start-up and recovery                                    |
-| Drain progress | One `drain_progress` record per drain success     | Repeated successes summarized                                                                                                        |
-| Journal switch | None                                              | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                                                                    |
-| Prediction     | None                                              | Adds opt-in `predict-dataset` and `predict-benchmark`                                                                                |
-| OOM ranking    | A compile inherits its launcher's `oom_score_adj` | Raised to `compiler_oom_score_adj` (default 800) before release                                                                      |
+| Area             | In 0.1.0                                          | In 0.2.0                                                                                                                             |
+| ---------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Wheel contents   | `buildlimits`                                     | `buildlimits` (unchanged)                                                                                                            |
+| Source tree      | `buildlimits/`, `tests/`                          | Adds `modelcheck/` and `models/`                                                                                                     |
+| Make targets     | Build, test, lint, release                        | Adds `fizzbee`, `model-fidelity`, `model-check` and `outcome-archive-bench`                                                          |
+| Command line     | `build-limits-*` scripts                          | Adds `python -m modelcheck check` and `drift`, and `build-limits-outcome-archive` with its `run`, `retain` and `inspect` subcommands |
+| Configuration    | Supervisor keys as documented                     | Adds optional `cache_outcomes_max_*` and `cache_outcomes_archive_*` keys                                                             |
+| Store layout     | One active `cache-outcomes.jsonl`                 | Adds sealed and archive segments when archiving is enabled                                                                           |
+| Dependencies     | Runtime and development set                       | Unchanged; the checker is an external pinned binary                                                                                  |
+| CI               | Pull-request and release                          | Adds a fidelity job per pull request and a nightly run                                                                               |
+| Journal lines    | One line per admission and per finish             | Routine lines only when requested                                                                                                    |
+| Drain release    | A token after verified stopped-and-empty only     | Attribution from the live compiler-tree count, with the stop proof kept for start-up and recovery                                    |
+| Drain progress   | One `drain_progress` record per drain success     | Repeated successes summarized                                                                                                        |
+| Journal priority | Every record and line at priority 6               | Fault, recovery and archive states at warning, error or notice; see [Journal priorities](users-guide.md#journal-priorities)          |
+| Status units     | Supervisor state only                             | Adds failed `buildlimits-*` units and pending jobs (`units` in `--json`)                                                             |
+| Journal switch   | None                                              | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                                                                    |
+| Prediction       | None                                              | Adds opt-in `predict-dataset` and `predict-benchmark`                                                                                |
+| OOM ranking      | A compile inherits its launcher's `oom_score_adj` | Raised to `compiler_oom_score_adj` (default 800) before release                                                                      |
 
 _Table 1: What 0.2.0 adds._
 
