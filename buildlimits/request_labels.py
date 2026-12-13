@@ -253,11 +253,11 @@ class RequestLabels:
         if group_id not in self._groups:
             return None
         self._groups.discard(group_id)
-        marker = self._markers.read(f"{os.getpid()}-{group_id}", scope_unit(group_id))
+        marker = self._markers.take(f"{os.getpid()}-{group_id}", scope_unit(group_id))
         return RequestEvidence(exit=_exit_evidence(exit_), marker=marker)
 
     def discard(self, group_id: str) -> None:
         """Forget a group that never ran, removing any marker it was given."""
         if group_id in self._groups:
             self._groups.discard(group_id)
-            self._markers.read(f"{os.getpid()}-{group_id}", scope_unit(group_id))
+            self._markers.remove(f"{os.getpid()}-{group_id}")

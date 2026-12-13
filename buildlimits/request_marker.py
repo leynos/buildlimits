@@ -3,7 +3,8 @@
 A marker is a small text file with one line per compiler call the request's
 sccache made: ``probe`` for a hashing call and ``compile <cgroup>`` for the
 real compile. The supervisor reads it once, when the group's scope empties, and
-deletes it, so the directory holds at most one file per live group.
+removes it with :meth:`MarkerDirectory.take`, so the directory holds at most one
+file per live group.
 """
 
 import contextlib
@@ -100,24 +101,38 @@ class MarkerDirectory:
         return self._root / name
 
     def read(self, name: str, scope_unit: str) -> MarkerEvidence:
-        """Read, classify and remove one marker.
+        """Read and classify one marker, leaving the file in place.
 
         Returns
         -------
         MarkerEvidence
             ``unreported`` when the marker is missing or unreadable.
         """
-        path = self.path_for(name)
         try:
-            text = _read_bounded(path)
+            text = _read_bounded(self.path_for(name))
             # A cut marker may have lost the compile line, so what is left
             # cannot prove a hit.
             return "unreported" if text is None else parse_marker(text, scope_unit)
         except OSError:
             return "unreported"
+
+    def remove(self, name: str) -> None:
+        """Delete one marker, if it exists."""
+        with contextlib.suppress(OSError):
+            self.path_for(name).unlink()
+
+    def take(self, name: str, scope_unit: str) -> MarkerEvidence:
+        """Read, classify and then remove one marker, so it is used once.
+
+        Returns
+        -------
+        MarkerEvidence
+            The marker's evidence, as :meth:`read` would report it.
+        """
+        try:
+            return self.read(name, scope_unit)
         finally:
-            with contextlib.suppress(OSError):
-                path.unlink()
+            self.remove(name)
 
     def sweep(self) -> int:
         """Remove every marker an earlier process left behind.

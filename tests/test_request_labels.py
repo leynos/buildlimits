@@ -128,12 +128,18 @@ def test_a_failed_install_falls_back_instead_of_failing_the_build(
     assert labels.fallbacks == {"shim_unavailable": 1}, labels.fallbacks
 
 
+def _reported(tmp_path: Path, text: str) -> tuple[RequestLabels, Path]:
+    """Label group ``g1``, let its shim write ``text``, and return the marker."""
+    labels = _labels(tmp_path)
+    plan = labels.compose((str(_compiler(tmp_path, "stable")), "-vV"), {}, "g1")
+    marker = Path(plan.env["BUILD_LIMITS_REQUEST_MARKER"])
+    marker.write_text(text, encoding="utf-8")
+    return labels, marker
+
+
 def test_evidence_is_read_from_the_marker_and_the_exit(tmp_path: Path) -> None:
     """Probes alone with a clean exit are the evidence of a hit."""
-    compiler = _compiler(tmp_path, "stable")
-    labels = _labels(tmp_path)
-    plan = labels.compose((str(compiler), "-vV"), {}, "g1")
-    Path(plan.env["BUILD_LIMITS_REQUEST_MARKER"]).write_text("probe\nprobe\n")
+    labels, _marker = _reported(tmp_path, "probe\nprobe\n")
 
     evidence = labels.collect("g1", Exit(code=0))
 
@@ -187,3 +193,13 @@ def test_the_scope_unit_matches_the_one_the_groups_create() -> None:
     unit = scope_unit("g7")
 
     assert unit == f"buildlimits-{os.getpid()}-g7.scope", unit
+
+
+def test_discarding_a_group_that_never_ran_removes_its_marker(tmp_path: Path) -> None:
+    """A launch that failed leaves no marker behind, and no evidence to collect."""
+    labels, marker = _reported(tmp_path, "probe\n")
+
+    labels.discard("g1")
+
+    assert not marker.exists(), "the unused marker is removed without being read"
+    assert labels.collect("g1", Exit(code=0)) is None, "and nothing is left to collect"
