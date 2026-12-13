@@ -232,7 +232,8 @@ this branch and is recorded as the follow-up that decides a default flip. The
 reserved slot (D2) and wall-clock ageing (D1) stay deferred.
 
 Lessons: `config.py` and `admission.py` sat at the 400-line ceiling, so the
-change needed `config_keys` and `supervisor_accept` extractions first; budget
+change needed a `supervisor_accept` extraction first, and a mode-key extraction
+(`config_mode_keys` on main, which this branch adopted after rebasing); budget
 for that on any further setting. The outcome-store writer tests are sensitive
 to host load and failed intermittently here (see Artefacts).
 
