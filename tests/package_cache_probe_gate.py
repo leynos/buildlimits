@@ -16,7 +16,6 @@ import typing as typ
 from systemd_harness import wait_for
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     from pathlib import Path
 
 PARK_TIMEOUT_SECONDS = 120
@@ -57,7 +56,6 @@ class ParkedProbe:
     argv: tuple[str, ...]
     package_cache_held: bool
     package_cache_mutate_held: bool
-    cargo_stderr: str
 
     @property
     def is_version_query(self) -> bool:
@@ -116,7 +114,7 @@ class ProbeGate:
 
         gate = ProbeGate(tmp_path / "gate", sys.executable)
         environment["RUSTC_WRAPPER"] = str(gate.script)
-        probe = gate.wait_for_probe(cargo_home, lambda: stderr_text(), timeout=30)
+        probe = gate.wait_for_probe(cargo_home, timeout=30)
         gate.release(probe)
     """
 
@@ -138,7 +136,6 @@ class ProbeGate:
     def wait_for_probe(
         self,
         cargo_home: Path,
-        read_stderr: cabc.Callable[[], str],
         timeout: float,
     ) -> ParkedProbe | None:
         """Return the next newly parked probe, with Cargo's locks sampled.
@@ -147,8 +144,6 @@ class ProbeGate:
         ----------
         cargo_home : Path
             The isolated Cargo home whose lock files are sampled.
-        read_stderr : Callable[[], str]
-            Returns what Cargo has printed so far.
         timeout : float
             How long to wait for a probe to park.
 
@@ -169,7 +164,6 @@ class ProbeGate:
             package_cache_mutate_held=flock_is_held(
                 cargo_home / ".package-cache-mutate"
             ),
-            cargo_stderr=read_stderr(),
         )
 
     def release(self, probe: ParkedProbe) -> None:

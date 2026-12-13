@@ -56,10 +56,25 @@ def world(tmp_path: Path, cargo_path: Path) -> cabc.Iterator[CargoWorld]:
         yield build_world(tmp_path / "world", registry, cargo_path)
 
 
-def _probes_for(
-    world: CargoWorld, cargo_path: Path, name: str, manifest: Path
-) -> list[ParkedProbe]:
-    """Run one Cargo command to completion and return its parked probes."""
+class _Run(typ.NamedTuple):
+    """The probes one Cargo command parked and everything it finally printed."""
+
+    probes: list[ParkedProbe]
+    stderr: str
+
+
+def _run_cargo(world: CargoWorld, cargo_path: Path, name: str, manifest: Path) -> _Run:
+    """Run one Cargo command to completion and return its probes and stderr.
+
+    The stderr is the finished command's. A snapshot taken when a probe parks
+    can predate the background reader recording a message Cargo had already
+    written, so probes no longer carry one.
+
+    Returns
+    -------
+    _Run
+        The parked probes, in arrival order, and the final captured stderr.
+    """
     gate = make_gate(world)
     invocation = CargoInvocation(
         cargo=str(cargo_path),
@@ -72,7 +87,7 @@ def _probes_for(
         probes = park_probes(observed, gate, world.cargo_home)
         result = observed.finish(60)
     assert result.status == 0, result.stderr
-    return probes
+    return _Run(probes, result.stderr)
 
 
 def _queries(probes: list[ParkedProbe]) -> list[ParkedProbe]:
@@ -98,10 +113,11 @@ def test_fresh_resolution_runs_one_version_probe_under_the_lock(
     world: CargoWorld, cargo_path: Path, name: str
 ) -> None:
     """Without a ``Cargo.lock`` exactly one bare ``rustc -vV`` holds the lock."""
-    probes = _probes_for(world, cargo_path, name, world.unresolved)
+    run = _run_cargo(world, cargo_path, name, world.unresolved)
+    probes = run.probes
     held = [probe for probe in probes if probe.package_cache_held]
     assert [probe.argv[1:] for probe in held] == [("-vV",)], probes
-    assert "index" in held[0].cargo_stderr, "resolution had begun updating the index"
+    assert "index" in run.stderr, "resolution updated the registry index"
     assert not any(probe.package_cache_mutate_held for probe in _queries(probes)), (
         "no query probe sits inside .package-cache-mutate"
     )
@@ -112,7 +128,7 @@ def test_target_information_probe_never_holds_the_lock(
     world: CargoWorld, cargo_path: Path, name: str
 ) -> None:
     """The ``___`` probe that carries estate flags runs outside the lock."""
-    probes = _probes_for(world, cargo_path, name, world.unresolved)
+    probes = _run_cargo(world, cargo_path, name, world.unresolved).probes
     target_info = [probe for probe in probes if probe.is_target_info_query]
     assert target_info, "Cargo asked for target information"
     assert all("-Clink-arg=-fuse-ld=mold" in probe.argv for probe in target_info), (
@@ -128,7 +144,7 @@ def test_locked_project_runs_no_probe_under_the_lock(
     world: CargoWorld, cargo_path: Path, name: str
 ) -> None:
     """With a current ``Cargo.lock`` no probe holds either package lock."""
-    probes = _probes_for(world, cargo_path, name, world.locked)
+    probes = _run_cargo(world, cargo_path, name, world.locked).probes
     assert _queries(probes), "Cargo still probes the compiler"
     assert not any(probe.package_cache_held for probe in probes), probes
     assert not any(probe.package_cache_mutate_held for probe in _queries(probes)), (

@@ -184,7 +184,7 @@ def park_probes(
     probes: list[ParkedProbe] = []
     deadline = time.monotonic() + RUN_SECONDS
     while observed.process.poll() is None and time.monotonic() < deadline:
-        probe = gate.wait_for_probe(cargo_home, lambda: stderr_text(observed), 0.5)
+        probe = gate.wait_for_probe(cargo_home, 0.5)
         if probe is None:
             continue
         probes.append(probe)
