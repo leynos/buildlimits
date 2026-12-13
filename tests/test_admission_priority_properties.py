@@ -269,8 +269,16 @@ def test_the_oracle_rejects_a_selection_that_ignores_the_bound(
     """Seeded fault: without the guard, the log-derived oracle must fail."""
     monkeypatch.setattr(selection_module, "choose", _unbounded_choose)
 
+    # A must-fail oracle should not depend on a lucky search: derandomize makes
+    # Hypothesis replay the same examples, so a quiet host and a loaded one
+    # reach the fault alike.
     with pytest.raises(AssertionError, match="overtaken by"):
         run_machine(
             PriorityMachine,
-            settings=settings(max_examples=300, stateful_step_count=50, deadline=None),
+            settings=settings(
+                max_examples=300,
+                stateful_step_count=50,
+                deadline=None,
+                derandomize=True,
+            ),
         )
