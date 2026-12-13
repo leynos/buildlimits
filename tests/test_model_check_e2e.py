@@ -338,11 +338,12 @@ def test_controls_hold(records: dict[str, list[Record]], model: str) -> None:
     wrong reason, and the matrix would still be green. Naming the subject here
     makes a mistaken control a failing run rather than an extra passing row.
     """
-    for configuration, subject in CONTROLS[model].items():
+    for configuration, subjects in CONTROLS[model].items():
         rows = _of(records[model], configuration)
-        assert set(rows) == {subject}, (
-            f"{configuration} reported {sorted(rows)}, not only {subject}"
+        assert set(rows) == set(subjects), (
+            f"{configuration} reported {sorted(rows)}, not only {sorted(subjects)}"
         )
-        record = rows[subject]
-        assert record["met"] is True, record
-        assert record["verdict"] == "holds", record
+        for subject in subjects:
+            record = rows[subject]
+            assert record["met"] is True, record
+            assert record["verdict"] in {"holds", "reached"}, record

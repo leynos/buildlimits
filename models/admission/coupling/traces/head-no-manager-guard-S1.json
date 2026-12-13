@@ -21,6 +21,7 @@
     "stop_taken": false,
     "token_requested": false,
     "tracked_ahead": 0,
+    "tracked_bypassed": false,
     "tracked_cacheable": false,
     "tracked_request": "none"
   },
@@ -49,6 +50,7 @@
         "stop_taken": false,
         "token_requested": false,
         "tracked_ahead": 0,
+        "tracked_bypassed": false,
         "tracked_cacheable": false,
         "tracked_request": "none"
       }
@@ -77,6 +79,7 @@
         "stop_taken": true,
         "token_requested": false,
         "tracked_ahead": 0,
+        "tracked_bypassed": false,
         "tracked_cacheable": false,
         "tracked_request": "none"
       }

@@ -56,18 +56,25 @@ MUTANTS = {
 """Each mutant and the property it must still break."""
 
 CONTROLS = {
-    "coupling": {},
+    "coupling": {
+        "head-free-selection": ("S1", "S2", "L4a", "TrackedBypassed"),
+    },
     "transaction": {
-        "head-retention-idle-queue": "L1",
+        "head-retention-idle-queue": ("L1",),
     },
     "priority": {
-        "head-fifo": "L2",
+        "head-fifo": ("L2",),
     },
 }
-"""Each control and the property it must show still holds.
+"""Each control and the expectations it must show are met.
 
 A control disables the same mechanism a mutant does, but in an environment
-where the contract permits the result. ``head-retention-idle-queue`` keeps the
+where the contract permits the result. ``head-free-selection`` lifts the
+tracked request's first-in, first-out guard, so the coupling model grants
+either class at every arrival. It must keep the
+three safety properties and reach the probe that shows a request of the other
+class really went past the tracked one. It claims no liveness: see ADR 017.
+``head-retention-idle-queue`` keeps the
 token retained for ever while the queue empties between requests, which RFC
 0001 RC5 says is not a starvation failure, so L1 must hold. Without it the
 demand qualification would be prose with no run behind it. ``head-fifo`` sets

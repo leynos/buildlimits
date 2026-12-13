@@ -2385,6 +2385,18 @@ must still make queue progress. The model does not cover the classifier or
 wall-clock time; `tests/test_priority_class.py` and the Hypothesis machine in
 `tests/test_admission_priority_properties.py` carry those.
 
+The coupling half has a control for this change, `head-free-selection`. The
+tracked request is first-in, first-out among its class by default
+(`TRACKED_FIFO = True`), which the W2 liveness judgement needs. The control
+sets it to false, so either class may be granted at every arrival, and requires
+S1, S2 and L4a to hold with the probe `TrackedBypassed` reached. That is the
+evidence that the coupling and transaction models' safety properties, recovery
+included, hold under any selection policy; liveness is deliberately not claimed
+there, and ordinary-request progress comes from the priority half's L2 under Q3.
+[ADR 017](adrs/adr-0017-priority-admission-for-gating-compiles.md) states the
+argument and names the assertions it relies on. A control may now name several
+expectations in `tests/modelcheck_matrix.py`, which holds them as a tuple.
+
 `check` exits 0 when every configuration meets its expectations, 1 when one
 does not, and 2 when the tool itself failed; `--bounds` names the declared
 bound set, of which only `routine` exists today — any other value is refused

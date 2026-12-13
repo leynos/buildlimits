@@ -180,6 +180,48 @@ nothing in selection reads them.
   and queue progress (L2) and fails for the seeded fault that removes the
   bypass guard. See the developers' guide section on model checking.
 
+### Why the existing models carry over to the priority policy
+
+The coupling and transaction models were written for first-in, first-out
+admission, so the claim that they still hold under priority is an argument, not
+an assumption, and it rests on named assertions.
+
+- **Safety carries over by refinement.** The coupling model's
+  `head-free-selection` configuration lifts the tracked request's first-in,
+  first-out guard (`TRACKED_FIFO = false`), so either request class may be
+  granted at every token arrival, including ahead of the tracked request. Any
+  deterministic selection policy, `admission_priority = "gating"` among them,
+  is one resolution of that choice. S1 (no stop while cached work moves), S2
+  (token and queue accounting, which includes the detached-cache and
+  server-drain counts) and L4a (refusals) hold there, and the probe
+  `TrackedBypassed` shows that a request of the other class really did pass the
+  tracked one. The transaction model keeps no request classes, only the boolean
+  `queue_waiting`, so its S2, L1, L3 and L4b, which cover recovery, are
+  indifferent to which request takes a token. Recovery therefore does not
+  change.
+- **`head-free-selection` runs with two tokens, not three.** At three tokens
+  (136,732 states at 80 actions) its doubled-bound fixpoint comparison did not
+  finish in the checker's 600-second limit, so truncation could not be ruled
+  out. At two tokens it reaches 51,620 states and the comparison is stable
+  (51,620 at both bounds). Two tokens suffice because the incident still
+  retains one and leaves one free, so both classes compete for each freed
+  token, which is all the selection argument needs; no property read the third.
+  `ABNORMAL_LIMIT` stays at 2: lowering it would narrow the recovery coverage,
+  and recovery is one of the properties this control carries over. Every other
+  configuration keeps its bounds, and `head` still reaches 65,664 states.
+- **Liveness does not carry over by refinement**, because a refinement may
+  starve a class. `head-free-selection` claims safety only; its tracked request
+  may be passed over for ever, which is why the guard exists for the liveness
+  judgement. Progress of an ordinary request is proved separately by the
+  priority model: L2 holds under the bypass bound Q3 and weak fairness of token
+  arrival (F5) and group endings (F2), and the seeded faults that remove the
+  bound break both.
+- **What is not covered.** The priority model leaves out the cache and
+  recovery, and the coupling model leaves out the order within a class, so no
+  single run covers priority and the cache together. The argument above is what
+  joins them. If the coupling model ever gains a guard that constrains which
+  class is granted, `head-free-selection` must be re-read.
+
 ## References
 
 - [RFC 0001: FizzBee model of admission and recovery](../rfcs/rfc-0001-fizzbee-model-of-admission-and-recovery.md)
