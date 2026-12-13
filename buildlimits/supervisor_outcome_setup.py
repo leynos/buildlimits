@@ -35,6 +35,7 @@ if typ.TYPE_CHECKING:
     )
     from buildlimits.outcome_request_label import RequestEvidence
     from buildlimits.pending_request import Pending
+    from buildlimits.request_labels import LabelSource
     from buildlimits.supervisor import Supervisor
 
 OUTCOME_CLOSE_SECONDS = 1.0
@@ -242,23 +243,37 @@ class OutcomeShellPort(typ.Protocol):
         """Release all optional resources within the supplied bound."""
 
 
-def build_shell(supervisor: Supervisor) -> OutcomeShellPort:
+class OutcomeWiring(typ.NamedTuple):
+    """What the supervisor installs once outcome recording is configured.
+
+    The caller assigns both members, so every effect on the supervisor is
+    visible where :func:`build_shell` is called.
+    """
+
+    shell: OutcomeShellPort
+    labels: LabelSource
+
+
+def build_shell(supervisor: Supervisor) -> OutcomeWiring:
     """Create resource-owning collaborators only for explicit record mode.
 
     Returns
     -------
-    OutcomeShellPort
-        An active, null, or fail-closed shell for the configured mode.
+    OutcomeWiring
+        The active, null or fail-closed shell for the configured mode, and the
+        label source its groups must use; ``NO_LABELS`` unless requests are
+        labelled.
     """
     if supervisor.settings.cache_outcomes != "record":
-        return NullOutcomeShell()
+        return OutcomeWiring(NullOutcomeShell(), NO_LABELS)
     try:
+        from buildlimits.supervisor_outcomes import OutcomeDependencies as ShellPorts
         from buildlimits.supervisor_outcomes import OutcomeShell
 
-        _enable_request_labels(supervisor)
-        return OutcomeShell(supervisor)
+        labels = _request_labels(supervisor)
+        shell = OutcomeShell(supervisor, dependencies=ShellPorts(labels=labels))
+        return OutcomeWiring(shell, labels)
     except Exception:  # ruff: ignore[blind-except] - recorder construction must not block supervisor startup.
-        supervisor.groups.labels = NO_LABELS
         with contextlib.suppress(Exception):
             log("cache outcome recorder disabled during initialization")
         with contextlib.suppress(Exception):
@@ -267,20 +282,25 @@ def build_shell(supervisor: Supervisor) -> OutcomeShellPort:
                 outcome_reason="recorder_disabled",
                 readings_failed=1,
             )
-        return FailedOutcomeShell()
+        return OutcomeWiring(FailedOutcomeShell(), NO_LABELS)
 
 
-def _enable_request_labels(supervisor: Supervisor) -> None:
-    """Route sccache requests through their shim while recording is on.
+def _request_labels(supervisor: Supervisor) -> LabelSource:
+    """Start the label source for sccache recording; any other mode has none.
 
     Only the sccache backend runs a compiler through a shim, so any other
     mode keeps the counter window for every request.
+
+    Returns
+    -------
+    LabelSource
+        A started :class:`RequestLabels`, or ``NO_LABELS``.
     """
     if supervisor.settings.cache_mode != "sccache":
-        return
+        return NO_LABELS
     labels = RequestLabels(supervisor.settings.socket_path.parent)
     labels.start()
-    supervisor.groups.labels = labels
+    return labels
 
 
 def exists_or_unknown(path: Path) -> bool:

@@ -133,7 +133,7 @@ class OutcomeShell:
             supervisor.metrics, supervisor.tracer
         )
         self._counters = outcome_shell_stats.OutcomeCounters(
-            label_fallbacks=supervisor.groups.labels.fallbacks
+            label_fallbacks=dependencies.labels.fallbacks
         )
         self._next_gate_at = 0.0
         self._disabled = False
