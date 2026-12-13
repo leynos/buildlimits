@@ -67,11 +67,11 @@ def record(
     """Attach the measured lock-wait evidence to JUnit output."""
 
     def attach(prefix: str, outcome: KnockOn) -> None:
-        """Record the held probe, the waiter's blocked time and the pool state."""
+        """Record the held probe, the waiter's exit time and the pool state."""
         record_property(f"{prefix}_held_probe", " ".join(outcome.held_probe.argv))
         record_property(
-            f"{prefix}_waiter_blocked_seconds",
-            f"{outcome.waiter_blocked_seconds:.3f}",
+            f"{prefix}_waiter_exit_seconds",
+            f"{outcome.waiter_exit_seconds:.3f}",
         )
         status = outcome.pool_status
         record_property(
@@ -93,8 +93,8 @@ def test_admitted_probe_blocks_a_second_cargo_behind_the_full_pool(
     assert not outcome.both_finished_while_pool_held, "the waiter was not delayed"
     assert status["queued"], f"the probe should be queued: {status}"
     assert status["held"] == 1, f"the pool should stay full: {status}"
-    assert outcome.waiter_blocked_seconds >= CONTROL_DWELL_SECONDS, (
-        "the waiter outlasted the queue wait"
+    assert outcome.waiter_exit_seconds >= CONTROL_DWELL_SECONDS, (
+        "the waiter, timed to its own exit, outlasted the queue wait"
     )
     assert outcome.holder.status == 0, outcome.holder.stderr
     assert outcome.waiter.status == 0, outcome.waiter.stderr

@@ -9,6 +9,7 @@ the pool is still full (issue #115).
 """
 
 import dataclasses as dc
+import threading
 import time
 import typing as typ
 
@@ -77,7 +78,66 @@ class KnockOn:
     pool_status: dict[str, typ.Any]
     holder: ProcessResult
     waiter: ProcessResult
-    waiter_blocked_seconds: float
+    waiter_exit_seconds: float
+    """Release to the waiter's exit: an upper bound on its lock wait.
+
+    The clock stops when the process exits, independently of when anything
+    collects its result. The waiter still fetches after it takes the lock, so
+    this is never the lock wait itself.
+    """
+
+
+class _Waitable(typ.Protocol):
+    """Anything with a blocking ``wait``, as a ``Popen`` has."""
+
+    def wait(self) -> int:
+        """Block until the process exits and return its status."""
+        ...
+
+
+class ExitClock:
+    """Record when a process exits, whatever else is slow to look.
+
+    ``ObservedProcess.finish`` reads the clock after the process exits, after
+    its stderr reader joins and, in a sequence of ``finish`` calls, after the
+    earlier ones return. A waiter's duration taken there carries all of that
+    delay. A thread parked in ``wait`` stamps the exit as it happens.
+    """
+
+    def __init__(self, process: _Waitable) -> None:
+        """Start waiting for ``process`` to exit."""
+        self._ended = 0.0
+        self._exited = threading.Event()
+        threading.Thread(target=self._wait, args=(process,), daemon=True).start()
+
+    def _wait(self, process: _Waitable) -> None:
+        """Stamp the monotonic time at which the process exits."""
+        process.wait()
+        self._ended = time.monotonic()
+        self._exited.set()
+
+    def ended_at(self, timeout: float) -> float:
+        """Return the monotonic time the process exited.
+
+        Parameters
+        ----------
+        timeout : float
+            Longest to wait for the exit, in seconds.
+
+        Returns
+        -------
+        float
+            The monotonic time stamped when the process exited.
+
+        Raises
+        ------
+        RuntimeError
+            If the process has not exited within ``timeout``.
+        """
+        if not self._exited.wait(timeout):
+            msg = "the process had not exited when its exit time was read"
+            raise RuntimeError(msg)
+        return self._ended
 
 
 def install_unexempted_adapter(harness: Harness, python: str) -> Path:
@@ -203,6 +263,22 @@ def start_blocked_waiter(rig: Rig) -> ObservedProcess:
     return waiter
 
 
+def _drain(
+    commands: tuple[ObservedProcess, ObservedProcess],
+    barriers: list[typ.Any],
+) -> tuple[ProcessResult, ProcessResult]:
+    """Finish both commands in order, then let the pool's barriers end.
+
+    Returns
+    -------
+    tuple[ProcessResult, ProcessResult]
+        The results, in the order the commands were given.
+    """
+    results = tuple(command.finish(FINISH_SECONDS) for command in commands)
+    finish_barriers(barriers)
+    return results[0], results[1]
+
+
 def run_knock_on(rig: Rig, dwell: float) -> KnockOn:
     """Hold the pool, block a waiter on the lock, then release the holder's probe.
 
@@ -222,6 +298,7 @@ def run_knock_on(rig: Rig, dwell: float) -> KnockOn:
     holder, held_probe = park_lock_holder(rig)
     release, barriers = hold_pool(rig.owned, rig.harness)
     waiter = start_blocked_waiter(rig)
+    waiter_exit = ExitClock(waiter.process)
     released_at = time.monotonic()
     rig.gate.release(held_probe)
     both_finished = wait_for(
@@ -230,14 +307,12 @@ def run_knock_on(rig: Rig, dwell: float) -> KnockOn:
     )
     pool_status = rig.harness.status()
     release.touch()
-    holder_result = holder.finish(FINISH_SECONDS)
-    waiter_result = waiter.finish(FINISH_SECONDS)
-    finish_barriers(barriers)
+    results = _drain((holder, waiter), barriers)
     return KnockOn(
         held_probe=held_probe,
         both_finished_while_pool_held=both_finished,
         pool_status=pool_status,
-        holder=holder_result,
-        waiter=waiter_result,
-        waiter_blocked_seconds=waiter_result.ended - released_at,
+        holder=results[0],
+        waiter=results[1],
+        waiter_exit_seconds=waiter_exit.ended_at(FINISH_SECONDS) - released_at,
     )
