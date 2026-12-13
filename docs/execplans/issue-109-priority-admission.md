@@ -481,9 +481,8 @@ the default is off and nothing persistent changes.
 
 ## Artefacts and notes
 
-- Model check: `make model-check` (with `TMPDIR=/tmp`, because
-  `tests/test_fizzbee_fixtures.py` normalizes only `Logs at /tmp/`) passes 37
-  tests; the priority matrix meets 11 expectations, 0 unmet.
+- Model check: `make model-check` passes 37 tests; the priority matrix meets
+  11 expectations, 0 unmet.
 - Gates: `make check-fmt lint typecheck markdownlint nixie` pass. `make test`
   passes everything except an intermittent set of outcome-store writer tests
   (`the writer left N fixture rows unanswered`,
