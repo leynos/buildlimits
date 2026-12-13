@@ -6,7 +6,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from admission_drain_helpers import watch_recovery_action
+from admission_drain_helpers import release_after_settle, watch_recovery_action
 from cache_recovery_helpers import fixture_cgroup
 from test_ports import FakeRunner
 
@@ -150,7 +150,7 @@ def test_an_unknown_load_holds_the_server_drain_token() -> None:
 def test_a_live_idle_server_returns_the_server_drain_token() -> None:
     """No visible compiler tree leaves nothing for the retained token to cover."""
     watch = _watch(FakeServer(load=0), _draining(b"a"))
-    assert watch.release_drained_tokens() == [ReturnToken(b"a")], (
+    assert release_after_settle(watch) == [ReturnToken(b"a")], (
         "an idle server no longer holds the ended group's work"
     )
     assert watch.admission.tokens_held() == 0, "the token returns to the pool"
@@ -259,13 +259,14 @@ def test_repeated_query_faults_are_bounded_then_a_live_reading_releases(
         assert not watch.release_drained_tokens(), "backoff keeps unknown work covered"
     assert server.drain_queries == 8, "same-clock ticks cannot flood the manager"
 
-    now[0] = 30.0
     server.load = 0
-    assert watch.release_drained_tokens() == [ReturnToken(b"a")], (
+    assert release_after_settle(watch, at=30.0) == [ReturnToken(b"a")], (
         "a recovered manager now reads an idle server and returns the token"
     )
     assert watch.admission.tokens_held() == 0, "the live idle reading is attribution"
-    assert server.drain_queries == 9, "the next bounded retry observes recovery"
+    assert server.drain_queries == 10, (
+        "the next bounded retry observes recovery and one more settles it"
+    )
     assert watch.drain.action_kind is None, "a successful reading clears the action"
     assert watch.drain_fault is None, "a successful reading clears the fault"
 
@@ -320,7 +321,7 @@ def test_a_live_idle_cache_returns_its_token(
     fixture_cgroup(tmp_path, monkeypatch)
     server = _scripted(LIVE)
     watch = ServerWatch(server, _draining(b"a"), "sccache", server)
-    assert watch.release_drained_tokens() == [ReturnToken(b"a")], (
+    assert release_after_settle(watch) == [ReturnToken(b"a")], (
         "no visible compiler tree leaves nothing for the token to cover"
     )
     assert watch.drain_fault_kind is None, "a successful reading clears the kind"

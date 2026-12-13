@@ -12,7 +12,7 @@ import typing as typ
 import pytest
 from drain_fault_helpers import Journal
 
-from buildlimits import drain_faults, drain_status, server_drain
+from buildlimits import drain_faults, drain_status, server_drain, server_release
 from buildlimits.admission import Group, GroupState, ReturnToken
 from buildlimits.admission_state import Counts
 from buildlimits.cache_backend import DrainObservation, LiveCacheWorkError
@@ -156,13 +156,25 @@ def _drained(group_id: str, token: bytes) -> Group:
     return Group(group_id, 1, token, True, state=GroupState.SERVER_DRAIN)
 
 
+def _settled(ledger: FakeLedger, now: float) -> server_drain.DrainState:
+    """Start a drain state in which every waiting group has already settled."""
+    # These tests cover the seams; test_server_drain_settle covers the timing.
+    began = now - server_release.RELEASE_SETTLE_SECONDS
+    drained = [
+        key
+        for key, group in ledger.held.items()
+        if group.state is GroupState.SERVER_DRAIN
+    ]
+    return server_drain.DrainState(settling_since=dict.fromkeys(drained, began))
+
+
 def _release(
     fakes: Fakes,
     probe: FakeProbe,
     *,
     ledger: FakeLedger | None = None,
 ) -> list[Effect]:
-    """Drive one command over the fakes and return its effects.
+    """Drive one command over the fakes, past the settle period, for its effects.
 
     Parameters
     ----------
@@ -181,7 +193,7 @@ def _release(
     if ledger is None:
         ledger = FakeLedger({"g1": _drained("g1", b"a")})
     return server_drain.release_drained_tokens(
-        server_drain.DrainState(), fakes.ports(probe, ledger)
+        _settled(ledger, fakes.now[0]), fakes.ports(probe, ledger)
     )
 
 

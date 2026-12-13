@@ -19,7 +19,7 @@ from cache_recovery_scenarios import (
     status_recovery,
 )
 
-from buildlimits import status
+from buildlimits import server_release, status
 from buildlimits.status_render import render
 
 if typ.TYPE_CHECKING:
@@ -86,6 +86,8 @@ def test_a_partial_release_restarts_the_stale_proof(
     """A released older drain cannot lend its age to the groups that remain."""
     harness = recovery_harnesses.build(mode="starved", slots=2)
     supervisor = harness.supervisor
+    # The settle period is timed on the watch's clock, so drive it by hand.
+    supervisor.server.clock = lambda: harness.now
     hold_drained_group(supervisor, "g1")
     hold_drained_group(supervisor, "g2")
     supervisor.admission.groups["g1"].token = b"a"
@@ -96,6 +98,10 @@ def test_a_partial_release_restarts_the_stale_proof(
     harness.advance(100.0)
     harness.cache.visible_roots = 1
     harness.tick()
+    # The fall must hold for the settle period before g1's token returns.
+    harness.advance(server_release.RELEASE_SETTLE_SECONDS)
+    harness.tick()
+    assert supervisor.admission.counts().server_drain == 1, "g1's token returned"
 
     assert status_recovery(harness)["opens_in"] == pytest.approx(300.0), (
         "the remaining group's age starts at the release"
@@ -112,6 +118,8 @@ def test_a_complete_release_restarts_the_stale_proof(
     """A drain that arrives after a full release starts its own age."""
     harness = recovery_harnesses.build(mode="starved", slots=3)
     supervisor = harness.supervisor
+    # The settle period is timed on the watch's clock, so drive it by hand.
+    supervisor.server.clock = lambda: harness.now
     hold_drained_group(supervisor, "g1")
     supervisor.admission.groups["g1"].token = b"a"
     queue_request(supervisor)
@@ -120,7 +128,11 @@ def test_a_complete_release_restarts_the_stale_proof(
     harness.advance(100.0)
     harness.cache.visible_roots = 0
     # Apply the release without a recovery tick: the idle observation would
-    # reset the age itself and hide whether the release branch does.
+    # reset the age itself and hide whether the release branch does. The
+    # first reading starts the settle period and the second, once it has
+    # passed, releases.
+    supervisor._apply(supervisor.server.release_drained_tokens())
+    harness.advance(server_release.RELEASE_SETTLE_SECONDS)
     supervisor._apply(supervisor.server.release_drained_tokens())
     assert supervisor.admission.counts().server_drain == 0, "the drain returned"
 
