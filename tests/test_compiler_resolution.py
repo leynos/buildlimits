@@ -68,7 +68,7 @@ def test_a_concrete_compiler_is_returned_without_running_anything(
         (compiler, "--crate-name", "x"), {}, str(tmp_path), run=runner
     )
 
-    assert found == compiler, "an absolute concrete compiler is already resolved"
+    assert found == _resolution().Resolved(compiler), "already resolved"
     assert not runner.calls, "no process was started"
 
 
@@ -83,7 +83,8 @@ def test_a_proxy_resolves_through_its_own_sysroot_query(tmp_path: Path) -> None:
         (str(proxy), "--crate-name", "x"), env, str(tmp_path), run=runner
     )
 
-    assert found == str(toolchain / "bin" / "rustc"), "the sysroot's own rustc"
+    resolved = _resolution().Resolved(str(toolchain / "bin" / "rustc"))
+    assert found == resolved, "the sysroot's own rustc"
     ((command, options),) = runner.calls
     assert command == [str(proxy), "--print", "sysroot"], command
     assert options["env"] == env, "rustup sees the request's own environment"
@@ -91,13 +92,17 @@ def test_a_proxy_resolves_through_its_own_sysroot_query(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("stdout", "returncode"),
-    [("", 0), ("/no/such/sysroot\n", 0), ("junk", 1)],
+    ("stdout", "returncode", "reason"),
+    [
+        ("", 0, "proxy_unanswered"),
+        ("junk", 1, "proxy_unanswered"),
+        ("/no/such/sysroot\n", 0, "proxy_answer_unusable"),
+    ],
 )
-def test_a_failed_resolution_yields_no_compiler(
-    stdout: str, returncode: int, tmp_path: Path
+def test_a_failed_resolution_names_why_it_failed(
+    stdout: str, returncode: int, reason: str, tmp_path: Path
 ) -> None:
-    """A failure never falls back to wrapping the proxy."""
+    """A failure never falls back to wrapping the proxy, and says which kind."""
     proxy = _proxy(tmp_path)
 
     found = _resolution().concrete_compiler(
@@ -107,7 +112,33 @@ def test_a_failed_resolution_yields_no_compiler(
         run=_Runner(stdout=stdout, returncode=returncode),
     )
 
-    assert found is None, "the request is left to the counter window"
+    assert found == _resolution().Unresolved(reason), "the request is left to a window"
+
+
+def test_a_proxy_that_cannot_be_run_is_unanswered(tmp_path: Path) -> None:
+    """A runner that fails to start is reported, not raised."""
+    proxy = _proxy(tmp_path)
+
+    def broken(*_args: object, **_kwargs: object) -> typ.NoReturn:
+        """Fail as a runner does when the proxy cannot be started."""
+        message = "no such file"
+        raise FileNotFoundError(message)
+
+    found = _resolution().concrete_compiler(
+        (str(proxy), "-vV"), {}, str(tmp_path), run=broken
+    )
+
+    assert found == _resolution().Unresolved("proxy_unanswered"), found
+
+
+def test_a_compiler_that_cannot_be_found_has_a_named_reason(tmp_path: Path) -> None:
+    """No argv, or a name nothing on PATH answers to, is ``no_compiler``."""
+    for argv in ((), ("no-such-rustc-anywhere", "-vV")):
+        found = _resolution().concrete_compiler(
+            argv, {"PATH": "/no/such"}, str(tmp_path), run=_Runner()
+        )
+
+        assert found == _resolution().Unresolved("no_compiler"), (argv, found)
 
 
 def test_an_explicit_toolchain_argument_is_not_resolved(tmp_path: Path) -> None:
@@ -119,7 +150,7 @@ def test_an_explicit_toolchain_argument_is_not_resolved(tmp_path: Path) -> None:
         (str(proxy), "+nightly", "-vV"), {}, str(tmp_path), run=runner
     )
 
-    assert found is None, "left to the fallback with a closed reason"
+    assert found == _resolution().Unresolved("toolchain_argument"), "a named reason"
     assert not runner.calls, "and nothing was run"
 
 
@@ -132,17 +163,18 @@ def test_a_bare_name_is_looked_up_on_the_request_path(tmp_path: Path) -> None:
         ("rustc", "-vV"), env, str(tmp_path), run=_Runner()
     )
 
-    assert found == str(toolchain / "bin" / "rustc"), "the concrete compiler on PATH"
+    resolved = _resolution().Resolved(str(toolchain / "bin" / "rustc"))
+    assert found == resolved, "the concrete compiler on PATH"
 
 
-def test_request_environment_names_the_compiler_for_the_supervisor(
+def test_prepare_request_environment_names_the_compiler_for_the_supervisor(
     tmp_path: Path,
 ) -> None:
     """The answer travels in the request environment, leaving argv untouched."""
     toolchain = _toolchain(tmp_path, "stable")
     proxy = _proxy(tmp_path)
 
-    env = _resolution().request_environment(
+    env = _resolution().prepare_request_environment(
         (str(proxy), "-vV"),
         {"PATH": "/usr/bin"},
         str(tmp_path),
@@ -153,11 +185,11 @@ def test_request_environment_names_the_compiler_for_the_supervisor(
     assert env["PATH"] == "/usr/bin", "the rest of the environment is unchanged"
 
 
-def test_request_environment_drops_a_stale_caller_value(tmp_path: Path) -> None:
+def test_prepare_request_environment_drops_a_stale_caller_value(tmp_path: Path) -> None:
     """A caller cannot name the compiler the supervisor will wrap."""
     proxy = _proxy(tmp_path)
 
-    env = _resolution().request_environment(
+    env = _resolution().prepare_request_environment(
         (str(proxy), "-vV"),
         {"BUILD_LIMITS_COMPILER": "/evil/rustc"},
         str(tmp_path),
@@ -179,7 +211,7 @@ def test_resolving_a_proxy_keeps_rustups_loader_path_repair(tmp_path: Path) -> N
     (toolchain / "lib" / "librustc_driver-abc.so").write_bytes(b"")
     proxy = _proxy(tmp_path)
 
-    env = _resolution().request_environment(
+    env = _resolution().prepare_request_environment(
         (str(proxy), "-vV"),
         {"PATH": "/usr/bin", "LD_LIBRARY_PATH": "/poisoned"},
         str(tmp_path),

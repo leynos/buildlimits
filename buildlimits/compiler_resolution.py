@@ -9,6 +9,7 @@ answer. The answer travels in the request environment, leaving ``argv`` and
 therefore every request identity untouched.
 """
 
+import dataclasses as dc
 import os
 import shutil
 
@@ -29,6 +30,32 @@ COMPILER_VARIABLE = "BUILD_LIMITS_COMPILER"
 RESOLUTION_TIMEOUT_SECONDS = 10.0
 
 type Runner = cabc.Callable[..., subprocess.CompletedProcess[str]]
+
+type ResolutionFailure = typ.Literal[
+    "no_compiler", "toolchain_argument", "proxy_unanswered", "proxy_answer_unusable"
+]
+"""Why no concrete compiler could be named: nothing to run, an explicit
+``+toolchain``, a proxy that did not answer, or an answer that is not a usable
+non-proxy compiler."""
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Resolved:
+    """A concrete compiler was named."""
+
+    path: str
+    """The compiler's path, absolute unless the caller's own was relative."""
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Unresolved:
+    """No concrete compiler could be named, for a known reason."""
+
+    reason: ResolutionFailure
+    """The closed reason, so a caller never has to guess from an empty value."""
+
+
+type Resolution = Resolved | Unresolved
 
 
 def _locate(program: str, env: cabc.Mapping[str, str], cwd: str) -> Path | None:
@@ -52,8 +79,8 @@ def concrete_compiler(
     cwd: str,
     *,
     run: Runner = subprocess.run,
-) -> str | None:
-    """Return the concrete compiler a request would run, or ``None``.
+) -> Resolution:
+    """Name the concrete compiler a request would run, or say why not.
 
     A concrete compiler is returned as found, with no process started. A proxy
     is asked for its sysroot, with the request's own environment and working
@@ -74,35 +101,36 @@ def concrete_compiler(
 
     Returns
     -------
-    str | None
-        The concrete compiler's absolute path, or ``None`` when it cannot be
-        determined.
+    Resolution
+        :class:`Resolved` with the concrete compiler's path, or
+        :class:`Unresolved` with the closed reason it could not be determined.
 
     Examples
     --------
     ``concrete_compiler(("/tc/bin/rustc", "-vV"), {}, "/")`` is
-    ``"/tc/bin/rustc"`` for an existing concrete compiler.
+    ``Resolved("/tc/bin/rustc")`` for an existing concrete compiler.
     """
     path = _locate(argv[0], env, cwd) if argv else None
     if path is None:
-        return None
+        return Unresolved("no_compiler")
     if not is_rustup_proxy(path):
-        return str(path)
+        return Resolved(str(path))
     if len(argv) > 1 and argv[1].startswith("+"):
-        return None
+        return Unresolved("toolchain_argument")
     return _ask_proxy(path, env, cwd, run)
 
 
 def _ask_proxy(
     proxy: Path, env: cabc.Mapping[str, str], cwd: str, run: Runner
-) -> str | None:
+) -> Resolution:
     """Ask a proxy for its sysroot and return that sysroot's compiler.
 
     Returns
     -------
-    str | None
-        The concrete compiler, or ``None`` when the proxy cannot say or its
-        answer is not an executable, non-proxy file.
+    Resolution
+        The concrete compiler, ``proxy_unanswered`` when the proxy cannot say,
+        or ``proxy_answer_unusable`` when its answer is not an executable,
+        non-proxy file.
     """
     try:
         completed = run(
@@ -115,14 +143,16 @@ def _ask_proxy(
             timeout=RESOLUTION_TIMEOUT_SECONDS,
         )
     except OSError, subprocess.SubprocessError:
-        return None
+        return Unresolved("proxy_unanswered")
     lines = completed.stdout.strip().splitlines() if completed.returncode == 0 else []
     if not lines:
-        return None
+        return Unresolved("proxy_unanswered")
     candidate = Path(lines[-1].strip()) / "bin" / proxy.name
     if not (candidate.is_file() and _is_executable(candidate)):
-        return None
-    return None if is_rustup_proxy(candidate) else str(candidate)
+        return Unresolved("proxy_answer_unusable")
+    if is_rustup_proxy(candidate):
+        return Unresolved("proxy_answer_unusable")
+    return Resolved(str(candidate))
 
 
 def _is_executable(path: Path) -> bool:
@@ -136,17 +166,19 @@ def _is_executable(path: Path) -> bool:
     return os.access(path, os.X_OK)
 
 
-def request_environment(
+def prepare_request_environment(
     argv: cabc.Sequence[str],
     env: cabc.Mapping[str, str],
     cwd: str,
     *,
     run: Runner = subprocess.run,
 ) -> dict[str, str]:
-    """Return the environment to send, naming the concrete compiler if it moved.
+    """Run the resolution and return the environment to send with the request.
 
-    Any caller-supplied value is dropped first: only this function's own answer
-    may name the compiler the supervisor wraps.
+    Resolving may start the rustup proxy, which is why this is named for what it
+    does rather than as a query. The environment names the concrete compiler if
+    it moved. Any caller-supplied value is dropped first: only this function's
+    own answer may name the compiler the supervisor wraps.
 
     Parameters
     ----------
@@ -168,10 +200,10 @@ def request_environment(
     """
     sent = {name: value for name, value in env.items() if name != COMPILER_VARIABLE}
     found = concrete_compiler(argv, sent, cwd, run=run)
-    if found is not None and found != argv[0]:
-        sent[COMPILER_VARIABLE] = found
+    if isinstance(found, Resolved) and found.path != argv[0]:
+        sent[COMPILER_VARIABLE] = found.path
         # Rustup prepends the toolchain's lib directory to a poisoned loader
         # path; the shim runs the concrete compiler directly, so it must
         # arrive already repaired.
-        sent = toolchain_environment((found, *argv[1:]), sent, cwd)
+        sent = toolchain_environment((found.path, *argv[1:]), sent, cwd)
     return sent

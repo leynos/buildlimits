@@ -31,7 +31,7 @@ from buildlimits.adapter_replies import next_reply as _next_reply
 from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce as _reproduce
 from buildlimits.adapter_signals import observe_signals
-from buildlimits.compiler_resolution import request_environment
+from buildlimits.compiler_resolution import prepare_request_environment
 from buildlimits.framing import DescriptorSendPressureError
 from buildlimits.groups import compiler_argv
 from buildlimits.heartbeat import (
@@ -335,7 +335,7 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
             # The supervisor wraps a concrete compiler, never a rustup proxy
             # (ADR 014 D2); only the adapter can ask the proxy in the
             # caller's own directory and environment.
-            env = request_environment(compiler_argv(tuple(argv)), env, cwd)
+            env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
         return run(Invocation(argv, cacheable, env))
     except (
         AdapterError,

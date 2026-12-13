@@ -26,7 +26,7 @@ def test_a_cacheable_request_carries_the_resolved_compiler(
     captured = _capture_runs(monkeypatch)
     monkeypatch.setattr(
         adapter,
-        "request_environment",
+        "prepare_request_environment",
         lambda argv, env, cwd, **_k: {**env, "BUILD_LIMITS_COMPILER": "/tc/bin/rustc"},
     )
     monkeypatch.chdir(tmp_path)
@@ -44,7 +44,7 @@ def test_an_uncacheable_request_is_not_resolved(
     captured = _capture_runs(monkeypatch)
     monkeypatch.setattr(
         adapter,
-        "request_environment",
+        "prepare_request_environment",
         lambda *_a, **_k: pytest.fail("an uncacheable request must not be resolved"),
     )
     monkeypatch.chdir(tmp_path)
@@ -63,7 +63,7 @@ def test_a_cache_layer_is_stripped_before_the_compiler_is_resolved(
     seen: list[tuple[str, ...]] = []
     monkeypatch.setattr(
         adapter,
-        "request_environment",
+        "prepare_request_environment",
         lambda argv, env, cwd, **_k: seen.append(tuple(argv)) or dict(env),
     )
     monkeypatch.chdir(tmp_path)
