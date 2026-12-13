@@ -371,12 +371,16 @@ def _transitions(records: cabc.Sequence[Record]) -> dict[str, object]:
         ),
         "pool_failures": counts_by(of_event(records, "pool_failure"), "operation"),
         "health": counts_by(of_event(records, "health_changed"), "health"),
+        "oom_rank_failures": counts_by(
+            of_event(records, "oom_rank_failure"), "oom_rank_reason"
+        ),
         "reachability_transitions": events["cache_reachability"],
         "cache_load_unknown_transitions": events["cache_load_unknown"],
         "pool_failure_count": events["pool_failure"],
         "health_transitions": events["health_changed"],
         "supervisor_starts": events["supervisor_started"],
         "internal_errors": events["internal_error"],
+        "oom_rank_failure_count": events["oom_rank_failure"],
         "server_drain_released": sum(
             int(r.fields.get("released", "0"))
             for r in records

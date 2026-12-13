@@ -386,6 +386,7 @@ Each module owns one decision. This table is the single module inventory.
 | `groups`, `group_drain`, `group_recovery`                                          | Compiler scopes; terminate, escalate and empty checks; consumed-exit recovery                                                                                                                                                                                                                                                                     |
 | `supervisor_placement`                                                             | Admitted compiler placement, terminal scope outcome and stop-mode classification                                                                                                                                                                                                                                                                  |
 | `launch`, `launch_setup`                                                           | Held launch child and bounded setup diagnostics                                                                                                                                                                                                                                                                                                   |
+| `oom_rank`                                                                         | `raise_score` and `OomRanker`: raise a held launch child's `oom_score_adj` before release, never lowering it and journalling a failure once; ADR 016                                                                                                                                                                                              |
 | `relocation`, `descriptors`                                                        | Pure descriptor placement planner; inherited-descriptor cleanup and plan execution                                                                                                                                                                                                                                                                |
 | `attributes`                                                                       | The caller's umask, niceness and resource limits                                                                                                                                                                                                                                                                                                  |
 | `pool`                                                                             | The token device, read on a thread of its own                                                                                                                                                                                                                                                                                                     |
@@ -428,6 +429,7 @@ Each module owns one decision. This table is the single module inventory.
 | `toolchain_env`                                                                    | Filesystem-only compiler lookup, loader-path repair and public `locate_executable` helper                                                                                                                                                                                                                                                         |
 | `rustc_query`, `rustc_query_grammar`, `rustc_query_workspace`, `rustc_cargo_probe` | Public dispatch and normalization; rustc argument grammar; wrapper identity; Cargo stdin grammar                                                                                                                                                                                                                                                  |
 | `service`, `service_readiness`, `config`                                           | The supervisor entry point, `READY=1` and `STATUS=` notifications, and settings                                                                                                                                                                                                                                                                   |
+| `config_mode_keys`                                                                 | `foreign_key_error(values)`: the written-key rule for settings that only mean something under one cache mode or recording state; `config.from_mapping` runs it before range validation and raises `ConfigError` with the message it returns                                                                                                       |
 | `config_retention`                                                                 | Retention settings, the `RetentionRule` alias and `retention_rules(header_floor)`; the old module-level `RETENTION_RULES` tuple is gone                                                                                                                                                                                                           |
 | `config_values`                                                                    | Type coercion from parsed TOML values to supervisor field types                                                                                                                                                                                                                                                                                   |
 | `status`, `status_client`, `status_render`, `status_cli`                           | The status document, its transport, rendering and command                                                                                                                                                                                                                                                                                         |
@@ -595,6 +597,20 @@ status redaction or error-reporting helper.
 mechanism. Its live query pipe uses the reserve in
 `descriptor_budget.DESCRIPTOR_RESERVE`.
 
+`config_mode_keys` holds the one configuration rule that depends on which keys
+the operator wrote rather than on the values the supervisor ended up with.
+`config.py` keeps the range checks over a finished configuration and sits at
+the module-size ceiling, so the written-key rule lives beside it and returns
+its message instead of raising. `foreign_key_error` first delegates the
+retention and recording checks to `config_retention.reject_written_keys`. It
+then looks at the cache mode: an unknown mode and `direct` yield no error here
+(the mode validator owns the unknown mode's message, and `direct` owns no keys
+to clash with). For `sccache` and `kache` it returns an error naming a written
+key that belongs to the other backend and the mode that key requires.
+`config.from_mapping` calls it before range validation and turns a message into
+a `ConfigError`. Add a setting that only one cache mode can use to `_MODE_KEYS`
+there, not to `config.py`.
+
 ## 5. Admission core
 
 `Admission` holds the queue, the admitted `Group` records and the flags
@@ -707,6 +723,22 @@ it, because `StartTransientUnit` returns before the move. Only then does
 `launch._become_compiler` disables the inherited wake-up descriptor, closes
 unrelated inherited descriptors, applies the relocation plan within the
 reachable hard `RLIMIT_NOFILE`, then applies the caller's attributes.
+
+While the child waits, `Groups.place` also calls `OomRanker.rank` for its pid.
+The child's `oom_score_adj` is raised to `compiler_oom_score_adj` (default 800)
+so the kernel's OOM killer prefers a compile to the supervisor and the cache
+server, which run at the user manager's floor of 100. The score is inherited by
+everything the compiler forks. The write is never fatal: a failure returns
+`False`, is journalled once per supervisor process, and is passed to the
+ranker's `failure_observer` with a bounded reason (`failure_reason`) every
+time; the supervisor wires that to the `oom_rank_failure` metric. A cache-miss
+compile run by the sccache server is not a descendant of the child and keeps
+the server's score; see
+[ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md). The `/proc` the
+score is written through is the ranker's `proc_root` field, so a test injects a
+stand-in directory instead of patching module state. A placement test that
+reports a made-up pid must use one above the kernel's largest `pid_max`
+(2**22), so the real `/proc` can never hold it.
 
 `relocation.relocation_plan` is pure: it validates the source-to-target
 mapping, places descriptors directly, and parks at most one cycle source in the

@@ -196,6 +196,19 @@ class World:
                 msg = f"the {name} process survived its group"
                 raise AssertionError(msg)
 
+    def stop_cache_server(self) -> None:
+        """Stop the managed sccache server and wait for the supervisor to notice.
+
+        Raises
+        ------
+        AssertionError
+            If the supervisor still reports a serving cache after the stop.
+        """
+        self.h.stop_sccache()
+        if not wait_for(lambda: self.h.status()["caching"] is False, timeout=15):
+            msg = "the supervisor never noticed that the server had gone"
+            raise AssertionError(msg)
+
     def assert_slot_free(self) -> None:
         """Wait for every token the supervisor took to come back.
 

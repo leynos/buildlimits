@@ -69,6 +69,8 @@ def write_config(harness: Harness) -> None:
         "recovery_marker": str(harness.runtime / "cache-recovery"),
         "cache_outcomes": harness.cache_outcomes,
     }
+    if harness.compiler_oom_score_adj is not None:
+        settings["compiler_oom_score_adj"] = harness.compiler_oom_score_adj
     settings |= _cache_settings(harness)
     lines = [f"{key} = {json.dumps(value)}" for key, value in settings.items()]
     (harness.runtime / "supervisor.toml").write_text("\n".join(lines) + "\n")
