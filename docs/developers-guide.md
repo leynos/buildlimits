@@ -545,7 +545,10 @@ Each module owns one decision. This table is the single module inventory.
 | `request_marker`                                                                   | Parses and bounds the per-request marker files the shim writes (ADR 014)                                                                                                                                                                                                                                                                          |
 | `outcome_request_label`                                                            | Pure classification of one request from argv class, exit and shim evidence                                                                                                                                                                                                                                                                        |
 | `outcome_recorder_request`                                                         | Reducer path for request-labelled launches, outside the counter window                                                                                                                                                                                                                                                                            |
-| `request_labels`                                                                   | Shim and marker composition and evidence collection for cached groups                                                                                                                                                                                                                                                                             |
+| `request_labels`                                                                   | The `LabelSource` the groups use; joins the composer and the collector                                                                                                                                                                                                                                                                            |
+| `request_composer`                                                                 | Finds the concrete compiler, installs its shim and builds a labelled request's argv and environment                                                                                                                                                                                                                                               |
+| `request_collector`                                                                | Allocates, reads once and removes each labelled group's marker; owns `scope_unit`                                                                                                                                                                                                                                                                 |
+| `request_fallbacks`                                                                | The shared tally of requests left to the counter window, by closed reason                                                                                                                                                                                                                                                                         |
 | `outcome_recorder_driver`                                                          | Executes statistics-port commands and returns effects to the supervisor                                                                                                                                                                                                                                                                           |
 | `outcome_process_sampler`                                                          | Bounded control-group inspection and per-process metadata caching                                                                                                                                                                                                                                                                                 |
 | `outcome_sampling`, `outcome_recorder_sampling`                                    | Sampling cadence, failure back-off and pure recorder sample folding                                                                                                                                                                                                                                                                               |
@@ -1313,16 +1316,30 @@ the next window. A window overflow resets the baseline in `outcome_recorder`.
 
 Request-labelled launches (ADR 014) bypass the window. `Groups.labels` is a
 `LabelSource`: `NO_LABELS` for every mode but sccache recording, and
-`RequestLabels` otherwise. `RequestLabels.plan` wraps the concrete `rustc` in
-its shim and sets `BUILD_LIMITS_REQUEST_MARKER`, a name that deliberately does
-not start with `CARGO_` so sccache never hashes it.
-`LaunchPayload. is_request_labelled` makes `outcome_recorder` track the launch
-outside the window; the group-recovery path collects the marker and exit as
-`RequestEvidence` on `Ended`, and `outcome_request_label.label_request` maps it
-to a result. A launch that cannot be wrapped composes exactly as before and is
-counted in `RequestLabels.fallbacks`. Store format version 6 changes no row
-shape; it only admits the `request` attribution, and `encode_line` refuses it
-beneath an older header.
+`RequestLabels` otherwise. `build_shell` returns an `OutcomeWiring` of the
+shell and its label source, and `Supervisor` unpacks it into `outcomes` and
+`groups.labels` in one assignment; `build_shell` assigns nothing itself, and a
+failed recorder returns `NO_LABELS` there.
+
+`RequestLabels` assembles two units and forwards nothing. `ShimComposer`
+(`request_composer`) wraps the concrete `rustc` in its shim and sets
+`BUILD_LIMITS_REQUEST_MARKER`, a name that deliberately does not start with
+`CARGO_` so sccache never hashes it. `MarkerCollector` (`request_collector`)
+reserves the marker for a labelled group, reads it once as `RequestEvidence`
+when the group ends, and removes it; `MarkerDirectory.read` only classifies,
+`remove` deletes and `take` does both. Neither constructor touches the disk:
+`RequestLabels.start` creates the marker directory and sweeps markers an
+earlier supervisor left, and the outcome set-up calls it once. A launch that
+cannot be wrapped composes exactly as before and is counted by reason in the
+shared `FallbackCounter`, read as `RequestLabels.fallbacks`.
+`LaunchPayload.is_request_labelled` makes `outcome_recorder` track the launch
+outside the window, the group-recovery path collects the evidence on `Ended`,
+and `outcome_request_label.label_request` maps it to a result. On the adapter
+side, `compiler_resolution.concrete_compiler` returns `Resolved` or an
+`Unresolved` carrying a closed reason, and `prepare_request_environment` is the
+step that runs the proxy. Store format version 6 changes no row shape; it only
+admits the `request` attribution, and `encode_line` refuses it beneath an older
+header.
 
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a
