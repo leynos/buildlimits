@@ -102,8 +102,7 @@ class Groups:
         only refreshed when the configured backend is in-scope, because only
         such a backend can start a kache process from inside a group.
     labels : LabelSource
-        Per-request shim and marker state when sccache outcomes are recorded;
-        otherwise a source that never labels.
+        Per-request shim and marker state, or a source that never labels.
     """
 
     settings: SupervisorConfig
@@ -337,7 +336,9 @@ class Groups:
         request = entry.request
         argv = compiler_argv(request.argv)
         if cached:
-            plan = self.labels.plan(entry, argv)
+            plan = self.labels.compose_and_reserve(argv, request.env, entry.group_id)
+            # The one place a launch records that it will report per request.
+            entry.is_request_labelled = plan.is_labelled
             argv, env = self.backend.compose(plan.argv, plan.env)
         else:
             env = dict(request.env)

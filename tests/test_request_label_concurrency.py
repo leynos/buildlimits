@@ -121,7 +121,7 @@ def _label_all(tmp_path: Path) -> dict[str, tuple[str, str]]:
         try:
             for index, request in enumerate(_REQUESTS):
                 argv = (str(rustc), "--crate-name", "serde", "--out-dir", f"/o/{index}")
-                plan = labels.compose(
+                plan = labels.compose_and_reserve(
                     argv, {"PATH": os.environ["PATH"]}, request.group_id
                 )
                 assert plan.is_labelled, "every request is composed with its shim"

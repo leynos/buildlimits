@@ -130,7 +130,7 @@ class _World:
 
     def start(self, request: _Request) -> subprocess.Popen[bytes]:
         """Launch one request through the shim and the real client."""
-        plan = self.labels.compose(request.argv, self.env, request.group_id)
+        plan = self.labels.compose_and_reserve(request.argv, self.env, request.group_id)
         composed, env = self.backend.compose(plan.argv, plan.env)
         client = subprocess.Popen(  # pylint: disable=consider-using-with  # owned by close.
             list(composed),
@@ -227,7 +227,7 @@ def test_a_rustup_proxy_is_never_wrapped(world: _World, tmp_path: Path) -> None:
     proxy = make_rustup_proxy(tmp_path / "proxy")
     request = world.request(world.project("one"), compiler=str(proxy))
 
-    plan = world.labels.compose(request.argv, world.env, request.group_id)
+    plan = world.labels.compose_and_reserve(request.argv, world.env, request.group_id)
 
     assert not plan.is_labelled, "a proxy is left to the counter window"
     assert plan.argv == request.argv, "the argv is untouched"

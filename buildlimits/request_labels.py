@@ -4,24 +4,24 @@ The supervisor owns two small pieces of runtime state under the user's runtime
 directory: one shim per concrete compiler and one marker per live group. The
 composer (:mod:`buildlimits.request_composer`) installs the first and decides
 how a request is wrapped; the collector (:mod:`buildlimits.request_collector`)
-allocates, reads and removes the second. :class:`RequestLabels` joins them
-behind the :class:`LabelSource` interface the groups use. Every failure falls
-back to the counter window for that request with a closed reason; nothing
-here can fail a build.
+reserves, reads and removes the second. :class:`RequestLabels` holds one of
+each and offers the groups only the :class:`LabelSource` interface. Every
+failure falls back to the counter window for that request with a closed reason;
+nothing here can fail a build.
 """
 
 import typing as typ
 
 from buildlimits.request_collector import MarkerCollector
-from buildlimits.request_composer import LabelPlan, ShimComposer
+from buildlimits.request_composer import ComposedLaunch, ShimComposer, Unlabelled
 from buildlimits.request_fallbacks import FallbackCounter
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
     from buildlimits.effects import Exit
     from buildlimits.outcome_request_label import RequestEvidence
-    from buildlimits.pending_request import Pending
 
 
 class LabelSource(typ.Protocol):
@@ -32,8 +32,18 @@ class LabelSource(typ.Protocol):
         """Launches left to the counter window, by closed reason."""
         ...
 
-    def plan(self, entry: Pending, argv: tuple[str, ...], /) -> LabelPlan:
-        """Compose one cached request, recording on ``entry`` whether it is labelled."""
+    def compose_and_reserve(
+        self,
+        argv: cabc.Sequence[str],
+        env: cabc.Mapping[str, str],
+        group_id: str | None,
+        /,
+    ) -> ComposedLaunch:
+        """Compose one cached request, installing its shim and reserving its marker.
+
+        The result says whether the request is labelled; the caller records
+        that on its own state.
+        """
         ...
 
     def collect(self, group_id: str, exit_: Exit | None, /) -> RequestEvidence | None:
@@ -51,16 +61,20 @@ class NoLabels:
         """Start with no fallbacks, since nothing is ever composed."""
         self.fallbacks: dict[str, int] = {}
 
-    def plan(self, entry: Pending, argv: tuple[str, ...]) -> LabelPlan:  # ruff: ignore[no-self-use] - protocol member.
-        """Leave the request exactly as the caller sent it.
+    def compose_and_reserve(  # ruff: ignore[no-self-use] - protocol member.
+        self,
+        argv: cabc.Sequence[str],
+        env: cabc.Mapping[str, str],
+        _group_id: str | None,
+    ) -> ComposedLaunch:
+        """Leave the request exactly as the caller sent it, reserving nothing.
 
         Returns
         -------
-        LabelPlan
+        ComposedLaunch
             The unchanged argv and environment, unlabelled.
         """
-        entry.is_request_labelled = False
-        return LabelPlan(argv, dict(entry.request.env), is_labelled=False)
+        return Unlabelled(tuple(argv), dict(env))
 
     def collect(  # ruff: ignore[no-self-use] - protocol member.  # pylint: disable=useless-return
         self, _group_id: str, _exit: Exit | None
@@ -81,18 +95,23 @@ class NoLabels:
 NO_LABELS = NoLabels()
 
 
-class RequestLabels(ShimComposer, MarkerCollector):
+class RequestLabels:
     """Per-request evidence for cached groups composed through a shim.
 
-    The :class:`LabelSource` the groups use, assembled from the two units that
-    do the work: a :class:`~buildlimits.request_composer.ShimComposer` that
-    decides how a request is wrapped, and a
+    The :class:`LabelSource` the groups use. It holds the two units that do the
+    work, a :class:`~buildlimits.request_composer.ShimComposer` that decides
+    how a request is wrapped and a
     :class:`~buildlimits.request_collector.MarkerCollector` that owns the
-    markers. Each keeps its own state and interface; this class adds only the
-    wiring between them and :meth:`plan`, so it forwards nothing. They share
-    one :class:`~buildlimits.request_fallbacks.FallbackCounter`, which a test or
-    a later unit may inject.
+    markers, and offers only what the groups call: :meth:`start`, :meth:`collect`
+    and :meth:`discard` are the collector's own methods, and
+    :meth:`compose_and_reserve` adds the group guard. They share one
+    :class:`~buildlimits.request_fallbacks.FallbackCounter`, which a test or a
+    later unit may inject.
     """
+
+    collect: cabc.Callable[[str, Exit | None], RequestEvidence | None]
+    discard: cabc.Callable[[str], None]
+    start: cabc.Callable[[], None]
 
     def __init__(
         self, runtime_dir: Path, *, fallbacks: FallbackCounter | None = None
@@ -103,26 +122,36 @@ class RequestLabels(ShimComposer, MarkerCollector):
         first request is composed.
         """
         self._counter = FallbackCounter() if fallbacks is None else fallbacks
-        MarkerCollector.__init__(self, runtime_dir / "markers")
-        ShimComposer.__init__(self, runtime_dir / "shims", self, self._counter)
+        self._collector = MarkerCollector(runtime_dir / "markers")
+        self._composer = ShimComposer(
+            runtime_dir / "shims", self._collector, self._counter
+        )
+        # The collector's own methods, offered as they are: a forwarding method
+        # would add a frame and no behaviour.
+        self.start = self._collector.start
+        self.collect = self._collector.collect
+        self.discard = self._collector.discard
 
     @property
     def fallbacks(self) -> dict[str, int]:
         """Launches left to the counter window, by closed reason."""
         return self._counter.counts
 
-    def plan(self, entry: Pending, argv: tuple[str, ...]) -> LabelPlan:
-        """Compose one cached request and record the decision on its entry.
+    def compose_and_reserve(
+        self,
+        argv: cabc.Sequence[str],
+        env: cabc.Mapping[str, str],
+        group_id: str | None,
+    ) -> ComposedLaunch:
+        """Install the shim and reserve the marker for one cached request.
+
+        A launch with no group has nowhere to report, so it is left as sent.
 
         Returns
         -------
-        LabelPlan
+        ComposedLaunch
             The labelled composition, or the request unchanged.
         """
-        group_id = entry.group_id
         if group_id is None:
-            entry.is_request_labelled = False
-            return LabelPlan(argv, dict(entry.request.env), is_labelled=False)
-        composed = self.compose(argv, entry.request.env, group_id)
-        entry.is_request_labelled = composed.is_labelled
-        return composed
+            return Unlabelled(tuple(argv), dict(env))
+        return self._composer.compose_and_reserve(argv, env, group_id)

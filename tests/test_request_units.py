@@ -6,7 +6,12 @@ from test_request_labels import _compiler
 
 from buildlimits.effects import Exit
 from buildlimits.request_collector import MarkerCollector
-from buildlimits.request_composer import ShimComposer
+from buildlimits.request_composer import (
+    FallbackPlan,
+    Labelled,
+    ShimComposer,
+    WrapPlan,
+)
 from buildlimits.request_fallbacks import FallbackCounter
 from buildlimits.request_labels import RequestLabels
 
@@ -38,7 +43,7 @@ def test_the_composer_counts_a_refusal_and_asks_for_no_marker(tmp_path: Path) ->
     markers = _Markers(tmp_path)
     composer = ShimComposer(tmp_path / "shims", markers, counter)
 
-    plan = composer.compose(("clippy-driver", "-vV"), {}, "g1")
+    plan = composer.compose_and_reserve(("clippy-driver", "-vV"), {}, "g1")
 
     assert not plan.is_labelled, "only rustc is wrapped"
     assert counter.counts == {"compiler_unsupported": 1}, counter.counts
@@ -50,12 +55,17 @@ def test_the_composer_asks_the_source_for_exactly_one_marker(tmp_path: Path) -> 
     markers = _Markers(tmp_path / "m")
     composer = ShimComposer(tmp_path / "shims", markers, FallbackCounter())
 
-    plan = composer.compose((str(_compiler(tmp_path, "stable")), "-vV"), {}, "g1")
+    plan = composer.compose_and_reserve(
+        (str(_compiler(tmp_path, "stable")), "-vV"), {}, "g1"
+    )
 
-    assert plan.is_labelled, "a concrete rustc is wrapped"
+    assert isinstance(plan, Labelled), "a concrete rustc is wrapped"
+    assert plan.shim.is_file(), "the shim it names was installed"
+    assert plan.argv[0] == str(plan.shim), "and replaces the compiler"
     assert markers.asked == ["g1"], markers.asked
     marker = plan.env["BUILD_LIMITS_REQUEST_MARKER"]
     assert marker == str(tmp_path / "m" / "g1"), marker
+    assert plan.marker == tmp_path / "m" / "g1", "the result names the reservation"
 
 
 def test_the_collector_owns_a_marker_from_reservation_to_removal(
@@ -84,7 +94,7 @@ def test_the_labels_report_the_counter_they_were_given(tmp_path: Path) -> None:
     labels = RequestLabels(tmp_path / "runtime", fallbacks=counter)
     labels.start()
 
-    labels.compose(("clippy-driver",), {}, "g1")
+    labels.compose_and_reserve(("clippy-driver",), {}, "g1")
 
     assert labels.fallbacks is counter.counts, "one shared tally"
     assert counter.counts == {"compiler_unsupported": 1}, counter.counts
@@ -111,3 +121,36 @@ def test_an_unreadable_marker_is_unreported_by_the_collector(tmp_path: Path) -> 
 
     assert evidence is not None, "the group was labelled"
     assert (evidence.exit, evidence.marker) == ("ok", "unreported"), evidence
+
+
+def _snapshot(root: Path) -> list[str]:
+    """List everything under ``root``, or nothing when it does not exist."""
+    return sorted(str(path) for path in root.rglob("*")) if root.exists() else []
+
+
+def test_planning_changes_nothing_and_reports_the_decision(tmp_path: Path) -> None:
+    """A query installs no shim, reserves no marker and counts no fallback."""
+    counter = FallbackCounter()
+    markers = _Markers(tmp_path / "m")
+    composer = ShimComposer(tmp_path / "shims", markers, counter)
+    wrapped = str(_compiler(tmp_path, "stable"))
+
+    wrap = composer.plan((wrapped, "-vV"), {})
+    refused = composer.plan(("clippy-driver", "-vV"), {})
+    unresolved = composer.plan(("/no/such/rustc", "-vV"), {})
+
+    assert wrap == WrapPlan(Path(wrapped)), "a concrete rustc would be wrapped"
+    assert refused == FallbackPlan("compiler_unsupported"), refused
+    assert unresolved == FallbackPlan("compiler_unresolved"), unresolved
+    assert _snapshot(tmp_path / "shims") == [], "no shim was installed"
+    assert not markers.asked, "no marker was reserved"
+    assert not counter.counts, "no fallback was counted by a query"
+
+
+def test_the_label_source_hides_the_units_it_holds(tmp_path: Path) -> None:
+    """Composition, not inheritance: the groups see only the source interface."""
+    labels = RequestLabels(tmp_path / "runtime")
+
+    assert not isinstance(labels, ShimComposer | MarkerCollector), type(labels)
+    assert not hasattr(labels, "plan"), "a pure query is not on the source"
+    assert not hasattr(labels, "clear_and_reserve"), "nor is the marker reservation"

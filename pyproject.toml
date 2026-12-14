@@ -420,10 +420,10 @@ reason = "OutcomeRecorder._launch appends through Progress.window, a generic dat
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
 full_name = [
-    "buildlimits.request_labels.RequestLabels.plan",
+    "buildlimits.request_labels.RequestLabels.compose_and_reserve",
     "buildlimits.request_labels.RequestLabels.collect",
     "buildlimits.request_labels.RequestLabels.discard",
-    "buildlimits.request_labels.NoLabels.plan",
+    "buildlimits.request_labels.NoLabels.compose_and_reserve",
     "buildlimits.request_labels.NoLabels.collect",
     "buildlimits.request_labels.NoLabels.discard",
 ]
@@ -437,7 +437,7 @@ full_name = [
     "buildlimits.request_collector.MarkerCollector.collect",
 ]
 path = ["buildlimits/request_collector.py"]
-reason = "ShimComposer.compose reserves the marker through its MarkerSource protocol member and Groups collects the evidence through the stored LabelSource, neither of which Skylos resolves. The marker-collector and request-label tests exercise each."
+reason = "ShimComposer.compose_and_reserve reserves the marker through its MarkerSource protocol member, and RequestLabels.collect forwards to the collector; Skylos resolves neither. The marker-collector and request-label tests exercise each."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"

@@ -107,6 +107,7 @@ def test_a_missing_marker_is_reported_as_unreadable_not_as_evidence(
 
     assert isinstance(unread, _marker().MarkerUnreadable), unread
     assert isinstance(unread.error, FileNotFoundError), unread.error
+    assert not list((tmp_path / "markers").iterdir()), "a read creates nothing"
 
 
 def test_a_marker_that_is_a_symbolic_link_is_unreadable(tmp_path: Path) -> None:
