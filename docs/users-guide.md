@@ -1147,17 +1147,20 @@ An outcome row records three separate moments, never one reused as another:
 - the UTC decision moment, read where admission is decided rather than derived
   from the later label time;
 - the UTC completion moment, when the launch's group completion was handled;
-- the label-availability moment, when the observer accepted the reading that
-  justifies the row's label.
+- the label-availability moment, when the supervisor accepted the evidence
+  that justifies the row's label: the statistics reading for a counter-window
+  label, or the shim marker for a request label.
 
 The availability moment is the row's own `observed_at`, and
 `label_time_provenance` states whether that time is proof. The current recorder
-writes `verified` because it dates every row at the reading that produced the
-label. A row without the marker predates it, proves nothing about when its
-label became known, and is withheld: the historical observation time is a lower
-bound, never a release time. The snapshot states the same fact as
-`label_observed_verified`, and a version 3 or later event that omits it, or
-sets it to a non-boolean, is refused.
+writes `verified` for both kinds of row. A counter-window hit or miss is dated
+at the statistics reading that produced it. A request-labelled hit or miss is
+dated when the group's scope empties and the supervisor reads the shim marker;
+no statistics reading is involved. A row without `label_time_provenance`
+predates it, proves nothing about when its label became known, and is withheld:
+the historical observation time is a lower bound, never a release time. The
+snapshot states the same fact as `label_observed_verified`, and a version 3 or
+later event that omits it, or sets it to a non-boolean, is refused.
 
 The row also carries a bounded attempt identifier and the supervisor generation
 that wrote it. The pair names one invocation: an exact repeated append is an
