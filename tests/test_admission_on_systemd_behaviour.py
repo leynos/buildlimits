@@ -267,7 +267,11 @@ def _cached_cancel(world: World) -> None:
     )
     kill_group(process)
     process.wait(timeout=30)
-    time.sleep(1.5)
+    # Assert only once the supervisor has handled the death: before that, a held
+    # slot proves nothing, because it has not yet looked at the build.
+    assert wait_for(lambda: bool(world.h.read_metric_events("request_finished"))), (
+        "the supervisor reports the cancelled build as finished"
+    )
 
 
 @then("the server is still compiling")
