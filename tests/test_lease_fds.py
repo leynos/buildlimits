@@ -1,14 +1,18 @@
 """Lease descriptors named by ``RUST_CLEANUP_LEASE_FDS`` stop being inherited."""
 
 import contextlib
+import decimal
 import fcntl
 import os
 import stat
+import string
 import subprocess
 import sys
 import typing as typ
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from buildlimits import adapter, lease_fds
 
@@ -154,3 +158,60 @@ def test_a_malformed_entry_is_warned_about_once_and_the_compile_goes_on(
         "entries ['junk']\n"
     )
     assert capsys.readouterr().err == expected, "one warning line"
+
+
+def test_an_oversized_entry_is_ignored_and_later_entries_still_apply(
+    lock_fds: list[int],
+) -> None:
+    """A digit string past Python's int-conversion limit is just a bad entry."""
+    oversized = "9" * 5000
+    value = f"{oversized},{lock_fds[0]},{'0' * 5000}{lock_fds[1]}"
+    ignored = lease_fds.close_on_exec({VARIABLE: value})
+    assert ignored == [oversized], "only the oversized entry is unusable"
+    assert _is_cloexec(lock_fds[0]), "the entry after it applies"
+    assert _is_cloexec(lock_fds[1]), "leading zeroes, however many, still mean fd"
+
+
+@pytest.mark.parametrize("entry", ["rustc_main", "rustdoc_main"])
+def test_both_entry_points_survive_an_oversized_entry(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    lock_fds: list[int],
+    entry: str,
+) -> None:
+    """The compile goes on, with the warning, when an entry cannot be parsed."""
+    oversized = "7" * 5000
+    monkeypatch.setenv(VARIABLE, f"{oversized},{lock_fds[0]}")
+    monkeypatch.setattr(adapter, "_main", lambda *_a, **_k: 0)
+    monkeypatch.setattr(adapter, "resolve_rustdoc", lambda *_a: "/bin/true")
+    assert getattr(adapter, entry)() == 0, "the compile goes on"
+    assert "ignoring unusable RUST_CLEANUP_LEASE_FDS" in capsys.readouterr().err, (
+        "the oversized entry is reported"
+    )
+    assert _is_cloexec(lock_fds[0]), "the valid entry still closes on exec"
+
+
+def _in_range(text: str) -> bool:
+    """Decide, without ``int``, whether digits name a lease descriptor."""
+    number = decimal.Decimal(text)
+    return lease_fds.FIRST_LEASE_DESCRIPTOR <= number <= lease_fds.LAST_DESCRIPTOR
+
+
+@given(
+    st.one_of(
+        st.text(alphabet=string.digits, max_size=12),
+        st.builds(
+            lambda zeros, digit, count: "0" * zeros + digit * count,
+            st.integers(min_value=0, max_value=6000),
+            st.sampled_from("123456789"),
+            st.integers(min_value=1, max_value=6000),
+        ),
+    )
+)
+def test_an_entry_parses_exactly_when_it_names_a_lease_descriptor(text: str) -> None:
+    """Digit strings of any length are accepted or refused, never an error."""
+    parsed = lease_fds._descriptor(text)
+    expected = bool(text) and _in_range(text)
+    assert (parsed is not None) == expected, text[:40]
+    if parsed is not None:
+        assert parsed == int(text.lstrip("0")), "the value is the number written"

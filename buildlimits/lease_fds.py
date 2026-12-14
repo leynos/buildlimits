@@ -79,5 +79,11 @@ def _descriptor(entry: str) -> int | None:
     """
     if not (entry.isascii() and entry.isdigit()):
         return None
-    number = int(entry)
+    # ``int`` refuses a string past the interpreter's digit limit, so a very
+    # long entry must be ruled out by length, after dropping leading zeroes
+    # (``0010`` still names 10), before it is ever converted.
+    significant = entry.lstrip("0")
+    if len(significant) > len(str(LAST_DESCRIPTOR)):
+        return None
+    number = int(significant or "0")
     return number if FIRST_LEASE_DESCRIPTOR <= number <= LAST_DESCRIPTOR else None
