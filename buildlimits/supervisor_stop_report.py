@@ -1,0 +1,51 @@
+"""Report a supervisor stop that outlasts the drain timeout.
+
+A graceful stop waits for every running compiler group and systemd never
+bounds that wait (ADR 001, ADR 018), so the only protection against a stop
+that silently hangs is to be loud about it. The schedule lives in
+:mod:`buildlimits.stop_watch`; this module starts its clock when a stop is
+honoured and writes the line it says is due.
+"""
+
+import typing as typ
+
+from buildlimits.journal import log
+from buildlimits.journal_priority import Priority
+from buildlimits.stop_watch import StopBounds, StopStage, StopWatch, waiting_line
+
+if typ.TYPE_CHECKING:
+    from buildlimits.config import SupervisorConfig
+    from buildlimits.supervisor import Supervisor
+
+_PRIORITY = {StopStage.SLOW: Priority.WARNING, StopStage.BLOCKED: Priority.ERR}
+
+
+def new_watch(settings: SupervisorConfig) -> StopWatch:
+    """Build the stop watch whose stages follow the configured drain timeout.
+
+    Returns
+    -------
+    StopWatch
+        A watch that has not begun.
+    """
+    return StopWatch(StopBounds.from_drain_timeout(settings.drain_timeout_seconds))
+
+
+def begin(supervisor: Supervisor) -> None:
+    """Start the stop clock; a second stop request keeps the first start."""
+    supervisor.stop_watch.begin(supervisor.clock())
+
+
+def report_due(supervisor: Supervisor, now: float) -> None:
+    """Write the stop report when the schedule says one is due.
+
+    The line names counts only, never a request or group identifier.
+    """
+    watch = supervisor.stop_watch
+    stage = watch.report_due(now)
+    if stage is None:
+        return
+    seconds = typ.cast("float", watch.elapsed(now))
+    line = waiting_line(stage, seconds, supervisor.admission.counts())
+    log(line, priority=_PRIORITY[stage])
+    supervisor._metric("stop_progress", stop_stage=stage.value, stop_seconds=seconds)

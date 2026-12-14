@@ -1788,6 +1788,29 @@ stops or restarts the cache by itself. The cache's restart barrier stays:
 ConditionPathExists=!%t/buildlimits/cache-recovery
 ```
 
+### A stop that takes long
+
+A graceful stop (`systemctl stop` or `restart`) waits for every running
+compiler group, so it lasts as long as the longest compile and nothing cancels
+it. The supervisor says so instead of hanging silently, staged from the
+configured drain timeout (120 seconds by default):
+
+| Stop has lasted | `stop_stage` | Journal priority | What the supervisor writes                          |
+| --------------- | ------------ | ---------------- | --------------------------------------------------- |
+| under 1 timeout | `draining`   | none             | Nothing; this is a normal graceful stop.            |
+| 1 timeout       | `slow`       | warning          | A `stop slow` line and a `stop_progress` record.    |
+| 5 timeouts      | `blocked`    | err              | A `stop blocked` line and a `stop_progress` record. |
+
+While the stop is slow or blocked the report repeats every 60 seconds, or every
+half drain timeout when that is shorter. Each line counts running, draining and
+server-drain groups and the tokens they hold; it never names a request.
+`build-limits-status` shows the same stage as `stop_stage` (`none` outside a
+stop) and leads with a `stop blocked` or `stop slow` line. Nothing is killed
+because a stop is blocked: wait for the groups to finish, or send `SIGINT` as
+shown above to cancel them.
+[ADR 018](adrs/adr-0018-bounded-supervisor-stop-reporting.md) records the
+decision.
+
 ## Recover a retained managed cache
 
 An interrupted cached build can leave accepted work inside the managed sccache
@@ -2197,6 +2220,8 @@ state is written at info (6).
 | `drain_progress`        | `drain_state` = `recovered`                                                                             | notice   | A drain fault cleared.                                                            |
 | `server_drain_released` | always                                                                                                  | notice   | Tokens held for detached work were returned.                                      |
 | `health_changed`        | `health` = `unhealthy`                                                                                  | warning  | Admission is blocked by an unhealthy state.                                       |
+| `stop_progress`         | `stop_stage` = `slow`                                                                                   | warning  | A stop has waited longer than the drain timeout for running groups.               |
+| `stop_progress`         | `stop_stage` = `blocked`                                                                                | err      | A stop has waited five drain timeouts; an operator must look.                     |
 | `cache_reachability`    | `reachable` = `0`                                                                                       | warning  | The cache became unreachable and builds compile directly.                         |
 | `pool_failure`          | always                                                                                                  | warning  | The token pool failed to read, return or poll a token.                            |
 | `internal_error`        | always                                                                                                  | err      | The control loop failed and the supervisor is draining.                           |

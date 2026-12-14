@@ -49,6 +49,7 @@
     'recovery_action': None,
     'recovery_action_is_fallback': False,
     'restarting': False,
+    'stop_stage': 'none',
     'stray_kache_processes': list([
     ]),
   })

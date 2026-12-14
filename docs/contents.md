@@ -83,6 +83,10 @@
   records why the supervisor raises each launch child's `oom_score_adj`, the
   `compiler_oom_score_adj` setting, the once-only failure line, and the
   cache-miss compile that needs the compiler shim.
+- [ADR 018: bounded supervisor stop reporting](adrs/adr-0018-bounded-supervisor-stop-reporting.md)
+  records why a stop keeps its infinite timeout, how it is staged from the
+  drain timeout into slow and blocked reports, and the numbers that tie it to
+  start-up and the adapters, for issue #111.
 
 ## Conventions
 

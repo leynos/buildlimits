@@ -18,7 +18,11 @@ still takes effect on the tick that follows.
 import contextlib
 import typing as typ
 
-from buildlimits import supervisor_observability, supervisor_signals
+from buildlimits import (
+    supervisor_observability,
+    supervisor_signals,
+    supervisor_stop_report,
+)
 from buildlimits.admission_state import GroupState
 from buildlimits.effects import Exit
 from buildlimits.journal import log
@@ -74,6 +78,7 @@ def graceful_stop(supervisor: Supervisor) -> None:
     if supervisor.admission.closing or not supervisor.admission.healthy:
         return
     supervisor._stopping = True
+    supervisor_stop_report.begin(supervisor)
     log(_GRACEFUL_STOP)
     notify_status(_STATUS)
     supervisor._metric("health_changed", health="restarting")
@@ -152,6 +157,7 @@ def stop(supervisor: Supervisor) -> None:
         The supervisor to drain.
     """
     supervisor._stopping = True
+    supervisor_stop_report.begin(supervisor)
     if supervisor.admission.healthy:
         log("stopping: draining every compiler group before exit")
         effects = supervisor.admission.health_failed()
