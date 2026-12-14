@@ -296,6 +296,12 @@ def _server_done(world: World) -> None:
     )
 
 
+@then("the idle server returns the slot")
+def _idle_returns_slot(world: World) -> None:
+    """Check that a live idle server's retained token returns to the pool."""
+    assert wait_for(lambda: world.h.status()["held"] == 0), world.h.status()
+
+
 @when("the managed sccache server stops")
 def _server_stops(world: World) -> None:
     """Stop the managed sccache server."""

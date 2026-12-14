@@ -61,7 +61,7 @@ Feature: Compile admission on a real systemd user manager
     Then the server is still compiling
     And the slot is still held
     When the server's compilation finishes
-    Then the slot is still held
+    Then the idle server returns the slot
     When the managed sccache server stops
     Then the slot is free again
 
