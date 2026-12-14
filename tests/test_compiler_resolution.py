@@ -64,7 +64,7 @@ def test_a_concrete_compiler_is_returned_without_running_anything(
     runner = _Runner()
     compiler = str(toolchain / "bin" / "rustc")
 
-    found = _resolution().concrete_compiler(
+    found = _resolution().resolve_compiler_may_start_proxy(
         (compiler, "--crate-name", "x"), {}, str(tmp_path), run=runner
     )
 
@@ -85,7 +85,7 @@ def test_a_relative_path_entry_is_searched_from_the_request_directory(
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
 
-    found = _resolution().concrete_compiler(
+    found = _resolution().resolve_compiler_may_start_proxy(
         ("rustc", "-vV"), {"PATH": f"{relative_bin}:/usr/bin"}, str(request_dir)
     )
 
@@ -100,7 +100,7 @@ def test_a_proxy_resolves_through_its_own_sysroot_query(tmp_path: Path) -> None:
     runner = _Runner(stdout=f"{toolchain}\n")
     env = {"PATH": "/usr/bin", "RUSTUP_TOOLCHAIN": "stable"}
 
-    found = _resolution().concrete_compiler(
+    found = _resolution().resolve_compiler_may_start_proxy(
         (str(proxy), "--crate-name", "x"), env, str(tmp_path), run=runner
     )
 
@@ -126,7 +126,7 @@ def test_a_failed_resolution_names_why_it_failed(
     """A failure never falls back to wrapping the proxy, and says which kind."""
     proxy = _proxy(tmp_path)
 
-    found = _resolution().concrete_compiler(
+    found = _resolution().resolve_compiler_may_start_proxy(
         (str(proxy), "-vV"),
         {},
         str(tmp_path),
@@ -145,7 +145,7 @@ def test_a_proxy_that_cannot_be_run_is_unanswered(tmp_path: Path) -> None:
         message = "no such file"
         raise FileNotFoundError(message)
 
-    found = _resolution().concrete_compiler(
+    found = _resolution().resolve_compiler_may_start_proxy(
         (str(proxy), "-vV"), {}, str(tmp_path), run=broken
     )
 
@@ -155,7 +155,7 @@ def test_a_proxy_that_cannot_be_run_is_unanswered(tmp_path: Path) -> None:
 def test_a_compiler_that_cannot_be_found_has_a_named_reason(tmp_path: Path) -> None:
     """No argv, or a name nothing on PATH answers to, is ``no_compiler``."""
     for argv in ((), ("no-such-rustc-anywhere", "-vV")):
-        found = _resolution().concrete_compiler(
+        found = _resolution().resolve_compiler_may_start_proxy(
             argv, {"PATH": "/no/such"}, str(tmp_path), run=_Runner()
         )
 
@@ -167,7 +167,7 @@ def test_an_explicit_toolchain_argument_is_not_resolved(tmp_path: Path) -> None:
     proxy = _proxy(tmp_path)
     runner = _Runner(stdout=f"{_toolchain(tmp_path, 'nightly')}\n")
 
-    found = _resolution().concrete_compiler(
+    found = _resolution().resolve_compiler_may_start_proxy(
         (str(proxy), "+nightly", "-vV"), {}, str(tmp_path), run=runner
     )
 
@@ -180,7 +180,7 @@ def test_a_bare_name_is_looked_up_on_the_request_path(tmp_path: Path) -> None:
     toolchain = _toolchain(tmp_path, "stable")
     env = {"PATH": f"{toolchain / 'bin'}{os.pathsep}/usr/bin"}
 
-    found = _resolution().concrete_compiler(
+    found = _resolution().resolve_compiler_may_start_proxy(
         ("rustc", "-vV"), env, str(tmp_path), run=_Runner()
     )
 

@@ -1325,21 +1325,24 @@ failed recorder returns `NO_LABELS` there.
 (`request_composer`) wraps the concrete `rustc` in its shim and sets
 `BUILD_LIMITS_REQUEST_MARKER`, a name that deliberately does not start with
 `CARGO_` so sccache never hashes it. `MarkerCollector` (`request_collector`)
-reserves the marker for a labelled group, reads it once as `RequestEvidence`
-when the group ends, and removes it; `MarkerDirectory.read` only classifies,
-`remove` deletes and `take` does both. Neither constructor touches the disk:
-`RequestLabels.start` creates the marker directory and sweeps markers an
-earlier supervisor left, and the outcome set-up calls it once. A launch that
-cannot be wrapped composes exactly as before and is counted by reason in the
-shared `FallbackCounter`, read as `RequestLabels.fallbacks`.
-`LaunchPayload.is_request_labelled` makes `outcome_recorder` track the launch
-outside the window, the group-recovery path collects the evidence on `Ended`,
-and `outcome_request_label.label_request` maps it to a result. On the adapter
-side, `compiler_resolution.concrete_compiler` returns `Resolved` or an
-`Unresolved` carrying a closed reason, and `prepare_request_environment` is the
-step that runs the proxy. Store format version 6 changes no row shape; it only
-admits the `request` attribution, and `encode_line` refuses it beneath an older
-header.
+reserves the marker for a labelled group with `clear_and_reserve`, which first
+removes any stale file at that path, reads it once as `RequestEvidence` when
+the group ends, and removes it. `MarkerDirectory.read` only classifies and
+returns `MarkerUnreadable` when it cannot read the file; `MarkerCollector` owns
+the policy that maps that to `unreported`. `remove` deletes and `take` does
+both. Neither constructor touches the disk: `RequestLabels.start` creates the
+marker directory and sweeps markers an earlier supervisor left, and the outcome
+set-up calls it once. A launch that cannot be wrapped composes exactly as
+before and is counted by reason in the shared `FallbackCounter`, read as
+`RequestLabels.fallbacks`. `LaunchPayload.is_request_labelled` makes
+`outcome_recorder` track the launch outside the window, the group-recovery path
+collects the evidence on `Ended`, and `outcome_request_label.label_request`
+maps it to a result. On the adapter side,
+`compiler_resolution.resolve_compiler_may_start_proxy` (named for the proxy it
+may run) returns `Resolved` or an `Unresolved` carrying a closed reason, and
+`prepare_request_environment` is the step that calls it. Store format version 6
+changes no row shape; it only admits the `request` attribution, and
+`encode_line` refuses it beneath an older header.
 
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a

@@ -92,14 +92,33 @@ def test_taking_a_marker_reads_it_once_and_removes_it(tmp_path: Path) -> None:
 
     assert markers.take("4242-g7", SCOPE) == "probes_only", "the report is read"
     assert not path.exists(), "the marker was removed once taken"
-    assert markers.take("4242-g7", SCOPE) == "unreported", "a second take is silent"
+    assert isinstance(markers.take("4242-g7", SCOPE), _marker().MarkerUnreadable), (
+        "a second take finds nothing"
+    )
 
 
-def test_a_missing_marker_is_unreported(tmp_path: Path) -> None:
-    """A shim that never ran leaves no file, which is never a hit."""
+def test_a_missing_marker_is_reported_as_unreadable_not_as_evidence(
+    tmp_path: Path,
+) -> None:
+    """The reader says it could not read; mapping that to a label is not its job."""
     markers = _directory(tmp_path)
 
-    assert markers.take("4242-g8", SCOPE) == "unreported", "a missing marker is silent"
+    unread = markers.read("4242-g8", SCOPE)
+
+    assert isinstance(unread, _marker().MarkerUnreadable), unread
+    assert isinstance(unread.error, FileNotFoundError), unread.error
+
+
+def test_a_marker_that_is_a_symbolic_link_is_unreadable(tmp_path: Path) -> None:
+    """A link is refused rather than followed, and reported as a read failure."""
+    markers = _directory(tmp_path)
+    target = tmp_path / "elsewhere"
+    target.write_text("probe\nprobe\n", encoding="utf-8")
+    markers.path_for("4242-g11").symlink_to(target)
+
+    unread = markers.read("4242-g11", SCOPE)
+
+    assert isinstance(unread, _marker().MarkerUnreadable), unread
 
 
 def test_a_marker_is_read_only_up_to_its_bound(tmp_path: Path) -> None:

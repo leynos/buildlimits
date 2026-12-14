@@ -1,4 +1,4 @@
-"""Allocate a request's marker and collect its evidence (ADR 014 D3).
+"""Reserve a request's marker and collect its evidence (ADR 014 D3).
 
 This is the half of per-request labelling that owns the markers: it reserves
 one per labelled group, reads it back once when the group's scope empties, and
@@ -12,13 +12,14 @@ import typing as typ
 
 from buildlimits import cgroups
 from buildlimits.outcome_request_label import RequestEvidence
-from buildlimits.request_marker import MarkerDirectory
+from buildlimits.request_marker import MarkerDirectory, MarkerUnreadable
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from buildlimits.effects import Exit
-    from buildlimits.outcome_request_label import ExitEvidence
+    from buildlimits.outcome_request_label import ExitEvidence, MarkerEvidence
+    from buildlimits.request_marker import MarkerRead
 
 
 def scope_unit(group_id: str) -> str:
@@ -50,6 +51,20 @@ def _exit_evidence(exit_: Exit | None) -> ExitEvidence:
     return "ok" if code == 0 and signal is None else "failed"
 
 
+def _evidence_from(marker: MarkerRead) -> MarkerEvidence:
+    """Say what a marker that could not be read proves: nothing.
+
+    A shim that never ran leaves no file, and one that cannot be read cannot
+    show a hit, so neither is ever evidence of one.
+
+    Returns
+    -------
+    MarkerEvidence
+        ``unreported`` for an unreadable marker, otherwise its own evidence.
+    """
+    return "unreported" if isinstance(marker, MarkerUnreadable) else marker
+
+
 def _marker_name(group_id: str) -> str:
     """Return the marker file name, unique to this process and group.
 
@@ -77,8 +92,13 @@ class MarkerCollector:
         self._markers.prepare()
         self._markers.sweep()
 
-    def allocate(self, group_id: str) -> Path:
-        """Reserve a fresh marker path for a group that will be labelled.
+    def clear_and_reserve(self, group_id: str) -> Path:
+        """Remove any stale marker at the group's path, then reserve that path.
+
+        A marker already there belongs to no live group (the name carries this
+        process's identifier and a group identifier is never reused), so
+        deleting it is what keeps old evidence from being read as the new
+        request's.
 
         Returns
         -------
@@ -103,8 +123,8 @@ class MarkerCollector:
         if group_id not in self._groups:
             return None
         self._groups.discard(group_id)
-        marker = self._markers.take(_marker_name(group_id), scope_unit(group_id))
-        return RequestEvidence(exit=_exit_evidence(exit_), marker=marker)
+        read = self._markers.take(_marker_name(group_id), scope_unit(group_id))
+        return RequestEvidence(exit=_exit_evidence(exit_), marker=_evidence_from(read))
 
     def discard(self, group_id: str) -> None:
         """Forget a group that never ran, removing any marker it was given."""

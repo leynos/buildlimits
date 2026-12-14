@@ -19,7 +19,7 @@ from rustup_proxy_support import make_rustup_proxy
 from sccache_host import sccache_host_marks
 
 from buildlimits import outcome_parser
-from buildlimits.compiler_resolution import Resolved, concrete_compiler
+from buildlimits.compiler_resolution import Resolved, resolve_compiler_may_start_proxy
 from buildlimits.effects import Exit
 from buildlimits.outcome_request_label import label_request
 from buildlimits.request_labels import RequestLabels
@@ -68,7 +68,7 @@ class _World:
         self._count = 0
         # Resolve the compiler before the server exists: a failure here must
         # not leave a server running with an idle timeout of zero.
-        found = concrete_compiler(("rustc",), self.env, str(root))
+        found = resolve_compiler_may_start_proxy(("rustc",), self.env, str(root))
         assert isinstance(found, Resolved), f"rustc must resolve: {found}"
         self.rustc = found.path
         self._control("--start-server", is_checked=True)

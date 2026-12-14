@@ -19,10 +19,17 @@ class _Markers:
         self.root = root
         self.asked: list[str] = []
 
-    def allocate(self, group_id: str) -> Path:
+    def clear_and_reserve(self, group_id: str) -> Path:
         """Record the request and return a path."""
         self.asked.append(group_id)
         return self.root / group_id
+
+
+def _started_collector(tmp_path: Path) -> MarkerCollector:
+    """Return a collector over a started marker directory under ``tmp_path``."""
+    collector = MarkerCollector(tmp_path / "markers")
+    collector.start()
+    return collector
 
 
 def test_the_composer_counts_a_refusal_and_asks_for_no_marker(tmp_path: Path) -> None:
@@ -51,15 +58,14 @@ def test_the_composer_asks_the_source_for_exactly_one_marker(tmp_path: Path) -> 
     assert marker == str(tmp_path / "m" / "g1"), marker
 
 
-def test_the_collector_owns_a_marker_from_allocation_to_removal(
+def test_the_collector_owns_a_marker_from_reservation_to_removal(
     tmp_path: Path,
 ) -> None:
     """Evidence is collected once, and a discarded group leaves nothing."""
-    collector = MarkerCollector(tmp_path / "markers")
-    collector.start()
-    first = collector.allocate("g1")
+    collector = _started_collector(tmp_path)
+    first = collector.clear_and_reserve("g1")
     first.write_text("probe\n", encoding="utf-8")
-    second = collector.allocate("g2")
+    second = collector.clear_and_reserve("g2")
     second.write_text("probe\n", encoding="utf-8")
 
     evidence = collector.collect("g1", Exit(code=0))
@@ -82,3 +88,26 @@ def test_the_labels_report_the_counter_they_were_given(tmp_path: Path) -> None:
 
     assert labels.fallbacks is counter.counts, "one shared tally"
     assert counter.counts == {"compiler_unsupported": 1}, counter.counts
+
+
+def test_reserving_a_marker_removes_a_stale_one_first(tmp_path: Path) -> None:
+    """A leftover at the group's path is never read as the new request's evidence."""
+    collector = _started_collector(tmp_path)
+    stale = collector.clear_and_reserve("g1")
+    stale.write_text("probe\ncompile 0::/server.service\n", encoding="utf-8")
+
+    fresh = collector.clear_and_reserve("g1")
+
+    assert fresh == stale, "the path is the group's own"
+    assert not fresh.exists(), "the stale marker was removed by the reservation"
+
+
+def test_an_unreadable_marker_is_unreported_by_the_collector(tmp_path: Path) -> None:
+    """The collector owns the policy: a shim that wrote nothing proves nothing."""
+    collector = _started_collector(tmp_path)
+    collector.clear_and_reserve("g1")
+
+    evidence = collector.collect("g1", Exit(code=0))
+
+    assert evidence is not None, "the group was labelled"
+    assert (evidence.exit, evidence.marker) == ("ok", "unreported"), evidence

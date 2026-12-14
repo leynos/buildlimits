@@ -91,7 +91,7 @@ def _request_search_path(search_path: str | None, cwd: str) -> str | None:
     return None if entries is None else os.pathsep.join(str(root / e) for e in entries)
 
 
-def concrete_compiler(
+def resolve_compiler_may_start_proxy(
     argv: cabc.Sequence[str],
     env: cabc.Mapping[str, str],
     cwd: str,
@@ -125,7 +125,7 @@ def concrete_compiler(
 
     Examples
     --------
-    ``concrete_compiler(("/tc/bin/rustc", "-vV"), {}, "/")`` is
+    ``resolve_compiler_may_start_proxy(("/tc/bin/rustc", "-vV"), {}, "/")`` is
     ``Resolved("/tc/bin/rustc")`` for an existing concrete compiler.
     """
     path = _locate(argv[0], env, cwd) if argv else None
@@ -217,7 +217,7 @@ def prepare_request_environment(
         that compiler as rustup would have repaired it.
     """
     sent = {name: value for name, value in env.items() if name != COMPILER_VARIABLE}
-    found = concrete_compiler(argv, sent, cwd, run=run)
+    found = resolve_compiler_may_start_proxy(argv, sent, cwd, run=run)
     if isinstance(found, Resolved) and found.path != argv[0]:
         sent[COMPILER_VARIABLE] = found.path
         # Rustup prepends the toolchain's lib directory to a poisoned loader

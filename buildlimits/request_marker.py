@@ -8,6 +8,7 @@ file per live group.
 """
 
 import contextlib
+import dataclasses as dc
 import os
 import re
 import typing as typ
@@ -22,6 +23,21 @@ MAX_MARKER_BYTES = 64 * 1024
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _UNKNOWN_CGROUP = frozenset({"", "unknown"})
+
+
+@dc.dataclass(frozen=True, slots=True)
+class MarkerUnreadable:
+    """A marker that could not be opened or read, with the error that says why.
+
+    A missing marker is the ordinary case (the shim never ran), so this is a
+    result a caller maps to a policy, not an exception it must catch.
+    """
+
+    error: OSError
+
+
+type MarkerRead = MarkerEvidence | MarkerUnreadable
+"""What reading a marker gives: its evidence, or the failure to read it."""
 
 
 def parse_marker(text: str, scope_unit: str) -> MarkerEvidence:
@@ -103,34 +119,38 @@ class MarkerDirectory:
             raise ValueError(message)
         return self._root / name
 
-    def read(self, name: str, scope_unit: str) -> MarkerEvidence:
+    def read(self, name: str, scope_unit: str) -> MarkerRead:
         """Read and classify one marker, leaving the file in place.
+
+        Whether a marker that cannot be read counts as evidence of anything is
+        the caller's policy; this reader only reports that it could not.
 
         Returns
         -------
-        MarkerEvidence
-            ``unreported`` when the marker is missing or unreadable.
+        MarkerRead
+            The marker's evidence, or :class:`MarkerUnreadable` when it is
+            missing, a symbolic link or otherwise unreadable.
         """
         try:
             text = _read_bounded(self.path_for(name))
-            # A cut marker may have lost the compile line, so what is left
-            # cannot prove a hit.
-            return "unreported" if text is None else parse_marker(text, scope_unit)
-        except OSError:
-            return "unreported"
+        except OSError as error:
+            return MarkerUnreadable(error)
+        # A cut marker may have lost the compile line, so what is left cannot
+        # prove a hit.
+        return "unreported" if text is None else parse_marker(text, scope_unit)
 
     def remove(self, name: str) -> None:
         """Delete one marker, if it exists."""
         with contextlib.suppress(OSError):
             self.path_for(name).unlink()
 
-    def take(self, name: str, scope_unit: str) -> MarkerEvidence:
+    def take(self, name: str, scope_unit: str) -> MarkerRead:
         """Read, classify and then remove one marker, so it is used once.
 
         Returns
         -------
-        MarkerEvidence
-            The marker's evidence, as :meth:`read` would report it.
+        MarkerRead
+            The marker's evidence or failure, as :meth:`read` would report it.
         """
         try:
             return self.read(name, scope_unit)

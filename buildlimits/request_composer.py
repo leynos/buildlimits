@@ -49,8 +49,8 @@ class LabelPlan:
 class MarkerSource(typ.Protocol):
     """What the composer needs to give a labelled request somewhere to report."""
 
-    def allocate(self, group_id: str, /) -> Path:
-        """Reserve the marker path for one group and return it."""
+    def clear_and_reserve(self, group_id: str, /) -> Path:
+        """Remove any stale marker for one group, reserve its path and return it."""
         ...
 
 
@@ -122,7 +122,7 @@ class ShimComposer:
             shim = install_shim(self._shims, str(compiler))
         except ShimError:
             return self._fallback(original, clean, "shim_unavailable")
-        marker = self._marker_source.allocate(group_id)
+        marker = self._marker_source.clear_and_reserve(group_id)
         sent = {**clean, MARKER_VARIABLE: str(marker)}
         return LabelPlan((str(shim), *original[1:]), sent, is_labelled=True)
 
