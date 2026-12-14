@@ -2146,6 +2146,14 @@ server calls the shim twice for every request and a third time only for a
 scripted miss, and the scripted `client_fallback` result drops the connection
 so the client compiles in the group's own scope, which is labelled `not_cached`.
 
+Two hermetic tests cover issue 107's concurrency criterion with a fake sccache
+and the real shim. `tests/test_request_label_concurrency.py` holds eight groups
+at a start barrier so none is quiet. `tests/test_request_label_overlap.py`
+keeps at least four groups mid-request, each already reported by its shim and
+blocked on a FIFO, while earlier groups complete and new ones join, then checks
+every group's label. Overlap is shown by rendezvous rather than by timing, and
+a negative control that makes the clients take one lock must fail it.
+
 `tests/test_sccache_outcome_observer.py` runs beside that real-binary test
 under the same marker and the same opt-in variable, so `make test-sccache-host`
 runs both. It drives the recorder's controlled windows against a live server: a

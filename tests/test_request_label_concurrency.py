@@ -105,16 +105,53 @@ def _end_all(
     return outcomes
 
 
+def _install_fakes(
+    root: Path,
+    *,
+    sccache_source: str = _FAKE_SCCACHE,
+    rustc_source: str = _FAKE_RUSTC,
+) -> tuple[Path, ManagedSccache, RequestLabels]:
+    """Install the fake compiler and client and start a label source under ``root``.
+
+    Returns
+    -------
+    tuple[Path, ManagedSccache, RequestLabels]
+        The fake ``rustc``, the backend that composes the fake client, and the
+        started label source.
+    """
+    rustc = temporary_executable(root / "toolchain" / "bin" / "rustc", rustc_source)
+    sccache = temporary_executable(root / "sccache", sccache_source)
+    backend = ManagedSccache(
+        "unit.service", root / "sccache.sock", executable=str(sccache)
+    )
+    labels = RequestLabels(root / "runtime")
+    labels.start()
+    return rustc, backend, labels
+
+
+def _record_launch(
+    recorder: ModuleType, state: RecorderState, group_id: str, index: int
+) -> RecorderState:
+    """Tell the recorder a request-labelled cached group was launched.
+
+    Returns
+    -------
+    RecorderState
+        The state after the launch.
+    """
+    state, _ = recorder.advance(
+        state,
+        recorder.Launched(
+            group_id=group_id, is_cached=True, payload=_payload(), now=float(index)
+        ),
+    )
+    return state
+
+
 def _label_all(tmp_path: Path) -> dict[str, tuple[str, str]]:
     """Run every request concurrently and return each group's (result, reason)."""
     recorder = outcome_module("outcome_recorder")
-    rustc = temporary_executable(tmp_path / "toolchain" / "bin" / "rustc", _FAKE_RUSTC)
-    sccache = temporary_executable(tmp_path / "sccache", _FAKE_SCCACHE)
-    backend = ManagedSccache(
-        "unit.service", tmp_path / "sccache.sock", executable=str(sccache)
-    )
-    labels = RequestLabels(tmp_path / "runtime")
-    labels.start()
+    rustc, backend, labels = _install_fakes(tmp_path)
     read_end, write_end = os.pipe()
     state = recorder.Idle()
     with _owned_children() as children:
@@ -127,15 +164,7 @@ def _label_all(tmp_path: Path) -> dict[str, tuple[str, str]]:
                 assert plan.is_labelled, "every request is composed with its shim"
                 composed, env = backend.compose(plan.argv, plan.env)
                 env["FAKE_PLAN"] = request.plan
-                state, _ = recorder.advance(
-                    state,
-                    recorder.Launched(
-                        group_id=request.group_id,
-                        is_cached=True,
-                        payload=_payload(),
-                        now=float(index),
-                    ),
-                )
+                state = _record_launch(recorder, state, request.group_id, index)
                 # The barrier is the child's standard input: pass_fds would keep
                 # the pipe at its own number, which the script cannot rely on.
                 # Each child is registered the moment it exists.
