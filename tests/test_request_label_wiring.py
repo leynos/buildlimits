@@ -95,9 +95,9 @@ def test_an_unwrappable_compiler_is_left_for_the_counter_window(
     selector: selectors.BaseSelector, tmp_path: Path
 ) -> None:
     """The fallback leaves the composition exactly as it was before this change."""
-    spec, entry, _ = _composed(selector, tmp_path, ("rustc", "-vV"))
+    spec, entry, _ = _composed(selector, tmp_path, ("clippy-driver", "-vV"))
 
-    assert spec.argv == ("/managed/sccache", "rustc", "-vV"), spec.argv
+    assert spec.argv == ("/managed/sccache", "clippy-driver", "-vV"), spec.argv
     assert not entry.is_request_labelled, "the launch is windowed"
     assert "BUILD_LIMITS_REQUEST_MARKER" not in spec.env, "and carries no marker"
 
@@ -106,9 +106,11 @@ def test_a_group_without_labels_composes_as_before(
     selector: selectors.BaseSelector, tmp_path: Path
 ) -> None:
     """Recording off, or a non-sccache backend, never touches the compiler."""
-    spec, entry, _ = _composed(selector, tmp_path, ("rustc", "-vV"), has_labels=False)
+    spec, entry, _ = _composed(
+        selector, tmp_path, ("clippy-driver", "-vV"), has_labels=False
+    )
 
-    assert spec.argv == ("/managed/sccache", "rustc", "-vV"), spec.argv
+    assert spec.argv == ("/managed/sccache", "clippy-driver", "-vV"), spec.argv
     assert not entry.is_request_labelled, "nothing is labelled without a source"
 
 
