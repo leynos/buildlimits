@@ -2117,17 +2117,18 @@ sample) are the quiet-host acceptance of ADR 007 and roadmap 3.1.2. They are
 wall-clock figures, so run them on a quiet host, never on a shared CI runner;
 `make test-sccache-host` does not select them.
 
-`tests/test_request_label_sccache_host.py` runs under the same marker and
-opt-in variable and also needs a real `rustc`. It drives the real sccache
-client and server over the per-request compiler shim (ADR 014) with a private
-cache directory and server socket, and checks a cold miss then a warm hit, four
-concurrent requests in separate directories labelled `hit, hit, miss, miss`, a
-corrupted cache entry labelled `miss`, incremental and `bin` requests labelled
-`declined` from their argv, and that a rustup proxy is never wrapped. The
-`sccache-host` job in `.github/workflows/ci.yml` installs the release tarball
-for sccache 0.14.0, verifies it against a checksum pinned in the workflow, and
-runs `make test-sccache-host`. Bumping the supported version means updating the
-pinned version and checksum there too.
+`tests/test_request_label_sccache_host.py` runs under the `sccache_host_check`
+marker and the `BUILD_LIMITS_SCCACHE_HOST_CHECK=1` opt-in variable, so
+`make test-sccache-host` runs it, and it also needs a real `rustc`. It drives
+the real sccache client and server over the per-request compiler shim (ADR 014)
+with a private cache directory and server socket, and checks a cold miss then a
+warm hit, four concurrent requests in separate directories labelled
+`hit, hit, miss, miss`, a corrupted cache entry labelled `miss`, incremental and
+`bin` requests labelled `declined` from their argv, and that a rustup proxy is
+never wrapped. The `sccache-host` job in `.github/workflows/ci.yml` installs
+the release tarball for sccache 0.14.0, verifies it against a checksum pinned
+in the workflow, and runs `make test-sccache-host`. Bumping the supported
+version means updating the pinned version and checksum there too.
 
 `tests/test_cache_outcomes_per_request_systemd.py` (`make test-systemd-user`)
 covers the same path through the real supervisor and scopes. Its fake sccache

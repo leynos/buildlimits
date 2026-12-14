@@ -323,12 +323,14 @@ own evidence instead
   place of that `rustc`. sccache calls the compiler for hashing probes on every
   request and for a real compile only on a miss, so the shim reports exactly
   what sccache did. The cache key is unchanged and there is no cold start.
-- A request that exits successfully after probes only is a `hit`. One that ran
-  a compile is a `miss`. One that exits non-zero is `failed`; one whose command
-  line sccache cannot cache is `declined` or `not_compile`. If the shim reports
-  nothing, the row is `unattributed` with `shim_unreported`; if the group's
-  exit was not observed, `exit_unknown`. Labelled rows carry the attribution
-  `request`.
+- A request that exits successfully after probes only is a `hit`. One whose
+  compile ran in the cache server's scope is a `miss`; one whose compile ran in
+  the request's own scope, because sccache could not cache it or lost the
+  server mid-build, is `not_cached`. One that exits non-zero is `failed`; one
+  whose command line sccache cannot cache is `declined` or `not_compile`. If
+  the shim reports nothing, the row is `unattributed` with `shim_unreported`;
+  if the group's exit was not observed, `exit_unknown`. Labelled rows carry the
+  attribution `request`.
 - When a request cannot be wrapped (for example `+toolchain` arguments, or a
   compiler that is not `rustc`), it falls back to the counter window for that
   request. The status line counts these as `window fallbacks`, by reason
@@ -341,7 +343,9 @@ live group has one marker file under `.../markers`; the supervisor deletes a
 marker when the group ends and clears any left behind at start-up. Enabling
 this needs only a new build-limits release: no sccache restart and no sccache
 logging changes. The store moves to format version 6; version 5 history stays
-readable and an older active file is sealed before the first version 6 row.
+readable. Before the first version 6 row, a restart seals an older active file
+in segmented mode and rewrites it in place in unsegmented mode; a file whose
+rows have expired is compacted instead.
 
 The metrics report's `cache_outcomes` section groups observed outcomes and
 attribution, reading failures and skipped readings, store operations, child

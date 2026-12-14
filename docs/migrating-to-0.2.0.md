@@ -98,9 +98,11 @@ What an operator may notice:
 
 - **Store format version 6.** Rows may carry the attribution `request` and the
   reasons `shim_unreported` and `exit_unknown`. Version 5 and older history
-  stays readable, and an older active file is sealed before the first version 6
-  row. A reader at version 5 refuses a version 6 document as
-  `version_mismatch`, so upgrade readers before writers.
+  stays readable. Before the first version 6 row, a restart seals an older
+  active file in segmented mode and rewrites it in place in unsegmented mode; a
+  file whose rows have expired is compacted instead. A reader at version 5
+  refuses a version 6 document as `version_mismatch`, so upgrade readers before
+  writers.
 - **Status and metrics.** The status line reports `N labelled of M outcomes`
   and the counts of requests that fell back to the counter window, by reason
   (`compiler_unresolved`, `compiler_unsupported`, `shim_unavailable`). The
