@@ -72,6 +72,27 @@ def test_a_concrete_compiler_is_returned_without_running_anything(
     assert not runner.calls, "no process was started"
 
 
+def test_a_relative_path_entry_is_searched_from_the_request_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bare name found through ``toolchain/bin`` is that request's own compiler."""
+    request_dir = tmp_path / "work"
+    toolchain = _toolchain(request_dir, "stable")
+    relative_bin = str((toolchain / "bin").relative_to(request_dir))
+    # The supervisor's own directory must not matter, or the lookup would be
+    # answered from the wrong place.
+    elsewhere = tmp_path / "supervisor"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    found = _resolution().concrete_compiler(
+        ("rustc", "-vV"), {"PATH": f"{relative_bin}:/usr/bin"}, str(request_dir)
+    )
+
+    compiler = str(toolchain / "bin" / "rustc")
+    assert found == _resolution().Resolved(compiler), "an absolute path, under cwd"
+
+
 def test_a_proxy_resolves_through_its_own_sysroot_query(tmp_path: Path) -> None:
     """The proxy chooses the toolchain; the adapter only asks which."""
     toolchain = _toolchain(tmp_path, "stable")

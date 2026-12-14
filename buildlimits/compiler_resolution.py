@@ -69,8 +69,26 @@ def _locate(program: str, env: cabc.Mapping[str, str], cwd: str) -> Path | None:
     if "/" in program:
         path = Path(program)
         return path if path.is_absolute() else Path(cwd) / path
-    found = shutil.which(program, path=env.get("PATH"))
+    found = shutil.which(program, path=_request_search_path(env.get("PATH"), cwd))
     return None if found is None else Path(found)
+
+
+def _request_search_path(search_path: str | None, cwd: str) -> str | None:
+    """Anchor relative ``PATH`` entries, and empty ones, at the request's directory.
+
+    ``shutil.which`` would otherwise test ``toolchain/bin/rustc`` against the
+    supervisor's working directory and return a relative path that no later
+    step accepts.
+
+    Returns
+    -------
+    str | None
+        The search path with every entry absolute, or ``None`` when the
+        request names none.
+    """
+    root = Path(cwd)
+    entries = None if search_path is None else search_path.split(os.pathsep)
+    return None if entries is None else os.pathsep.join(str(root / e) for e in entries)
 
 
 def concrete_compiler(
