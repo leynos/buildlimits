@@ -98,7 +98,9 @@ argument, a malformed flag or any shape not named below is ordinary.
    shape of autocfg-style probes, which compile a snippet from standard input
    into the build script's output directory, and of rustix-style feature
    probes, which discard the output with `-o -`. A stdin compile that states no
-   destination, or one outside `OUT_DIR`, is ordinary.
+   destination, or one outside `OUT_DIR`, is ordinary. Check every explicit
+   `--emit` path too. Without `--out-dir` or `-o`, each emission must name its
+   own destination under `OUT_DIR` or use `-` for standard output.
 
 Two things the issue lists cannot be classified and are out of scope. A build
 script being _run_ is executed by Cargo directly and never reaches the rustc

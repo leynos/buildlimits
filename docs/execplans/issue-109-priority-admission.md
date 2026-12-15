@@ -151,7 +151,7 @@ carry a one-third contingency over the survey estimate below.
 - [x] (2026-12-11) `EP-M5` the FizzBee priority model, its drift and nightly
       wiring, and a
   recorded model-check run.
-- [ ] `EP-M6` documentation closure, gates, and the draft pull request.
+- [x] (2026-12-15 23:44Z) `EP-M6` documentation, gates and pull request #121.
 
 ## Surprises & discoveries
 
@@ -482,11 +482,19 @@ the default is off and nothing persistent changes.
 
 ## Artefacts and notes
 
+- Review validation on Python 3.14 with two pytest workers passed 5,639 tests
+  with 99 skipped. All 37 model checks passed, including the exact
+  `TrackedBypassed` reachability verdict. The systemd run passed 47 tests with
+  two skipped. Formatting, lint, type checking, dependency audit, Markdown and
+  diagram checks passed. The negative control now supplies the first disallowed
+  bypass directly, avoiding a second search under load. The randomized state
+  machine still checks the production selector.
+
 - Model check: `make model-check` passes 37 tests; the priority matrix meets
   11 expectations, 0 unmet.
-- Gates: `make check-fmt lint typecheck markdownlint nixie` pass. `make test`
-  passes everything except an intermittent set of outcome-store writer tests
-  (`the writer left N fixture rows unanswered`,
+- Earlier gates: `make check-fmt lint typecheck markdownlint nixie` pass.
+  `make test` passes everything except an intermittent set of outcome-store
+  writer tests (`the writer left N fixture rows unanswered`,
   `the writer worker did not stop within its bound`), which vary from run to
   run, pass alone when the host is quiet, and fail identically on the previous
   commit, which touches none of that code. The host load average was 17 to 35

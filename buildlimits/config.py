@@ -1,13 +1,8 @@
 """Supervisor configuration and the runtime paths the adapters share.
 
-The supervisor reads ``~/.config/buildlimits/supervisor.toml``, which the
-provisioning role writes. Every key is optional, so an unconfigured
-supervisor uses the defaults below. The adapters read nothing but the
-environment: ``BUILD_LIMITS_SOCKET`` overrides the supervisor socket, and
-``BUILD_LIMITS_HEARTBEAT_SECS`` the heartbeat interval.
-
-Sockets live under ``$XDG_RUNTIME_DIR`` because Unix socket paths are limited
-to about 108 bytes.
+The role writes optional settings to ``~/.config/buildlimits/supervisor.toml``.
+Adapters read only ``BUILD_LIMITS_SOCKET`` and ``BUILD_LIMITS_HEARTBEAT_SECS``.
+Sockets live under ``$XDG_RUNTIME_DIR`` to fit the Unix path limit.
 """
 
 import dataclasses as dc
@@ -33,10 +28,8 @@ from buildlimits.outcome_retention import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-# Derived rather than restated: ``cache_modes.MODES`` is the only place a mode
-# string is read, so a mode accepted here but missing there -- which would pass
-# validation and then compose no backend at all -- cannot be introduced.
-# ``direct`` leads, then the caching modes in the order the table declares them.
+# Keep direct first and derive cache modes from the backend registry so
+# validation cannot accept a mode that has no backend.
 CACHE_MODES: tuple[str, ...] = (
     "direct",
     *(mode for mode in cache_modes.MODES if mode != "direct"),
@@ -266,6 +259,32 @@ def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:
     ConfigError
         If a key is unknown or has the wrong type.
     """
+    values = _typed_settings(raw)
+    mode_error = config_mode_keys.foreign_key_error(values)
+    if mode_error is not None:
+        raise ConfigError(mode_error)
+    # Each supplied value has been converted to its field's declared type.
+    return SupervisorConfig(**typ.cast("dict[str, typ.Any]", values))
+
+
+def _typed_settings(raw: cabc.Mapping[str, object]) -> dict[str, object]:
+    """Convert explicit TOML settings before applying cross-field rules.
+
+    Returns
+    -------
+    dict[str, object]
+        Only supplied fields, so mode checks can distinguish omitted defaults.
+
+    Raises
+    ------
+    ConfigError
+        If a key is unknown or has the wrong type.
+
+    Examples
+    --------
+    >>> _typed_settings({"slots": 2})
+    {'slots': 2}
+    """
     fields = {field.name: field for field in dc.fields(SupervisorConfig)}
     values: dict[str, object] = {}
     for key, value in raw.items():
@@ -277,11 +296,7 @@ def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:
             msg = f"setting {key!r} has the wrong type"
             raise ConfigError(msg)
         values[key] = converted
-    mode_error = config_mode_keys.foreign_key_error(values)
-    if mode_error is not None:
-        raise ConfigError(mode_error)
-    # _coerce has converted each value to its field's declared type.
-    return SupervisorConfig(**typ.cast("dict[str, typ.Any]", values))
+    return values
 
 
 def validate(

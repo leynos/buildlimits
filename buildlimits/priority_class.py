@@ -40,7 +40,7 @@ _BUILD_SCRIPT_PREFIX = "build_script_"
 _STDIN = "-"
 _ARGUMENT_FILE_PREFIX = "@"
 _OUTPUT_FILE = "-o"
-_VALUE_FLAGS = ("--crate-type", "--crate-name", "--out-dir", _OUTPUT_FILE)
+_VALUE_FLAGS = ("--crate-type", "--crate-name", "--out-dir", "--emit", _OUTPUT_FILE)
 
 
 class PriorityClass(enum.StrEnum):
@@ -117,11 +117,10 @@ def _read_flags(argv: cabc.Sequence[str]) -> _Flags | None:
         if flag not in _VALUE_FLAGS:
             flags.reads_stdin = flags.reads_stdin or arg == _STDIN
             continue
-        if not has_value:
-            value = next(args, None)
-            if value is None:
-                return None
-        flags.values[flag].append(value)
+        operand = value if has_value else next(args, None)
+        if operand is None:
+            return None
+        flags.values[flag].append(operand)
     return flags
 
 
@@ -176,21 +175,56 @@ def _is_probe(flags: _Flags, out_dir: str, cwd: str) -> bool:
     Returns
     -------
     bool
-        Whether the source comes from stdin, at most one of each destination
-        flag is given, at least one is given, and every destination is
-        standard output or lies at or under ``OUT_DIR``.
+        Whether the source comes from stdin, each of ``--out-dir`` and
+        ``-o`` occurs at most once, and every output has a destination on
+        standard output or within ``OUT_DIR``.
     """
-    out_dirs = flags.values["--out-dir"]
-    outputs = flags.values[_OUTPUT_FILE]
-    destinations = [*out_dirs, *outputs]
-    if not (flags.reads_stdin and out_dir and destinations):
+    if not flags.reads_stdin or not out_dir:
         return False
-    if len(out_dirs) > 1 or len(outputs) > 1:
+    destinations = _probe_destinations(flags)
+    if not destinations:
         return False
     base = _absolute(out_dir, cwd)
-    return all(_is_under(_absolute(path, cwd), base) for path in out_dirs) and all(
-        path == _STDIN or _is_under(_absolute(path, cwd), base) for path in outputs
+    return all(
+        path == _STDIN or _is_under(_absolute(path, cwd), base) for path in destinations
     )
+
+
+def _probe_destinations(flags: _Flags) -> list[str]:
+    """Collect probe outputs, rejecting ambiguous defaults.
+
+    Returns
+    -------
+    list[str]
+        All destinations, or an empty list for an unreadable shape. For
+        example, ``--emit=metadata,link=-`` needs a default for metadata.
+    """
+    directories = flags.values["--out-dir"]
+    files = flags.values[_OUTPUT_FILE]
+    if max(len(directories), len(files)) > 1 or _STDIN in directories:
+        return []
+    defaults = directories + files
+    paths = _emission_paths(flags.values["--emit"], has_default=bool(defaults))
+    destinations = defaults + paths
+    return destinations if all(destinations) else []
+
+
+def _emission_paths(emissions: list[str], *, has_default: bool) -> list[str]:
+    """Read each emission independently, preserving equals signs in paths.
+
+    Returns
+    -------
+    list[str]
+        Explicit paths such as ``a=b`` in ``metadata=a=b``. An empty path
+        marks a missing destination when no default is available.
+    """
+    paths = []
+    for value in emissions:
+        for item in value.split(","):
+            _, separator, path = item.partition("=")
+            if separator or not has_default:
+                paths.append(path)
+    return paths
 
 
 def _is_under(path: str, base: str) -> bool:

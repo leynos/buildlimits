@@ -368,6 +368,10 @@ Each module owns one decision. This table is the single module inventory.
 | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `admission`, `effects`                                                             | Pure state machine: queue, tokens, draining                                                                                                                                                                                                                                                                                                       |
 | `admission`, `effects`                                                             | Pure state machine: queue, tokens, draining                                                                                                                                                                                                                                                                                                       |
+| `admission_selection`                                                              | Pure selection of the next queued request, respecting preferred requests and the bypass bound                                                                                                                                                                                                                                                     |
+| `priority_class`                                                                   | Fail-closed classification of compiler requests as `gating` or `ordinary` from their arguments and environment                                                                                                                                                                                                                                    |
+| `config_priority`                                                                  | Validation and effective bypass bound for the admission-priority settings                                                                                                                                                                                                                                                                         |
+| `supervisor_accept`                                                                | Routes accepted and pending requests into admission with their recorded class                                                                                                                                                                                                                                                                     |
 | `admission_state`                                                                  | Group lifecycle values; the identifier-free `Counts` snapshot and the `Gauges` read-only views                                                                                                                                                                                                                                                    |
 | `supervisor`                                                                       | Event loop that carries out admission's effects                                                                                                                                                                                                                                                                                                   |
 | `supervisor_polling`                                                               | Poll cadence and ordered server, pool and cache checks; no token-release decisions                                                                                                                                                                                                                                                                |
@@ -440,6 +444,7 @@ Each module owns one decision. This table is the single module inventory.
 | `document_cli`                                                                     | Shared raw `--json` parser for status and recovery document commands                                                                                                                                                                                                                                                                              |
 | `recover_client`, `recover_cli`                                                    | The recovery request and the `build-limits-recover` command                                                                                                                                                                                                                                                                                       |
 | `metrics*`, `journal`, `journal_native`                                            | Metric vocabulary, periodic gauge accumulator, native journal queries and reports                                                                                                                                                                                                                                                                 |
+| `metrics_priority_report`                                                          | Finished request counts and wait percentiles grouped by priority class, when the window includes classified requests                                                                                                                                                                                                                              |
 | `journal_policy`                                                                   | Which supervisor lines are written, and at which syslog priority                                                                                                                                                                                                                                                                                  |
 | `outcome_vocabulary`                                                               | Closed cache-outcome and reading-reason vocabularies                                                                                                                                                                                                                                                                                              |
 | `outcome_stats`                                                                    | Pure parsing of supported sccache statistics into validated counters                                                                                                                                                                                                                                                                              |
@@ -674,6 +679,16 @@ always available to metrics and status, and `supervisor_accept` passes it to
 admission: the only path from a class to the queue is the `preferred` flag. Any
 later producer of that flag, such as the timed-build class of issue 71, reuses
 `Priority` and its proof; see section 11.6 for the model.
+
+These helpers stay private to their callers. `config._typed_settings` converts
+only supplied keys before mode validation. `Supervisor._cache_wiring` shares
+the selected adapters between the watch and recovery. The status builder
+`_admission_document` combines readiness counts and the queue class split.
+
+For stdin feature probes, `--out-dir` and `-o` destinations must stay within
+`OUT_DIR`, except that `-o -` explicitly discards output to standard output.
+Explicit output paths in `--emit` are destinations too. A probe that names an
+emission path outside `OUT_DIR` remains ordinary.
 
 ## 6. Supervisor shell
 
@@ -947,15 +962,17 @@ reachability or make supervisor calls. It applies this precedence: `unhealthy`,
 `saturated` and `draining` set `admission.ready` to `true`.
 
 The `admission` status object publishes `state`, `ready`, a count-only
-`reason`, and the `running`, `draining`, `server_drain` and `queued` counts.
-The classifier's `Counts.queued` and the published `queued` value both come
-from the admission queue, not `Requests.pending`; the latter may not yet have
-requester metadata. A `draining` state means the snapshot shows a current
-progress path, not that the path is guaranteed to finish. The classifier is
-read-only: it never releases or reassigns a token. A retained server-drain
-token returns either from the drain probe's attribution of a live reading or
-from the transaction's verified stopped-and-empty accounting; the classifier
-does neither.
+`reason`, and the `running`, `draining`, `server_drain` and `queued` counts. It
+also publishes `queued_gating` and `queued_ordinary`, derived from the priority
+classes of recorded requests that remain in the admission queue. Each recorded
+entry in the `queued` list carries its `priority` class. The classifier's
+`Counts.queued` and the published `queued` value both come from the admission
+queue, not `Requests.pending`; the latter may not yet have requester metadata. A
+`draining` state means the snapshot shows a current progress path, not that
+the path is guaranteed to finish. The classifier is read-only: it never
+releases or reassigns a token. A retained server-drain token returns either
+from the drain probe's attribution of a live reading or from the transaction's
+verified stopped-and-empty accounting; the classifier does neither.
 
 The `devhost.buildlimits` provisioning collection and its role live in
 dev-env-rocky, which owns host provisioning. That external consumer must use
@@ -1082,23 +1099,29 @@ from admission and build results. `SupervisorTelemetry` groups the supervisor's
 optional metrics and span ports without coupling their output contracts.
 `metrics_query` owns the capped `journalctl` query, `metrics_records` validates
 records and source trust (`present_samples` and `of_event` select report
-inputs), and `metrics_report` and `metrics_pressure_report` aggregate.
+inputs), and `metrics_report`, `metrics_pressure_report` and
+`metrics_priority_report` aggregate their respective report sections.
 High-water values are producer-lifetime maxima; drain counters are cumulative
 snapshots and are never summed.
 
 Per-request records carry only request-specific fields. `request_admitted`
-holds the cache path and backend; `request_finished` holds the outcome, reason,
-cancellation, cache path, wait and runtime. Neither repeats a supervisor-wide
-count. `metrics_gauges.GaugeAccumulator` owns that snapshot instead. `observe`
-folds one sample into the interval peaks and a producer-side integral of queue
-depth, `is_due` answers whether a record is called for, `record` shapes it, and
-`settle(..., accepted=...)` closes the interval or defers the next attempt. A
-record is due when the interval has elapsed, when a stepped count moved by at
-least `GAUGE_STEP` and `GAUGE_MIN_SPACING_SECONDS` has passed, or when shutdown
-forces one. `is_due` and `record` are queries; only `observe` and `settle`
-change state. Retry deferral stays in the accumulator because it is the same
-spacing policy that defers a step-triggered record, and `settle` is the one
-place that learns whether the interval was delivered.
+holds the cache path, backend and `priority_class`; `request_finished` holds
+the outcome, reason, cancellation, cache path, wait, runtime and
+`priority_class`. The class is one of the closed tokens `gating` and
+`ordinary`, and is recorded whether or not `admission_priority` is enabled. The
+`priority_sections` function adds a `priority` section for classified finished
+requests, with per-class finished counts and wait percentiles. A legacy window
+without any class retains the earlier report shape. Neither record repeats a
+supervisor-wide count. `metrics_gauges.GaugeAccumulator` owns that snapshot
+instead. `observe` folds one sample into the interval peaks and a producer-side
+integral of queue depth, `is_due` answers whether a record is called for,
+`record` shapes it, and `settle(..., accepted=...)` closes the interval or
+defers the next attempt. A record is due when the interval has elapsed, when a
+stepped count moved by at least `GAUGE_STEP` and `GAUGE_MIN_SPACING_SECONDS`
+has passed, or when shutdown forces one. `is_due` and `record` are queries; only
+`observe` and `settle` change state. Retry deferral stays in the accumulator
+because it is the same spacing policy that defers a step-triggered record, and
+`settle` is the one place that learns whether the interval was delivered.
 `metrics_schema.SUPERVISOR_WIDE_FIELDS` names the split so producers and tests
 can assert it. A failed emission keeps its peaks and integral and defers the
 next attempt by the minimum spacing, so a lost record costs one interval rather

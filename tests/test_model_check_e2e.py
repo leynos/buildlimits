@@ -343,7 +343,7 @@ def test_controls_hold(records: dict[str, list[Record]], model: str) -> None:
         assert set(rows) == set(subjects), (
             f"{configuration} reported {sorted(rows)}, not only {sorted(subjects)}"
         )
-        for subject in subjects:
+        for subject, expected in subjects.items():
             record = rows[subject]
             assert record["met"] is True, record
-            assert record["verdict"] in {"holds", "reached"}, record
+            assert record["verdict"] == expected, record

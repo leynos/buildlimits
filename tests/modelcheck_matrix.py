@@ -57,13 +57,18 @@ MUTANTS = {
 
 CONTROLS = {
     "coupling": {
-        "head-free-selection": ("S1", "S2", "L4a", "TrackedBypassed"),
+        "head-free-selection": {
+            "S1": "holds",
+            "S2": "holds",
+            "L4a": "holds",
+            "TrackedBypassed": "reached",
+        },
     },
     "transaction": {
-        "head-retention-idle-queue": ("L1",),
+        "head-retention-idle-queue": {"L1": "holds"},
     },
     "priority": {
-        "head-fifo": ("L2",),
+        "head-fifo": {"L2": "holds"},
     },
 }
 """Each control and the expectations it must show are met.

@@ -12,7 +12,6 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
-from hypothesis.stateful import run_state_machine_as_test as run_machine
 
 import buildlimits.admission_selection as selection_module
 from buildlimits.admission import Admission, Launch, RequestToken, ReturnToken
@@ -269,16 +268,17 @@ def test_the_oracle_rejects_a_selection_that_ignores_the_bound(
     """Seeded fault: without the guard, the log-derived oracle must fail."""
     monkeypatch.setattr(selection_module, "choose", _unbounded_choose)
 
-    # A must-fail oracle should not depend on a lucky search: derandomize makes
-    # Hypothesis replay the same examples, so a quiet host and a loaded one
-    # reach the fault alike.
+    # Give the faulty selector a specific witness. Searching for one repeats
+    # the randomized state-machine test and makes this control load-sensitive.
+    machine = PriorityMachine()
+    machine.submit(preferred=False)
+    for _ in range(machine.bound):
+        machine.submit(preferred=True)
+        machine.deliver_token()
+        machine.nobody_is_bypassed_more_than_the_bound()
+        machine.finish_oldest_group()
+
+    machine.submit(preferred=True)
+    machine.deliver_token()
     with pytest.raises(AssertionError, match="overtaken by"):
-        run_machine(
-            PriorityMachine,
-            settings=settings(
-                max_examples=300,
-                stateful_step_count=50,
-                deadline=None,
-                derandomize=True,
-            ),
-        )
+        machine.nobody_is_bypassed_more_than_the_bound()

@@ -87,10 +87,7 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
         # Recovery never takes a waiting request's place, so the queue is
         # reported exactly as admission holds it.
         "cache_recovery": recovery,
-        "admission": {
-            **_admission_document(supervisor, counts, recovery),
-            **_queued_by_class(supervisor.requests.pending, admission.queue),
-        },
+        "admission": _admission_document(supervisor, counts, recovery),
         "queued": queued_requests(supervisor.requests.pending, admission.queue, now),
         "groups": _group_documents(supervisor, now),
         "descriptors": _descriptor_metrics(supervisor),
@@ -129,6 +126,7 @@ def _admission_document(
     >>> supervisor = Namespace(
     ...     admission=Namespace(healthy=True, closing=False, queue=[]),
     ...     server=Namespace(drain_fault_kind=None),
+    ...     requests=Namespace(pending={}),
     ... )
     >>> counts = admission_readiness.Counts(
     ...     capacity=1, held=0, running=0, draining=0, server_drain=0,
@@ -162,6 +160,7 @@ def _admission_document(
         "draining": counts.draining,
         "server_drain": counts.server_drain,
         "queued": counts.queued,
+        **_queued_by_class(supervisor.requests.pending, supervisor.admission.queue),
     }
 
 
