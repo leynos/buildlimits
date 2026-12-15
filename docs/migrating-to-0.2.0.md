@@ -244,8 +244,9 @@ the first time, unless the pinned version or digest changes.
 
 ## What does not need to change
 
-Admission, FIFO order, cache composition, cancellation and the supervisor's
-configuration are unchanged. Token accounting changes in one respect: a cached
+Existing configurations keep FIFO admission. Only setting
+`admission_priority = "gating"` changes the order. Cache composition and
+cancellation are unchanged. Token accounting changes in one respect. A cached
 group's `SERVER_DRAIN` token now returns when attribution shows the visible
 work fits within what the other cached groups can own, without stopping the
 server (the "Drain release" row above and the

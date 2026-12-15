@@ -104,10 +104,9 @@
 
 ## Planning
 
-- [Priority admission for gating compiles ExecPlan]
-  (execplans/issue-109-priority-admission.md) records the default-off admission
-  policy, bounded bypass contract and acceptance measurement still required on
-  rohga.
+- [Priority admission ExecPlan](execplans/issue-109-priority-admission.md)
+  records the default-off admission policy, bounded bypass contract and
+  acceptance measurement still required on rohga.
 
 - [Cache-hit prediction ExecPlan](execplans/cache-hit-prediction.md) records
   merged W1 evidence, the outstanding G1 gate and proposed observation-port and
