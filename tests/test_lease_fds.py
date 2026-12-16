@@ -98,13 +98,25 @@ def test_both_entry_points_close_leases_before_doing_anything_else(
     seen: list[bool] = []
 
     def observe(*_args: object, **_kwargs: object) -> int:
+        """Record whether the lease was already close-on-exec when work began."""
         seen.append(_is_cloexec(lock_fds[0]))
         return 0
 
+    resolved: list[bool] = []
+
+    def resolve(*_args: object, **_kwargs: object) -> str:
+        """Record the lease's state at the moment rustdoc resolution starts."""
+        # Resolving rustdoc runs ``rustup``, so a lease still inheritable here
+        # would reach that process.
+        resolved.append(_is_cloexec(lock_fds[0]))
+        return "/bin/true"
+
     monkeypatch.setattr(adapter, "_main", observe)
-    monkeypatch.setattr(adapter, "resolve_rustdoc", lambda *_a: "/bin/true")
+    monkeypatch.setattr(adapter, "resolve_rustdoc", resolve)
     getattr(adapter, entry)()
     assert seen == [True], "the lease was already close-on-exec when work began"
+    expected_resolutions = [True] if entry == "rustdoc_main" else []
+    assert resolved == expected_resolutions, "rustdoc resolution came too early"
 
 
 def test_a_compiler_the_adapter_starts_does_not_inherit_a_lease(
@@ -215,3 +227,30 @@ def test_an_entry_parses_exactly_when_it_names_a_lease_descriptor(text: str) -> 
     assert (parsed is not None) == expected, text[:40]
     if parsed is not None:
         assert parsed == int(text.lstrip("0")), "the value is the number written"
+
+
+@pytest.mark.parametrize("entry", ["rustc_main", "rustdoc_main"])
+def test_the_variable_is_gone_once_the_descriptors_are_handled(
+    monkeypatch: pytest.MonkeyPatch, lock_fds: list[int], entry: str
+) -> None:
+    """Descendants must not apply numbers that may name other descriptors."""
+    monkeypatch.setenv(VARIABLE, str(lock_fds[0]))
+    monkeypatch.setattr(adapter, "_main", lambda *_a, **_k: 0)
+    monkeypatch.setattr(adapter, "resolve_rustdoc", lambda *_a: "/bin/true")
+    getattr(adapter, entry)()
+    assert VARIABLE not in os.environ, "a stale lease number would be inherited"
+
+
+def test_a_descriptor_that_reuses_a_lease_number_is_left_alone(
+    monkeypatch: pytest.MonkeyPatch, lock_fds: list[int]
+) -> None:
+    """A nested adapter must not mark a jobserver that took a closed lease's fd."""
+    monkeypatch.setenv(VARIABLE, str(lock_fds[0]))
+    monkeypatch.setattr(adapter, "_main", lambda *_a, **_k: 0)
+    for is_reused in (False, True):
+        if is_reused:
+            # The lease descriptor was closed and its number is now someone
+            # else's, as a nested build would find it.
+            os.set_inheritable(lock_fds[0], True)
+        adapter.rustc_main()
+    assert not _is_cloexec(lock_fds[0]), "a reused number was marked close-on-exec"

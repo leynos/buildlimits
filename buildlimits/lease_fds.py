@@ -69,6 +69,41 @@ def close_on_exec(env: cabc.Mapping[str, str]) -> list[str]:
     return ignored
 
 
+def release(env: cabc.MutableMapping[str, str]) -> list[str]:
+    """Mark the named descriptors close-on-exec, then forget their numbers.
+
+    Once every descendant has the descriptors closed on exec, the numbers in
+    ``RUST_CLEANUP_LEASE_FDS`` are stale there. A descendant that reused one for
+    another descriptor, such as a jobserver, would otherwise be told to close
+    it too when a nested adapter read the variable. A nested rust-cleanup
+    launcher is unaffected: it checks each number against its registry, and had
+    no usable descriptor left to inherit.
+
+    Parameters
+    ----------
+    env : MutableMapping[str, str]
+        The environment to read the variable from and remove it from; the
+        adapters pass ``os.environ``, which their children inherit.
+
+    Returns
+    -------
+    list[str]
+        The entries that were not usable descriptor numbers, as
+        :func:`close_on_exec` reports them.
+
+    Examples
+    --------
+    >>> env = {"RUST_CLEANUP_LEASE_FDS": "999999", "PATH": "/usr/bin"}  # not open
+    >>> release(env)
+    []
+    >>> env
+    {'PATH': '/usr/bin'}
+    """
+    ignored = close_on_exec(env)
+    env.pop(LEASE_FDS_VARIABLE, None)
+    return ignored
+
+
 def _descriptor(entry: str) -> int | None:
     """Parse one entry as a descriptor above the standard streams.
 
@@ -76,6 +111,19 @@ def _descriptor(entry: str) -> int | None:
     -------
     int | None
         The descriptor number, or ``None`` when the entry cannot name one.
+
+    Examples
+    --------
+    >>> _descriptor("12")
+    12
+    >>> _descriptor("0010")
+    10
+    >>> _descriptor("2") is None  # a standard stream
+    True
+    >>> _descriptor("9" * 5000) is None  # too long to convert, so refused
+    True
+    >>> _descriptor("fd3") is None
+    True
     """
     if not (entry.isascii() and entry.isdigit()):
         return None
