@@ -122,11 +122,11 @@ def test_groups_collect_evidence_for_a_labelled_group_only(
     spec, _entry, groups = _composed(selector, tmp_path, (str(rustc), "-vV"))
     Path(spec.env["BUILD_LIMITS_REQUEST_MARKER"]).write_text("probe\nprobe\n")
 
-    evidence = groups.labels.collect("g7", Exit(code=0))
+    evidence = groups.labels.take("g7", Exit(code=0))
 
     assert evidence is not None, "the labelled group has evidence"
     assert (evidence.exit, evidence.marker) == ("ok", "probes_only"), evidence
-    assert groups.labels.collect("g8", Exit(code=0)) is None, "g8 was not labelled"
+    assert groups.labels.take("g8", Exit(code=0)) is None, "g8 was not labelled"
 
 
 def _compiling_entry() -> typ.Any:  # ruff: ignore[any-type] - a Pending built for the shell.

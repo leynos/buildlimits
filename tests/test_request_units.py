@@ -84,12 +84,12 @@ def test_the_collector_owns_a_marker_from_reservation_to_removal(
     second = collector.clear_and_reserve("g2")
     second.write_text("probe\n", encoding="utf-8")
 
-    evidence = collector.collect("g1", Exit(code=0))
+    evidence = collector.take("g1", Exit(code=0))
     collector.discard("g2")
 
     assert evidence is not None, "g1 was labelled"
     assert evidence.marker == "probes_only", "its marker was read"
-    assert collector.collect("g1", Exit(code=0)) is None, "evidence is used once"
+    assert collector.take("g1", Exit(code=0)) is None, "evidence is used once"
     assert not first.exists(), "a collected marker is removed"
     assert not second.exists(), "a discarded marker is removed unread"
 
@@ -123,7 +123,7 @@ def test_an_unreadable_marker_is_unreported_by_the_collector(tmp_path: Path) -> 
     collector = _started_collector(tmp_path)
     collector.clear_and_reserve("g1")
 
-    evidence = collector.collect("g1", Exit(code=0))
+    evidence = collector.take("g1", Exit(code=0))
 
     assert evidence is not None, "the group was labelled"
     assert (evidence.exit, evidence.marker) == ("ok", "unreported"), evidence

@@ -159,7 +159,7 @@ class _World:
         request = _REQUESTS[index]
         self.rendezvous.release(request.group_id)
         code = child.wait(timeout=30)
-        evidence = self.labels.collect(request.group_id, Exit(code=code))
+        evidence = self.labels.take(request.group_id, Exit(code=code))
         self.state, output = self.recorder.advance(
             self.state,
             self.recorder.Ended(

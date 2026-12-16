@@ -1322,12 +1322,12 @@ shell and its label source, and `Supervisor` unpacks it into `outcomes` and
 failed recorder returns `NO_LABELS` there.
 
 `RequestLabels` holds one unit of each kind and offers the groups only the
-`LabelSource` methods they call: `fallbacks`, `compose_and_reserve`, `collect`
-and `discard`, plus `start` for the composition root. It does not inherit from
-them. `ShimComposer` (`request_composer`) separates deciding from acting:
-`plan` is a query that returns `WrapPlan` or `FallbackPlan` and changes
-nothing, and `compose_and_reserve` installs the shim, reserves the marker and
-counts any fallback, returning `Labelled` (which names the shim and marker) or
+`LabelSource` methods they call: `fallbacks`, `compose_and_reserve`, `take` and
+`discard`, plus `start` for the composition root. It does not inherit from them.
+`ShimComposer` (`request_composer`) separates deciding from acting: `plan` is
+a query that returns `WrapPlan` or `FallbackPlan` and changes nothing, and
+`compose_and_reserve` installs the shim, reserves the marker and counts any
+fallback, returning `Labelled` (which names the shim and marker) or
 `Unlabelled`. `group_compose.compose_launch` is the one place that records the
 result, by setting `Pending.is_request_labelled` from the returned launch; no
 label source receives the entry. `Groups.place` calls it, then passes its

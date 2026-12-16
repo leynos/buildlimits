@@ -90,7 +90,7 @@ def _end_all(
     outcomes: dict[str, tuple[str, str]] = {}
     for index, request in enumerate(_REQUESTS):
         code = children[request.group_id].wait(timeout=30)
-        evidence = labels.collect(request.group_id, Exit(code=code))
+        evidence = labels.take(request.group_id, Exit(code=code))
         state, output = recorder.advance(
             state,
             recorder.Ended(

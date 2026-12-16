@@ -146,7 +146,7 @@ class _World:
     def finish(self, request: _Request, process: subprocess.Popen[bytes]) -> str:
         """Wait for one request and return its closed result."""
         code = process.wait(timeout=120)
-        evidence = self.labels.collect(request.group_id, Exit(code=code))
+        evidence = self.labels.take(request.group_id, Exit(code=code))
         parser = outcome_parser.parser_class(request.argv)
         if evidence is None:
             return "unlabelled"

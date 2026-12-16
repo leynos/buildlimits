@@ -46,8 +46,11 @@ class LabelSource(typ.Protocol):
         """
         ...
 
-    def collect(self, group_id: str, exit_: Exit | None, /) -> RequestEvidence | None:
-        """Read one group's evidence once, or ``None`` when it has none."""
+    def take(self, group_id: str, exit_: Exit | None, /) -> RequestEvidence | None:
+        """Read one group's evidence and remove its marker, or ``None``.
+
+        The marker is deleted, so the evidence can be taken once.
+        """
         ...
 
     def discard(self, group_id: str, /) -> None:
@@ -76,7 +79,7 @@ class NoLabels:
         """
         return Unlabelled(tuple(argv), dict(env))
 
-    def collect(  # ruff: ignore[no-self-use] - protocol member.  # pylint: disable=useless-return
+    def take(  # ruff: ignore[no-self-use] - protocol member.  # pylint: disable=useless-return
         self, _group_id: str, _exit: Exit | None
     ) -> RequestEvidence | None:
         """Report that no group has evidence.
@@ -102,14 +105,14 @@ class RequestLabels:
     work, a :class:`~buildlimits.request_composer.ShimComposer` that decides
     how a request is wrapped and a
     :class:`~buildlimits.request_collector.MarkerCollector` that owns the
-    markers, and offers only what the groups call: :meth:`start`, :meth:`collect`
+    markers, and offers only what the groups call: :meth:`start`, :meth:`take`
     and :meth:`discard` are the collector's own methods, and
     :meth:`compose_and_reserve` adds the group guard. They share one
     :class:`~buildlimits.request_fallbacks.FallbackCounter`, which a test or a
     later unit may inject.
     """
 
-    collect: cabc.Callable[[str, Exit | None], RequestEvidence | None]
+    take: cabc.Callable[[str, Exit | None], RequestEvidence | None]
     discard: cabc.Callable[[str], None]
     start: cabc.Callable[[], None]
 
@@ -129,7 +132,7 @@ class RequestLabels:
         # The collector's own methods, offered as they are: a forwarding method
         # would add a frame and no behaviour.
         self.start = self._collector.start
-        self.collect = self._collector.collect
+        self.take = self._collector.take
         self.discard = self._collector.discard
 
     @property

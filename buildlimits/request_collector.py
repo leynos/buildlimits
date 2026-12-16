@@ -111,8 +111,11 @@ class MarkerCollector:
         self._groups.add(group_id)
         return marker
 
-    def collect(self, group_id: str, exit_: Exit | None) -> RequestEvidence | None:
-        """Read and forget one labelled group's evidence.
+    def take(self, group_id: str, exit_: Exit | None) -> RequestEvidence | None:
+        """Read one labelled group's evidence and remove its marker.
+
+        This deletes the marker file and forgets the group, so a second call
+        for the same group answers ``None``; it is a command, not a query.
 
         Returns
         -------

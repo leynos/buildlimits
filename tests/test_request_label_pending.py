@@ -48,7 +48,7 @@ class _SpySource:
         self.calls.append((tuple(argv), group_id))
         return self.answer
 
-    def collect(self, _group_id: str, _exit: Exit | None) -> RequestEvidence | None:
+    def take(self, _group_id: str, _exit: Exit | None) -> RequestEvidence | None:
         """Report no evidence."""
         return None
 

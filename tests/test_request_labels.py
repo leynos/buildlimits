@@ -149,7 +149,7 @@ def test_evidence_is_read_from_the_marker_and_the_exit(tmp_path: Path) -> None:
     """Probes alone with a clean exit are the evidence of a hit."""
     labels, _marker = _reported(tmp_path, "probe\nprobe\n")
 
-    evidence = labels.collect("g1", Exit(code=0))
+    evidence = labels.take("g1", Exit(code=0))
 
     assert evidence is not None, "the group was labelled"
     assert (evidence.exit, evidence.marker) == ("ok", "probes_only"), evidence
@@ -173,7 +173,7 @@ def test_the_exit_is_classified_without_guessing(
     labels = _labels(tmp_path)
     labels.compose_and_reserve((str(compiler), "-vV"), {}, "g1")
 
-    evidence = labels.collect("g1", exit_)
+    evidence = labels.take("g1", exit_)
 
     assert evidence is not None, "the group was labelled"
     assert evidence.exit == expected, exit_
@@ -183,7 +183,7 @@ def test_a_group_that_was_not_labelled_has_no_evidence(tmp_path: Path) -> None:
     """A fallback launch is left to the window."""
     labels = _labels(tmp_path)
 
-    assert labels.collect("g9", Exit(code=0)) is None, "g9 never ran labelled"
+    assert labels.take("g9", Exit(code=0)) is None, "g9 never ran labelled"
 
 
 def test_evidence_is_collected_once(tmp_path: Path) -> None:
@@ -192,8 +192,8 @@ def test_evidence_is_collected_once(tmp_path: Path) -> None:
     labels = _labels(tmp_path)
     labels.compose_and_reserve((str(compiler), "-vV"), {}, "g1")
 
-    assert labels.collect("g1", Exit(code=0)) is not None, "the first read has it"
-    assert labels.collect("g1", Exit(code=0)) is None, "and the second has none"
+    assert labels.take("g1", Exit(code=0)) is not None, "the first read has it"
+    assert labels.take("g1", Exit(code=0)) is None, "and the second has none"
 
 
 def test_the_scope_unit_matches_the_one_the_groups_create() -> None:
@@ -210,7 +210,7 @@ def test_discarding_a_group_that_never_ran_removes_its_marker(tmp_path: Path) ->
     labels.discard("g1")
 
     assert not marker.exists(), "the unused marker is removed without being read"
-    assert labels.collect("g1", Exit(code=0)) is None, "and nothing is left to collect"
+    assert labels.take("g1", Exit(code=0)) is None, "and nothing is left to collect"
 
 
 def test_constructing_the_labels_deletes_nothing_until_they_start(
