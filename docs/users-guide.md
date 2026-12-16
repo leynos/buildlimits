@@ -345,8 +345,9 @@ marker when the group ends and clears any left behind at start-up. Enabling
 this needs only a new build-limits release: no sccache restart and no sccache
 logging changes. The store moves to format version 6; version 5 history stays
 readable. Before the first version 6 row, a restart seals an older active file
-in segmented mode and rewrites it in place in unsegmented mode; a file whose
-rows have expired is compacted instead.
+in segmented mode and rewrites it in place in unsegmented mode. In segmented
+mode, a file within the segment size whose rows have expired is compacted
+instead, and an oversized file is sealed even then.
 
 The metrics report's `cache_outcomes` section groups observed outcomes and
 attribution, reading failures and skipped readings, store operations, child
