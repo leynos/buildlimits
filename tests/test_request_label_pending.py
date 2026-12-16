@@ -1,4 +1,4 @@
-"""``Groups.launch_spec`` records the labelling decision on the entry, once."""
+"""``compose_launch`` records the labelling decision on the entry, once."""
 
 import dataclasses as dc
 import selectors
@@ -9,6 +9,7 @@ import pytest
 from request_helpers import launch_pending
 
 from buildlimits.config import SupervisorConfig
+from buildlimits.group_compose import LaunchCommand, compose_launch
 from buildlimits.groups import Groups
 from buildlimits.request_composer import ComposedLaunch, Labelled, Unlabelled
 
@@ -74,7 +75,7 @@ def _fields(entry: object) -> dict[str, object]:
 @pytest.mark.parametrize(
     ("answer", "is_labelled"), [(_LABELLED, True), (_UNLABELLED, False)]
 )
-def test_launch_spec_sets_the_flag_from_the_returned_launch_and_nothing_else(
+def test_compose_launch_sets_the_flag_from_the_returned_launch_and_nothing_else(
     selector: selectors.BaseSelector, answer: ComposedLaunch, *, is_labelled: bool
 ) -> None:
     """The source never sees the entry; the caller records the decision once."""
@@ -83,7 +84,7 @@ def test_launch_spec_sets_the_flag_from_the_returned_launch_and_nothing_else(
     entry.group_id = "g7"
     before = _fields(entry)
 
-    _groups(selector, source).launch_spec(entry, cached=True)
+    compose_launch(_groups(selector, source), entry, cached=True)
 
     assert source.calls == [(("rustc", "-vV"), "g7")], "composed once, for its group"
     changed = {k for k, v in _fields(entry).items() if before[k] != v}
@@ -100,7 +101,24 @@ def test_an_uncached_launch_composes_nothing_and_changes_nothing(
     entry = launch_pending(("rustc", "-vV"), cacheable=True)
     before = _fields(entry)
 
-    _groups(selector, source).launch_spec(entry, cached=False)
+    compose_launch(_groups(selector, source), entry, cached=False)
 
     assert not source.calls, "no shim or marker is reserved for an uncached launch"
+    assert _fields(entry) == before, "and the entry is untouched"
+
+
+def test_launch_spec_is_a_pure_builder_of_the_composed_command(
+    selector: selectors.BaseSelector,
+) -> None:
+    """Building the specification reserves nothing and changes nothing."""
+    source = _SpySource(_LABELLED)
+    entry = launch_pending(("rustc", "-vV"), cacheable=True)
+    entry.group_id = "g7"
+    before = _fields(entry)
+    command = LaunchCommand(("/shims/rustc", "-vV"), {"K": "v"})
+
+    spec = _groups(selector, source).launch_spec(entry, command)
+
+    assert (spec.argv, spec.env) == (command.argv, command.env), "the command is used"
+    assert not source.calls, "no shim or marker is reserved by the builder"
     assert _fields(entry) == before, "and the entry is untouched"

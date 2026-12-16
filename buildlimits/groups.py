@@ -11,10 +11,9 @@ import dataclasses as dc
 import selectors
 import typing as typ
 
-from buildlimits import cgroups, group_drain, kache_guard, launch
+from buildlimits import cgroups, group_compose, group_drain, kache_guard, launch
 from buildlimits.cache_backend import CacheBackend, DirectCache
 from buildlimits.cache_modes import is_cache
-from buildlimits.compiler_argv import compiler_argv
 from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
@@ -31,6 +30,7 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from buildlimits.config import SupervisorConfig
+    from buildlimits.group_compose import LaunchCommand
     from buildlimits.request_labels import LabelSource
     from buildlimits.requesters import Pending
     from buildlimits.systemd import UserManager
@@ -156,7 +156,8 @@ class Groups:
             entry.admitted = self.clock()
         if entry.admitted_at is None:
             entry.admitted_at = self.wall_clock()
-        spec = self.launch_spec(entry, cached=cached)
+        command = group_compose.compose_launch(self, entry, cached=cached)
+        spec = self.launch_spec(entry, command)
         try:
             child = launch.spawn_held(spec)
         except OSError as error:
@@ -318,15 +319,16 @@ class Groups:
         """
         self.running.pop(group_id).child.close()
 
-    def launch_spec(self, entry: Pending, *, cached: bool) -> launch.LaunchSpec:
-        """Compose the command, environment and set-up for a launch child.
+    @staticmethod
+    def launch_spec(entry: Pending, command: LaunchCommand) -> launch.LaunchSpec:
+        """Build the launch child's specification; it changes nothing.
 
         Parameters
         ----------
         entry : Pending
-            The admitted request.
-        cached : bool
-            Whether to compose the compiler with the cache backend.
+            The admitted request; only read.
+        command : LaunchCommand
+            The composed command, from :func:`group_compose.compose_launch`.
 
         Returns
         -------
@@ -334,17 +336,9 @@ class Groups:
             What the launch child will run.
         """
         request = entry.request
-        argv = compiler_argv(request.argv)
-        if cached:
-            plan = self.labels.compose_and_reserve(argv, request.env, entry.group_id)
-            # The one place a launch records that it will report per request.
-            entry.is_request_labelled = plan.is_labelled
-            argv, env = self.backend.compose(plan.argv, plan.env)
-        else:
-            env = dict(request.env)
         return launch.LaunchSpec(
-            argv=argv,
-            env=env,
+            argv=command.argv,
+            env=command.env,
             cwd=request.cwd,
             received_fds=tuple(entry.fds),
             fd_targets=request.fd_targets,

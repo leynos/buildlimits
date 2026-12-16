@@ -14,7 +14,7 @@ from outcome_shell_test_support import (
     make_outcome_world,
 )
 from outcome_test_helpers import outcome_module
-from request_helpers import launch_pending
+from request_helpers import compose_spec, launch_pending
 
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Exit
@@ -71,7 +71,7 @@ def _composed(
         groups.labels = labels
     entry = launch_pending(argv, cacheable=True)
     entry.group_id = "g7"
-    return groups.launch_spec(entry, cached=True), entry, groups
+    return compose_spec(groups, entry, cached=True), entry, groups
 
 
 def test_groups_compose_the_shim_between_sccache_and_the_arguments(

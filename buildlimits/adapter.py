@@ -31,9 +31,9 @@ from buildlimits.adapter_replies import next_reply as _next_reply
 from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce as _reproduce
 from buildlimits.adapter_signals import observe_signals
+from buildlimits.compiler_argv import compiler_argv
 from buildlimits.compiler_resolution import prepare_request_environment
 from buildlimits.framing import DescriptorSendPressureError
-from buildlimits.groups import compiler_argv
 from buildlimits.heartbeat import (
     Heartbeat,
     crate_label,

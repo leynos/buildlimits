@@ -8,12 +8,16 @@ import typing as typ
 
 from buildlimits import protocol
 from buildlimits.attributes import AttributePlan, ProcessAttributes
+from buildlimits.group_compose import compose_launch
 from buildlimits.pending_request import Pending
 from buildlimits.protocol import CompileRequest, Refused, decode_reply, recv_frame
 from buildlimits.requesters import Requests
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from buildlimits.groups import Groups
+    from buildlimits.launch import LaunchSpec
 
 
 def compile_request(targets: tuple[int, ...] = ()) -> CompileRequest:
@@ -114,6 +118,29 @@ def launch_pending(
     )
     plan = AttributePlan(umask=0o22, nice=0, rlimits={})
     return Pending(1, None, request, [], plan, arrived=0.0)
+
+
+def compose_spec(groups: Groups, entry: Pending, *, cached: bool) -> LaunchSpec:
+    """Compose a request's command, then build its launch specification.
+
+    The two steps :meth:`buildlimits.groups.Groups.place` takes, so a test sees
+    what a real launch would run.
+
+    Parameters
+    ----------
+    groups : Groups
+        The groups whose label source and cache backend compose the command.
+    entry : Pending
+        The admitted request, with its group identifier set when it is labelled.
+    cached : bool
+        Whether to compose the compiler with the cache backend.
+
+    Returns
+    -------
+    LaunchSpec
+        What the launch child would run.
+    """
+    return groups.launch_spec(entry, compose_launch(groups, entry, cached=cached))
 
 
 def crate_pending(

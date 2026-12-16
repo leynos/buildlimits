@@ -30,7 +30,7 @@ from kache_host import (
     _read_summary,
     kache_host_marks,
 )
-from request_helpers import launch_pending
+from request_helpers import compose_spec, launch_pending
 from supervisor_helpers import _empty_runner
 
 from buildlimits.config import SupervisorConfig
@@ -203,7 +203,8 @@ def test_real_kache_serves_a_health_checked_cacheable_compilation(
                 "the supervisor's cache reading must follow health"
             )
 
-            spec = supervisor.groups.launch_spec(
+            spec = compose_spec(
+                supervisor.groups,
                 launch_pending(_argv(source, output_dir, "cold-warm"), environment),
                 cached=True,
             )

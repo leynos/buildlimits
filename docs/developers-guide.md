@@ -1328,10 +1328,12 @@ them. `ShimComposer` (`request_composer`) separates deciding from acting:
 `plan` is a query that returns `WrapPlan` or `FallbackPlan` and changes
 nothing, and `compose_and_reserve` installs the shim, reserves the marker and
 counts any fallback, returning `Labelled` (which names the shim and marker) or
-`Unlabelled`. `Groups.launch_spec` is the one place that records the result, by
-setting `Pending.is_request_labelled` from the returned launch; no label source
-receives the entry. The composer sets `BUILD_LIMITS_REQUEST_MARKER`, a name
-that deliberately does not start with `CARGO_` so sccache never hashes it.
+`Unlabelled`. `group_compose.compose_launch` is the one place that records the
+result, by setting `Pending.is_request_labelled` from the returned launch; no
+label source receives the entry. `Groups.place` calls it, then passes its
+`LaunchCommand` to `Groups.launch_spec`, which only builds the `LaunchSpec` and
+writes nothing. The composer sets `BUILD_LIMITS_REQUEST_MARKER`, a name that
+deliberately does not start with `CARGO_` so sccache never hashes it.
 `MarkerCollector` (`request_collector`) reserves the marker for a labelled
 group with `clear_and_reserve`, which first removes any stale file at that
 path, reads it once as `RequestEvidence` when the group ends, and removes it.
@@ -1928,9 +1930,9 @@ Keep these rules when changing it:
   single `cwd` snapshot; it never reads process environment implicitly.
 - The helper must not run the compiler or rustup, because the compiler is what
   fails under the poisoned path, and it must not change `argv`.
-- The supervisor, `groups.launch_spec` and `launch` stay unaware of it: they
-  forward the request's environment, and sccache's hash ignores
-  `LD_LIBRARY_PATH`.
+- The supervisor, `group_compose`, `groups.launch_spec` and `launch` stay
+  unaware of it: they forward the request's environment, and sccache's hash
+  ignores `LD_LIBRARY_PATH`.
 - Tests build fake toolchain trees with `tests/toolchain_trees.py`. The one test
   that runs a real compiler, `test_toolchain_library_path_real.py`, only asks
   for `--version` and skips when no installed toolchain fails to start under
@@ -2171,15 +2173,16 @@ supported binary.
 is in `tests/kache_host.py`'s `SUPPORTED_KACHE_VERSIONS`, so adding a release
 there makes the check run against it rather than skip. It starts a private
 `kache daemon run` in its own session, composes a group through
-`Supervisor.groups.launch_spec` and compiles one Cargo-shaped library request
-twice. The evidence is kache's own: the store's `events.jsonl` must record a
-`miss` that ran the compiler followed by a `local_hit` that did not, and
-`kache stats --json --full` must agree. The `--full` flag matters, because plain
-`stats --json` starts a daemon when none answers. The environment names no
-`KACHE_RUNTIME_DIR`, which is what puts the event log beside the store rather
-than in a second directory, and health is checked before and after the daemon
-stops. Both `1.2.2` and `2.0.0-rc.1` pass; a new release is adopted by
-repeating that verification and adding it to the set.
+`group_compose.compose_launch` and `Supervisor.groups.launch_spec` and compiles
+one Cargo-shaped library request twice. The evidence is kache's own: the store's
+`events.jsonl` must record a `miss` that ran the compiler followed by a
+`local_hit` that did not, and `kache stats --json --full` must agree. The
+`--full` flag matters, because plain `stats --json` starts a daemon when none
+answers. The environment names no `KACHE_RUNTIME_DIR`, which is what puts the
+event log beside the store rather than in a second directory, and health is
+checked before and after the daemon stops. Both `1.2.2` and `2.0.0-rc.1` pass;
+a new release is adopted by repeating that verification and adding it to the
+set.
 
 `tests/test_cache_outcomes_systemd.py` runs the recording shell with a scripted
 fake sccache and checks miss/hit labels, the barrier gate, generation reset,
