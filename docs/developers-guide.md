@@ -369,7 +369,7 @@ Each module owns one decision. This table is the single module inventory.
 | `admission`, `effects`                                                             | Pure state machine: queue, tokens, draining                                                                                                                                                                                                                                                                                                       |
 | `admission`, `effects`                                                             | Pure state machine: queue, tokens, draining                                                                                                                                                                                                                                                                                                       |
 | `admission_selection`                                                              | Pure selection of the next queued request, respecting preferred requests and the bypass bound                                                                                                                                                                                                                                                     |
-| `priority_class`                                                                   | Fail-closed classification of compiler requests as `gating` or `ordinary` from their arguments and environment                                                                                                                                                                                                                                    |
+| `priority_class`                                                                   | Translate compiler arguments and environment into `CompileFacts` for `priority_policy.decide`                                                                                                                                                                                                                                                     |
 | `config_priority`                                                                  | Validation and effective bypass bound for the admission-priority settings                                                                                                                                                                                                                                                                         |
 | `supervisor_accept`                                                                | Uses supplied read and pause callbacks with `Admission`; submits a pending entry with `preferred=entry.is_gating` and returns effects for `Supervisor` to apply                                                                                                                                                                                   |
 | `admission_state`                                                                  | Group lifecycle values; the identifier-free `Counts` snapshot and the `Gauges` read-only views                                                                                                                                                                                                                                                    |
@@ -670,10 +670,13 @@ times, and each overtaken request's count rises by one. A request at the bound
 therefore stops all later promotion, which gives RFC 0002's Q3 and RFC 0001's
 L2; ADR 017 has the induction.
 
-`buildlimits.priority_class.classify` decides whether a request is preferred.
-It reads only the `argv`, `env` and `cwd` already on the wire, and fails closed
-to ordinary. `Pending` classifies once when it is recorded, so the class is
-always available to metrics and status, and `supervisor_accept` passes it to
+`buildlimits.priority_class.classify` translates the wire values `argv`, `env`
+and `cwd` into immutable `priority_policy.CompileFacts`. Unreadable arguments
+yield no positive evidence. Only `priority_policy.decide` combines these facts
+to identify proc-macros, build-script binaries and confined stdin probes. Other
+request adapters can reuse this rule without parsing rustc flags. `Pending`
+classifies once when it is recorded, so the class is always available to
+metrics and status, and `supervisor_accept` passes it to
 `Admission.submit(preferred=...)`. `config_priority` derives the bound from
 `admission_priority` and `priority_max_bypass`. Recording never reads back into
 admission: the only path from a class to the queue is the `preferred` flag. Any

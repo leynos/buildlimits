@@ -2,9 +2,9 @@
 
 Cargo cannot schedule any dependent of a proc-macro or a build script until
 that unit finishes, so a request that waits in the queue as long as any other
-compile delays the whole dependency chain behind it. This module decides, from
-the argument vector and environment the supervisor already holds, whether a
-request is one of those *gating* units.
+compile delays the whole dependency chain behind it. This adapter translates the
+supplied arguments, environment and working directory into facts for
+:mod:`buildlimits.priority_policy`.
 
 The grammar is closed and fails closed. A shape this module does not name,
 an argument file whose flags it cannot see, a flag missing its value and any
@@ -26,11 +26,11 @@ library. See ADR 017.
 """
 
 import dataclasses as dc
-import enum
 import posixpath
 import typing as typ
 
 from buildlimits import rustc_options
+from buildlimits.priority_policy import CompileFacts, PriorityClass, decide
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -43,17 +43,6 @@ _STDIN = "-"
 _ARGUMENT_FILE_PREFIX = "@"
 _OUTPUT_FILE = "-o"
 _VALUE_FLAGS = ("--crate-type", "--crate-name", "--out-dir", "--emit", _OUTPUT_FILE)
-
-
-class PriorityClass(enum.StrEnum):
-    """Whether a compile gates the units Cargo can schedule after it.
-
-    The values are the closed tokens the journal and the status document carry,
-    so they must stay free of identifiers.
-    """
-
-    GATING = "gating"
-    ORDINARY = "ordinary"
 
 
 @dc.dataclass(slots=True)
@@ -118,9 +107,22 @@ def classify(
     'ordinary'
     """
     flags = _read_flags(argv)
-    if flags is not None and _is_gating(flags, env, cwd):
-        return PriorityClass.GATING
-    return PriorityClass.ORDINARY
+    if flags is None:
+        return decide(CompileFacts())
+    names = flags.values["--crate-name"]
+    kinds = {
+        kind for value in flags.values["--crate-type"] for kind in value.split(",")
+    }
+    return decide(
+        CompileFacts(
+            is_proc_macro=_PROC_MACRO in kinds,
+            has_build_script_name=len(names) == 1
+            and names[0].startswith(_BUILD_SCRIPT_PREFIX),
+            is_binary=kinds == {"bin"},
+            reads_stdin_only=flags.inputs == [_STDIN],
+            has_confined_outputs=_confined_outputs(flags, env.get("OUT_DIR", ""), cwd),
+        )
+    )
 
 
 def _read_flags(argv: cabc.Sequence[str]) -> _Flags | None:
@@ -158,62 +160,17 @@ def _option_parts(arg: str) -> tuple[str, str | None]:
     return flag, value if separator else None
 
 
-def _is_gating(flags: _Flags, env: cabc.Mapping[str, str], cwd: str) -> bool:
-    """Apply the three gating rules to the collected flags.
+def _confined_outputs(flags: _Flags, out_dir: str, cwd: str) -> bool:
+    """Check all declared output destinations lexically.
 
     Returns
     -------
     bool
-        Whether any rule holds.
+        Whether a build directory is known and every stated output stays
+        there or goes to stdout. For example, ``-o -`` writes to stdout.
     """
-    crate_types = {
-        kind for value in flags.values["--crate-type"] for kind in value.split(",")
-    }
-    return (
-        _PROC_MACRO in crate_types
-        or _is_build_script(flags.values["--crate-name"], crate_types)
-        or _is_probe(flags, env.get("OUT_DIR", ""), cwd)
-    )
-
-
-def _is_build_script(crate_names: list[str], crate_types: set[str]) -> bool:
-    """Report a ``build_script_*`` crate compiled as a binary.
-
-    Cargo names every build-script crate this way and always builds it as a
-    binary, so no ordinary library satisfies both halves.
-
-    Returns
-    -------
-    bool
-        Whether exactly one crate name carries the prefix and the type is
-        ``bin``.
-    """
-    return (
-        len(crate_names) == 1
-        and crate_names[0].startswith(_BUILD_SCRIPT_PREFIX)
-        and crate_types == {"bin"}
-    )
-
-
-def _is_probe(flags: _Flags, out_dir: str, cwd: str) -> bool:
-    """Report a compile of standard input whose output stays in ``OUT_DIR``.
-
-    Autocfg writes its probe under ``OUT_DIR`` with ``--out-dir``; rustix-style
-    probes discard the output with ``-o -``. Either way the compile reads
-    standard input and states where its output goes, and nothing it writes
-    leaves ``OUT_DIR``.
-
-    Returns
-    -------
-    bool
-        Whether the source comes from stdin, each of ``--out-dir`` and
-        ``-o`` occurs at most once, and every output has a destination on
-        standard output or within ``OUT_DIR``.
-    """
-    if flags.inputs != [_STDIN] or not out_dir:
-        return False
     destinations = _probe_destinations(flags)
-    if not destinations:
+    if not out_dir or not destinations:
         return False
     base = _absolute(out_dir, cwd)
     return all(

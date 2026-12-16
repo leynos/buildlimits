@@ -5,9 +5,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: COMPLETE for the implementation plateau; the rohga before-and-after
-measurement is an operational follow-up (the delivery request is the standing
-authorization to implement; no separate approval gate applies)
+Status: REVIEW FOLLOW-UP IN PROGRESS; the opt-in rohga measurement remains an
+operational follow-up. The implementation stays default-off.
 
 Branch: `issue-109-priority-admission`
 
@@ -152,6 +151,12 @@ carry a one-third contingency over the survey estimate below.
       wiring, and a
   recorded model-check run.
 - [x] (2026-12-15 23:44Z) `EP-M6` documentation, gates and pull request #121.
+- [x] (2026-12-16) Review follow-up: record explicit `--emit` destination
+      containment and fail-closed rules (D4); separate `priority_policy` facts
+      and decision from the request adapter and add direct policy tests.
+- [ ] (2026-12-16) Resolve PR review equilibrium and merge #121 with the default
+      still `off`; the rohga measurement remains a separate operational
+      follow-up.
 
 ## Surprises & discoveries
 
@@ -194,17 +199,26 @@ carry a one-third contingency over the survey estimate below.
   2026-12-11, journeyman.
 - D4. Decision: the gating class covers three compile shapes: `--crate-type`
   containing `proc-macro`; a `build_script_` crate name compiled as `bin`; and
-  a stdin-input probe whose `--out-dir` lies under the request's `OUT_DIR`, or
-  (added 2026-12-12 after the rohga queue showed rustix-style probes) whose
-  `-o` is standard output or a file under `OUT_DIR`. Everything else, including
-  `@argfile` invocations, is ordinary. Rationale: each is decidable from flags
-  and environment alone, fails closed, and matches what Cargo and autocfg emit.
-  The issue asks to classify "only by flags, not by crate names"; the
-  `build_script_` prefix is read from the `--crate-name` flag value because
-  Cargo always names build-script crates that way and pairs the name with
-  `--crate-type bin`; no ordinary crate's name can satisfy both. A running
-  build script and build-dependency libraries cannot be seen (see Risks).
-  Date/Author: 2026-12-11, journeyman.
+  a stdin-input probe whose outputs are confined to the request's `OUT_DIR` or
+  stdout. Everything else, including `@argfile` invocations, is ordinary.
+  Rationale: each shape is decidable from the supplied flags and environment,
+  fails closed, and matches what Cargo and autocfg emit. The issue asks to
+  classify "only by flags, not by crate names"; the `build_script_` prefix is
+  read from the `--crate-name` flag value because Cargo always names
+  build-script crates that way and pairs the name with `--crate-type bin`; no
+  ordinary crate's name can satisfy both. A running build script and
+  build-dependency libraries cannot be seen (see Risks). A stdin probe is
+  gating only when stdin is its sole input, `OUT_DIR` is known, at least one
+  output destination is stated, and every destination is either stdout or
+  lexically inside `OUT_DIR`. Explicit `--emit` destinations are checked
+  alongside `--out-dir` and `-o`; one escaping output makes the whole request
+  ordinary. Without a default destination, every `--emit` item must state its
+  own destination. Unknown or malformed flags, argument files, missing
+  operands, repeated singleton output flags, ambiguous output defaults, and
+  probes without a confined destination fail closed to ordinary. Paths are
+  normalized against the supplied `cwd`; the classifier reads only the supplied
+  `OUT_DIR` value and does not inspect the process environment or filesystem.
+  Date/Author: 2026-12-16, review follow-up.
 - D5. Decision: classification is always computed and recorded; only the
   selection rule is gated by the switch. Rationale: the issue requires a before
   and after comparison split by class. Recording with the switch off gives the
@@ -215,16 +229,25 @@ carry a one-third contingency over the survey estimate below.
   Rationale: the lead's brief and the issue's acceptance both require
   measurement on `rohga` before a default flip; the model check proves safety,
   not benefit. Date/Author: 2026-12-11, journeyman.
+- D7. Decision: keep rustc syntax and lexical path handling in the classifier
+  adapter, then pass immutable `CompileFacts` to `priority_policy.decide`. The
+  policy owns only the combinations that yield `gating` or `ordinary`;
+  admission selection remains independent of rustc and path details. This
+  boundary responds to review while preserving the existing classification
+  outcomes. Date/Author: 2026-12-16, review follow-up.
 
 ## Outcomes & retrospective
 
 Delivered behind `admission_priority = "off"` (default). The classifier,
 bounded-bypass selection, configuration, supervisor wiring, per-class
-observation and the third FizzBee half all landed; no wire or adapter change.
-The model check holds S2, Q3 and L2 and reproduces both seeded faults (a finite
-Q3 counterexample and an L2 starvation lasso). Fixpoint state counts are stable
-(1632 and 248). The Hypothesis machine proves the same bound against the real
-`Admission`, with a seeded-fault test that must fail.
+observation and all three FizzBee models landed; no wire change. A review
+follow-up separates the compiler-independent `priority_policy` decision from
+`priority_class.classify`, which remains responsible for translating request
+arguments, `OUT_DIR` and lexical paths into facts. The model check holds S2, Q3
+and L2 and reproduces both seeded faults (a finite Q3 counterexample and an L2
+starvation lasso). Fixpoint state counts are stable (1632 and 248). The
+Hypothesis machine checks the same bound against the real `Admission`, with a
+seeded-fault test that must fail.
 
 Outstanding: the acceptance measurement on `rohga` (queue wait of gating versus
 ordinary compiles before and after enabling the switch) cannot be taken from
@@ -499,6 +522,25 @@ the default is off and nothing persistent changes.
   run, pass alone when the host is quiet, and fail identically on the previous
   commit, which touches none of that code. The host load average was 17 to 35
   throughout.
+
+### Review follow-up at `d85b3ee`
+
+- `make check-fmt`, `make lint`, `make typecheck`, `make test`,
+  `make markdownlint`, `make nixie`, and `make model-fidelity` passed.
+  `make test` reported 5,653 passed, 102 skipped and 89 snapshots; all 37 model
+  checks passed at `3842a5f` with unchanged model inputs. The three new
+  isolated systemd launch scenarios passed.
+- The full opt-in systemd run reported 32 passed, 2 skipped and 18 failed.
+  Seventeen failures lacked journal evidence; an independent fresh journal
+  probe was not visible to `journalctl --user`, whose latest entry was over
+  eleven hours old. This supports a journal-environment problem but does not
+  establish the cause of every failure. The remaining slot assertion is tracked
+  by #128 and #133, both open at this review. The affected suite still needs a
+  journal-visible rerun and investigation of any remaining failures.
+- The PR size overrun was escalated: the comparison reported 50 changed
+  non-plan files, 2,647 code/test/model lines and 681 generated trace lines. No
+  explicit size exception is recorded. The renewed instruction is to merge the
+  PR once it reaches equilibrium, retaining the default-off setting.
 
 ## Interfaces and dependencies
 

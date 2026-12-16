@@ -80,10 +80,12 @@ already receives `argv`, `env` and `cwd`.
 
 ### Classification
 
-The supervisor classifies each `compile` request when it accepts it, in
-`buildlimits/priority_class.py`. A request is _gating_ when any rule holds, and
-_ordinary_ otherwise. The grammar is closed and fails closed: an `@argfile`
-argument, a malformed flag or any shape not named below is ordinary.
+When the supervisor accepts a `compile` request,
+`buildlimits/priority_class.py` translates the compiler arguments, environment
+and paths into immutable facts. `buildlimits/priority_policy.py` combines these
+facts without reading compiler flags or paths. A request is _gating_ when any
+rule holds, and _ordinary_ otherwise. The grammar is closed and fails closed: an
+`@argfile` argument, a malformed flag or any shape not named below is ordinary.
 
 1. `--crate-type` (or `--crate-type=`) names `proc-macro`, alone or in a
    comma-separated list.
