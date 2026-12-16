@@ -73,22 +73,30 @@ def _locate(program: str, env: cabc.Mapping[str, str], cwd: str) -> Path | None:
     return None if found is None else Path(found)
 
 
-def _request_search_path(search_path: str | None, cwd: str) -> str | None:
+def _request_search_path(search_path: str | None, cwd: str) -> str:
     """Anchor relative ``PATH`` entries, and empty ones, at the request's directory.
 
     ``shutil.which`` would otherwise test ``toolchain/bin/rustc`` against the
     supervisor's working directory and return a relative path that no later
-    step accepts.
+    step accepts. A request with no ``PATH`` at all is searched on
+    :data:`os.defpath`, as the child it starts would be, and never on the
+    adapter's own ``PATH``, which the child does not inherit.
 
     Returns
     -------
-    str | None
-        The search path with every entry absolute, or ``None`` when the
-        request names none.
+    str
+        The search path with every entry absolute.
+
+    Examples
+    --------
+    >>> _request_search_path("bin:/usr/bin", "/work").split(os.pathsep)
+    ['/work/bin', '/usr/bin']
+    >>> _request_search_path(None, "/work") == os.defpath
+    True
     """
     root = Path(cwd)
-    entries = None if search_path is None else search_path.split(os.pathsep)
-    return None if entries is None else os.pathsep.join(str(root / e) for e in entries)
+    entries = (os.defpath if search_path is None else search_path).split(os.pathsep)
+    return os.pathsep.join(str(root / entry) for entry in entries)
 
 
 def resolve_compiler_may_start_proxy(

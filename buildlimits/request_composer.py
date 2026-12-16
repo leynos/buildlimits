@@ -10,6 +10,7 @@ refusal is counted with a closed reason, and none can fail a build.
 """
 
 import dataclasses as dc
+import os
 import shutil
 import typing as typ
 from pathlib import Path
@@ -122,7 +123,11 @@ def locate(program: str, env: cabc.Mapping[str, str]) -> Path | None:
     chosen = (
         offered if offered and Path(offered).name == Path(program).name else program
     )
-    found = chosen if "/" in chosen else shutil.which(chosen, path=env.get("PATH"))
+    found = (
+        chosen
+        if "/" in chosen
+        else shutil.which(chosen, path=env.get("PATH", os.defpath))
+    )
     path = None if found is None else Path(found)
     return path if path is not None and path.is_absolute() and path.is_file() else None
 

@@ -162,6 +162,37 @@ def test_a_compiler_that_cannot_be_found_has_a_named_reason(tmp_path: Path) -> N
         assert found == _resolution().Unresolved("no_compiler"), (argv, found)
 
 
+def test_a_request_without_path_is_searched_on_the_default_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A child with no ``PATH`` searches ``os.defpath``, not the adapter's own."""
+    private = _toolchain(tmp_path / "adapter", "private")
+    default = _toolchain(tmp_path / "default", "stable")
+    monkeypatch.setenv("PATH", str(private / "bin"))
+    monkeypatch.setattr(os, "defpath", str(default / "bin"))
+
+    found = _resolution().resolve_compiler_may_start_proxy(
+        ("rustc", "-vV"), {}, str(tmp_path), run=_Runner()
+    )
+
+    resolved = _resolution().Resolved(str(default / "bin" / "rustc"))
+    assert found == resolved, "the adapter's private rustc must not be wrapped"
+
+
+def test_an_explicitly_empty_path_still_finds_nothing_off_the_request_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only an absent ``PATH`` falls back; an empty one keeps its meaning."""
+    default = _toolchain(tmp_path / "default", "stable")
+    monkeypatch.setattr(os, "defpath", str(default / "bin"))
+
+    found = _resolution().resolve_compiler_may_start_proxy(
+        ("rustc", "-vV"), {"PATH": ""}, str(tmp_path), run=_Runner()
+    )
+
+    assert found == _resolution().Unresolved("no_compiler"), found
+
+
 def test_an_explicit_toolchain_argument_is_not_resolved(tmp_path: Path) -> None:
     """The adapter cannot hand the supervisor a consistent argv for ``+nightly``."""
     proxy = _proxy(tmp_path)

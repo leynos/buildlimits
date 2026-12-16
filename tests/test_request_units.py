@@ -1,5 +1,7 @@
 """The shim composer and the marker collector work apart, sharing one counter."""
 
+import os
+import typing as typ
 from pathlib import Path
 
 from test_request_labels import _compiler
@@ -11,9 +13,13 @@ from buildlimits.request_composer import (
     Labelled,
     ShimComposer,
     WrapPlan,
+    locate,
 )
 from buildlimits.request_fallbacks import FallbackCounter
 from buildlimits.request_labels import RequestLabels
+
+if typ.TYPE_CHECKING:
+    import pytest
 
 
 class _Markers:
@@ -154,3 +160,16 @@ def test_the_label_source_hides_the_units_it_holds(tmp_path: Path) -> None:
     assert not isinstance(labels, ShimComposer | MarkerCollector), type(labels)
     assert not hasattr(labels, "plan"), "a pure query is not on the source"
     assert not hasattr(labels, "clear_and_reserve"), "nor is the marker reservation"
+
+
+def test_locate_searches_the_default_path_when_the_request_names_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A request with no ``PATH`` runs what ``os.defpath`` finds, not the adapter's."""
+    private = _compiler(tmp_path / "adapter", "private")
+    default = _compiler(tmp_path / "default", "stable")
+    monkeypatch.setenv("PATH", str(private.parent))
+    monkeypatch.setattr(os, "defpath", str(default.parent))
+
+    assert locate("rustc", {}) == default, "the default path decides"
+    assert locate("rustc", {"PATH": ""}) is None, "an empty PATH still finds nothing"
