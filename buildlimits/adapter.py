@@ -343,7 +343,18 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
 
 
 def _release_leases() -> None:
-    """Stop rust-cleanup's lease descriptors reaching anything started from here."""
+    """Stop rust-cleanup's lease descriptors reaching anything started from here.
+
+    Warns on stderr about each unusable entry and carries on; see
+    :func:`buildlimits.lease_fds.release` for the rules.
+
+    Examples
+    --------
+    >>> os.environ["RUST_CLEANUP_LEASE_FDS"] = "999999"  # not open: stale, silent
+    >>> _release_leases()
+    >>> "RUST_CLEANUP_LEASE_FDS" in os.environ
+    False
+    """
     ignored = _release_lease_fds(os.environ)
     if ignored:
         _stderr(
