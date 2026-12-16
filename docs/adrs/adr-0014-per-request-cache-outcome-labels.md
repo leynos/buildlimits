@@ -18,8 +18,8 @@ evidence boundary in [ADR 007](adr-0007-cache-outcome-observation-port.md).
 
 [Issue #107](https://github.com/leynos/buildlimits/issues/107) reports that
 recording labels nothing on a continuously loaded host. Over six hours the
-rohga supervisor published 57,016 `cache_outcome` events, none labelled `hit` or
-`miss`: 56,810 (99.6%) were `window_overflow`, 146 `no_baseline` and 60
+production supervisor published 57,016 `cache_outcome` events, none labelled
+`hit` or `miss`: 56,810 (99.6%) were `window_overflow`, 146 `no_baseline` and 60
 `mixed_window`. ADR 011 accepted "a low label rate with a visible reason
 distribution" because sccache's aggregate counters cannot identify one request
 and a baseline needs a point where no cached group is moving. A host with four
@@ -27,10 +27,10 @@ always-busy tokens never reaches that point, so the accepted rate is zero and
 the prediction benchmark has no labelled data.
 
 The issue proposed reading sccache's per-compile debug log. A verification
-spike on sccache 0.14.0, the version rohga runs, rejected that source; the
-evidence is in D1. This record records the design the user chose instead: run
-the compiler through a thin shim, because sccache itself decides, per request,
-whether a compiler runs.
+spike on sccache 0.14.0, the version the production host runs, rejected that
+source; the evidence is in D1. This record records the design the user chose
+instead: run the compiler through a thin shim, because sccache itself decides,
+per request, whether a compiler runs.
 
 ## Decision drivers
 
@@ -40,8 +40,8 @@ whether a compiler runs.
   baseline or counter arithmetic may be required.
 - Leave the compile unchanged: exit status, standard streams, jobserver
   descriptors and the sccache cache key must be exactly what they are today.
-- Enable it with a buildlimits release and a dev-env-rocky pin bump alone: no
-  sccache restart, no sccache configuration, no log files.
+- Enable it with a buildlimits release and a version bump alone: no sccache
+  restart, no sccache configuration, no log files.
 - Keep the observation-only boundary of ADR 005: recording never influences
   admission, ordering, tokens or scheduling.
 - Keep the counter-window method working where the new evidence is
@@ -49,10 +49,10 @@ whether a compiler runs.
 
 ## Evidence from the verification spike
 
-Everything below was measured against sccache 0.14.0 (the version rohga reports
-through `sccache --version`) using an isolated `SCCACHE_DIR` and a private
-`SCCACHE_SERVER_PORT`, so no shared server was touched. The source anchors are
-the `v0.14.0` tag.
+Everything below was measured against sccache 0.14.0 (the version the
+production host reports through `sccache --version`) using an isolated
+`SCCACHE_DIR` and a private `SCCACHE_SERVER_PORT`, so no shared server was
+touched. The source anchors are the `v0.14.0` tag.
 
 ### D1: why the debug log cannot label a request
 
@@ -256,11 +256,11 @@ shows the rate and the fallback reasons, so an operator needs no journal query.
 - On a loaded host every request that reaches sccache's normal path is
   labelled, whatever else is running. Mixed hit and miss concurrency, which
   defeats any counter window, is exact.
-- Enabling the feature needs only a buildlimits release and a dev-env-rocky pin
-  bump. The server, its environment and its configuration are untouched; the
-  shims and markers are created lazily under the user's runtime directory. A
-  long-running server keeps serving, because a new shim path is a new compiler
-  to sccache and the cache key does not depend on it.
+- Enabling the feature needs only a buildlimits release and a version bump. The
+  server, its environment and its configuration are untouched; the shims and
+  markers are created lazily under the user's runtime directory. A long-running
+  server keeps serving, because a new shim path is a new compiler to sccache
+  and the cache key does not depend on it.
 - Every request pays two shim executions on a hit and three on a miss (about
   4.5 ms and 6.7 ms), and a request whose `argv[0]` is a rustup proxy pays one
   resolution (about 31 ms) in the adapter.
@@ -295,8 +295,8 @@ shows the rate and the fallback reasons, so an operator needs no journal query.
 
 ## Follow-up
 
-- Record the rohga label share after the release and the dev-env-rocky pin
-  bump on the release pull request.
+- Record the production label share after the release and the version bump
+  on the release pull request.
 - A later change may resolve a rustup proxy without running it if its cost
   matters.
 - The kache backend needs its own evidence source behind the observation port
