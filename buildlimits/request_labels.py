@@ -46,6 +46,14 @@ class LabelSource(typ.Protocol):
         """
         ...
 
+    def start(self) -> None:
+        """Create the marker directory and delete markers an earlier run left.
+
+        This touches the file system, so the composition root calls it by name
+        before the first request is composed.
+        """
+        ...
+
     def take(self, group_id: str, exit_: Exit | None, /) -> RequestEvidence | None:
         """Read one group's evidence and remove its marker, or ``None``.
 
@@ -78,6 +86,9 @@ class NoLabels:
             The unchanged argv and environment, unlabelled.
         """
         return Unlabelled(tuple(argv), dict(env))
+
+    def start(self) -> None:
+        """Do nothing: there is no marker directory to prepare."""
 
     def take(  # ruff: ignore[no-self-use] - protocol member.  # pylint: disable=useless-return
         self, _group_id: str, _exit: Exit | None

@@ -1319,7 +1319,12 @@ Request-labelled launches (ADR 014) bypass the window. `Groups.labels` is a
 `RequestLabels` otherwise. `build_shell` returns an `OutcomeWiring` of the
 shell and its label source, and `Supervisor` unpacks it into `outcomes` and
 `groups.labels` in one assignment; `build_shell` assigns nothing itself, and a
-failed recorder returns `NO_LABELS` there.
+failed recorder returns `NO_LABELS` there. The returned source is not started.
+`Supervisor.start` calls `supervisor_outcomes.start_labels` next, by name,
+because `LabelSource.start` creates the marker directory and deletes every
+marker an earlier supervisor process left in it. A source that cannot start is
+replaced by `NO_LABELS`, so recording carries on and each request keeps the
+counter window.
 
 `RequestLabels` holds one unit of each kind and offers the groups only the
 `LabelSource` methods they call: `fallbacks`, `compose_and_reserve`, `take` and

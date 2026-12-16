@@ -14,7 +14,7 @@ import pytest
 from buildlimits import supervisor_outcomes
 from buildlimits.request_labels import NO_LABELS, RequestLabels
 from buildlimits.supervisor_outcome_setup import FailedOutcomeShell, GroupEnding
-from buildlimits.supervisor_outcomes import build_shell
+from buildlimits.supervisor_outcomes import build_shell, start_labels
 
 if typ.TYPE_CHECKING:
     from buildlimits.pending_request import Pending
@@ -71,13 +71,13 @@ def _recording_supervisor(tmp_path: Path, cache_mode: str) -> SimpleNamespace:
 @pytest.mark.parametrize(
     ("cache_mode", "is_labelled"), [("sccache", True), ("kache", False)]
 )
-def test_the_wiring_returns_the_started_label_source_to_the_caller(
+def test_the_wiring_returns_the_unstarted_label_source_to_the_caller(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     cache_mode: str,
     is_labelled: bool,
 ) -> None:
-    """Only sccache recording labels requests, and the caller installs the source."""
+    """Only sccache recording labels requests; the caller installs and starts it."""
     seen: list[object] = []
 
     class _Shell:
@@ -97,7 +97,7 @@ def test_the_wiring_returns_the_started_label_source_to_the_caller(
     assert isinstance(shell, _Shell), "the active shell was built"
     assert seen == [labels], "the shell reports the same source the groups will use"
     assert isinstance(labels, RequestLabels) is is_labelled, labels
-    assert (tmp_path / "run" / "markers").is_dir() is is_labelled, "started or not"
+    assert not (tmp_path / "run" / "markers").exists(), "a builder starts nothing"
     assert supervisor.groups.labels == "untouched", "build_shell assigns nothing"
 
 
@@ -115,3 +115,33 @@ def test_a_failed_recorder_returns_the_never_labelling_source(
     assert isinstance(shell, FailedOutcomeShell), "recording failed closed"
     assert labels is NO_LABELS, "no request is labelled without a recorder"
     assert supervisor.groups.labels == "untouched", "build_shell assigns nothing"
+
+
+def test_starting_the_labels_creates_the_directory_and_sweeps_old_markers(
+    tmp_path: Path,
+) -> None:
+    """The start-up step is where the marker directory is made and emptied."""
+    labels = RequestLabels(tmp_path / "run")
+    stale = tmp_path / "run" / "markers" / "1-g1"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("probe\n", encoding="utf-8")
+    supervisor = SimpleNamespace(groups=SimpleNamespace(labels=labels))
+
+    start_labels(typ.cast("Supervisor", supervisor))
+
+    assert supervisor.groups.labels is labels, "a source that started is kept"
+    assert stale.parent.is_dir(), "the directory exists"
+    assert not stale.exists(), "a marker an earlier process left is deleted"
+
+
+def test_labels_that_cannot_start_leave_every_request_on_the_counter_window(
+    tmp_path: Path,
+) -> None:
+    """A marker directory that cannot be made must not stop the supervisor."""
+    blocker = tmp_path / "run"
+    blocker.write_text("not a directory", encoding="utf-8")
+    supervisor = SimpleNamespace(groups=SimpleNamespace(labels=RequestLabels(blocker)))
+
+    start_labels(typ.cast("Supervisor", supervisor))
+
+    assert supervisor.groups.labels is NO_LABELS, "no request is labelled"

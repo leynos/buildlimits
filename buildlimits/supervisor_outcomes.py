@@ -44,6 +44,7 @@ from buildlimits.supervisor_outcome_setup import (
     GroupEnding,
     NullOutcomeShell,
     build_shell,
+    start_labels,
 )
 
 if typ.TYPE_CHECKING:
@@ -63,6 +64,7 @@ __all__ = [
     "OutcomeDependencies",
     "OutcomeShell",
     "build_shell",
+    "start_labels",
 ]
 
 

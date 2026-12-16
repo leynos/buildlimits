@@ -257,12 +257,15 @@ class OutcomeWiring(typ.NamedTuple):
 def build_shell(supervisor: Supervisor) -> OutcomeWiring:
     """Create resource-owning collaborators only for explicit record mode.
 
+    Nothing here touches the marker directory: the label source it returns is
+    not yet started, and the caller starts it with :func:`start_labels`.
+
     Returns
     -------
     OutcomeWiring
         The active, null or fail-closed shell for the configured mode, and the
-        label source its groups must use; ``NO_LABELS`` unless requests are
-        labelled.
+        label source its groups must use, not yet started; ``NO_LABELS`` unless
+        requests are labelled.
     """
     if supervisor.settings.cache_outcomes != "record":
         return OutcomeWiring(NullOutcomeShell(), NO_LABELS)
@@ -286,7 +289,7 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
 
 
 def _request_labels(supervisor: Supervisor) -> LabelSource:
-    """Start the label source for sccache recording; any other mode has none.
+    """Name the label source for sccache recording; any other mode has none.
 
     Only the sccache backend runs a compiler through a shim, so any other
     mode keeps the counter window for every request.
@@ -294,13 +297,27 @@ def _request_labels(supervisor: Supervisor) -> LabelSource:
     Returns
     -------
     LabelSource
-        A started :class:`RequestLabels`, or ``NO_LABELS``.
+        An unstarted :class:`RequestLabels`, or ``NO_LABELS``.
     """
     if supervisor.settings.cache_mode != "sccache":
         return NO_LABELS
-    labels = RequestLabels(supervisor.settings.socket_path.parent)
-    labels.start()
-    return labels
+    return RequestLabels(supervisor.settings.socket_path.parent)
+
+
+def start_labels(supervisor: Supervisor) -> None:
+    """Start the groups' label source: create the markers directory and sweep it.
+
+    The sweep deletes every file an earlier supervisor process left in the
+    directory, because none of them belongs to a live group. A source that
+    cannot start is replaced by ``NO_LABELS``, so each request keeps the
+    counter window and recording carries on.
+    """
+    try:
+        supervisor.groups.labels.start()
+    except OSError as error:
+        with contextlib.suppress(Exception):
+            log(f"request labels disabled: {type(error).__name__} preparing markers")
+        supervisor.groups.labels = NO_LABELS
 
 
 def exists_or_unknown(path: Path) -> bool:

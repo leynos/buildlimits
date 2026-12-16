@@ -194,6 +194,7 @@ class Supervisor:
         self._watch_signals()
         self.server.refresh_cache_mode()
         self.outcomes, self.groups.labels = supervisor_outcomes.build_shell(self)
+        supervisor_outcomes.start_labels(self)
         # Only a backend that owns a detached service may run a recovery.
         if not self.backend.in_scope_work:
             self.requests.recovery = lambda: self.recovery.request(
