@@ -46,7 +46,8 @@ def parse_marker(text: str, scope_unit: str) -> MarkerEvidence:
     A compile whose control group has the group's own scope as a path
     component ran in the client, not in the server: sccache could not cache the
     request or lost the server mid-build. Anything that cannot be read
-    consistently proves nothing.
+    consistently proves nothing, including a marker whose last record was cut
+    short.
 
     Parameters
     ----------
@@ -70,7 +71,13 @@ def parse_marker(text: str, scope_unit: str) -> MarkerEvidence:
     'scope_compile'
     >>> parse_marker("", "g.scope")
     'unreported'
+    >>> parse_marker("probe\ncomp", "g.scope")
+    'unreported'
     """
+    # The shim ends every record with a newline, so a final record without one
+    # was cut short and may have lost the compile that followed it.
+    if text and not text.endswith("\n"):
+        return "unreported"
     probes = 0
     in_scope: list[bool] = []
     for line in text.splitlines():

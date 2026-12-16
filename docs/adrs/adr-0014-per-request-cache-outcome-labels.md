@@ -168,7 +168,9 @@ that does not start with `CARGO_`, so sccache does not hash it). The shim:
 - appends `probe` to the marker on a call that is not the compile;
 - appends `compile <cgroup>` on a compile, where `<cgroup>` is the call's own
   control group, read from `/proc/self/cgroup`;
-- discards every write error, because it must fail open;
+- discards every write error, because it must fail open, except that a compile
+  record it could not append empties the marker, so probes written earlier
+  cannot read as a cache hit (see D4);
 - removes `BUILD_LIMITS_REQUEST_MARKER` from the environment, then `exec`s the
   real compiler with its arguments unchanged.
 
@@ -196,6 +198,12 @@ marker evidence. It is applied in this order:
 | A compile in the group's own scope | `not_cached`   | `none`            | `request`   |
 | A compile outside the scope        | `miss`         | `none`            | `request`   |
 | Probes only                        | `hit`          | `none`            | `request`   |
+
+A marker is read as evidence only when every record in it is complete. The shim
+ends each record with a newline, so a marker whose last record has none was cut
+short and may have lost the compile that followed it; it is read as empty. The
+shim empties a marker whose compile record it could not append, for the same
+reason: a lost compile line must never leave probes alone to be read as a hit.
 
 A compile whose control group is the group's own scope was run by the client,
 not the server: sccache cannot cache the request or lost the server mid-build

@@ -45,6 +45,12 @@ def test_a_report_with_a_compile_is_never_a_hit(report: str) -> None:
     assert parse_marker(report, SCOPE) != "probes_only", "a compile is never a hit"
 
 
+@hp.given(_REPORTS, st.text(min_size=1, max_size=12).filter(lambda t: "\n" not in t))
+def test_an_unterminated_final_record_voids_the_report(report: str, tail: str) -> None:
+    """A record the shim did not finish may have hidden the compile after it."""
+    assert parse_marker(report + tail, SCOPE) == "unreported", "a cut report is void"
+
+
 @hp.given(_REPORTS)
 def test_the_verdict_does_not_depend_on_line_order(report: str) -> None:
     """The shim's lines may interleave in any order across processes."""

@@ -46,6 +46,13 @@ def _directory(tmp_path: Path) -> MarkerDirectory:
         (f"compile {SERVER}\ncompile {IN_SCOPE}\n", "unreported"),
         ("compile\n", "unreported"),
         ("compile unknown\n", "unreported"),
+        # The shim ends every record with a newline, so a cut one was never
+        # completed and may have lost the compile that followed it.
+        ("probe\ncomp", "unreported"),
+        (f"probe\nprobe\ncompile {SERVER}", "unreported"),
+        (f"probe\ncompile {IN_SCOPE}", "unreported"),
+        ("probe\nprobe", "unreported"),
+        ("probe", "unreported"),
     ],
 )
 def test_marker_text_is_classified_by_what_it_proves(text: str, expected: str) -> None:

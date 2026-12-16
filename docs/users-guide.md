@@ -328,9 +328,10 @@ own evidence instead
   the request's own scope, because sccache could not cache it or lost the
   server mid-build, is `not_cached`. One that exits non-zero is `failed`; one
   whose command line sccache cannot cache is `declined` or `not_compile`. If
-  the shim reports nothing, the row is `unattributed` with `shim_unreported`;
-  if the group's exit was not observed, `exit_unknown`. Labelled rows carry the
-  attribution `request`.
+  the shim reports nothing, or its last record was cut short or its compile
+  record could not be written, the row is `unattributed` with
+  `shim_unreported`; if the group's exit was not observed, `exit_unknown`.
+  Labelled rows carry the attribution `request`.
 - When a request cannot be wrapped (for example `+toolchain` arguments, or a
   compiler that is not `rustc`), it falls back to the counter window for that
   request. The status line counts these as `window fallbacks`, by reason

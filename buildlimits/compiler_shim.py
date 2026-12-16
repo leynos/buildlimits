@@ -23,7 +23,7 @@ from pathlib import Path
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-SHIM_FORMAT = 1
+SHIM_FORMAT = 2
 """Bump when the script changes, so a changed shim gets a new path."""
 
 MARKER_VARIABLE = "BUILD_LIMITS_REQUEST_MARKER"
@@ -129,7 +129,13 @@ if [ -n "$marker" ]; then
   if [ "$out" = 1 ] && [ "$print" = 0 ]; then
     cgroup=unknown
     {{ read -r cgroup < /proc/self/cgroup; }} 2>/dev/null || :
-    {{ printf 'compile %s\\n' "$cgroup" >> "$marker"; }} 2>/dev/null || :
+    # Probes alone read as a cache hit, so a compile record that could not be
+    # appended must not leave them behind: emptying the marker (a truncation
+    # needs no free space) makes the supervisor read the request as unreported.
+    # ``printf`` rather than ``:``, because a failed redirection on a special
+    # built-in exits a POSIX shell, and the shim must still run the compiler.
+    {{ printf 'compile %s\\n' "$cgroup" >> "$marker"; }} 2>/dev/null ||
+      {{ printf '' > "$marker"; }} 2>/dev/null || :
   else
     {{ printf 'probe\\n' >> "$marker"; }} 2>/dev/null || :
   fi
