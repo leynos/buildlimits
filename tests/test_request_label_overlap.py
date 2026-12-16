@@ -2,9 +2,9 @@
 
 ``test_request_label_concurrency`` holds every group at a start barrier, so
 nothing ever compiles while another group ends. This test closes that gap: it
-keeps at least four groups mid-request, each already reported by its shim,
-while earlier groups complete one by one and a new group joins each time. The
-host is never quiet for a counter window to read.
+keeps at least four groups blocked inside the compiler, each already reported
+by its shim as a compile, while earlier groups complete one by one and a new
+group joins each time. The host is never quiet for a counter window to read.
 
 Overlap is proved by rendezvous, not by timing. Each fake client announces on
 a shared FIFO when it is inside its request, then blocks on its own FIFO until
@@ -22,16 +22,48 @@ from pathlib import Path
 import pytest
 from outcome_test_helpers import outcome_module
 from test_request_label_concurrency import (
-    _REQUESTS,
+    _REQUESTS as _EIGHT_GROUPS,
+)
+from test_request_label_concurrency import (
     _install_fakes,
     _owned_children,
     _record_launch,
+    _Request,
 )
 
 from buildlimits.effects import Exit
 
-LIVE_FLOOR = 4
-"""The fewest other groups that stay mid-request while one completes."""
+LIVE_DEPTH = 6
+"""How many later groups are already started when one group completes."""
+
+COMPILING_FLOOR = 4
+"""The fewest other groups blocked inside the compiler when one completes."""
+
+# Every group that completes while later groups exist has at least
+# ``COMPILING_FLOOR`` compiles among the next ``LIVE_DEPTH`` requests, so four
+# labelled compiles are running whenever any group ends. The groups that do not
+# compile (hits, a failed probe, a bypassed shim) are spread among them.
+_PLANS = (
+    ("warm", "hit", "none"),
+    ("cold", "miss", "none"),
+    ("cold", "miss", "none"),
+    ("bypass", "unattributed", "shim_unreported"),
+    ("cold", "miss", "none"),
+    ("cold", "miss", "none"),
+    ("probefail", "failed", "none"),
+    ("cold", "miss", "none"),
+    ("coldfail", "failed", "none"),
+    ("cold", "miss", "none"),
+    ("warm", "hit", "none"),
+    ("cold", "miss", "none"),
+    ("cold", "miss", "none"),
+    ("cold", "miss", "none"),
+)
+_REQUESTS = tuple(
+    _Request(f"g{number}", plan, result, reason)
+    for number, (plan, result, reason) in enumerate(_PLANS, start=1)
+)
+_COMPILING_PLANS = frozenset({"cold", "coldfail"})
 
 ARRIVAL_TIMEOUT_SECONDS = 30.0
 
@@ -180,10 +212,20 @@ def _world(tmp_path: Path, *, is_serial: bool = False) -> cabc.Generator[_World]
         world.rendezvous.close()
 
 
+def _is_in_compiler(world: _World, group_id: str) -> bool:
+    """Say whether ``group_id``'s shim has reported a compile, so it is blocked there.
+
+    A compiling group arrives at its gate inside the compiler, after the shim
+    has written its ``compile`` line, so the marker and the arrival agree.
+    """
+    marker = world.markers[group_id]
+    return marker.exists() and "compile" in marker.read_text(encoding="utf-8")
+
+
 def _drive(
     world: _World, children: dict[str, subprocess.Popen[bytes]]
 ) -> dict[str, tuple[str, str]]:
-    """Keep four groups mid-request while each completes and another joins.
+    """Keep four compiles blocked while each group completes and another joins.
 
     Returns
     -------
@@ -192,22 +234,27 @@ def _drive(
     """
     outcomes: dict[str, tuple[str, str]] = {}
     live: list[str] = []
-    for index in range(LIVE_FLOOR):
+    for index in range(LIVE_DEPTH):
         world.start(index, children)
         live.append(_REQUESTS[index].group_id)
     for index, request in enumerate(_REQUESTS):
-        joining = index + LIVE_FLOOR
+        joining = index + LIVE_DEPTH
         if joining < len(_REQUESTS):
             world.start(joining, children)
             live.append(_REQUESTS[joining].group_id)
-            assert len(live) - 1 >= LIVE_FLOOR, (
-                "completing one group still leaves four mid-request",
-                live,
+            compiling = [
+                group_id
+                for group_id in live
+                if group_id != request.group_id and _is_in_compiler(world, group_id)
+            ]
+            assert len(compiling) >= COMPILING_FLOOR, (
+                "completing one group still leaves four compiles blocked",
+                request.group_id,
+                compiling,
             )
         # A bypassed shim leaves no marker, which is the case under test.
-        reported = world.markers[request.group_id]
-        has_compiled = reported.exists() and "compile" in reported.read_text()
-        assert has_compiled is (request.plan in {"cold", "coldfail"}), (
+        has_compiled = _is_in_compiler(world, request.group_id)
+        assert has_compiled is (request.plan in _COMPILING_PLANS), (
             f"{request.group_id} was reported mid-request as its plan implies"
         )
         outcomes[request.group_id] = world.finish(index, children[request.group_id])
@@ -218,7 +265,7 @@ def _drive(
 def test_labels_stay_correct_while_compiles_overlap_across_completions(
     tmp_path: Path,
 ) -> None:
-    """Each of eight groups is labelled by its own marker, four-deep throughout."""
+    """Each of fourteen groups is labelled by its own marker, with four compiles live."""
     with _world(tmp_path) as world, _owned_children() as children:
         outcomes = _drive(world, children)
 
@@ -227,15 +274,37 @@ def test_labels_stay_correct_while_compiles_overlap_across_completions(
     }, outcomes
 
 
+def _assert_drive_fails(
+    tmp_path: Path, error: type[BaseException], match: str, *, is_serial: bool = False
+) -> None:
+    """Drive a world that must break the overlap, and expect ``error``."""
+    with (
+        _world(tmp_path, is_serial=is_serial) as world,
+        _owned_children() as children,
+        pytest.raises(error, match=match),
+    ):
+        _drive(world, children)
+
+
 def test_the_rendezvous_rejects_requests_that_compile_one_at_a_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Negative control: serial compilation cannot satisfy the overlap."""
     monkeypatch.setattr(f"{__name__}.ARRIVAL_TIMEOUT_SECONDS", 2.0)
 
-    with (
-        _world(tmp_path, is_serial=True) as world,
-        _owned_children() as children,
-        pytest.raises(pytest.fail.Exception, match="did not overlap"),
-    ):
-        _drive(world, children)
+    _assert_drive_fails(
+        tmp_path, pytest.fail.Exception, "did not overlap", is_serial=True
+    )
+
+
+def test_the_drive_rejects_an_arrangement_with_fewer_than_four_compiles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Negative control: the eight-group plans never keep four compiles blocked.
+
+    Only three of those eight groups compile, so overlapping them proves
+    nothing about compiles that run across other groups' completions.
+    """
+    monkeypatch.setattr(f"{__name__}._REQUESTS", _EIGHT_GROUPS)
+
+    _assert_drive_fails(tmp_path, AssertionError, "four compiles blocked")
