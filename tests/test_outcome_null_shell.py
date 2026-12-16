@@ -63,7 +63,7 @@ def _recording_supervisor(tmp_path: Path, cache_mode: str) -> SimpleNamespace:
             cache_mode=cache_mode,
             socket_path=tmp_path / "run" / "supervisor.sock",
         ),
-        groups=SimpleNamespace(labels="untouched"),
+        groups=SimpleNamespace(labels="untouched", process_id=4242),
         metrics=SimpleNamespace(emit=lambda *_a, **_k: None),
     )
 
@@ -117,17 +117,28 @@ def test_a_failed_recorder_returns_the_never_labelling_source(
     assert supervisor.groups.labels == "untouched", "build_shell assigns nothing"
 
 
+def _start(labels: RequestLabels) -> SimpleNamespace:
+    """Start ``labels`` as the supervisor does, and return the supervisor stub.
+
+    Returns
+    -------
+    SimpleNamespace
+        The stand-in supervisor whose ``groups.labels`` is what remained.
+    """
+    supervisor = SimpleNamespace(groups=SimpleNamespace(labels=labels))
+    start_labels(typ.cast("Supervisor", supervisor))
+    return supervisor
+
+
 def test_starting_the_labels_creates_the_directory_and_sweeps_old_markers(
     tmp_path: Path,
 ) -> None:
     """The start-up step is where the marker directory is made and emptied."""
-    labels = RequestLabels(tmp_path / "run")
+    labels = RequestLabels(tmp_path / "run", 4242)
     stale = tmp_path / "run" / "markers" / "1-g1"
     stale.parent.mkdir(parents=True)
     stale.write_text("probe\n", encoding="utf-8")
-    supervisor = SimpleNamespace(groups=SimpleNamespace(labels=labels))
-
-    start_labels(typ.cast("Supervisor", supervisor))
+    supervisor = _start(labels)
 
     assert supervisor.groups.labels is labels, "a source that started is kept"
     assert stale.parent.is_dir(), "the directory exists"
@@ -140,8 +151,6 @@ def test_labels_that_cannot_start_leave_every_request_on_the_counter_window(
     """A marker directory that cannot be made must not stop the supervisor."""
     blocker = tmp_path / "run"
     blocker.write_text("not a directory", encoding="utf-8")
-    supervisor = SimpleNamespace(groups=SimpleNamespace(labels=RequestLabels(blocker)))
-
-    start_labels(typ.cast("Supervisor", supervisor))
+    supervisor = _start(RequestLabels(blocker, 4242))
 
     assert supervisor.groups.labels is NO_LABELS, "no request is labelled"

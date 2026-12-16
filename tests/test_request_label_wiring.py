@@ -66,7 +66,9 @@ def _composed(
     """Compose one cached launch and return its spec, entry and groups."""
     groups = _groups(selector)
     if has_labels:
-        labels = outcome_module("request_labels").RequestLabels(tmp_path / "runtime")
+        labels = outcome_module("request_labels").RequestLabels(
+            tmp_path / "runtime", 4242
+        )
         labels.start()
         groups.labels = labels
     entry = launch_pending(argv, cacheable=True)

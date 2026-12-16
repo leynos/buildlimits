@@ -128,15 +128,21 @@ class RequestLabels:
     start: cabc.Callable[[], None]
 
     def __init__(
-        self, runtime_dir: Path, *, fallbacks: FallbackCounter | None = None
+        self,
+        runtime_dir: Path,
+        process_id: int,
+        *,
+        fallbacks: FallbackCounter | None = None,
     ) -> None:
         """Name the shim root and marker directory under ``runtime_dir``.
+
+        ``process_id`` is the supervisor's own, as its groups use it.
 
         Construction touches nothing on disk; call :meth:`start` before the
         first request is composed.
         """
         self._counter = FallbackCounter() if fallbacks is None else fallbacks
-        self._collector = MarkerCollector(runtime_dir / "markers")
+        self._collector = MarkerCollector(runtime_dir / "markers", process_id)
         self._composer = ShimComposer(
             runtime_dir / "shims", self._collector, self._counter
         )

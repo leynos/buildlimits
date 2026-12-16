@@ -124,7 +124,7 @@ def _install_fakes(
     backend = ManagedSccache(
         "unit.service", root / "sccache.sock", executable=str(sccache)
     )
-    labels = RequestLabels(root / "runtime")
+    labels = RequestLabels(root / "runtime", os.getpid())
     labels.start()
     return rustc, backend, labels
 

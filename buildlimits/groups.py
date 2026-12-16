@@ -8,6 +8,7 @@ only performs them and reports what the operating system did.
 
 import contextlib
 import dataclasses as dc
+import os
 import selectors
 import typing as typ
 
@@ -103,6 +104,8 @@ class Groups:
         such a backend can start a kache process from inside a group.
     labels : LabelSource
         Per-request shim and marker state, or a source that never labels.
+    process_id : int
+        The supervisor's process identifier, which names its scopes and markers.
     """
 
     settings: SupervisorConfig
@@ -117,6 +120,7 @@ class Groups:
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
     oom_ranker: OomRanker = dc.field(default_factory=OomRanker)
     labels: LabelSource = NO_LABELS
+    process_id: int = dc.field(default_factory=os.getpid)
 
     def place(self, entry: Pending, group_id: str, *, cached: bool) -> Running | None:
         """Start a held launch child for a request and move it into a scope.
@@ -169,7 +173,7 @@ class Groups:
             return None
         fds, entry.fds = entry.fds, []
         close_all(fds)
-        unit = scope_unit(group_id)
+        unit = scope_unit(group_id, self.process_id)
         problem = self._place_in_scope(child, unit)
         if problem is not None:
             self.labels.discard(group_id)

@@ -301,7 +301,9 @@ def _request_labels(supervisor: Supervisor) -> LabelSource:
     """
     if supervisor.settings.cache_mode != "sccache":
         return NO_LABELS
-    return RequestLabels(supervisor.settings.socket_path.parent)
+    return RequestLabels(
+        supervisor.settings.socket_path.parent, supervisor.groups.process_id
+    )
 
 
 def start_labels(supervisor: Supervisor) -> None:

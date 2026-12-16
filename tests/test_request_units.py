@@ -38,7 +38,7 @@ class _Markers:
 
 def _started_collector(tmp_path: Path) -> MarkerCollector:
     """Return a collector over a started marker directory under ``tmp_path``."""
-    collector = MarkerCollector(tmp_path / "markers")
+    collector = MarkerCollector(tmp_path / "markers", 4242)
     collector.start()
     return collector
 
@@ -97,7 +97,7 @@ def test_the_collector_owns_a_marker_from_reservation_to_removal(
 def test_the_labels_report_the_counter_they_were_given(tmp_path: Path) -> None:
     """An injected counter is the one source the status line reads."""
     counter = FallbackCounter()
-    labels = RequestLabels(tmp_path / "runtime", fallbacks=counter)
+    labels = RequestLabels(tmp_path / "runtime", 4242, fallbacks=counter)
     labels.start()
 
     labels.compose_and_reserve(("clippy-driver",), {}, "g1")
@@ -155,7 +155,7 @@ def test_planning_changes_nothing_and_reports_the_decision(tmp_path: Path) -> No
 
 def test_the_label_source_hides_the_units_it_holds(tmp_path: Path) -> None:
     """Composition, not inheritance: the groups see only the source interface."""
-    labels = RequestLabels(tmp_path / "runtime")
+    labels = RequestLabels(tmp_path / "runtime", 4242)
 
     assert not isinstance(labels, ShimComposer | MarkerCollector), type(labels)
     assert not hasattr(labels, "plan"), "a pure query is not on the source"
@@ -173,3 +173,14 @@ def test_locate_searches_the_default_path_when_the_request_names_none(
 
     assert locate("rustc", {}) == default, "the default path decides"
     assert locate("rustc", {"PATH": ""}) is None, "an empty PATH still finds nothing"
+
+
+def test_markers_are_named_for_the_process_the_collector_was_given(
+    tmp_path: Path,
+) -> None:
+    """The process identifier is a parameter, so no ambient state names a marker."""
+    collector = _started_collector(tmp_path)
+
+    marker = collector.clear_and_reserve("g7")
+
+    assert marker.name == "4242-g7", marker

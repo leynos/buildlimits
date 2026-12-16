@@ -7,7 +7,6 @@ explicitly before the first request, so constructing it never touches disk.
 """
 
 import contextlib
-import os
 import typing as typ
 
 from buildlimits import cgroups
@@ -22,8 +21,11 @@ if typ.TYPE_CHECKING:
     from buildlimits.request_marker import MarkerRead
 
 
-def scope_unit(group_id: str) -> str:
+def scope_unit(group_id: str, process_id: int) -> str:
     """Return the transient scope unit name the supervisor gives a group.
+
+    The supervisor's process identifier is a parameter, supplied once where the
+    supervisor is composed, so nothing here reads ambient process state.
 
     Returns
     -------
@@ -32,9 +34,9 @@ def scope_unit(group_id: str) -> str:
 
     Examples
     --------
-    ``scope_unit("g7")`` is ``"buildlimits-<pid>-g7.scope"``.
+    ``scope_unit("g7", 4242)`` is ``"buildlimits-4242-g7.scope"``.
     """
-    return f"{cgroups.SCOPE_PREFIX}{os.getpid()}-{group_id}{cgroups.SCOPE_SUFFIX}"
+    return f"{cgroups.SCOPE_PREFIX}{process_id}-{group_id}{cgroups.SCOPE_SUFFIX}"
 
 
 def _exit_evidence(exit_: Exit | None) -> ExitEvidence:
@@ -65,7 +67,7 @@ def _evidence_from(marker: MarkerRead) -> MarkerEvidence:
     return "unreported" if isinstance(marker, MarkerUnreadable) else marker
 
 
-def _marker_name(group_id: str) -> str:
+def _marker_name(group_id: str, process_id: int) -> str:
     """Return the marker file name, unique to this process and group.
 
     Returns
@@ -73,14 +75,19 @@ def _marker_name(group_id: str) -> str:
     str
         ``<pid>-<group>``, which :class:`MarkerDirectory` accepts as a name.
     """
-    return f"{os.getpid()}-{group_id}"
+    return f"{process_id}-{group_id}"
 
 
 class MarkerCollector:
     """The markers of the labelled groups that are still live."""
 
-    def __init__(self, root: Path) -> None:
-        """Name the marker directory without touching the file system."""
+    def __init__(self, root: Path, process_id: int) -> None:
+        """Name the marker directory without touching the file system.
+
+        ``process_id`` is the supervisor's own, which makes marker and scope
+        names unique to this process.
+        """
+        self._process_id = process_id
         self._markers = MarkerDirectory(root)
         self._groups: set[str] = set()
 
@@ -105,7 +112,7 @@ class MarkerCollector:
         Path
             The path the group's shim will write to.
         """
-        marker = self._markers.path_for(_marker_name(group_id))
+        marker = self._markers.path_for(_marker_name(group_id, self._process_id))
         with contextlib.suppress(OSError):
             marker.unlink()
         self._groups.add(group_id)
@@ -126,11 +133,14 @@ class MarkerCollector:
         if group_id not in self._groups:
             return None
         self._groups.discard(group_id)
-        read = self._markers.take(_marker_name(group_id), scope_unit(group_id))
+        read = self._markers.take(
+            _marker_name(group_id, self._process_id),
+            scope_unit(group_id, self._process_id),
+        )
         return RequestEvidence(exit=_exit_evidence(exit_), marker=_evidence_from(read))
 
     def discard(self, group_id: str) -> None:
         """Forget a group that never ran, removing any marker it was given."""
         if group_id in self._groups:
             self._groups.discard(group_id)
-            self._markers.remove(_marker_name(group_id))
+            self._markers.remove(_marker_name(group_id, self._process_id))

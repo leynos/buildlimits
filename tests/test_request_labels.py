@@ -1,6 +1,5 @@
 """Composing a cached request with its shim, and collecting its evidence."""
 
-import os
 from pathlib import Path
 
 import pytest
@@ -25,7 +24,7 @@ def _compiler(root: Path, name: str, basename: str = "rustc") -> Path:
 
 def _labels(tmp_path: Path) -> RequestLabels:
     """Build the labeller over a private runtime directory."""
-    labels = RequestLabels(tmp_path / "runtime")
+    labels = RequestLabels(tmp_path / "runtime", 4242)
     labels.start()
     return labels
 
@@ -125,7 +124,7 @@ def test_a_failed_install_falls_back_instead_of_failing_the_build(
     runtime = tmp_path / "runtime"
     runtime.mkdir()
     (runtime / "shims").write_text("a file where the directory should be")
-    labels = RequestLabels(runtime)
+    labels = RequestLabels(runtime, 4242)
     labels.start()
 
     plan = labels.compose_and_reserve((str(compiler), "-vV"), {}, "g1")
@@ -196,11 +195,11 @@ def test_evidence_is_collected_once(tmp_path: Path) -> None:
     assert labels.take("g1", Exit(code=0)) is None, "and the second has none"
 
 
-def test_the_scope_unit_matches_the_one_the_groups_create() -> None:
+def test_the_scope_unit_names_the_supervisor_process_and_the_group() -> None:
     """The in-scope test compares against the real transient scope name."""
-    unit = scope_unit("g7")
+    unit = scope_unit("g7", 4242)
 
-    assert unit == f"buildlimits-{os.getpid()}-g7.scope", unit
+    assert unit == "buildlimits-4242-g7.scope", unit
 
 
 def test_discarding_a_group_that_never_ran_removes_its_marker(tmp_path: Path) -> None:
@@ -222,7 +221,7 @@ def test_constructing_the_labels_deletes_nothing_until_they_start(
     leftover = markers / "1-g1"
     leftover.write_text("probe\n", encoding="utf-8")
 
-    labels = RequestLabels(tmp_path / "runtime")
+    labels = RequestLabels(tmp_path / "runtime", 4242)
     assert leftover.exists(), "construction leaves an earlier run's marker alone"
 
     labels.start()
