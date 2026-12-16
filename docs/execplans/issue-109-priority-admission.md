@@ -151,9 +151,15 @@ carry a one-third contingency over the survey estimate below.
       wiring, and a
   recorded model-check run.
 - [x] (2026-12-15 23:44Z) `EP-M6` documentation, gates and pull request #121.
-- [x] (2026-12-16) Review follow-up: record explicit `--emit` destination
-      containment and fail-closed rules (D4); separate `priority_policy` facts
-      and decision from the request adapter and add direct policy tests.
+- [x] (2026-12-16) `3842a5f` Check each explicit emission destination and
+      reproduce the escaping-output regression.
+- [x] (2026-12-16) `606f4a6` Link the plan and qualify FIFO migration.
+- [x] (2026-12-16) `1396e80` Reject response files before pairing options.
+- [x] (2026-12-16) `f4fc084` Distinguish compiler operands from stdin.
+- [x] (2026-12-16) `d85b3ee` Narrow listener dependencies and exercise
+      real launch order and report output.
+- [x] (2026-12-16) `fdbafac` Separate policy from parsing and rerun every
+      previously failing systemd case with a readable user journal.
 - [ ] (2026-12-16) Resolve PR review equilibrium and merge #121 with the default
       still `off`; the rohga measurement remains a separate operational
       follow-up.
@@ -535,16 +541,28 @@ the default is off and nothing persistent changes.
   probe was not visible to `journalctl --user`, whose latest entry was over
   eleven hours old. This supports a journal-environment problem but does not
   establish the cause of every failure. The remaining slot assertion is tracked
-  by #128 and #133, both open at this review. The affected suite still needs a
-  journal-visible rerun and investigation of any remaining failures.
+  by #128 and #133, both open at this review. The rerun below covers all 18
+  cases.
 - The PR size overrun was escalated: the comparison reported 50 changed
   non-plan files, 2,647 code/test/model lines and 681 generated trace lines. No
   explicit size exception is recorded. The renewed instruction is to merge the
   PR once it reaches equilibrium, retaining the default-off setting.
 
+### Policy extraction at `fdbafac`
+
+The required gates passed with 5,662 tests, 102 skips and 89 snapshots. The
+model inputs remain unchanged from the 37 passing checks. All three launch
+scenarios passed on rohga. An isolated Rocky Linux 10 user manager with a
+readable journal passed 46 systemd tests, including all 18 earlier failures. Of
+six skipped cases, four passed on rohga and two required an unset
+`DYLINT_LIBRARY_PATH` to be configured. This gives 50 distinct passes and two
+skips across the two environments. The rerun does not establish a fix for #128
+or restore the host journal.
+
 ## Interfaces and dependencies
 
-No dependencies. New modules: `buildlimits/priority_class.py`,
+No new dependencies. New modules include `buildlimits/priority_class.py`,
+`buildlimits/priority_policy.py`, `buildlimits/supervisor_accept.py`,
 `buildlimits/admission_selection.py`, `buildlimits/config_priority.py`.
 `Admission.submit(request_id, *, cacheable=True, preferred=False)` and the field
 `Admission.max_bypass: int = 0`. `SupervisorConfig` gains
@@ -553,3 +571,17 @@ No dependencies. New modules: `buildlimits/priority_class.py`,
 ## Revision note
 
 - 2026-12-11: initial plan, written with the first commit.
+- 2026-12-16 (`3842a5f`): record explicit `--emit` containment in D4.
+  The `_is_probe` regression covered an escaping destination. Configuration
+  tests share `config_support.load_config_text`.
+- 2026-12-16 (`606f4a6`): link the implementation plan and explain FIFO
+  migration when the switch stays off.
+- 2026-12-16 (`1396e80`): reject response files before pairing flags and
+  operands, including a response file in operand position.
+- 2026-12-16 (`f4fc084`): consume rustc operands before counting inputs.
+  A search path of `-L -` alone cannot establish a stdin probe.
+- 2026-12-16 (`d85b3ee`): pass listener callbacks to `supervisor_accept.accept`
+  and dispatch its returned effects in the supervisor. Record the host failures
+  alongside the successful priority scenarios.
+- 2026-12-16 (`fdbafac`): separate immutable compile facts from the policy
+  decision and record the journal-visible rerun.
