@@ -30,6 +30,8 @@ import enum
 import posixpath
 import typing as typ
 
+from buildlimits import rustc_options
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -61,7 +63,29 @@ class _Flags:
     values: dict[str, list[str]] = dc.field(
         default_factory=lambda: {flag: [] for flag in _VALUE_FLAGS}
     )
-    reads_stdin: bool = False
+    inputs: list[str] = dc.field(default_factory=list)
+
+    def record_argument(self, arg: str, args: cabc.Iterator[str]) -> bool:
+        """Record one argument, consuming a separate operand when required.
+
+        Returns
+        -------
+        bool
+            Whether the argument is understood. For example, ``-L -`` uses
+            the dash as its operand and leaves the input list untouched.
+        """
+        flag, attached = _option_parts(arg)
+        if flag in rustc_options.VALUE_OPTIONS:
+            operand = attached if attached is not None else next(args, None)
+            if not operand:
+                return False
+            if flag in self.values:
+                self.values[flag].append(operand)
+            return True
+        if arg == _STDIN or not arg.startswith("-"):
+            self.inputs.append(arg)
+            return True
+        return arg in {"-g", "-O", "-v", "--verbose", "--test"}
 
 
 def classify(
@@ -114,15 +138,24 @@ def _read_flags(argv: cabc.Sequence[str]) -> _Flags | None:
     flags = _Flags()
     args = iter(argv[1:])
     for arg in args:
-        flag, has_value, value = arg.partition("=")
-        if flag not in _VALUE_FLAGS:
-            flags.reads_stdin = flags.reads_stdin or arg == _STDIN
-            continue
-        operand = value if has_value else next(args, None)
-        if operand is None:
+        if not flags.record_argument(arg, args):
             return None
-        flags.values[flag].append(operand)
     return flags
+
+
+def _option_parts(arg: str) -> tuple[str, str | None]:
+    """Separate an attached rustc operand without splitting its contents.
+
+    Returns
+    -------
+    tuple[str, str or None]
+        For example, ``-L-`` yields ``("-L", "-")`` and a bare ``-L``
+        leaves the next token for the caller to consume.
+    """
+    if arg[:2] in rustc_options.VALUE_OPTIONS and arg[2:]:
+        return arg[:2], arg[2:]
+    flag, separator, value = arg.partition("=")
+    return flag, value if separator else None
 
 
 def _is_gating(flags: _Flags, env: cabc.Mapping[str, str], cwd: str) -> bool:
@@ -134,10 +167,7 @@ def _is_gating(flags: _Flags, env: cabc.Mapping[str, str], cwd: str) -> bool:
         Whether any rule holds.
     """
     crate_types = {
-        kind
-        for value in flags.values["--crate-type"]
-        for kind in value.split(",")
-        if kind
+        kind for value in flags.values["--crate-type"] for kind in value.split(",")
     }
     return (
         _PROC_MACRO in crate_types
@@ -180,7 +210,7 @@ def _is_probe(flags: _Flags, out_dir: str, cwd: str) -> bool:
         ``-o`` occurs at most once, and every output has a destination on
         standard output or within ``OUT_DIR``.
     """
-    if not flags.reads_stdin or not out_dir:
+    if flags.inputs != [_STDIN] or not out_dir:
         return False
     destinations = _probe_destinations(flags)
     if not destinations:

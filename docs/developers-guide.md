@@ -685,6 +685,12 @@ only supplied keys before mode validation. `Supervisor._cache_wiring` shares
 the selected adapters between the watch and recovery. The status builder
 `_admission_document` combines readiness counts and the queue class split.
 
+`rustc_options.VALUE_OPTIONS` records the operand boundaries shared by the
+priority classifier and outcome key normalization. Each consumer owns its own
+semantics. A probe requires a single stdin input after consuming option values,
+so a search path such as `-L -` cannot supply that input. Unrecognized options
+leave the request ordinary.
+
 For stdin feature probes, `--out-dir` and `-o` destinations must stay within
 `OUT_DIR`, except that `-o -` explicitly discards output to standard output.
 Explicit output paths in `--emit` are destinations too. A probe that names an
