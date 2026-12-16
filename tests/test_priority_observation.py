@@ -3,6 +3,9 @@
 Recording is observation: none of these readings may change admission.
 """
 
+import copy
+import functools
+import json
 import typing as typ
 
 import pytest
@@ -10,17 +13,24 @@ from journal_fixtures import journal_lines, journal_runner
 from request_helpers import launch_pending
 from supervisor_helpers import supervisor
 
-from buildlimits import effect_dispatch, metrics_report, requester_metrics, status
+from buildlimits import (
+    effect_dispatch,
+    metrics_cli,
+    metrics_report,
+    requester_metrics,
+    status,
+    status_cli,
+)
 from buildlimits.admission_selection import Priority
-from buildlimits.metrics import VOCABULARIES
+from buildlimits.metrics import VOCABULARIES, Metrics
 from buildlimits.metrics_query import query
 from buildlimits.priority_class import PriorityClass
 from buildlimits.status_render import render
 
 if typ.TYPE_CHECKING:
     from conftest import RecordingSink
+    from syrupy.assertion import SnapshotAssertion
 
-    from buildlimits.metrics import Metrics
     from buildlimits.supervisor import Supervisor
 
 __all__ = ["supervisor"]  # Re-exported so pytest finds the fixture here.
@@ -88,7 +98,10 @@ def _recorded_report(sink: RecordingSink) -> dict[str, object]:
     lines = journal_lines((row, at) for at, row in enumerate(sink.records))
     window = query(runner=journal_runner(lines))
     assert len(window.records) == len(sink.records), "all events survived decoding"
-    return metrics_report.report(window)
+    before = copy.deepcopy(window)
+    report = metrics_report.report(window)
+    assert window == before, "aggregation preserves the source records"
+    return report
 
 
 def test_the_report_splits_waits_by_class(
@@ -132,7 +145,17 @@ def test_status_counts_waiting_requests_by_class(supervisor: Supervisor) -> None
         supervisor.requests.pending[request_id] = pending
         admission.submit(request_id, preferred=pending.is_gating)
 
+    # The injected predicate belongs to the live cache watch.
+    before = copy.deepcopy(
+        admission, {id(admission.cache_allowed): admission.cache_allowed}
+    )
+    pending_before = copy.deepcopy(supervisor.requests.pending)
     document = status.describe(supervisor)
+
+    assert admission == before, "observing the queue leaves admission unchanged"
+    assert supervisor.requests.pending == pending_before, (
+        "pending requests are preserved"
+    )
 
     section = typ.cast("dict[str, object]", document["admission"])
     assert (section["queued_gating"], section["queued_ordinary"]) == (1, 2), (
@@ -151,3 +174,61 @@ def test_status_counts_waiting_requests_by_class(supervisor: Supervisor) -> None
     assert markers == [False, True, False], (
         "only the waiting proc-macro has a gating marker"
     )
+
+
+def test_metrics_command_reports_classified_finishes(
+    metrics: Metrics,
+    metric_sink: RecordingSink,
+    capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
+) -> None:
+    """The JSON and text commands agree on counts and per-class waits."""
+    for kind, wait in (("ordinary", 8.0), ("gating", 2.0), ("gating", 5.0)):
+        assert metrics.emit(
+            "request_finished",
+            priority_class=kind,
+            wait_seconds=wait,
+            outcome="completed",
+        ), "the supervisor accepted the finish event"
+    lines = journal_lines((row, at) for at, row in enumerate(metric_sink.records))
+    read_window = functools.partial(query, runner=journal_runner(lines))
+
+    assert metrics_cli.main(["--json"], query=read_window) == 0, "JSON report succeeded"
+    priority = json.loads(capsys.readouterr().out)["priority"]
+    assert priority["finished"] == {"ordinary": 1, "gating": 2}, "finishes by class"
+    waits = priority["wait_seconds"]
+    assert waits["ordinary"]["p50"] == pytest.approx(8.0), "ordinary wait"
+    assert waits["gating"]["p90"] == pytest.approx(5.0), "gating tail wait"
+    assert priority == snapshot, "only the class aggregate is pinned"
+
+    assert metrics_cli.main([], query=read_window) == 0, "text report succeeded"
+    line = f"priority: {json.dumps(priority, sort_keys=True)}"
+    assert capsys.readouterr().out.splitlines().count(line) == 1, (
+        "text exposes the same priority aggregate once"
+    )
+
+
+def test_status_command_marks_only_queued_gating_requests(
+    supervisor: Supervisor,
+    capsys: pytest.CaptureFixture[str],
+    snapshot: SnapshotAssertion,
+) -> None:
+    """A mixed queue reports class totals in JSON and labels in queue order."""
+    for request_id, kind in enumerate(("lib", "proc-macro"), start=1):
+        pending = launch_pending(("rustc", "--crate-type", kind, "lib.rs"), label=kind)
+        pending.request_id = request_id
+        supervisor.requests.pending[request_id] = pending
+        supervisor.admission.submit(request_id, preferred=pending.is_gating)
+
+    assert status_cli.main(["--json"], query=supervisor.status) == 0, "healthy status"
+    admission = json.loads(capsys.readouterr().out)["admission"]
+    assert admission["queued_gating"] == 1, "the proc-macro waits"
+    assert admission["queued_ordinary"] == 1, "the library waits"
+
+    assert status_cli.main([], query=supervisor.status) == 0, "healthy text status"
+    lines = capsys.readouterr().out.splitlines()
+    waiting = [line for line in lines if line.startswith("waiting ")]
+    assert [line.endswith(" (gating)") for line in waiting] == [False, True], (
+        "only the proc-macro carries a gating marker"
+    )
+    assert waiting == snapshot, "fixed-clock queue lines in arrival order"

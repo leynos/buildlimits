@@ -257,9 +257,19 @@ class Supervisor:
             case supervisor_signals.SIGNALS_TAG:
                 self._reap_leaders()
 
-    # Acceptance is bound rather than defined: it owns the listener's error
-    # policy, which lives beside the submission it feeds.
-    _accept = supervisor_accept.accept
+    def _accept(self) -> None:
+        """Bind the current listener and dispatch the resulting effects."""
+        listener = self.listener
+        if listener is None:
+            return
+        effects = supervisor_accept.accept(
+            lambda: self.requests.accept(listener, self.status),
+            lambda number: self.pressure.pause(
+                listener, number, self.requests.descriptors, self.requests.retained
+            ),
+            self.admission,
+        )
+        self._apply(effects)
 
     def _failed_replies(self) -> None:
         """Cancel disconnected requesters before any queued child can launch."""

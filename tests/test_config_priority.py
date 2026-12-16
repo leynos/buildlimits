@@ -1,4 +1,7 @@
-"""Admission-priority settings: off by default, validated when written (#109)."""
+"""Check buildlimits.config_priority through supervisor configuration.
+
+Priority stays off by default and invalid settings fail during loading.
+"""
 
 from pathlib import Path
 

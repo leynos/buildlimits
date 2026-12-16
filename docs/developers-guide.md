@@ -38,25 +38,25 @@ Run `make markdownlint` and `make nixie` after documentation changes, and
 `make audit` for the dependency vulnerability check. Narrower targets are for
 investigating a specific failure; reconcile with `make all` before committing.
 
-| Target                       | What it runs                                                                                      |
-| ---------------------------- | ------------------------------------------------------------------------------------------------- |
-| `make check-lock`            | `uv lock --check` before the mutable dependency sync                                              |
-| `make build`                 | `uv sync --group dev` into `.venv`                                                                |
-| `make check-fmt`             | Ruff 0.16.8 format check and mdtablefix 0.6.1 table check                                         |
-| `make fmt`                   | Applies Ruff formatting, import sorting and Markdown table fixes                                  |
-| `make lint`                  | Ruff, Interrogate (100%), Pylint and DF12 lints, Ambrleaks, Skylos, Vulture, duplication, actions |
-| `make typecheck`             | `ty` 0.0.89 against the project interpreter (`--python .venv`)                                    |
-| `make test`                  | pytest under xdist over `tests/` and the package's doctests                                       |
-| `make test-systemd-user`     | The host acceptance scenarios marked `systemd_user`; see §11.4                                    |
-| `make test-sccache-host`     | Opt-in real-binary and outcome latency checks; see §11.4                                          |
-| `make test-kache-host`       | Opt-in health and cacheable-compilation checks against a real kache; see §11.4                    |
-| `make fizzbee`               | Installs the pinned FizzBee checker into the shared XDG cache; a second run is a no-op            |
-| `make model-fidelity`        | Both drift reports and `tests/test_model_drift.py`; cheap, and run on every pull request          |
-| `make model-check`           | Both W1 matrices at the plan's bounds, then the `fizzbee`-marked judgement; nightly only          |
-| `make spelling`              | The shared en-GB-oxendict `typos-config-builder` gate                                             |
-| `make predict-dataset`       | Snapshots this host's recorded cache outcomes into `build/predict/history.jsonl`                  |
-| `make predict-benchmark`     | Compares the cache-hit predictors over that snapshot; see §2.2                                    |
-| `make outcome-archive-bench` | Measures archiving one segment and prints a JSON report; see §9.1                                 |
+| Target                       | What it runs                                                                                        |
+| ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| `make check-lock`            | `uv lock --check` before the mutable dependency sync                                                |
+| `make build`                 | `uv sync --group dev` into `.venv`                                                                  |
+| `make check-fmt`             | Ruff 0.16.8 format check and mdtablefix 0.6.1 table check                                           |
+| `make fmt`                   | Applies Ruff formatting, import sorting and Markdown table fixes                                    |
+| `make lint`                  | Ruff, Interrogate (100%), Pylint and DF12 lints, Ambrleaks, Skylos, Vulture, duplication, actions   |
+| `make typecheck`             | `ty` 0.0.89 against the project interpreter (`--python .venv`)                                      |
+| `make test`                  | pytest under xdist over `tests/` and the package's doctests                                         |
+| `make test-systemd-user`     | The host acceptance scenarios marked `systemd_user`; see §11.4                                      |
+| `make test-sccache-host`     | Opt-in real-binary and outcome latency checks; see §11.4                                            |
+| `make test-kache-host`       | Opt-in health and cacheable-compilation checks against a real kache; see §11.4                      |
+| `make fizzbee`               | Installs the pinned FizzBee checker into the shared XDG cache; a second run is a no-op              |
+| `make model-fidelity`        | All three model drift reports and `tests/test_model_drift.py`; cheap, and run on every pull request |
+| `make model-check`           | All three W1 matrices at the plan's bounds, then the `fizzbee`-marked judgement; nightly only       |
+| `make spelling`              | The shared en-GB-oxendict `typos-config-builder` gate                                               |
+| `make predict-dataset`       | Snapshots this host's recorded cache outcomes into `build/predict/history.jsonl`                    |
+| `make predict-benchmark`     | Compares the cache-hit predictors over that snapshot; see §2.2                                      |
+| `make outcome-archive-bench` | Measures archiving one segment and prints a JSON report; see §9.1                                   |
 
 _Table 1: Make targets and the gates behind them._
 
@@ -371,7 +371,7 @@ Each module owns one decision. This table is the single module inventory.
 | `admission_selection`                                                              | Pure selection of the next queued request, respecting preferred requests and the bypass bound                                                                                                                                                                                                                                                     |
 | `priority_class`                                                                   | Fail-closed classification of compiler requests as `gating` or `ordinary` from their arguments and environment                                                                                                                                                                                                                                    |
 | `config_priority`                                                                  | Validation and effective bypass bound for the admission-priority settings                                                                                                                                                                                                                                                                         |
-| `supervisor_accept`                                                                | Routes accepted and pending requests into admission with their recorded class                                                                                                                                                                                                                                                                     |
+| `supervisor_accept`                                                                | Uses supplied read and pause callbacks with `Admission`; submits a pending entry with `preferred=entry.is_gating` and returns effects for `Supervisor` to apply                                                                                                                                                                                   |
 | `admission_state`                                                                  | Group lifecycle values; the identifier-free `Counts` snapshot and the `Gauges` read-only views                                                                                                                                                                                                                                                    |
 | `supervisor`                                                                       | Event loop that carries out admission's effects                                                                                                                                                                                                                                                                                                   |
 | `supervisor_polling`                                                               | Poll cadence and ordered server, pool and cache checks; no token-release decisions                                                                                                                                                                                                                                                                |
@@ -2036,6 +2036,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `listener_helpers.py`                     | `watched_listener` (under `ListenerPressure` control), `unix_listener` (scoped) and `open_unix_listener` (caller-managed)                                                                                                                                                                                                                                                                                                                                                                              |
 | `cache_recovery_helpers.py`               | `CacheState`, `gauges`, `fixture_cgroup`, `settle_transaction` and scripted managers                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `cache_recovery_harness.py`               | `Harness`, `HarnessFactory`, `harness_for`, `opened_recovery` and the admission seeding helpers                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `config_support.py`                       | `load_config_text(tmp_path, text)`: write a supervisor settings document and load it with `config.load`; used by `test_oom_config.py` and `test_config_priority.py`                                                                                                                                                                                                                                                                                                                                    |
 | `cache_recovery_machines.py`              | `machine_for`, `metered_machine`, `scripted_machine`, `tick_phase` and `ScriptedCache`                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `admission_drain_helpers.py`              | `release_for(admission, active_compiles)`: select the groups `server_release.releasable` covers and apply them through `Admission.release_drained`; use it instead of the removed admission-side capacity method                                                                                                                                                                                                                                                                                       |
 | `cache_recovery_systemd_world.py`         | `RecoveryWorld`, the isolated supervisor and waited builds behind the real-manager recovery scenarios                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -2368,33 +2369,32 @@ run is a no-op. The
 [users' guide's prerequisites](users-guide.md#prerequisites) state the same
 requirements for a reader who is only running the checks.
 
-The W1 model is split into a coupling half (`models/admission/coupling`,
-properties S1, S2 and L4a) and a transaction half
-(`models/admission/transaction`, properties S2, L1, L3 and L4b). A third,
-priority half (`models/admission/priority`, properties S2, Q3 and L2) was added
-for issue #109 and is described below. S2 appears in all three because each
-half restates the token accounting over its own state. One model per directory
-is a requirement, not tidiness: `source_text()` concatenates every `*.fizz`
-file in a directory, so two models side by side would be read as one.
+The W1 suite has three model directories. The coupling model
+(`models/admission/coupling`) checks S1, S2 and L4a. The transaction model
+(`models/admission/transaction`) checks S2, L1, L3 and L4b. The priority model
+(`models/admission/priority`) checks S2, Q3 and L2, and covers queue ordering
+for issue #109. S2 appears in all three because each model restates token
+accounting over its own state. Each model lives in its own directory because
+`source_text()` concatenates every `*.fizz` file there; colocating models would
+make the checker read them as one specification.
 
-Each half omits the production paths the other transcribes and records them
-under `[exclusions]` with a reason, so no single directory's drift report
-proves coverage. `tests/test_model_drift.py` makes the union claim instead: it
-asserts that the halves' mappings together cover every in-scope inventory item,
-that W1's out-of-scope paths are among the agreed exclusions, and that every
-exclusion gives a reason. An exclusion cannot stand in for a mapping: a path
-excluded by both halves and mapped by neither is reported as a gap, so
-subtracting every exclusion from the inventory would hide exactly the loss the
-claim exists to find. Prefer that test to reading one report and assuming the
-rest is handled.
+Each model omits production paths covered by the others and records them under
+`[exclusions]` with a reason, so no single directory's drift report proves
+coverage. `tests/test_model_drift.py` makes the union claim instead: it asserts
+that the three mappings together cover every in-scope inventory item, that W1's
+out-of-scope paths are among the agreed exclusions, and that every exclusion
+gives a reason. An exclusion cannot stand in for a mapping: a path excluded by
+all three models and mapped by none is reported as a gap. Subtracting every
+exclusion from the inventory would hide exactly the loss the claim exists to
+find.
 
-The priority half is the queue's order and nothing else. It transcribes
+The priority model is the queue's order and nothing else. It transcribes
 `admission_selection.choose` and `Priority.take` over one token and a queue of
 at most three requests, with a bypass limit of two (production defaults to
 four; a small limit keeps the state space small while still letting a request
 be bypassed more than once, refused further promotion and then served). Group
 endings are one action, and the cache is absent, because priority changes only
-which request takes a token and the coupling half already transcribes
+which request takes a token and the coupling model already transcribes
 composition. One ordinary request is tracked. Q3, the bypass bound of RFC 0002,
 is checked twice: against every waiting request's counter and against
 `tracked_overtaken`, which counts later arrivals admitted ahead of the tracked
@@ -2414,14 +2414,14 @@ must still make queue progress. The model does not cover the classifier or
 wall-clock time; `tests/test_priority_class.py` and the Hypothesis machine in
 `tests/test_admission_priority_properties.py` carry those.
 
-The coupling half has a control for this change, `head-free-selection`. The
+The coupling model has a control for this change, `head-free-selection`. The
 tracked request is first-in, first-out among its class by default
 (`TRACKED_FIFO = True`), which the W2 liveness judgement needs. The control
 sets it to false, so either class may be granted at every arrival, and requires
 S1, S2 and L4a to hold with the probe `TrackedBypassed` reached. The bounded
 safety argument preserves queue length and the cacheability of grants across
 cancellations. It does not preserve waiter identity. L4a holds by construction.
-Ordinary-request progress comes from the priority half's L2 under Q3.
+Ordinary-request progress comes from the priority model's L2 under Q3.
 [ADR 017](adrs/adr-0017-priority-admission-for-gating-compiles.md) gives the
 mapping and its limits. Each control in `tests/modelcheck_matrix.py` maps its
 subjects to the exact verdicts they must earn.
@@ -2451,9 +2451,9 @@ run that exhausted its bound can still report a pass. `--fixpoint` is the
 documented defence: every configuration that should pass is run again at twice
 its bound, and the two state counts must be equal. `make model-check` passes
 it, so the nightly matrix enforces the comparison. The `min_states` floor in
-each half's `configurations.toml` is a second, cheaper check: it is set to half
-the measured count, so it catches a collapsed state space but does not turn a
-legitimate model change into a failure.
+each model's `configurations.toml` is a second, cheaper check: it is set to
+half the measured count, so it catches a collapsed state space but does not
+turn a legitimate model change into a failure.
 
 A run whose evidence is unusable keeps what it can, bounded and redacted. The
 adapter deletes the scratch directory as the call returns, so a graph that
@@ -2528,14 +2528,15 @@ survival check only, so "what must not be recorded" stays in
 `fizzbee_redaction`. All of this is a reason an artefact is read before it is
 committed, not a reason to trust one that was not.
 
-The two obligations have different costs and run in different places.
-`make model-fidelity` runs both drift reports and the drift tests; it compares
-text with an import of the production package, so it costs seconds and runs on
-every pull request. `make model-check` explores both state spaces at the plan's
-bounds, writes `.model-check/<half>.json` and then judges those artefacts with
-the `fizzbee`-marked tests; it costs minutes and runs nightly. The nightly
-workflow is the only place the full matrix is expected to run, so a property
-that fails there is a bounds or model regression rather than a slow runner.
+The fidelity and exploration checks have different costs and run in different
+places. `make model-fidelity` runs all three drift reports and the drift tests;
+it compares text with an import of the production package, so it costs seconds
+and runs on every pull request. `make model-check` explores all three state
+spaces at the plan's bounds, writes `.model-check/<model>.json` and then judges
+those artefacts with the `fizzbee`-marked tests; it costs minutes and runs
+nightly. The nightly workflow is the only place the full matrix is expected to
+run, so a property that fails there is a bounds or model regression rather than
+a slow runner.
 
 The package is a hexagon: the pure modules hold the policy, `ports.py` names
 the collaborators, and everything outside them is where a process, a file or
@@ -2730,11 +2731,11 @@ composite actions.
   locally under `act`.
 - `mutation-testing.yml` runs mutmut over `buildlimits/` daily at 09:30 UTC.
 - `model-check-nightly.yml` runs `make model-check` daily at 04:17 UTC and on
-  dispatch: both W1 state spaces at the plan's bounds, then the
+  dispatch: all three W1 state spaces at the plan's bounds, then the
   `fizzbee`-marked judgement. Its `timeout-minutes: 60` is the nightly
   tolerance, so a run that exceeds it is a bounds regression rather than a slow
   machine.
-- `model-fidelity.yml` runs `make model-fidelity` on pull requests: the two
+- `model-fidelity.yml` runs `make model-fidelity` on pull requests: all three
   drift reports and the drift tests, which compare the models with the
   production surface rather than exploring a state space.
 - `release.yml` builds the pure-Python wheel when a `v*.*.*` tag is pushed and

@@ -1,51 +1,57 @@
-"""Accept one connection and feed its request to admission.
+"""Translate one listener event into admission effects.
 
-The listener's error policy sits beside the submission it feeds: a temporary
-condition is ignored, descriptor exhaustion pauses accepting, and anything else
-is a real fault. :class:`buildlimits.supervisor.Supervisor` binds this function
-as its ``_accept`` method.
+The supervisor owns sockets and effect dispatch. Its callbacks let this
+adapter handle transient errors and descriptor pressure without depending
+on the supervisor's private methods.
 """
 
 import errno
 import typing as typ
 
 if typ.TYPE_CHECKING:
-    from buildlimits.supervisor import Supervisor
+    import collections.abc as cabc
+
+    from buildlimits.admission import Admission
+    from buildlimits.effects import Effect
+    from buildlimits.pending_request import Pending
 
 
-def accept(supervisor: Supervisor) -> None:
-    """Accept one connection and queue its compile request.
+def accept(
+    read: cabc.Callable[[], Pending | None],
+    pause_listener: cabc.Callable[[int], None],
+    admission: Admission,
+) -> list[Effect]:
+    """Submit one accepted compile request and return its effects.
 
-    Parameters
-    ----------
-    supervisor : Supervisor
-        The owner of the listener, the requests, admission and pressure.
+    Returns
+    -------
+    list[Effect]
+        Effects in dispatch order, empty when no request was accepted.
 
     Raises
     ------
     OSError
         If acceptance fails for a reason other than temporary pressure.
+
+    Examples
+    --------
+    >>> from buildlimits.admission import Admission
+    >>> accept(lambda: None, print, Admission())
+    []
     """
-    if supervisor.listener is None:
-        return
     try:
-        entry = supervisor.requests.accept(supervisor.listener, supervisor.status)
+        entry = read()
     except OSError as error:
         if error.errno in {errno.EAGAIN, errno.EWOULDBLOCK}:
-            return
+            return []
         if error.errno not in {errno.EMFILE, errno.ENFILE}:
             raise
-        supervisor.pressure.pause(
-            supervisor.listener,
-            error.errno,
-            supervisor.requests.descriptors,
-            supervisor.requests.retained,
-        )
-        return
-    if entry is not None:
-        effects = supervisor.admission.submit(
-            entry.request_id,
-            cacheable=entry.request.cacheable,
-            preferred=entry.is_gating,
-        )
-        supervisor._apply(effects)
+        pause_listener(error.errno)
+        return []
+    if entry is None:
+        return []
+    return admission.submit(
+        entry.request_id,
+        cacheable=entry.request.cacheable,
+        preferred=entry.is_gating,
+    )

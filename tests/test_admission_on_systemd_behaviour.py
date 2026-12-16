@@ -1,12 +1,23 @@
 """Acceptance scenarios against a real supervisor and systemd user manager."""
 
+import contextlib
 import os
 import signal
+import subprocess
 import time
+from pathlib import Path
 
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
-from systemd_harness import Harness, kill_group, pid_alive, systemd_user_marks, wait_for
+from rustc_query_host_support import hold_pool
+from rustc_query_support import temporary_executable
+from systemd_harness import (
+    Harness,
+    kill_group,
+    pid_alive,
+    systemd_user_marks,
+    wait_for,
+)
 from systemd_world import World as BaseWorld
 from systemd_world import parent_script, scenario_world
 
@@ -39,6 +50,69 @@ def _supervisor(world: World, slots: str) -> None:
     """Start a supervisor with the requested number of slots."""
     world.harness = Harness(int(slots))
     world.h.start()
+
+
+@given(
+    parsers.parse("a supervisor with {mode} priority and its only slot occupied"),
+    target_fixture="release",
+)
+def _occupied(world: World, owned: contextlib.ExitStack, mode: str) -> Path:
+    """Keep both requests waiting until the status checks have completed."""
+    world.harness = Harness(1)
+    if mode != "default":
+        with (world.h.runtime / "supervisor.toml").open(
+            "a", encoding="utf-8"
+        ) as config:
+            config.write(f'admission_priority = "{mode}"\n')
+    world.h.start()
+    release, _barriers = hold_pool(owned, world.h)
+    return release
+
+
+@when("a library queues before a proc-macro")
+def _queue_classes(world: World) -> None:
+    """Record actual compiler starts, with arrival order fixed by the public queue."""
+    compiler = temporary_executable(
+        world.marker("rustc"), '#!/bin/sh\necho "$2" >> launches\n'
+    )
+    for label, kind in (("library", "lib"), ("derive", "proc-macro")):
+        argv = (str(compiler), "--crate-name", label, "--crate-type", kind, "lib.rs")
+        world.builds.append(world.h.invoke(argv))
+        assert wait_for(lambda: len(world.h.status()["queued"]) == len(world.builds)), (
+            world.h.journal()
+        )
+
+
+@then("build-limits-status counts both classes and marks only the proc-macro")
+def _status_classes(world: World) -> None:
+    """Check the JSON counts and the human-readable queue while the slot is held."""
+    admission = world.h.status()["admission"]
+    assert admission["queued_gating"] == 1, admission
+    assert admission["queued_ordinary"] == 1, admission
+    text = subprocess.check_output(
+        [str(world.h.status_command)], env=world.h.env, text=True, timeout=30
+    )
+    library, derive = (
+        line for line in text.splitlines() if line.startswith("waiting ")
+    )
+    assert ": library in " in library and not library.endswith(" (gating)"), text
+    assert ": derive in " in derive and derive.endswith(" (gating)"), text
+
+
+@when("the occupied slot is released")
+def _release_slot(world: World, release: Path) -> None:
+    """Release the barrier and wait for both adapters to finish."""
+    release.touch()
+    for process in world.builds:
+        process.wait(timeout=60)
+
+
+@then(parsers.parse("the compilers launch in the order {first} then {second}"))
+def _launch_order(world: World, first: str, second: str) -> None:
+    """Compare the start log with the policy selected in the supervisor TOML."""
+    assert world.marker("launches").read_text().splitlines() == [first, second], (
+        "the single slot serializes the two observed launches"
+    )
 
 
 @given(

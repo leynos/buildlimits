@@ -1,4 +1,7 @@
-"""Shared helpers for tests that load a supervisor settings document."""
+"""Shared helpers for tests that load a supervisor settings document.
+
+test_config_priority and test_oom_config exercise the same TOML loader.
+"""
 
 import typing as typ
 

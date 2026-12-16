@@ -1,18 +1,22 @@
-"""Exercise priority from supervisor configuration and request frames to launch."""
+"""Exercise buildlimits.supervisor_accept with real requester frames.
+
+Check that listener failures preserve queue state and accepted requests
+reach the configured admission policy in arrival order.
+"""
 
 import contextlib
 import dataclasses as dc
+import errno
 import socket
 
-import pool_helpers
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 from request_helpers import compile_request
 
 from buildlimits import protocol, supervisor_accept
+from buildlimits.admission import Admission
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Launch
-from buildlimits.pool import Token
 from buildlimits.supervisor import Supervisor
 
 scenarios("features/priority_admission.feature")
@@ -48,12 +52,9 @@ def _listening_supervisor(
     return supervisor
 
 
-@when("a library and then a proc-macro request admission", target_fixture="pool")
-def _submit(
-    supervisor: Supervisor, owned: contextlib.ExitStack
-) -> pool_helpers.FakePool:
+@when("a library and then a proc-macro request admission")
+def _submit(supervisor: Supervisor, owned: contextlib.ExitStack) -> None:
     """Keep both clients connected until the supervisor has selected a request."""
-    pool = pool_helpers.attach_pool(supervisor)
     listener = supervisor.listener
     assert listener is not None, "the supervisor is listening"
     for kind in ("lib", "proc-macro"):
@@ -62,24 +63,18 @@ def _submit(
         argv = ("rustc", "--crate-type", kind, "lib.rs")
         request = dc.replace(compile_request(), argv=argv, label=kind)
         protocol.send_frame(client, protocol.encode_request(request))
-        supervisor_accept.accept(supervisor)
-
-    _, gating = supervisor.admission.queue
-    assert supervisor.admission.priority.preferred == {gating}, (
-        "only the proc-macro is preferred, even with promotion switched off"
-    )
-    assert pool.requested == 1, "both clients wait for the same next token"
-    return pool
+        supervisor_accept.accept(
+            lambda: supervisor.requests.accept(listener, supervisor.status),
+            lambda number: pytest.fail(f"unexpected descriptor pressure {number}"),
+            supervisor.admission,
+        )
 
 
 @when("the pool supplies one token", target_fixture="launches")
-def _deliver(supervisor: Supervisor, pool: pool_helpers.FakePool) -> list[Launch]:
-    """Capture launch effects at the boundary that would spawn a compiler."""
-    launches: list[Launch] = []
-    supervisor._effect_handlers[Launch] = launches.append
-    pool.scripted.append(Token(b"a"))
-    supervisor._pool_events()
-    return launches
+def _deliver(supervisor: Supervisor) -> list[Launch]:
+    """Deliver one token at the public admission boundary."""
+    effects = supervisor.admission.token_arrived(b"a")
+    return [effect for effect in effects if isinstance(effect, Launch)]
 
 
 @then(
@@ -97,3 +92,38 @@ def _order(
     )
     queued = [pending[rid].request.label for rid in supervisor.admission.queue]
     assert queued == [waiting], "the other compile keeps its place"
+
+
+@pytest.mark.parametrize(
+    "number", [errno.EAGAIN, errno.EWOULDBLOCK, errno.EMFILE, errno.ENFILE]
+)
+def test_temporary_listener_errors(number: int) -> None:
+    """Only descriptor exhaustion pauses the listener."""
+    paused: list[int] = []
+    admission = Admission()
+
+    def unavailable() -> None:
+        """Simulate a temporary listener failure."""
+        raise OSError(number, "accept failed")
+
+    effects = supervisor_accept.accept(unavailable, paused.append, admission)
+
+    expected = [number] if number in {errno.EMFILE, errno.ENFILE} else []
+    assert paused == expected, "pause only for descriptor pressure"
+    assert not effects, "no effects without a request"
+    assert not admission.queue, "no phantom request"
+
+
+def test_permanent_listener_errors_propagate() -> None:
+    """The supervisor must see the original listener failure."""
+    failure = OSError(errno.EBADF, "closed listener")
+    paused: list[int] = []
+
+    def closed() -> None:
+        """Simulate a closed descriptor."""
+        raise failure
+
+    with pytest.raises(OSError, match="closed listener") as caught:
+        supervisor_accept.accept(closed, paused.append, Admission())
+    assert caught.value is failure, "preserve the listener error"
+    assert not paused, "a permanent failure cannot be retried as pressure"
