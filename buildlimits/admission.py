@@ -1,25 +1,12 @@
 """The admission state machine: queueing, token accounting and draining.
 
-This core performs no I/O: each event updates state and returns effects the caller
-must carry out, in order. The supervisor executes those effects against the
-token pool, systemd and client connections. Keeping the decisions here makes
-the RFC's invariants checkable without devices, sockets or processes:
+Each event updates state and returns ordered effects for the supervisor to
+execute. No I/O is needed to check the RFC invariants. Waiting requests hold
+no token. Each group holds one opaque byte until its scope empties and any
+detached cache work is accounted for. The pool receives that byte unchanged.
 
-- at most one token is held per compiler group, and a waiting request holds
-  none;
-- a token returns only after its group's control group is empty, and exactly
-  once;
-- a group composed with a detached cache that ends abnormally keeps its token
-  while the cache's visible compilations exceed what the cached groups still
-  running or draining can own, and releases it once they do not; a group whose
-  cache keeps its work inside the scope returns its token as soon as the scope
-  empties;
-- an unhealthy supervisor admits nothing and drains everything;
-- a closing supervisor launches nothing but lets running groups finish, then
-  refuses what waits so that its requesters can try again.
-
-Tokens are opaque single bytes. A token read from the pool is written back
-unchanged, as the jobserver protocol requires.
+An unhealthy supervisor refuses the queue and drains every group. A closing
+one lets running groups finish before refusing waiting requests for retry.
 """
 
 import collections
@@ -345,6 +332,16 @@ class Admission(Gauges):
                 effects.append(Terminate(group.group_id))
         return effects + self._maybe_shutdown()
 
+    def _positions(self) -> list[Effect]:
+        """Tell every waiting request its new position.
+
+        Returns
+        -------
+        list[Effect]
+            One queue notification per waiting request.
+        """
+        return [NotifyQueued(rid, index) for index, rid in enumerate(self.queue)]
+
     def _demand(self) -> list[Effect]:
         """Request a token when requests wait and none is on its way.
 
@@ -353,7 +350,8 @@ class Admission(Gauges):
         list[Effect]
             A token request, or nothing.
         """
-        if self._wants_token():
+        waiting = self.admitting and bool(self.queue)
+        if waiting and not self.token_requested:
             self.token_requested = True
             return [RequestToken()]
         return []

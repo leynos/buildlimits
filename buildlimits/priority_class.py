@@ -26,10 +26,10 @@ library. See ADR 017.
 """
 
 import dataclasses as dc
-import posixpath
 import typing as typ
 
 from buildlimits import rustc_options
+from buildlimits.priority_outputs import confined_outputs
 from buildlimits.priority_policy import CompileFacts, PriorityClass, decide
 
 if typ.TYPE_CHECKING:
@@ -121,7 +121,9 @@ def classify(
             and names[0].startswith(_BUILD_SCRIPT_PREFIX),
             is_binary=kinds == {"bin"},
             reads_stdin_only=flags.inputs == [_STDIN],
-            has_confined_outputs=_confined_outputs(flags, env.get("OUT_DIR", ""), cwd),
+            has_confined_outputs=confined_outputs(
+                _probe_destinations(flags), env.get("OUT_DIR", ""), cwd
+            ),
         )
     )
 
@@ -164,24 +166,6 @@ def _option_parts(arg: str) -> tuple[str, str | None]:
     return flag, value if separator else None
 
 
-def _confined_outputs(flags: _Flags, out_dir: str, cwd: str) -> bool:
-    """Check all declared output destinations lexically.
-
-    Returns
-    -------
-    bool
-        Whether a build directory is known and every stated output stays
-        there or goes to stdout. For example, ``-o -`` writes to stdout.
-    """
-    destinations = _probe_destinations(flags)
-    if not out_dir or not destinations:
-        return False
-    base = _absolute(out_dir, cwd)
-    return all(
-        path == _STDIN or _is_under(_absolute(path, cwd), base) for path in destinations
-    )
-
-
 def _probe_destinations(flags: _Flags) -> list[str]:
     """Collect probe outputs, rejecting ambiguous defaults.
 
@@ -217,25 +201,3 @@ def _emission_paths(emissions: list[str], *, has_default: bool) -> list[str]:
             if separator or not has_default:
                 paths.append(path)
     return paths
-
-
-def _is_under(path: str, base: str) -> bool:
-    """Report whether a normalized path is the base or lies beneath it.
-
-    Returns
-    -------
-    bool
-        Whether ``path`` equals ``base`` or has it as a directory prefix.
-    """
-    return path == base or path.startswith(base.rstrip("/") + "/")
-
-
-def _absolute(path: str, cwd: str) -> str:
-    """Resolve a path lexically, touching no filesystem.
-
-    Returns
-    -------
-    str
-        The normalized absolute path.
-    """
-    return posixpath.normpath(posixpath.join(cwd, path))

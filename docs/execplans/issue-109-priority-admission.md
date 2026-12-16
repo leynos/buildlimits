@@ -163,6 +163,8 @@ carry a one-third contingency over the survey estimate below.
 - [x] (2026-12-16) Reject duplicate singletons before applying any rule.
       Six of nine regression cases failed at `978030f`. Update the repository
       tree to include the priority model.
+- [x] (2026-12-16) Keep token demand and notifications in `Admission`,
+      isolate lexical output checks and derive waiting counts from status rows.
 - [ ] (2026-12-16) Resolve PR review equilibrium and merge #121 with the default
       still `off`; the rohga measurement remains a separate operational
       follow-up.
@@ -590,3 +592,6 @@ No new dependencies. New modules include `buildlimits/priority_class.py`,
   decision and record the journal-visible rerun.
 - 2026-12-16: reject repeated `--crate-name`, `--out-dir` and `-o` across
   all three rules. Both `--crate-type` and `--emit` remain repeatable.
+- 2026-12-16: restore the read-only boundary of `Gauges`. Keep output path
+  checks in `priority_outputs` and count each queued class from the rows
+  reported to the operator.

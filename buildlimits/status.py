@@ -13,6 +13,7 @@ import resource
 import typing as typ
 
 from buildlimits import admission_readiness, descriptors, drain_status, kache_guard
+from buildlimits.priority_policy import PriorityClass
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -52,14 +53,14 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
     now = supervisor.clock()
     counts = admission.counts()
     recovery = supervisor.recovery.describe(now)
-    settings = supervisor.settings
     strays = _stray_kache_processes(supervisor)
     drain_action = drain_status.recovery_action(
         supervisor.server.drain,
         is_pending=supervisor.server.automatic_recovery_pending,
     )
+    queued = queued_requests(supervisor.requests.pending, admission.queue, now)
     document: dict[str, object] = {
-        "capacity": settings.slots,
+        "capacity": supervisor.settings.slots,
         "held": admission.tokens_held(),
         "healthy": admission.healthy,
         "restarting": admission.winding_down,
@@ -77,8 +78,8 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
                 is_pending=supervisor.server.automatic_recovery_pending,
             )
         ),
-        "device": str(settings.device),
-        "cache_mode": settings.cache_mode,
+        "device": str(supervisor.settings.device),
+        "cache_mode": supervisor.settings.cache_mode,
         "caching": admission.cached,
         # A fault, not a token holder: a stray cache process outside every
         # admitted scope is reported and nothing else. Always present, so a
@@ -87,8 +88,8 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
         # Recovery never takes a waiting request's place, so the queue is
         # reported exactly as admission holds it.
         "cache_recovery": recovery,
-        "admission": _admission_document(supervisor, counts, recovery),
-        "queued": queued_requests(supervisor.requests.pending, admission.queue, now),
+        "admission": _admission_document(supervisor, counts, recovery, queued),
+        "queued": queued,
         "groups": _group_documents(supervisor, now),
         "descriptors": _descriptor_metrics(supervisor),
     }
@@ -102,7 +103,10 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
 
 
 def _admission_document(
-    supervisor: Supervisor, counts: Counts, recovery: dict[str, object]
+    supervisor: Supervisor,
+    counts: Counts,
+    recovery: dict[str, object],
+    queued: list[dict[str, object]],
 ) -> dict[str, object]:
     """Build readiness fields from the already sampled admission ledger.
 
@@ -114,6 +118,8 @@ def _admission_document(
         The authoritative group and queue counts sampled for this snapshot.
     recovery : dict[str, object]
         The recovery outlook sampled once by :func:`describe`.
+    queued : list[dict[str, object]]
+        The waiting requests shown in this same document.
 
     Returns
     -------
@@ -136,7 +142,7 @@ def _admission_document(
     ...     "automatic": False, "phase": "idle", "attempts": 0,
     ...     "pending": False,
     ... }
-    >>> _admission_document(supervisor, counts, recovery)["ready"]
+    >>> _admission_document(supervisor, counts, recovery, [])["ready"]
     True
     """
     recovery_pending = typ.cast("bool", recovery["pending"])
@@ -160,13 +166,11 @@ def _admission_document(
         "draining": counts.draining,
         "server_drain": counts.server_drain,
         "queued": counts.queued,
-        **_queued_by_class(supervisor.requests.pending, supervisor.admission.queue),
+        **_queued_by_class(queued),
     }
 
 
-def _queued_by_class(
-    pending: cabc.Mapping[int, Pending], queue: cabc.Iterable[int]
-) -> dict[str, int]:
+def _queued_by_class(queued: list[dict[str, object]]) -> dict[str, int]:
     """Split the recorded waiting requests by priority class.
 
     Returns
@@ -175,9 +179,10 @@ def _queued_by_class(
         The gating and ordinary counts, both present so a reader never has to
         tell "none" from "not reported".
     """
-    waiting = [pending[request_id] for request_id in queue if request_id in pending]
-    gating = sum(1 for entry in waiting if entry.is_gating)
-    return {"queued_gating": gating, "queued_ordinary": len(waiting) - gating}
+    gating = sum(
+        1 for entry in queued if entry["priority"] == PriorityClass.GATING.value
+    )
+    return {"queued_gating": gating, "queued_ordinary": len(queued) - gating}
 
 
 def _group_documents(supervisor: Supervisor, now: float) -> list[dict[str, object]]:

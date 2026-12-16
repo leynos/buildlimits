@@ -369,6 +369,7 @@ Each module owns one decision. This table is the single module inventory.
 | `admission`, `effects`                                                             | Pure state machine: queue, tokens, draining                                                                                                                                                                                                                                                                                                       |
 | `admission`, `effects`                                                             | Pure state machine: queue, tokens, draining                                                                                                                                                                                                                                                                                                       |
 | `admission_selection`                                                              | Pure selection of the next queued request, respecting preferred requests and the bypass bound                                                                                                                                                                                                                                                     |
+| `priority_outputs`                                                                 | Check all declared probe destinations against the supplied output directory using lexical path normalization                                                                                                                                                                                                                                      |
 | `priority_policy`                                                                  | Combine immutable `CompileFacts` into a `PriorityClass` without reading compiler arguments, environment variables or paths                                                                                                                                                                                                                        |
 | `priority_class`                                                                   | Translate compiler arguments and environment into `CompileFacts` for `priority_policy.decide`                                                                                                                                                                                                                                                     |
 | `config_priority`                                                                  | Validation and effective bypass bound for the admission-priority settings                                                                                                                                                                                                                                                                         |
@@ -650,14 +651,15 @@ in the order the caller must carry them out:
 
 `Admission.counts()`, `tokens_held()` and the `admitting` and `winding_down`
 views come from the `Gauges` mixin in `admission_state`, which keeps the
-read-only accessors out of the decision logic. `counts()` returns a frozen
-`Counts` snapshot without identifiers. `tests/test_admission.py` drives the
-core with a Hypothesis `RuleBasedStateMachine` against a model pool and a model
-server, checking token conservation, that waiting requests hold nothing, that
-tokens return only after emptiness, that server work never exceeds cached
-tokens, and that nothing launches while unhealthy. The same module pins the
-import boundary: `admission`, `effects` and `attributes` import no wire,
-framing, reply or request module.
+read-only accessors out of the decision logic. Only `Admission` owns the
+outstanding token request, decides demand and builds queue notifications.
+`counts()` returns a frozen `Counts` snapshot without identifiers.
+`tests/test_admission.py` drives the core with a Hypothesis
+`RuleBasedStateMachine` against a model pool and a model server, checking token
+conservation, that waiting requests hold nothing, that tokens return only after
+emptiness, that server work never exceeds cached tokens, and that nothing
+launches while unhealthy. The same module pins the import boundary: `admission`,
+`effects` and `attributes` import no wire, framing, reply or request module.
 
 ### 5.1. Queue order and priority
 
@@ -697,7 +699,10 @@ leave the request ordinary. Repeating `--crate-name`, `--out-dir` or `-o` also
 makes the entire request ordinary, even for a proc-macro. Both `--crate-type`
 and `--emit` may repeat.
 
-For stdin feature probes, `--out-dir` and `-o` destinations must stay within
+The status builder counts classes from the same queue rows it displays. For
+stdin feature probes, `priority_outputs.confined_outputs` checks the
+destinations collected by the compiler adapter. It uses only the supplied paths
+and working directory. Both `--out-dir` and `-o` destinations must stay within
 `OUT_DIR`, except that `-o -` explicitly discards output to standard output.
 Explicit output paths in `--emit` are destinations too. A probe that names an
 emission path outside `OUT_DIR` remains ordinary.
