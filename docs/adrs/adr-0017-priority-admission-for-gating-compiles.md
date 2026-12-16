@@ -119,10 +119,10 @@ recorded, so the baseline can be measured before the behaviour is enabled.
 `choose(queue, preferred, bypass, max_bypass)` returning the index to admit. Let
 `first` be the index of the oldest preferred request. It returns `first` when
 `first` is positive and every request ahead of it has a bypass count below
-`max_bypass`, and 0 otherwise. `Admission` removes that index, increments the
-bypass count of every request ahead of it, and otherwise behaves exactly as
-before: token accounting, composition with the cache (decided at token arrival
-by `cached` and `cache_allowed()`), cancellation and shutdown are untouched.
+`max_bypass`, and 0 otherwise. `Priority.take` increments the bypass count of
+every skipped request and removes the selected request. `Admission` retains
+responsibility for token accounting, cache composition at token arrival
+(`cached` and `cache_allowed()`), cancellation and shutdown.
 
 The bound follows by induction. A request R's bypass count increases only when
 a promotion skips R, and a promotion is refused once R's count reaches K, so R
@@ -136,7 +136,7 @@ ordinary request ahead of it, and only until that request is admitted.
 
 `admission_priority` takes `off` (the default) or `gating`;
 `priority_max_bypass` (default 4, the value RFC 0002 proposes) is K. With
-`off`, the supervisor sets `Admission.max_bypass` to 0 and the queue is
+`off`, the supervisor sets `Priority.max_bypass` to 0 and the queue is
 first-in, first-out as before. The model check passing is a precondition to
 enabling the behaviour; the issue's measured acceptance on `rohga` is the
 precondition to enabling it by default.

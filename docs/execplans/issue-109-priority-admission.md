@@ -331,7 +331,8 @@ Requirements and gaps:
 - `REQ-classify`: a request is classified gating or ordinary from flags.
 - `REQ-bounded`: no request is bypassed more than K times (Q3); Q1 and Q2
   hold.
-- `REQ-switch`: behaviour is off by default and identical to today when off.
+- `REQ-switch`: priority defaults to `off`, preserving FIFO admission order.
+  Metrics and status report request classes in both modes.
 - `REQ-observe`: wait is recorded and reported split by class; status shows
   waiting counts by class; recording never influences admission.
 - `REQ-model`: the design is model-checked, including the no-starvation
@@ -450,18 +451,19 @@ I/O, no import of wire or supervisor modules.
 
 Red: `tests/test_admission_priority.py` and
 `tests/test_admission_priority_properties.py` fail (`submit` has no `preferred`
-argument). Green: add `buildlimits/admission_selection.py` (`choose`), the
-`preferred` and `bypass` bookkeeping and the `max_bypass` field to `Admission`,
-default 0 (first-in, first-out), folding the duplicated queue clear-down into
-one helper to keep the file within its ceiling.
+argument). Green: add `choose` and `Priority` in
+`buildlimits/admission_selection.py`. The `Admission.priority` instance owns
+`preferred`, `bypass` and `max_bypass`. The effective bound defaults to zero
+(first-in, first-out). Share one helper for clearing the queue.
 
 ### `EP-M4` configuration, wiring and observation
 
 Red: config, supervisor and metrics tests. Green: `admission_priority` and
 `priority_max_bypass` in a new `buildlimits/config_priority.py` wired into
-`SupervisorConfig`; `Supervisor` classifies in `_accept`, stores the class on
-`Pending`, passes `preferred` to `submit`, and sets `max_bypass` from the
-settings; `priority_class` joins the metrics vocabulary and is emitted on
+`SupervisorConfig`. `Pending` classifies the request at construction.
+`supervisor_accept.accept` passes `preferred` to `submit`. The supervisor uses
+`config_priority.priority_for` to set the effective bypass bound. The field
+`priority_class` joins the metrics vocabulary and is emitted on
 `request_admitted` and `request_finished`; the report splits wait percentiles
 by class; the status document shows waiting counts by class and each queued
 request's class.
@@ -505,8 +507,8 @@ the milestones land.
 - `make model-fidelity` is clean and `make model-check` meets every
   expectation: Q3 and L2 hold at the fixed configuration; the seeded no-bound
   configuration fails Q3 as a finite counterexample and L2 as a lasso.
-- With `admission_priority = "off"`, `tests/test_admission.py` and the whole
-  existing suite pass unchanged.
+- With `admission_priority = "off"`, the original FIFO ordering tests pass.
+  Status and metrics tests cover the added class fields in both modes.
 - The measurement acceptance (lower median and p95 for gating units on
   `rohga`, no significant ordinary p95 regression, median `cargo build` wall
   time) is an operational follow-up that this change enables but cannot
@@ -515,8 +517,8 @@ the milestones land.
 ## Idempotence and recovery
 
 All steps are re-runnable. A failed model check leaves only `.model-check/`
-scratch output. Rolling back is removing the setting or reverting the branch:
-the default is off and nothing persistent changes.
+scratch output. Remove the setting and restart the supervisor to restore FIFO
+order. Class reporting continues, and existing journal entries are retained.
 
 ## Artefacts and notes
 
@@ -589,9 +591,10 @@ and a named library.
 No new dependencies. New modules include `buildlimits/priority_class.py`,
 `buildlimits/priority_policy.py`, `buildlimits/supervisor_accept.py`,
 `buildlimits/admission_selection.py`, `buildlimits/config_priority.py`.
-`Admission.submit(request_id, *, cacheable=True, preferred=False)` and the field
-`Admission.max_bypass: int = 0`. `SupervisorConfig` gains
-`admission_priority: str = "off"` and `priority_max_bypass: int = 4`.
+`Admission.submit(request_id, *, cacheable=True, preferred=False)` records the
+preference. `Admission.priority` holds a `Priority` whose `max_bypass` defaults
+to zero. `SupervisorConfig` gains `admission_priority: str = "off"` and
+`priority_max_bypass: int = 4`.
 
 ## Revision note
 
