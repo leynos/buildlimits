@@ -1248,8 +1248,8 @@ mark those descriptors close-on-exec before they start anything. Without that,
 an `sccache` client that auto-starts its server would hand the lock to the
 daemon, which outlives the build, and the tree would stay protected from
 cleanup forever. Cargo and the launcher keep their own copies, so the lease
-still holds for as long as the build runs. The compiler an adapter starts does
-not see the descriptors either.
+still holds for as long as the build runs. The compiler started by an adapter
+does not see the descriptors either.
 
 Only the descriptors the variable names change, and only descriptors 3 and
 above. An entry that is not a decimal number in that range is ignored, and the
@@ -1257,6 +1257,10 @@ adapter prints one
 `build-limits: warning: ignoring unusable RUST_CLEANUP_LEASE_FDS entries` line
 on stderr; the compile carries on. A number that is no longer open is skipped
 without a warning.
+
+The adapters then remove `RUST_CLEANUP_LEASE_FDS` from the environment they
+pass on, so a nested build cannot mistake a reused descriptor number for a
+lease.
 
 ## Choose a cache backend
 

@@ -79,6 +79,10 @@
   records why the supervisor raises each launch child's `oom_score_adj`, the
   `compiler_oom_score_adj` setting, the once-only failure line, and the
   cache-miss compile that needs the compiler shim.
+- [ADR 019: lease descriptors close on exec](adrs/adr-0019-lease-descriptors-close-on-exec.md)
+  records why the adapters mark rust-cleanup lease descriptors close-on-exec,
+  why they keep their own copies, and why they then remove
+  `RUST_CLEANUP_LEASE_FDS`.
 
 ## Conventions
 
