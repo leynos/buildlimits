@@ -2412,13 +2412,13 @@ The coupling half has a control for this change, `head-free-selection`. The
 tracked request is first-in, first-out among its class by default
 (`TRACKED_FIFO = True`), which the W2 liveness judgement needs. The control
 sets it to false, so either class may be granted at every arrival, and requires
-S1, S2 and L4a to hold with the probe `TrackedBypassed` reached. That is the
-evidence that the coupling and transaction models' safety properties, recovery
-included, hold under any selection policy; liveness is deliberately not claimed
-there, and ordinary-request progress comes from the priority half's L2 under Q3.
-[ADR 017](adrs/adr-0017-priority-admission-for-gating-compiles.md) states the
-argument and names the assertions it relies on. A control may now name several
-expectations in `tests/modelcheck_matrix.py`, which holds them as a tuple.
+S1, S2 and L4a to hold with the probe `TrackedBypassed` reached. The bounded
+safety argument preserves queue length and the cacheability of grants across
+cancellations. It does not preserve waiter identity. L4a holds by construction.
+Ordinary-request progress comes from the priority half's L2 under Q3.
+[ADR 017](adrs/adr-0017-priority-admission-for-gating-compiles.md) gives the
+mapping and its limits. Each control in `tests/modelcheck_matrix.py` maps its
+subjects to the exact verdicts they must earn.
 
 `check` exits 0 when every configuration meets its expectations, 1 when one
 does not, and 2 when the tool itself failed; `--bounds` names the declared

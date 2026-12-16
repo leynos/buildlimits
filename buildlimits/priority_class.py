@@ -108,11 +108,12 @@ def _read_flags(argv: cabc.Sequence[str]) -> _Flags | None:
         The collected flags, or ``None`` for an argument file or a value flag
         with no value.
     """
+    # rustc expands response files before it pairs options with operands.
+    if any(arg.startswith(_ARGUMENT_FILE_PREFIX) for arg in argv[1:]):
+        return None
     flags = _Flags()
     args = iter(argv[1:])
     for arg in args:
-        if arg.startswith(_ARGUMENT_FILE_PREFIX):
-            return None
         flag, has_value, value = arg.partition("=")
         if flag not in _VALUE_FLAGS:
             flags.reads_stdin = flags.reads_stdin or arg == _STDIN

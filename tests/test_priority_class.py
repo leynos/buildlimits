@@ -121,6 +121,12 @@ def _stdout_probe(*extra: str) -> list[str]:
             PriorityClass.ORDINARY,
             id="implicit-destination-unknown",
         ),
+        pytest.param(
+            _stdout_probe("--crate-name", "@args.rsp"),
+            {"OUT_DIR": OUT_DIR},
+            PriorityClass.ORDINARY,
+            id="argument-file-as-operand",
+        ),
         pytest.param(_probe(), {"OUT_DIR": OUT_DIR}, PriorityClass.GATING, id="probe"),
         pytest.param(
             _probe("--emit=metadata=/tmp/probe.rmeta"),

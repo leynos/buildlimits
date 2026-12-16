@@ -188,19 +188,41 @@ The coupling and transaction models were written for first-in, first-out
 admission, so the claim that they still hold under priority is an argument, not
 an assumption, and it rests on named assertions.
 
-- **Safety carries over by refinement.** The coupling model's
+- **Selection preserves safety within the model bounds.** The coupling model's
   `head-free-selection` configuration lifts the tracked request's first-in,
   first-out guard (`TRACKED_FIFO = false`), so either request class may be
   granted at every token arrival, including ahead of the tracked request. Any
-  deterministic selection policy, `admission_priority = "gating"` among them,
-  is one resolution of that choice. S1 (no stop while cached work moves), S2
-  (token and queue accounting, which includes the detached-cache and
-  server-drain counts) and L4a (refusals) hold there, and the probe
-  `TrackedBypassed` shows that a request of the other class really did pass the
-  tracked one. The transaction model keeps no request classes, only the boolean
-  `queue_waiting`, so its S2, L1, L3 and L4b, which cover recovery, are
-  indifferent to which request takes a token. Recovery therefore does not
-  change.
+  deterministic selector chooses one of those grants. The two classes here mean
+  cacheable and uncached. They are independent of priority. `TrackedBypassed`
+  witnesses a grant across those classes.
+- **Cancellation preserves the safety observations.** The model cannot
+  cancel its tracked request while only requests of the opposite class remain
+  behind it. Production can. To map any finite queue history within the
+  environment bounds, keep every submission, cancellation and grant in order.
+  Match each grant to the oldest unmatched submission, and each cancellation to
+  the second oldest if present, otherwise the sole waiter. This matching always
+  exists because each removal consumes one waiter. Assign each matched
+  submission the cacheability of its grant. Cancelled and unmatched submissions
+  can have either class. Both submission actions have the same queue limit, so
+  these retrospective choices are legal. The tracked first submission is either
+  granted first or cancelled alone. A cancellation behind it removes either a
+  different class or one of at least two of its class, satisfying the
+  cancellation guard. For example, cancelling the first cacheable request
+  before granting the second uncached request maps to submitting uncached first
+  and cancelling cacheable second.
+- **What the mapping preserves.** At every step the total queue length and
+  token demand agree. Each class count is non-negative by construction. Grants
+  keep their cacheability and position relative to stops, so with the same
+  group and manager events the running, draining and token counts agree. These
+  facts cover S1 and S2, including both queue inequalities. This argument does
+  not preserve request identities, individual class counts, waiting times or
+  per-request progress. The transaction model reads only `queue_waiting`, so
+  selection leaves its S2, L1, L3 and L4b unchanged within its own bounds.
+- **Refusal evidence is limited.** `OperatorRequest` increments both refusal
+  counters together on a manager fault. L4a holds by construction,
+  independently of selection. Only the baseline requires `RefusalTaken`. The
+  control supplies no independent test of the production refusal guard or
+  faulty refusals.
 - **`head-free-selection` runs with two tokens, not three.** At three tokens
   (136,732 states at 80 actions) its doubled-bound fixpoint comparison did not
   finish in the checker's 600-second limit, so truncation could not be ruled

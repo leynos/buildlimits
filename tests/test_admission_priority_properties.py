@@ -9,7 +9,7 @@ import collections.abc as cabc
 import dataclasses as dc
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import find, given, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 
@@ -18,6 +18,7 @@ from buildlimits.admission import Admission, Launch, RequestToken, ReturnToken
 from buildlimits.admission_selection import Priority, choose
 from buildlimits.effects import Effect, Exit
 
+_PREFERRED = st.booleans()
 _BOUNDS = st.integers(min_value=0, max_value=5)
 
 
@@ -132,7 +133,7 @@ class PriorityMachine(RuleBasedStateMachine):
                 case _:
                     pass
 
-    @rule(preferred=st.booleans())
+    @rule(preferred=_PREFERRED)
     def submit(self, *, preferred: bool) -> None:
         """Submit a request of a drawn class."""
         request_id = self.next_request
@@ -207,6 +208,23 @@ TestPriorityMachine = PriorityMachine.TestCase
 TestPriorityMachine.settings = settings(
     max_examples=300, stateful_step_count=50, deadline=None
 )
+
+
+def test_generated_arrivals_can_promote_a_later_request() -> None:
+    """Check that the machine's generator can exercise a real promotion."""
+    ordinary, gating = find(
+        st.tuples(_PREFERRED, _PREFERRED),
+        lambda pair: not pair[0] and pair[1],
+    )
+    machine = PriorityMachine()
+    machine.submit(preferred=ordinary)
+    machine.submit(preferred=gating)
+    first, second = machine.arrival
+
+    machine.deliver_token()
+
+    assert machine.admitted == [second], "the later preferred request launched"
+    assert list(machine.admission.queue) == [first], "the ordinary request still waits"
 
 
 def _launch_order(admission: Admission, tokens: int) -> list[int]:
