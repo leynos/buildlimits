@@ -318,11 +318,19 @@ def test_a_relative_out_dir_is_resolved_against_the_request_directory() -> None:
     assert classify(argv, env, "/elsewhere") == PriorityClass.ORDINARY, "elsewhere"
 
 
-def test_the_class_tokens_are_the_metric_vocabulary() -> None:
-    """The enum values are the closed tokens the journal and status carry."""
-    assert [member.value for member in PriorityClass] == ["gating", "ordinary"], (
-        "the metric vocabulary is exactly these two tokens"
+@pytest.mark.parametrize("flag", ["--crate-name", "--out-dir", "-o"])
+@pytest.mark.parametrize("kind", ["proc-macro", "bin", "lib"])
+def test_singletons_apply_to_every_rule(flag: str, kind: str) -> None:
+    """Duplicate singleton flags invalidate even an otherwise gating request."""
+    name = "build_script_build"
+    source = "-" if kind == "lib" else "src/lib.rs"
+    argv = _cargo(
+        name, source, kind, "--out-dir", OUT_DIR, "-o", "-", "--emit=metadata"
     )
+    env = {"OUT_DIR": OUT_DIR}
+    assert classify(argv, env, "/work") is PriorityClass.GATING, "valid repeated emit"
+    duplicate = [*argv, flag, argv[argv.index(flag) + 1]]
+    assert classify(duplicate, env, "/work") is PriorityClass.ORDINARY, "ambiguous flag"
 
 
 _BENIGN_TYPES = st.sampled_from(["lib", "rlib", "bin", "cdylib", "staticlib", "dylib"])

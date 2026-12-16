@@ -11,8 +11,9 @@ omitted file sits under one of the directories it shows.
 ├── modelcheck/             the model checker's own tool; pure domain plus adapters
 │   └── adapters/           the edge: the pinned checker, configuration files, the inventory
 ├── models/                 FizzBee specifications, grouped by question or workstream
-│   ├── admission/          the W1 model, one directory per half
+│   ├── admission/          the three W1 models, one directory per model
 │   │   ├── coupling/       queue, group and refusal properties (S1, S2, L4a)
+│   │   ├── priority/       token safety, bounded bypass and progress (S2, Q3, L2)
 │   │   └── transaction/    phase machine and liveness properties (S2, L1, L3, L4b)
 │   └── spike/              toy models answering RFC 0001's language questions
 ├── tests/                  every pytest test and its shared support modules

@@ -42,7 +42,8 @@ _BUILD_SCRIPT_PREFIX = "build_script_"
 _STDIN = "-"
 _ARGUMENT_FILE_PREFIX = "@"
 _OUTPUT_FILE = "-o"
-_VALUE_FLAGS = ("--crate-type", "--crate-name", "--out-dir", "--emit", _OUTPUT_FILE)
+_SINGLETON_FLAGS = ("--crate-name", "--out-dir", _OUTPUT_FILE)
+_VALUE_FLAGS = (*_SINGLETON_FLAGS, "--crate-type", "--emit")
 
 
 @dc.dataclass(slots=True)
@@ -132,7 +133,7 @@ def _read_flags(argv: cabc.Sequence[str]) -> _Flags | None:
     -------
     _Flags | None
         The collected flags, or ``None`` for an argument file or a value flag
-        with no value.
+        with no value, or a repeated singleton.
     """
     # rustc expands response files before it pairs options with operands.
     if any(arg.startswith(_ARGUMENT_FILE_PREFIX) for arg in argv[1:]):
@@ -142,6 +143,9 @@ def _read_flags(argv: cabc.Sequence[str]) -> _Flags | None:
     for arg in args:
         if not flags.record_argument(arg, args):
             return None
+    # Ambiguity invalidates the whole request, even a marked proc-macro.
+    if any(len(flags.values[flag]) > 1 for flag in _SINGLETON_FLAGS):
+        return None
     return flags
 
 
@@ -189,7 +193,7 @@ def _probe_destinations(flags: _Flags) -> list[str]:
     """
     directories = flags.values["--out-dir"]
     files = flags.values[_OUTPUT_FILE]
-    if max(len(directories), len(files)) > 1 or _STDIN in directories:
+    if _STDIN in directories:
         return []
     defaults = directories + files
     paths = _emission_paths(flags.values["--emit"], has_default=bool(defaults))

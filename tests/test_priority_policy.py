@@ -31,3 +31,10 @@ from buildlimits.priority_policy import CompileFacts, PriorityClass, decide
 def test_priority_from_facts(facts: CompileFacts, expected: PriorityClass) -> None:
     """Require complete evidence for at least one gating rule."""
     assert decide(facts) is expected, "only complete gating evidence earns priority"
+
+
+def test_the_class_tokens_are_the_metric_vocabulary() -> None:
+    """The enum values are the closed tokens the journal and status carry."""
+    assert [member.value for member in PriorityClass] == ["gating", "ordinary"], (
+        "the metric vocabulary is exactly these two tokens"
+    )

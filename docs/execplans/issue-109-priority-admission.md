@@ -160,6 +160,9 @@ carry a one-third contingency over the survey estimate below.
       real launch order and report output.
 - [x] (2026-12-16) `fdbafac` Separate policy from parsing and rerun every
       previously failing systemd case with a readable user journal.
+- [x] (2026-12-16) Reject duplicate singletons before applying any rule.
+      Six of nine regression cases failed at `978030f`. Update the repository
+      tree to include the priority model.
 - [ ] (2026-12-16) Resolve PR review equilibrium and merge #121 with the default
       still `off`; the rohga measurement remains a separate operational
       follow-up.
@@ -220,10 +223,10 @@ carry a one-third contingency over the survey estimate below.
   alongside `--out-dir` and `-o`; one escaping output makes the whole request
   ordinary. Without a default destination, every `--emit` item must state its
   own destination. Unknown or malformed flags, argument files, missing
-  operands, repeated singleton output flags, ambiguous output defaults, and
-  probes without a confined destination fail closed to ordinary. Paths are
-  normalized against the supplied `cwd`; the classifier reads only the supplied
-  `OUT_DIR` value and does not inspect the process environment or filesystem.
+  operands, repeated singleton flags, ambiguous output defaults, and probes
+  without a confined destination fail closed to ordinary. Paths are normalized
+  against the supplied `cwd`; the classifier reads only the supplied `OUT_DIR`
+  value and does not inspect the process environment or filesystem.
   Date/Author: 2026-12-16, review follow-up.
 - D5. Decision: classification is always computed and recorded; only the
   selection rule is gated by the switch. Rationale: the issue requires a before
@@ -585,3 +588,5 @@ No new dependencies. New modules include `buildlimits/priority_class.py`,
   alongside the successful priority scenarios.
 - 2026-12-16 (`fdbafac`): separate immutable compile facts from the policy
   decision and record the journal-visible rerun.
+- 2026-12-16: reject repeated `--crate-name`, `--out-dir` and `-o` across
+  all three rules. Both `--crate-type` and `--emit` remain repeatable.

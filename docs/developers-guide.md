@@ -693,7 +693,9 @@ the selected adapters between the watch and recovery. The status builder
 priority classifier and outcome key normalization. Each consumer owns its own
 semantics. A probe requires a single stdin input after consuming option values,
 so a search path such as `-L -` cannot supply that input. Unrecognized options
-leave the request ordinary.
+leave the request ordinary. Repeating `--crate-name`, `--out-dir` or `-o` also
+makes the entire request ordinary, even for a proc-macro. Both `--crate-type`
+and `--emit` may repeat.
 
 For stdin feature probes, `--out-dir` and `-o` destinations must stay within
 `OUT_DIR`, except that `-o -` explicitly discards output to standard output.
