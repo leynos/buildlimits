@@ -91,9 +91,10 @@ rule holds, and _ordinary_ otherwise. The grammar is closed and fails closed: an
    comma-separated list.
 2. `--crate-name` begins `build_script_` and `--crate-type` is `bin`. Cargo
    names every build-script crate this way and always compiles it as a binary,
-   so no ordinary library satisfies both. The issue asks to classify "by flags,
-   not by crate names"; this rule reads a flag value, but never a specific
-   crate's name.
+   so no ordinary library satisfies both. An ordinary binary with that prefix
+   also matches this heuristic. The issue asks to classify "by flags, not by
+   crate names"; this rule reads a flag value, but never a specific crate's
+   name.
 3. The input is stdin (`-`) and every stated destination stays in the
    request's `OUT_DIR`: a single `--out-dir` resolving under it, a single `-o`
    naming a file under it or standard output (`-o -`), or both. This is the

@@ -31,8 +31,9 @@ own argument vector, and serves a waiting gating request (a proc-macro compile,
 a build-script compile, or a build-script probe compile) ahead of older
 ordinary requests, with a hard bound: no request is passed over by more than
 `priority_max_bypass` later requests. With the setting absent or `off`, which
-is the default, behaviour is byte-for-byte what it is today. The classification
-is recorded either way, so a host can measure the baseline before enabling it.
+is the default, admission remains first-in, first-out. Metrics and status
+report classes in both modes so a host can measure the baseline before enabling
+priority.
 
 Terms used throughout:
 
@@ -165,6 +166,8 @@ carry a one-third contingency over the survey estimate below.
       tree to include the priority model.
 - [x] (2026-12-16) Keep token demand and notifications in `Admission`,
       isolate lexical output checks and derive waiting counts from status rows.
+- [x] (2026-12-16) Exercise benign flag permutations and verify the
+      named-library negative case against a weakened classifier.
 - [ ] (2026-12-16) Resolve PR review equilibrium and merge #121 with the default
       still `off`; the rohga measurement remains a separate operational
       follow-up.
@@ -215,9 +218,9 @@ carry a one-third contingency over the survey estimate below.
   Rationale: each shape is decidable from the supplied flags and environment,
   fails closed, and matches what Cargo and autocfg emit. The issue asks to
   classify "only by flags, not by crate names"; the `build_script_` prefix is
-  read from the `--crate-name` flag value because Cargo always names
-  build-script crates that way and pairs the name with `--crate-type bin`; no
-  ordinary crate's name can satisfy both. A running build script and
+  read from the `--crate-name` flag value and paired with `--crate-type bin`.
+  This heuristic also classifies an ordinary binary with that prefix as gating.
+  A library with that prefix alone remains ordinary. A running build script and
   build-dependency libraries cannot be seen (see Risks). A stdin probe is
   gating only when stdin is its sole input, `OUT_DIR` is known, at least one
   output destination is stated, and every destination is either stdout or
@@ -391,8 +394,9 @@ equal to 0 the rule always returns 0, which is first-in, first-out.
   vectors plus negative cases; a Hypothesis property that no generated vector
   lacking the three shapes is gating, and that a vector built from a gating
   shape stays gating under benign flag reordering. Artefact:
-  `tests/test_priority_class.py`. Non-vacuity: a mutation that drops the `bin`
-  requirement for the build-script rule must fail the library negative case.
+  `tests/test_priority_class.py` and `tests/test_priority_flag_order.py`.
+  Non-vacuity: a mutation that drops the `bin` requirement for the build-script
+  rule must fail the library negative case.
 - `INV-bounded`, `INV-fifo-off`, `INV-progress`: a Hypothesis
   `RuleBasedStateMachine` driving `Admission` with generated submissions,
   cancellations and token arrivals, checking the bounded-bypass bound against
@@ -564,6 +568,22 @@ six skipped cases, four passed on rohga and two required an unset
 skips across the two environments. The rerun does not establish a fix for #128
 or restore the host journal.
 
+### Classifier negative control at `2c3111e`
+
+In a fresh Python process, replace
+`facts.has_build_script_name and facts.is_binary` in `priority_policy.decide`
+with `facts.has_build_script_name` in memory. Run
+`pytest -q -n 0 tests/test_priority_class.py -k
+library-merely-named-like-a-build-script`.
+The selected test failed because the mutant returned `GATING` for the library
+instead of `ORDINARY`. The same selection passed in a fresh unmodified process
+(one passed, 50 deselected). No mutation was written to disk.
+
+The full suite at this revision passed 5,679 tests with 102 skips and 89
+snapshots. All three host priority scenarios passed. The added Hypothesis
+property permutes whole options with their operands for all three gating shapes
+and a named library.
+
 ## Interfaces and dependencies
 
 No new dependencies. New modules include `buildlimits/priority_class.py`,
@@ -595,3 +615,5 @@ No new dependencies. New modules include `buildlimits/priority_class.py`,
 - 2026-12-16: restore the read-only boundary of `Gauges`. Keep output path
   checks in `priority_outputs` and count each queued class from the rows
   reported to the operator.
+- 2026-12-16: qualify FIFO preservation and the build-script heuristic.
+  Record the binary-requirement mutation and exercise benign option ordering.
