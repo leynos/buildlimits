@@ -323,6 +323,9 @@ def test_an_unwritable_journal_does_not_fail_the_ranking(
 ) -> None:
     """The diagnostic is best effort: a closed journal costs only the line."""
     monkeypatch.setattr(sys, "stderr", broken_stream())
+    # Under systemd the probe inspects the stream's descriptor, so name a journal
+    # stream here and the double must answer like a stream with no descriptor.
+    monkeypatch.setenv("JOURNAL_STREAM", "8:12345")
     ranker = oom_rank.OomRanker(proc_root=proc_root)
 
     assert ranker.rank(CHILD_PID, 800, group_id="g1") is False, (
@@ -337,6 +340,7 @@ def test_an_unwritable_journal_does_not_stop_a_placement(
     groups, entry = _placed(selector, monkeypatch, _RecordingRanker())
     groups.oom_ranker = oom_rank.OomRanker(proc_root=proc_root)
     monkeypatch.setattr(sys, "stderr", broken_stream())
+    monkeypatch.setenv("JOURNAL_STREAM", "8:12345")
 
     running = groups.place(entry, "g1", cached=False)
 
