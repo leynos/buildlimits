@@ -217,8 +217,12 @@ def test_a_reading_never_raises_and_bounds_its_error(answer: Run) -> None:
 
     assert reading.error is None or reading.error.isascii(), "an ASCII error"
     assert reading.error is None or len(reading.error) <= BOUND, "a bounded error"
-    assert all(f.name.startswith(unit_faults.UNIT_PREFIX) for f in reading.failed)
-    assert all(j.unit.startswith(unit_faults.UNIT_PREFIX) for j in reading.jobs)
+    assert all(f.name.startswith(unit_faults.UNIT_PREFIX) for f in reading.failed), (
+        "only buildlimits units are reported as failed"
+    )
+    assert all(j.unit.startswith(unit_faults.UNIT_PREFIX) for j in reading.jobs), (
+        "only buildlimits units are reported with jobs"
+    )
 
 
 def test_the_command_shows_a_failed_unit_when_the_job_listing_is_refused(

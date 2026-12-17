@@ -1498,8 +1498,11 @@ gains a `units` object with `failed`, `jobs` and `error`. A host with nothing
 to report adds no line. These lines are information: they never change the exit
 status below, which stays the supervisor's own. When the supervisor cannot be
 reached, the failed units are still named on standard error. If the manager
-cannot be read, a `units unreadable` line says why. Read the same failures in
-the journal with [the priority table](#journal-priorities).
+cannot be read, or answers with a row that does not fit its reply, a
+`units unreadable` line says why. Each of the two questions is read on its own,
+so a failed unit is still named when only the pending-job question is refused,
+and the other way round. Read the same failures in the journal with
+[the priority table](#journal-priorities).
 
 | Exit status | Default: health check                         | With `--ready`                                  |
 | ----------- | --------------------------------------------- | ----------------------------------------------- |
@@ -2238,9 +2241,18 @@ journal stream. A terminal or a redirected file never shows the prefix.
 | `unhealthy: ...; draining before exit`                                             | warning  |
 | `request accept pressure: ...`                                                     | warning  |
 | the cache-unreachable line, `... ; compiling directly`                             | warning  |
+| the cache-unreachable line, `... ; still caching`                                  | warning  |
 | a stray kache process outside every admitted scope                                 | warning  |
 | the release line that returned tokens held for detached work                       | notice   |
 | a cache reachable again, or a stray process cleared                                | notice   |
+
+The cache-unreachable line has two endings. `compiling directly` means the
+cache has been withdrawn and builds compile without it. `still caching` means a
+cache that was already composing failed its first periodic probe while the
+supervisor owns the cache service: composition stays on, so one slow answer
+cannot withdraw it, and the withdrawal is written as `compiling directly` if
+the next probe fails too. A cache that was not composing has nothing to keep,
+so it settles on its first failed reading and writes `compiling directly`.
 
 [ADR 015](adrs/adr-0015-fault-priorities-in-the-journal.md) records the
 decision and the states deliberately left at info.
