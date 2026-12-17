@@ -1,14 +1,13 @@
-"""``compose_launch`` records the labelling decision on the entry, once."""
+"""``compose_launch`` reports the labelling decision and changes nothing it is given."""
 
 import dataclasses as dc
-import selectors
 import typing as typ
 from pathlib import Path
 
 import pytest
 from request_helpers import launch_pending
 
-from buildlimits.config import SupervisorConfig
+from buildlimits.cache_backend import DirectCache
 from buildlimits.group_compose import LaunchCommand, compose_launch
 from buildlimits.groups import Groups
 from buildlimits.request_composer import ComposedLaunch, Labelled, Unlabelled
@@ -37,15 +36,19 @@ class _SpySource:
         """Answer every composition with ``answer`` and start with no calls."""
         self.answer = answer
         self.calls: list[tuple[tuple[str, ...], str | None]] = []
+        self.cwds: list[str] = []
 
     def compose_and_reserve(
         self,
         argv: cabc.Sequence[str],
         _env: cabc.Mapping[str, str],
         group_id: str | None,
+        cwd: str,
+        /,
     ) -> ComposedLaunch:
         """Record the call and return the fixed answer."""
         self.calls.append((tuple(argv), group_id))
+        self.cwds.append(cwd)
         return self.answer
 
     def start(self) -> None:
@@ -59,15 +62,6 @@ class _SpySource:
         """Forget nothing."""
 
 
-def _groups(selector: selectors.BaseSelector, source: _SpySource) -> Groups:
-    """Build groups over the default backend and the given label source."""
-    groups = Groups(
-        SupervisorConfig(), typ.cast("typ.Any", object()), selector, lambda: 0.0
-    )
-    groups.labels = source
-    return groups
-
-
 def _fields(entry: object) -> dict[str, object]:
     """Return a shallow copy of every field of a dataclass instance."""
     return {
@@ -78,49 +72,45 @@ def _fields(entry: object) -> dict[str, object]:
 @pytest.mark.parametrize(
     ("answer", "is_labelled"), [(_LABELLED, True), (_UNLABELLED, False)]
 )
-def test_compose_launch_sets_the_flag_from_the_returned_launch_and_nothing_else(
-    selector: selectors.BaseSelector, answer: ComposedLaunch, *, is_labelled: bool
+def test_compose_launch_reports_the_decision_and_leaves_the_entry_alone(
+    answer: ComposedLaunch, *, is_labelled: bool
 ) -> None:
-    """The source never sees the entry; the caller records the decision once."""
+    """The source never sees the entry, and the caller records the decision."""
     source = _SpySource(answer)
     entry = launch_pending(("rustc", "-vV"), cacheable=True)
     entry.group_id = "g7"
     before = _fields(entry)
 
-    compose_launch(_groups(selector, source), entry, cached=True)
+    command = compose_launch(source, DirectCache(), entry, cached=True)
 
     assert source.calls == [(("rustc", "-vV"), "g7")], "composed once, for its group"
-    changed = {k for k, v in _fields(entry).items() if before[k] != v}
-    expected = {"is_request_labelled"} if is_labelled else set()
-    assert changed == expected, "only the named step may change the entry"
-    assert entry.is_request_labelled is is_labelled, "the flag follows the launch"
+    assert source.cwds == [entry.request.cwd], "in the request's own directory"
+    assert command.is_labelled is is_labelled, "the decision comes back to the caller"
+    assert _fields(entry) == before, "and nothing on the entry changed"
 
 
-def test_an_uncached_launch_composes_nothing_and_changes_nothing(
-    selector: selectors.BaseSelector,
-) -> None:
+def test_an_uncached_launch_composes_nothing_and_changes_nothing() -> None:
     """Without the cache there is nothing to reserve and nothing to record."""
     source = _SpySource(_LABELLED)
     entry = launch_pending(("rustc", "-vV"), cacheable=True)
     before = _fields(entry)
 
-    compose_launch(_groups(selector, source), entry, cached=False)
+    command = compose_launch(source, DirectCache(), entry, cached=False)
 
     assert not source.calls, "no shim or marker is reserved for an uncached launch"
+    assert not command.is_labelled, "an uncached launch is never labelled"
     assert _fields(entry) == before, "and the entry is untouched"
 
 
-def test_launch_spec_is_a_pure_builder_of_the_composed_command(
-    selector: selectors.BaseSelector,
-) -> None:
+def test_launch_spec_is_a_pure_builder_of_the_composed_command() -> None:
     """Building the specification reserves nothing and changes nothing."""
     source = _SpySource(_LABELLED)
     entry = launch_pending(("rustc", "-vV"), cacheable=True)
     entry.group_id = "g7"
     before = _fields(entry)
-    command = LaunchCommand(("/shims/rustc", "-vV"), {"K": "v"})
+    command = LaunchCommand(("/shims/rustc", "-vV"), {"K": "v"}, is_labelled=True)
 
-    spec = _groups(selector, source).launch_spec(entry, command)
+    spec = Groups.launch_spec(entry, command)
 
     assert (spec.argv, spec.env) == (command.argv, command.env), "the command is used"
     assert not source.calls, "no shim or marker is reserved by the builder"
@@ -129,7 +119,7 @@ def test_launch_spec_is_a_pure_builder_of_the_composed_command(
 
 @pytest.mark.parametrize("cached", [True, False])
 def test_the_adapters_resolution_note_never_reaches_the_launch_environment(
-    selector: selectors.BaseSelector, *, cached: bool
+    *, cached: bool
 ) -> None:
     """The note is for the label source to count, not for the compiler to see."""
     source = _SpySource(
@@ -142,7 +132,7 @@ def test_the_adapters_resolution_note_never_reaches_the_launch_environment(
     )
     entry.group_id = "g7"
 
-    command = compose_launch(_groups(selector, source), entry, cached=cached)
+    command = compose_launch(source, DirectCache(), entry, cached=cached)
 
     assert command.env.get("K") == "v", "the rest of the environment is kept"
     assert "BUILD_LIMITS_COMPILER_UNRESOLVED" not in command.env, command.env

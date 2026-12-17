@@ -167,7 +167,7 @@ class _World:
         request = _REQUESTS[index]
         argv = (str(self.rustc), "--crate-name", "serde", "--out-dir", f"/o/{index}")
         plan = self.labels.compose_and_reserve(
-            argv, {"PATH": os.environ["PATH"]}, request.group_id
+            argv, {"PATH": os.environ["PATH"]}, request.group_id, "/"
         )
         assert plan.is_labelled, "every request is composed with its shim"
         composed, env = self.backend.compose(plan.argv, plan.env)

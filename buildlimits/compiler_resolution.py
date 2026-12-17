@@ -77,8 +77,11 @@ class Unresolved:
 type Resolution = Resolved | Unresolved
 
 
-def _locate(program: str, env: cabc.Mapping[str, str], cwd: str) -> Path | None:
+def locate_program(program: str, env: cabc.Mapping[str, str], cwd: str) -> Path | None:
     """Find the executable a caller named, as the request's environment would.
+
+    The adapter and the supervisor both use this, so one request is searched
+    the same way by each: relative ``PATH`` entries are anchored at ``cwd``.
 
     Returns
     -------
@@ -155,7 +158,7 @@ def resolve_compiler_may_start_proxy(
     ``resolve_compiler_may_start_proxy(("/tc/bin/rustc", "-vV"), {}, "/")`` is
     ``Resolved("/tc/bin/rustc")`` for an existing concrete compiler.
     """
-    path = _locate(argv[0], env, cwd) if argv else None
+    path = locate_program(argv[0], env, cwd) if argv else None
     if path is None:
         return Unresolved("no_compiler")
     try:

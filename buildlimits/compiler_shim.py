@@ -208,7 +208,10 @@ def shim_path(root: Path, compiler: str) -> Path:
     Returns
     -------
     Path
-        ``<root>/<digest>/<basename>``.
+        ``<root>/<digest>/<basename>``. An unreadable compiler raises
+        :class:`ShimError` (reason ``shim_install_failed``) from the identity
+        read, so it is never given a shim whose name stands for a file that
+        was not seen.
     """
     seed = f"{SHIM_FORMAT}\0{compiler}\0{_file_identity(compiler)}".encode()
     digest = hashlib.sha256(seed).hexdigest()[:_DIGEST_LENGTH]
@@ -221,12 +224,18 @@ def _file_identity(compiler: str) -> str:
     Returns
     -------
     str
-        Inode, size and modification time, or a fixed token when unreadable.
+        Inode, size and modification time.
+
+    Raises
+    ------
+    ShimError
+        If the file cannot be inspected.
     """
     try:
         status = Path(compiler).stat()
-    except OSError:
-        return "unreadable"
+    except OSError as error:
+        message = f"cannot read the compiler's file identity: {error}"
+        raise ShimError(message, "shim_install_failed") from error
     return f"{status.st_ino}:{status.st_size}:{status.st_mtime_ns}"
 
 

@@ -38,6 +38,7 @@ class LabelSource(typ.Protocol):
         argv: cabc.Sequence[str],
         env: cabc.Mapping[str, str],
         group_id: str | None,
+        cwd: str,
         /,
     ) -> ComposedLaunch:
         """Compose one cached request, installing its shim and reserving its marker.
@@ -77,11 +78,13 @@ class NoLabels:
         """
         self.fallbacks: cabc.Mapping[str, int] = types.MappingProxyType({})
 
-    def compose_and_reserve(  # ruff: ignore[no-self-use] - protocol member.
+    def compose_and_reserve(  # ruff: ignore[no-self-use]  # protocol member; pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         argv: cabc.Sequence[str],
         env: cabc.Mapping[str, str],
         _group_id: str | None,
+        _cwd: str,
+        /,
     ) -> ComposedLaunch:
         """Leave the request exactly as the caller sent it, reserving nothing.
 
@@ -158,15 +161,20 @@ class RequestLabels:
         self.discard = self._collector.discard
 
     @property
-    def fallbacks(self) -> dict[str, int]:
-        """Launches left to the counter window, by closed reason."""
-        return self._counter.counts
+    def fallbacks(self) -> cabc.Mapping[str, int]:
+        """Launches left to the counter window, by closed reason (a live view).
 
-    def compose_and_reserve(
+        The view follows every later count but cannot be written through.
+        """
+        return types.MappingProxyType(self._counter.counts)
+
+    def compose_and_reserve(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # the request's own four parts.
         self,
         argv: cabc.Sequence[str],
         env: cabc.Mapping[str, str],
         group_id: str | None,
+        cwd: str,
+        /,
     ) -> ComposedLaunch:
         """Install the shim and reserve the marker for one cached request.
 
@@ -179,4 +187,4 @@ class RequestLabels:
         """
         if group_id is None:
             return Unlabelled(tuple(argv), dict(env))
-        return self._composer.compose_and_reserve(argv, env, group_id)
+        return self._composer.compose_and_reserve(argv, env, group_id, cwd)

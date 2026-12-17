@@ -10,6 +10,9 @@ from buildlimits.effects import Exit
 from buildlimits.request_collector import scope_unit
 from buildlimits.request_labels import NO_LABELS, RequestLabels
 
+if typ.TYPE_CHECKING:
+    from buildlimits.request_composer import ComposedLaunch
+
 SCRIPT = "#!/bin/sh\nexit 0\n"
 
 
@@ -36,7 +39,7 @@ def test_a_concrete_rustc_is_replaced_by_its_shim(tmp_path: Path) -> None:
     labels = _labels(tmp_path)
 
     plan = labels.compose_and_reserve(
-        (str(compiler), "--crate-name", "x"), {"A": "1"}, "g1"
+        (str(compiler), "--crate-name", "x"), {"A": "1"}, "g1", "/"
     )
 
     assert plan.is_labelled, "a concrete rustc is labelled per request"
@@ -51,7 +54,7 @@ def test_the_marker_variable_cannot_be_hashed_by_sccache(tmp_path: Path) -> None
     """Sccache hashes ``CARGO_*``; the marker must stay out of the cache key."""
     compiler = _compiler(tmp_path, "stable")
 
-    plan = _labels(tmp_path).compose_and_reserve((str(compiler), "-vV"), {}, "g1")
+    plan = _labels(tmp_path).compose_and_reserve((str(compiler), "-vV"), {}, "g1", "/")
 
     added = set(plan.env) - set()
     assert all(not name.startswith("CARGO_") for name in added), added
@@ -66,6 +69,7 @@ def test_the_adapters_answer_is_wrapped_and_not_forwarded(tmp_path: Path) -> Non
         ("/home/u/.cargo/bin/rustc", "-vV"),
         {"BUILD_LIMITS_COMPILER": str(concrete)},
         "g1",
+        "/",
     )
 
     assert plan.is_labelled, "the resolved compiler is wrapped"
@@ -78,8 +82,8 @@ def test_two_toolchains_are_composed_with_distinct_shims(tmp_path: Path) -> None
     nightly = _compiler(tmp_path, "nightly")
     labels = _labels(tmp_path)
 
-    one = labels.compose_and_reserve((str(stable), "-vV"), {}, "g1")
-    two = labels.compose_and_reserve((str(nightly), "-vV"), {}, "g2")
+    one = labels.compose_and_reserve((str(stable), "-vV"), {}, "g1", "/")
+    two = labels.compose_and_reserve((str(nightly), "-vV"), {}, "g2", "/")
 
     assert one.argv[0] != two.argv[0], "each toolchain keeps its own shim path"
 
@@ -89,7 +93,7 @@ def test_a_rustup_proxy_is_never_wrapped(tmp_path: Path) -> None:
     proxy = make_rustup_proxy(tmp_path, SCRIPT)
     labels = _labels(tmp_path)
 
-    plan = labels.compose_and_reserve((str(proxy), "-vV"), {}, "g1")
+    plan = labels.compose_and_reserve((str(proxy), "-vV"), {}, "g1", "/")
 
     assert not plan.is_labelled, "a proxy is not wrapped"
     assert plan.argv == (str(proxy), "-vV"), "the request is untouched"
@@ -111,7 +115,7 @@ def test_an_unwrappable_compiler_falls_back_with_a_closed_reason(
     """Every refusal to wrap is counted by cause."""
     labels = _labels(tmp_path)
 
-    plan = labels.compose_and_reserve(argv, env, "g1")
+    plan = labels.compose_and_reserve(argv, env, "g1", "/")
 
     assert not plan.is_labelled, argv
     assert labels.fallbacks == {reason: 1}, labels.fallbacks
@@ -128,7 +132,7 @@ def test_a_failed_install_falls_back_instead_of_failing_the_build(
     labels = RequestLabels(runtime, 4242)
     labels.start()
 
-    plan = labels.compose_and_reserve((str(compiler), "-vV"), {}, "g1")
+    plan = labels.compose_and_reserve((str(compiler), "-vV"), {}, "g1", "/")
 
     assert not plan.is_labelled, "the request runs unlabelled"
     assert labels.fallbacks == {"shim_install_failed": 1}, labels.fallbacks
@@ -138,7 +142,7 @@ def _reported(tmp_path: Path, text: str) -> tuple[RequestLabels, Path]:
     """Label group ``g1``, let its shim write ``text``, and return the marker."""
     labels = _labels(tmp_path)
     plan = labels.compose_and_reserve(
-        (str(_compiler(tmp_path, "stable")), "-vV"), {}, "g1"
+        (str(_compiler(tmp_path, "stable")), "-vV"), {}, "g1", "/"
     )
     marker = Path(plan.env["BUILD_LIMITS_REQUEST_MARKER"])
     marker.write_text(text, encoding="utf-8")
@@ -171,7 +175,7 @@ def test_the_exit_is_classified_without_guessing(
     """An ending the supervisor never saw is unknown, not a success."""
     compiler = _compiler(tmp_path, "stable")
     labels = _labels(tmp_path)
-    labels.compose_and_reserve((str(compiler), "-vV"), {}, "g1")
+    labels.compose_and_reserve((str(compiler), "-vV"), {}, "g1", "/")
 
     evidence = labels.take("g1", exit_)
 
@@ -190,7 +194,7 @@ def test_evidence_is_collected_once(tmp_path: Path) -> None:
     """Collecting forgets the group, so a repeat cannot publish a second label."""
     compiler = _compiler(tmp_path, "stable")
     labels = _labels(tmp_path)
-    labels.compose_and_reserve((str(compiler), "-vV"), {}, "g1")
+    labels.compose_and_reserve((str(compiler), "-vV"), {}, "g1", "/")
 
     assert labels.take("g1", Exit(code=0)) is not None, "the first read has it"
     assert labels.take("g1", Exit(code=0)) is None, "and the second has none"
@@ -247,10 +251,24 @@ def test_a_compiler_that_is_not_executable_is_counted_as_not_concrete(
     compiler.chmod(0o644)
     labels = _labels(tmp_path)
 
-    plan = labels.compose_and_reserve((str(compiler), "-vV"), {}, "g1")
+    plan = labels.compose_and_reserve((str(compiler), "-vV"), {}, "g1", "/")
 
     assert not plan.is_labelled, "an unusable compiler is not wrapped"
     assert labels.fallbacks == {"shim_not_concrete": 1}, labels.fallbacks
+
+
+def _compose_noting(tmp_path: Path, note: str) -> tuple[RequestLabels, ComposedLaunch]:
+    """Compose a real compiler's request that carries the adapter's ``note``.
+
+    Returns
+    -------
+    tuple[RequestLabels, ComposedLaunch]
+        The label source and what it composed.
+    """
+    labels = _labels(tmp_path)
+    env = {"BUILD_LIMITS_COMPILER_UNRESOLVED": note}
+    argv = (str(_compiler(tmp_path, "stable")), "-vV")
+    return labels, labels.compose_and_reserve(argv, env, "g1", "/")
 
 
 @pytest.mark.parametrize(
@@ -261,12 +279,7 @@ def test_the_reason_the_adapter_sent_is_counted_and_never_reaches_the_compiler(
     tmp_path: Path, reason: str
 ) -> None:
     """A proxy timeout is told apart from a missing compiler, without paths."""
-    compiler = _compiler(tmp_path, "stable")
-    labels = _labels(tmp_path)
-
-    plan = labels.compose_and_reserve(
-        (str(compiler), "-vV"), {"BUILD_LIMITS_COMPILER_UNRESOLVED": reason}, "g1"
-    )
+    labels, plan = _compose_noting(tmp_path, reason)
 
     assert not plan.is_labelled, "the adapter could not name a compiler"
     assert labels.fallbacks == {reason: 1}, labels.fallbacks
@@ -275,12 +288,19 @@ def test_the_reason_the_adapter_sent_is_counted_and_never_reaches_the_compiler(
 
 def test_a_reason_that_is_not_in_the_closed_set_is_ignored(tmp_path: Path) -> None:
     """Free-form text from a caller never becomes a counter key."""
-    compiler = _compiler(tmp_path, "stable")
-    labels = _labels(tmp_path)
-
-    plan = labels.compose_and_reserve(
-        (str(compiler), "-vV"), {"BUILD_LIMITS_COMPILER_UNRESOLVED": "/home/x"}, "g1"
-    )
+    labels, plan = _compose_noting(tmp_path, "/home/x")
 
     assert plan.is_labelled, "an unknown note changes nothing"
     assert not labels.fallbacks, labels.fallbacks
+
+
+def test_a_label_sources_fallbacks_cannot_be_written_through(tmp_path: Path) -> None:
+    """The view follows later counts, but assigning through it fails."""
+    labels = _labels(tmp_path)
+    view = typ.cast("dict[str, int]", labels.fallbacks)
+
+    labels.compose_and_reserve(("clippy-driver", "-vV"), {}, "g1", "/")
+
+    assert dict(view) == {"compiler_unsupported": 1}, "the view stays live"
+    with pytest.raises(TypeError):
+        view["compiler_unsupported"] = 0

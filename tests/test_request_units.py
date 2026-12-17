@@ -1,9 +1,9 @@
 """The shim composer and the marker collector work apart, sharing one counter."""
 
 import os
-import typing as typ
 from pathlib import Path
 
+import pytest
 from test_request_labels import _compiler
 
 from buildlimits.effects import Exit
@@ -17,9 +17,6 @@ from buildlimits.request_composer import (
 )
 from buildlimits.request_fallbacks import FallbackCounter
 from buildlimits.request_labels import RequestLabels
-
-if typ.TYPE_CHECKING:
-    import pytest
 
 
 class _Markers:
@@ -49,7 +46,7 @@ def test_the_composer_counts_a_refusal_and_asks_for_no_marker(tmp_path: Path) ->
     markers = _Markers(tmp_path)
     composer = ShimComposer(tmp_path / "shims", markers, counter)
 
-    plan = composer.compose_and_reserve(("clippy-driver", "-vV"), {}, "g1")
+    plan = composer.compose_and_reserve(("clippy-driver", "-vV"), {}, "g1", "/")
 
     assert not plan.is_labelled, "only rustc is wrapped"
     assert counter.counts == {"compiler_unsupported": 1}, counter.counts
@@ -62,7 +59,7 @@ def test_the_composer_asks_the_source_for_exactly_one_marker(tmp_path: Path) -> 
     composer = ShimComposer(tmp_path / "shims", markers, FallbackCounter())
 
     plan = composer.compose_and_reserve(
-        (str(_compiler(tmp_path, "stable")), "-vV"), {}, "g1"
+        (str(_compiler(tmp_path, "stable")), "-vV"), {}, "g1", "/"
     )
 
     assert isinstance(plan, Labelled), "a concrete rustc is wrapped"
@@ -100,9 +97,9 @@ def test_the_labels_report_the_counter_they_were_given(tmp_path: Path) -> None:
     labels = RequestLabels(tmp_path / "runtime", 4242, fallbacks=counter)
     labels.start()
 
-    labels.compose_and_reserve(("clippy-driver",), {}, "g1")
+    labels.compose_and_reserve(("clippy-driver",), {}, "g1", "/")
 
-    assert labels.fallbacks is counter.counts, "one shared tally"
+    assert dict(labels.fallbacks) == counter.counts, "one shared tally"
     assert counter.counts == {"compiler_unsupported": 1}, counter.counts
 
 
@@ -141,9 +138,9 @@ def test_planning_changes_nothing_and_reports_the_decision(tmp_path: Path) -> No
     composer = ShimComposer(tmp_path / "shims", markers, counter)
     wrapped = str(_compiler(tmp_path, "stable"))
 
-    wrap = composer.plan((wrapped, "-vV"), {})
-    refused = composer.plan(("clippy-driver", "-vV"), {})
-    unresolved = composer.plan(("/no/such/rustc", "-vV"), {})
+    wrap = composer.inspect_request((wrapped, "-vV"), {}, "/")
+    refused = composer.inspect_request(("clippy-driver", "-vV"), {}, "/")
+    unresolved = composer.inspect_request(("/no/such/rustc", "-vV"), {}, "/")
 
     assert wrap == WrapPlan(Path(wrapped)), "a concrete rustc would be wrapped"
     assert refused == FallbackPlan("compiler_unsupported"), refused
@@ -158,7 +155,7 @@ def test_the_label_source_hides_the_units_it_holds(tmp_path: Path) -> None:
     labels = RequestLabels(tmp_path / "runtime", 4242)
 
     assert not isinstance(labels, ShimComposer | MarkerCollector), type(labels)
-    assert not hasattr(labels, "plan"), "a pure query is not on the source"
+    assert not hasattr(labels, "inspect_request"), "a query is not on the source"
     assert not hasattr(labels, "clear_and_reserve"), "nor is the marker reservation"
 
 
@@ -171,8 +168,42 @@ def test_locate_searches_the_default_path_when_the_request_names_none(
     monkeypatch.setenv("PATH", str(private.parent))
     monkeypatch.setattr(os, "defpath", str(default.parent))
 
-    assert locate("rustc", {}) == default, "the default path decides"
-    assert locate("rustc", {"PATH": ""}) is None, "an empty PATH still finds nothing"
+    cwd = str(tmp_path)
+    assert locate("rustc", {}, cwd) == default, "the default path decides"
+    assert locate("rustc", {"PATH": ""}, cwd) is None, "an empty PATH is the cwd"
+
+
+def test_locate_anchors_relative_path_entries_at_the_requests_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``PATH=toolchain/bin`` means the request's directory, not the supervisor's."""
+    compiler = _compiler(tmp_path / "request", "toolchain")
+    elsewhere = _compiler(tmp_path / "supervisor", "toolchain")
+    monkeypatch.chdir(elsewhere.parent.parent)
+    relative = str(compiler.parent.relative_to(tmp_path / "request"))
+
+    found = locate("rustc", {"PATH": relative}, str(tmp_path / "request"))
+
+    assert found == compiler, "the entry is resolved against the request's cwd"
+
+
+def test_locate_reports_a_file_system_failure_instead_of_a_missing_compiler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unreadable path is not the same finding as no compiler."""
+    compiler = _compiler(tmp_path, "stable")
+
+    def refuse(self: Path, *_args: object, **_kwargs: object) -> os.stat_result:
+        message = "permission denied"
+        raise PermissionError(message)
+
+    monkeypatch.setattr(Path, "stat", refuse)
+
+    with pytest.raises(OSError, match="permission denied"):
+        locate(str(compiler), {}, str(tmp_path))
+    assert ShimComposer.inspect_request(
+        (str(compiler), "-vV"), {}, str(tmp_path)
+    ) == FallbackPlan("compiler_lookup_failed"), "and the plan names the cause"
 
 
 def test_markers_are_named_for_the_process_the_collector_was_given(

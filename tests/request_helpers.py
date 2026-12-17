@@ -140,7 +140,9 @@ def compose_spec(groups: Groups, entry: Pending, *, cached: bool) -> LaunchSpec:
     LaunchSpec
         What the launch child would run.
     """
-    return groups.launch_spec(entry, compose_launch(groups, entry, cached=cached))
+    command = compose_launch(groups.labels, groups.backend, entry, cached=cached)
+    entry.is_request_labelled = command.is_labelled
+    return groups.launch_spec(entry, command)
 
 
 def crate_pending(

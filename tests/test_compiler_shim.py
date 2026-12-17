@@ -383,3 +383,15 @@ def test_the_python_rule_describes_the_script_for_any_argument_list(
 
         expected = _shim().is_compile_call(arguments)
         assert wrote.startswith("compile ") is expected, arguments
+
+
+def test_a_compiler_whose_identity_cannot_be_read_gets_no_shim_path(
+    tmp_path: Path,
+) -> None:
+    """An unreadable compiler is an error, never a path keyed on a fixed token."""
+    shim = _shim()
+
+    with pytest.raises(shim.ShimError) as raised:
+        shim.shim_path(tmp_path / "shims", str(tmp_path / "missing" / "rustc"))
+
+    assert raised.value.reason == "shim_install_failed", raised.value.reason

@@ -12,12 +12,13 @@ import os
 import selectors
 import typing as typ
 
-from buildlimits import cgroups, group_compose, group_drain, kache_guard, launch
+from buildlimits import cgroups, group_drain, kache_guard, launch
 from buildlimits.cache_backend import CacheBackend, DirectCache
 from buildlimits.cache_modes import is_cache
 from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
+from buildlimits.group_compose import compose_launch
 from buildlimits.journal import log
 from buildlimits.oom_rank import OomRanker
 from buildlimits.request_collector import scope_unit
@@ -160,7 +161,8 @@ class Groups:
             entry.admitted = self.clock()
         if entry.admitted_at is None:
             entry.admitted_at = self.wall_clock()
-        command = group_compose.compose_launch(self, entry, cached=cached)
+        command = compose_launch(self.labels, self.backend, entry, cached=cached)
+        entry.is_request_labelled = command.is_labelled
         spec = self.launch_spec(entry, command)
         try:
             child = launch.spawn_held(spec)
