@@ -103,13 +103,15 @@ class LoopbackRegistry(contextlib.AbstractContextManager["LoopbackRegistry"]):
     def __init__(self, root: Path) -> None:
         """Remember ``root``; nothing is written or bound until ``__enter__``."""
         self._root = root
-        self._server: http.server.ThreadingHTTPServer | None = None
-        self._thread: threading.Thread | None = None
+        self._owned = contextlib.ExitStack()
         self.port = 0
         """The loopback port; zero until the registry is entered."""
 
     def __enter__(self) -> typ.Self:
-        """Write the registry tree, bind the listener and start serving.
+        """Bind the listener, write the registry tree and start serving.
+
+        Python does not call ``__exit__`` when this method raises, so a local
+        stack owns the listener until the serving thread is running.
 
         Returns
         -------
@@ -117,23 +119,27 @@ class LoopbackRegistry(contextlib.AbstractContextManager["LoopbackRegistry"]):
             This registry, already serving.
         """
         handler = functools.partial(_QuietHandler, directory=str(self._root))
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        server.daemon_threads = True
-        self._server = server
-        self.port = int(server.server_address[1])
-        _write_registry_files(self._root, self.port)
-        self._thread = threading.Thread(target=server.serve_forever, daemon=True)
-        self._thread.start()
+        with contextlib.ExitStack() as entering:
+            server = entering.enter_context(
+                http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            )
+            server.daemon_threads = True
+            port = int(server.server_address[1])
+            _write_registry_files(self._root, port)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            # ``shutdown`` waits for the serving loop, so it would hang if it
+            # were registered before the thread had started.
+            entering.callback(thread.join, timeout=SERVER_JOIN_SECONDS)
+            entering.callback(server.shutdown)
+            self._owned = entering.pop_all()
+        self.port = port
         return self
 
     def __exit__(self, *exc_info: object) -> None:
-        """Stop serving and release the listening socket and worker threads."""
+        """Stop serving, join the serving thread and release the socket."""
         del exc_info
-        if self._server is None or self._thread is None:
-            return
-        self._server.shutdown()
-        self._server.server_close()
-        self._thread.join(timeout=SERVER_JOIN_SECONDS)
+        self._owned.close()
 
     @property
     def index_url(self) -> str:
