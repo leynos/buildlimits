@@ -205,8 +205,41 @@ def test_both_entry_points_survive_an_oversized_entry(
 
 def _in_range(text: str) -> bool:
     """Decide, without ``int``, whether digits name a lease descriptor."""
-    number = decimal.Decimal(text)
-    return lease_fds.FIRST_LEASE_DESCRIPTOR <= number <= lease_fds.LAST_DESCRIPTOR
+    # Literal bounds, not the module's constants: a wrong constant must change
+    # the answer here and fail the test instead of moving the oracle with it.
+    return 3 <= decimal.Decimal(text) <= 2147483647
+
+
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        ("2", None),
+        ("3", 3),
+        ("0003", 3),
+        ("2147483647", 2147483647),
+        ("2147483648", None),
+        ("4294967296", None),
+    ],
+    ids=(
+        "last-standard-stream",
+        "lowest-lease",
+        "leading-zeroes",
+        "highest-descriptor",
+        "first-above-the-bound",
+        "past-32-bits",
+    ),
+)
+def test_the_descriptor_bounds_are_exactly_three_and_the_largest_c_int(
+    entry: str, expected: int | None
+) -> None:
+    """Pin both ends of the accepted range with literal values."""
+    assert lease_fds._descriptor(entry) == expected, entry
+
+
+def test_a_number_above_the_largest_descriptor_is_reported_not_raised() -> None:
+    """The first out-of-range number is a bad entry, not an ``OSError`` or worse."""
+    ignored = lease_fds.close_on_exec({VARIABLE: "2147483648"})
+    assert ignored == ["2147483648"], "the entry is reported, not raised"
 
 
 @given(
@@ -244,13 +277,21 @@ def test_the_variable_is_gone_once_the_descriptors_are_handled(
 def test_a_descriptor_that_reuses_a_lease_number_is_left_alone(
     monkeypatch: pytest.MonkeyPatch, lock_fds: list[int]
 ) -> None:
-    """A nested adapter must not mark a jobserver that took a closed lease's fd."""
+    """A nested adapter must not mark a jobserver that took a closed lease's fd.
+
+    The removal of the variable by the first adapter, not anything the second
+    call does, is what protects the reused number, so the test checks the
+    variable between the two calls.
+    """
     monkeypatch.setenv(VARIABLE, str(lock_fds[0]))
     monkeypatch.setattr(adapter, "_main", lambda *_a, **_k: 0)
-    for is_reused in (False, True):
-        if is_reused:
-            # The lease descriptor was closed and its number is now someone
-            # else's, as a nested build would find it.
-            os.set_inheritable(lock_fds[0], True)
-        adapter.rustc_main()
+    adapter.rustc_main()
+    assert _is_cloexec(lock_fds[0]), "the first adapter marks the lease"
+    assert VARIABLE not in os.environ, "release must remove the stale number"
+
+    # The lease descriptor was closed and its number is now someone else's, as
+    # a nested build would find it.
+    os.set_inheritable(lock_fds[0], True)
+    nested_status = adapter.rustc_main()
+    assert nested_status == 0, "the nested adapter still runs its compile"
     assert not _is_cloexec(lock_fds[0]), "a reused number was marked close-on-exec"
