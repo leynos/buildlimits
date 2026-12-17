@@ -4,14 +4,29 @@ Two harness defects were found in review of issue #115. The measured Cargo
 commands inherited settings the preparation step drops, and a waiter's
 duration took its end from a clock read after the holder had finished. These
 tests pin both fixes with plain processes and plain dictionaries, so a host
-without Cargo or a systemd user manager still judges them.
+without Cargo or a systemd user manager still judges them. Property tests
+cover the harness's own invariants over generated inputs: which settings the
+strip keeps, which probe the gate hands out next, and which probes
+``park_probes`` releases.
 """
 
+import dataclasses as dc
+import json
+import tempfile
 import threading
+import typing as typ
+from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from package_cache_knock_on import ExitClock
-from package_cache_scenario import INHERITED_CARGO_SETTINGS, strip_inherited_settings
+from package_cache_probe_gate import ParkedProbe, ProbeGate
+from package_cache_scenario import (
+    INHERITED_CARGO_SETTINGS,
+    park_probes,
+    strip_inherited_settings,
+)
 
 RIG_OWNED = ("CARGO_HOME", "CARGO_TARGET_DIR")
 HOST_ONLY_SETTINGS = [n for n in INHERITED_CARGO_SETTINGS if n not in RIG_OWNED]
@@ -92,3 +107,134 @@ def test_the_variables_the_rig_owns_survive_the_strip() -> None:
         "CARGO_TARGET_DIR": "/rig/target",
         "PATH": "/usr/bin",
     }, "only the host's own settings are dropped"
+
+
+_NAMES = st.one_of(st.sampled_from(INHERITED_CARGO_SETTINGS), st.text(max_size=12))
+_ENVIRONMENTS = st.dictionaries(_NAMES, st.text(max_size=12), max_size=12)
+
+
+@given(_ENVIRONMENTS)
+def test_the_strip_keeps_every_name_but_the_hosts_own(
+    environment: dict[str, str],
+) -> None:
+    """Whatever the environment holds, only the host's Cargo settings go."""
+    stripped = strip_inherited_settings(environment)
+
+    dropped = set(HOST_ONLY_SETTINGS)
+    assert set(stripped) == set(environment) - dropped, "exactly the host's settings"
+    assert all(stripped[name] == environment[name] for name in stripped), (
+        "every kept value is unchanged"
+    )
+    assert strip_inherited_settings(stripped) == stripped, "stripping is idempotent"
+
+
+_PIDS = st.integers(min_value=1, max_value=2**22)
+_OPERATIONS = st.lists(st.one_of(_PIDS, st.none()), max_size=40)
+
+
+@given(_OPERATIONS)
+def test_the_gate_hands_out_the_lowest_unseen_probe_and_never_repeats(
+    operations: list[int | None],
+) -> None:
+    """A model of the parked set predicts every probe the gate returns.
+
+    An integer parks a probe with that process id; ``None`` asks for the next.
+    """
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        gate = ProbeGate(root / "gate", "python3")
+        parked: set[int] = set()
+        handed: list[int] = []
+        for operation in operations:
+            if operation is not None and operation not in parked:
+                parked.add(operation)
+                (root / "gate" / f"{operation}.json").write_text(
+                    json.dumps(["rustc", "-vV"])
+                )
+            elif operation is None:
+                waiting = parked - set(handed)
+                probe = gate.wait_for_probe(root, 0)
+                assert (probe.pid if probe else None) == min(waiting, default=None), (
+                    "the lowest probe that has not been handed out, or none"
+                )
+                if probe is not None:
+                    handed.append(probe.pid)
+        assert len(handed) == len(set(handed)), "no probe is handed out twice"
+
+
+@dc.dataclass(slots=True)
+class _RunningCommand:
+    """A command that is running while the gate still has arrivals to report."""
+
+    gate: _ScriptedGate
+
+    def poll(self) -> int | None:
+        """Return ``None`` while arrivals remain, as a running process does."""
+        return None if self.gate.arrivals else 0
+
+
+@dc.dataclass(slots=True)
+class _Observed:
+    """The slice of ``ObservedProcess`` that ``park_probes`` reads."""
+
+    process: _RunningCommand
+
+
+class _ScriptedGate:
+    """A gate that replays arrivals and records which probes it was told to run."""
+
+    def __init__(self, arrivals: list[ParkedProbe | None]) -> None:
+        """Replay ``arrivals`` in order; ``None`` is an interval with no probe."""
+        self.arrivals = list(arrivals)
+        self.released: list[ParkedProbe] = []
+        # Releasing is recording, so the list's own ``append`` is the method.
+        self.release = self.released.append
+
+    def wait_for_probe(self, cargo_home: Path, timeout: float) -> ParkedProbe | None:
+        """Return the next scripted arrival."""
+        del cargo_home, timeout
+        return self.arrivals.pop(0)
+
+
+def _probe(pid: int, *, held: bool) -> ParkedProbe:
+    """Build a parked probe whose lock sample is ``held``.
+
+    Returns
+    -------
+    ParkedProbe
+        A bare ``rustc -vV`` probe.
+    """
+    return ParkedProbe(pid, ("rustc", "-vV"), held, package_cache_mutate_held=False)
+
+
+_ARRIVALS = st.lists(st.one_of(st.none(), st.booleans()), max_size=20).map(
+    lambda marks: [
+        None if mark is None else _probe(pid, held=mark)
+        for pid, mark in enumerate(marks, start=1)
+    ]
+)
+
+
+@given(arrivals=_ARRIVALS, uses_until=st.booleans())
+def test_park_probes_releases_in_arrival_order_and_keeps_the_accepted_one(
+    arrivals: list[ParkedProbe | None], *, uses_until: bool
+) -> None:
+    """Every probe before the accepted one is released, in order; it is not."""
+    gate = _ScriptedGate(arrivals)
+    seen = [probe for probe in arrivals if probe is not None]
+    accepted = next((p for p in seen if p.package_cache_held), None)
+
+    returned = park_probes(
+        typ.cast("typ.Any", _Observed(_RunningCommand(gate))),
+        typ.cast("typ.Any", gate),
+        Path(),
+        clock=lambda: 0.0,
+        until=(lambda probe: probe.package_cache_held) if uses_until else None,
+    )
+
+    stop = seen.index(accepted) if uses_until and accepted is not None else None
+    kept = seen if stop is None else seen[: stop + 1]
+    assert returned == kept, "every probe seen, up to and including the accepted one"
+    assert gate.released == (kept if stop is None else seen[:stop]), (
+        "released in arrival order, and never the probe the caller keeps parked"
+    )
