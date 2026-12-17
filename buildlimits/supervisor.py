@@ -2,7 +2,6 @@
 
 import contextlib
 import dataclasses
-import errno
 import selectors
 import time
 import typing as typ
@@ -11,10 +10,12 @@ from buildlimits import (
     cache_backends,
     cgroups,
     config,
+    config_priority,
     effect_dispatch,
     group_recovery,
     startup,
     status,
+    supervisor_accept,
     supervisor_observability,
     supervisor_outcome_setup,
     supervisor_outcomes,
@@ -97,9 +98,8 @@ class Supervisor:
         """Assemble the supervisor; :meth:`start` does the work of starting."""
         self.settings = settings
         self.manager = manager or UserManager()
-        timing = as_clock(clock)
-        self.timing = timing
-        self.clock = timing.now
+        self.timing = as_clock(clock)
+        self.clock = self.timing.now
         observations = telemetry if telemetry is not None else SupervisorTelemetry()
         self.metrics = (
             observations.metrics if observations.metrics is not None else Metrics()
@@ -114,10 +114,11 @@ class Supervisor:
         built = cache_backends.select(settings, self.manager)
         # Composition sites ask this object for argv, environment and capability.
         self.backend: CacheBackend = built.composition
-        # The managed server, touched only by the detached-only lifecycle.
-        server = built.managed
-        detached = not self.backend.in_scope_work
-        self.admission = Admission(cache_detached=detached, capacity=settings.slots)
+        self.admission = Admission(
+            cache_detached=not self.backend.in_scope_work,
+            capacity=settings.slots,
+            priority=config_priority.priority_for(settings),
+        )
         self.selector = selectors.DefaultSelector()
         self.requests = Requests(
             self.selector,
@@ -129,18 +130,7 @@ class Supervisor:
         self.groups = Groups(
             settings, self.manager, self.selector, self.clock, self.backend
         )
-        # The watch and the recovery machine are wired together in one place;
-        # the server they both drive is the instance the backend was built on,
-        # so composition and the detached lifecycle never diverge.
-        wiring = supervisor_wiring.Wiring(
-            settings,
-            self.manager,
-            self.clock,
-            self.admission,
-            self.metrics,
-            server,
-            self.backend,
-        )
+        wiring = self._cache_wiring(built)
         self.server, self.recovery = supervisor_wiring.watch_and_recovery(wiring)
         self.pool: TokenPool | None = None
         self.listener: socket.socket | None = None
@@ -152,7 +142,7 @@ class Supervisor:
         self._signals_write = -1
         self._signals_previous: tuple[int, object] = (-1, None)  # restored on close
         self.loop = DrainLoop(
-            sleep=timing.sleep,
+            sleep=self.timing.sleep,
             failure_observer=lambda failures: self._metric(
                 "internal_error", failures=failures
             ),
@@ -168,6 +158,29 @@ class Supervisor:
         self.pressure = observers.pressure
         self.gauges = observers.gauges
         self._effect_handlers = effect_dispatch.effect_handlers(self)
+
+    def _cache_wiring(self, built: cache_backends.Backends) -> supervisor_wiring.Wiring:
+        """Share the selected backend pair between the watch and recovery.
+
+        Returns
+        -------
+        supervisor_wiring.Wiring
+            The existing supervisor ports and both adapters from one selection.
+
+        Examples
+        --------
+        ``self._cache_wiring(built).server`` is ``built.managed``, so recovery
+        always drives the very server the watch probes.
+        """
+        return supervisor_wiring.Wiring(
+            self.settings,
+            self.manager,
+            self.clock,
+            self.admission,
+            self.metrics,
+            built.managed,
+            built.composition,
+        )
 
     def start(self, own_cgroup: PurePosixPath) -> None:
         """Pass the restart barrier, open the pool and start listening.
@@ -245,34 +258,18 @@ class Supervisor:
                 self._reap_leaders()
 
     def _accept(self) -> None:
-        """Accept one connection and queue its compile request.
-
-        Raises
-        ------
-        OSError
-            If acceptance fails for a reason other than temporary pressure.
-        """
-        if self.listener is None:
+        """Bind the current listener and dispatch the resulting effects."""
+        listener = self.listener
+        if listener is None:
             return
-        try:
-            entry = self.requests.accept(self.listener, self.status)
-        except OSError as error:
-            if error.errno in {errno.EAGAIN, errno.EWOULDBLOCK}:
-                return
-            if error.errno not in {errno.EMFILE, errno.ENFILE}:
-                raise
-            self.pressure.pause(
-                self.listener,
-                error.errno,
-                self.requests.descriptors,
-                self.requests.retained,
-            )
-            return
-        if entry is not None:
-            effects = self.admission.submit(
-                entry.request_id, cacheable=entry.request.cacheable
-            )
-            self._apply(effects)
+        effects = supervisor_accept.accept(
+            lambda: self.requests.accept(listener, self.status),
+            lambda number: self.pressure.pause(
+                listener, number, self.requests.descriptors, self.requests.retained
+            ),
+            self.admission,
+        )
+        self._apply(effects)
 
     def _failed_replies(self) -> None:
         """Cancel disconnected requesters before any queued child can launch."""

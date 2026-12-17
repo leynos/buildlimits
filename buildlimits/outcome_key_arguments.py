@@ -5,6 +5,8 @@ import hmac
 import json
 import typing as typ
 
+from buildlimits import rustc_options
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -18,38 +20,6 @@ _IGNORED_ARGUMENTS = frozenset({
     "--check-cfg",
     "--out-dir",
     "--diagnostic-width",
-})
-_VALUE_OPTIONS = frozenset({
-    "--allow",
-    "--cap-lints",
-    "--check-cfg",
-    "--cfg",
-    "--codegen",
-    "--crate-name",
-    "--crate-type",
-    "--crate-version",
-    "--diagnostic-width",
-    "--deny",
-    "--edition",
-    "--emit",
-    "--error-format",
-    "--extern",
-    "--forbid",
-    "--json",
-    "--lint-cap",
-    "--out-dir",
-    "--remap-path-prefix",
-    "--sysroot",
-    "--target",
-    "-A",
-    "-C",
-    "-D",
-    "-F",
-    "-L",
-    "-W",
-    "-l",
-    "-Z",
-    "-o",
 })
 
 
@@ -138,7 +108,7 @@ def _normalized_arguments(argv: cabc.Sequence[str]) -> list[tuple[str, str | Non
     index = 0
     while index < len(argv):
         argument = argv[index]
-        if argument in _VALUE_OPTIONS:
+        if argument in rustc_options.VALUE_OPTIONS:
             value = argv[index + 1] if index + 1 < len(argv) else None
             normalized.append((argument, value))
             index += 2 if value is not None else 1

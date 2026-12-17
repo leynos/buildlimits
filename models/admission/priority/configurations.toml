@@ -1,0 +1,97 @@
+# W1's priority half: the fixed configuration, the seeded faults that must
+# still fail, and one control that must still hold. Each mutant declares only
+# the expectation it breaks, so the materializer strips the other assertions
+# and the run reports only the counterexample the configuration was built for.
+
+[configurations.head]
+# The floor catches a collapsed state space, not a change in its exact size:
+# the fixed model reaches 1,632 states at both 60 and 120 actions, and half
+# that count is the floor (see the EP-M5 record).
+min_states = 800
+holds = ["S2", "Q3", "L2"]
+reachable = [
+  "PreferredPromoted",
+  "OrdinaryBypassed",
+  "PromotionRefused",
+  "TrackedAdmitted",
+]
+
+[configurations.head.fairness]
+F2 = "weak"
+F5 = "weak"
+
+[configurations.head.options]
+liveness = "strict"
+deadlock_detection = true
+
+[configurations.head.options.options]
+max_actions = 60
+max_concurrent_actions = 1
+
+# Without the guard a promotion may skip a request that has already been passed
+# over as often as the limit allows, so a request is overtaken more than the
+# limit permits: a finite counterexample.
+[configurations.head-no-bypass-guard]
+fails_as = { Q3 = "finite" }
+
+[configurations.head-no-bypass-guard.constants]
+BYPASS_GUARD = false
+
+[configurations.head-no-bypass-guard.options]
+liveness = "strict"
+deadlock_detection = true
+
+[configurations.head-no-bypass-guard.options.options]
+max_actions = 60
+max_concurrent_actions = 1
+
+# The same fault seen as starvation: preferred requests keep arriving, and the
+# tracked ordinary request is passed over for ever.
+[configurations.head-starved-ordinary]
+fails_as = { L2 = "lasso" }
+
+[configurations.head-starved-ordinary.constants]
+BYPASS_GUARD = false
+
+[configurations.head-starved-ordinary.options]
+liveness = "strict"
+deadlock_detection = true
+
+[configurations.head-starved-ordinary.options.options]
+max_actions = 60
+max_concurrent_actions = 1
+
+# A control, not a mutant: a limit of zero is first-in, first-out, so queue
+# progress still holds with preferred requests present. It is the production
+# default, and the evidence that the switch being off changes nothing.
+[configurations.head-fifo]
+holds = ["L2"]
+
+[configurations.head-fifo.constants]
+BYPASS_LIMIT = 0
+
+[configurations.head-fifo.options]
+liveness = "strict"
+deadlock_detection = true
+
+[configurations.head-fifo.options.options]
+max_actions = 60
+max_concurrent_actions = 1
+
+# Paths the priority model does not transcribe. Each reason names where the
+# path is accounted for instead.
+[exclusions]
+"buildlimits.admission.Admission.begin_closing" = "closing is outside W1's scope (RFC 0001 §1)"
+"buildlimits.admission.Admission.health_failed" = "health is outside W1's scope (RFC 0001 §1)"
+"buildlimits.admission.Admission.launch_failed" = "start-up is outside W1's scope (RFC 0001 §1)"
+"buildlimits.admission.Admission.release_drained" = "server-drain release is part of the coupling model's tick"
+"buildlimits.cache_recovery.accounting" = "the phase machine is transcribed in the transaction model"
+"buildlimits.cache_recovery.idle" = "the phase machine is transcribed in the transaction model"
+"buildlimits.cache_recovery.quiescing" = "the phase machine is transcribed in the transaction model"
+"buildlimits.cache_recovery.restarting" = "the phase machine is transcribed in the transaction model"
+"buildlimits.cache_recovery.stopping" = "the phase machine is transcribed in the transaction model"
+"buildlimits.drain_guidance.live_work" = "the drain fault kinds are transcribed in the transaction model"
+"buildlimits.drain_guidance.manager" = "the drain fault kinds are transcribed in the transaction model"
+"buildlimits.drain_guidance.stopped_populated" = "the drain fault kinds are transcribed in the transaction model"
+"buildlimits.effects.Refuse" = "the refusal is L4a's subject, transcribed in the coupling model"
+"buildlimits.effects.Shutdown" = "closing is outside W1's scope (RFC 0001 §1)"

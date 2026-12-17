@@ -1,8 +1,9 @@
-"""The two W1 models still account for the production surface.
+"""The W1 models still account for the production surface.
 
-H2 split the unsplit model into a coupling half and a transaction half. Each
-half carries its own ``# maps:`` annotations, and each half omits the paths the
-other one transcribes, so neither directory's drift report can be read alone:
+H2 split the unsplit model into a coupling half and a transaction half, and
+issue #109 added a priority half for the queue's order. Each half carries its
+own ``# maps:`` annotations, and each half omits the paths the others
+transcribe, so neither directory's drift report can be read alone:
 what matters is that between them every in-scope production path is mapped by at
 least one half, and the only unmapped paths are the agreed out-of-scope ones.
 
@@ -29,8 +30,9 @@ _ROOT = Path(__file__).resolve().parents[1]
 _MODELS = {
     "coupling": _ROOT / "models" / "admission" / "coupling",
     "transaction": _ROOT / "models" / "admission" / "transaction",
+    "priority": _ROOT / "models" / "admission" / "priority",
 }
-"""The two W1 model directories, each with its own mappings and exclusions."""
+"""The W1 model directories, each with its own mappings and exclusions."""
 
 _OUT_OF_SCOPE = frozenset({
     "buildlimits.admission.Admission.begin_closing",

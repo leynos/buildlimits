@@ -245,16 +245,16 @@ test-kache-host: build $(VENV_TOOLS) ## Run opt-in checks against a supported ka
 # Each model lives in its own directory because configurations.toml is read from
 # one directory and its `source_text()` concatenates every `*.fizz` there. One
 # model per directory keeps that concatenation to a single file.
-MODEL_DIRS ?= models/admission/coupling models/admission/transaction
+MODEL_DIRS ?= models/admission/coupling models/admission/transaction models/admission/priority
 
 # The command reports per model, which is what makes a failure legible in a job
 # log; the tests carry the checks a per-directory report cannot make, namely that
-# the two halves cover the whole surface between them and that every exclusion
+# the three models cover the whole surface between them and that every exclusion
 # gives a reason. Running both here keeps one target that answers the whole
 # fidelity question.
 MODEL_DRIFT_TESTS ?= tests/test_model_drift.py
 
-model-fidelity: build ## Check both W1 models still account for the production surface
+model-fidelity: build ## Check all three W1 models still account for the production surface
 	@set -eu; for model in $(MODEL_DIRS); do \
 	  printf '==> drift %s\n' "$$model"; \
 	  $(UV_ENV) $(UV) run python -m modelcheck drift "$$model"; \
@@ -273,7 +273,7 @@ model-fidelity: build ## Check both W1 models still account for the production s
 # a run that meets every expectation writes none, so it costs nothing on the
 # passing path. `--fail-on-skip` makes a skipped model test a failure under the
 # opt-in (D6), so the target cannot report a matrix it did not run.
-model-check: fizzbee build ## Run both W1 model matrices, then judge the artefacts
+model-check: fizzbee build ## Run all three W1 model matrices, then judge the artefacts
 	@set -eu; mkdir -p .model-check; for model in $(MODEL_DIRS); do \
 	  name="$$(basename "$$model")"; \
 	  printf '==> check %s\n' "$$model"; \
