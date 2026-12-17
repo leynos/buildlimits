@@ -68,6 +68,35 @@ deadlock_detection = true
 max_actions = 80
 max_concurrent_actions = 1
 
+# A control, not a mutant: the tracked request's first-in, first-out guard is
+# lifted, so either class may be granted at every arrival, including ahead of
+# the tracked request. Any deterministic selection policy, `admission_priority`
+# included, is a refinement of that choice, so the safety properties passing
+# here carry over to it (ADR 017). Only safety is claimed: the guard exists for
+# the tracked request's liveness (W2), which the coupling model does not assert
+# and which free selection would not give, because a policy may starve a class.
+# `TrackedBypassed` is the evidence the guard was really lifted: no configuration
+# with the guard in force can reach it.
+[configurations.head-free-selection]
+holds = ["S1", "S2", "L4a"]
+reachable = ["TrackedBypassed"]
+
+[configurations.head-free-selection.constants]
+TRACKED_FIFO = false
+# Two tokens, not three: the pool still has one retained by the incident and one
+# free, so both classes compete for a freed token. At three tokens the doubled
+# bound the fixpoint comparison needs does not finish in 600 s. `ABNORMAL_LIMIT`
+# stays at 2 so recovery keeps its coverage. See ADR 017.
+CAPACITY = 2
+
+[configurations.head-free-selection.options]
+liveness = "strict"
+deadlock_detection = true
+
+[configurations.head-free-selection.options.options]
+max_actions = 80
+max_concurrent_actions = 1
+
 # Paths the coupling model does not transcribe. Each reason names where the
 # path is accounted for instead, so a deliberate omission is distinguishable
 # from a forgotten one.

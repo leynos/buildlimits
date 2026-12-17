@@ -3,6 +3,8 @@
   dict({
     'draining': 0,
     'queued': 1,
+    'queued_gating': 0,
+    'queued_ordinary': 1,
     'ready': False,
     'reason': '1 server-drain slot retained; operator recovery required',
     'running': 0,

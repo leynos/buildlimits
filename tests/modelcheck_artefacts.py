@@ -31,8 +31,9 @@ ROOT = Path(__file__).resolve().parents[1]
 MODELS = {
     "coupling": ROOT / "models" / "admission" / "coupling",
     "transaction": ROOT / "models" / "admission" / "transaction",
+    "priority": ROOT / "models" / "admission" / "priority",
 }
-"""The two W1 model directories, each the source its artefact must postdate."""
+"""The W1 model directories, each the source its artefact must postdate."""
 
 _TRACES = "traces"
 """The directory ``--save-traces`` writes under a model, which is output."""
