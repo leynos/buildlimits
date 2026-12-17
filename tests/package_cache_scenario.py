@@ -25,8 +25,14 @@ type Clock = cabc.Callable[[], float]
 RUN_SECONDS = 120
 """Longest a gated Cargo command may run before the scenario gives up."""
 
+TOOLCHAIN_VARIABLE = "RUSTUP_TOOLCHAIN"
+"""The host's toolchain choice, which every Cargo command here keeps.
+
+With no default toolchain it is all a rustup proxy has to go on, and a proxy
+sets it for its children anyway.
+"""
+
 INHERITED_CARGO_SETTINGS = (
-    "RUSTUP_TOOLCHAIN",
     "CARGO_HOME",
     "CARGO_TARGET_DIR",
     "CARGO_BUILD_JOBS",
@@ -45,6 +51,8 @@ def strip_inherited_settings(environment: cabc.Mapping[str, str]) -> dict[str, s
     The preparation step and the measured commands must run under the same
     settings, or a host that exports ``CARGO_NET_OFFLINE`` makes the measured
     ``cargo fetch`` fail for a reason that has nothing to do with the lock.
+    ``TOOLCHAIN_VARIABLE`` is not one of the dropped names: both sides keep it,
+    so both run the same Cargo.
 
     Parameters
     ----------
@@ -79,7 +87,10 @@ class CargoWorld:
     unresolved: Path
     locked: Path
     environment: cabc.Mapping[str, str]
-    """The host's environment, minus every inherited compiler and Cargo setting."""
+    """The host's environment, minus inherited compiler and Cargo settings.
+
+    It keeps the host's ``TOOLCHAIN_VARIABLE``.
+    """
 
 
 def world_environment(
@@ -100,7 +111,8 @@ def world_environment(
     -------
     dict[str, str]
         ``host`` without any compiler override or inherited Cargo setting, and
-        with the isolated Cargo home and target directory set.
+        with the isolated Cargo home and target directory set. A toolchain the
+        host selects through ``TOOLCHAIN_VARIABLE`` stays selected.
     """
     inherited = {
         name: value

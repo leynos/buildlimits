@@ -13,6 +13,7 @@ import threading
 import typing as typ
 
 from package_cache_scenario import (
+    TOOLCHAIN_VARIABLE,
     CargoInvocation,
     CargoWorld,
     Clock,
@@ -211,6 +212,13 @@ def build_rig(  # ruff: ignore[too-many-arguments, too-many-positional-arguments
         The shared scenario state.
     """
     gate = make_gate(world)
+    # ``cargo_environment`` drops the toolchain choice. Take the world's, so the
+    # measured commands run the Cargo that prepared the world.
+    toolchain = {
+        name: value
+        for name, value in world.environment.items()
+        if name == TOOLCHAIN_VARIABLE
+    }
     environment = strip_inherited_settings(
         cargo_environment(
             harness,
@@ -220,7 +228,8 @@ def build_rig(  # ruff: ignore[too-many-arguments, too-many-positional-arguments
                 "CARGO_HOME": str(world.cargo_home),
                 "RUSTFLAGS": ESTATE_RUSTFLAGS,
                 "PROBE_GATE_TARGET": str(target),
-            },
+            }
+            | toolchain,
         )
     )
     return Rig(owned, harness, world, gate, environment, clock)
