@@ -22,9 +22,9 @@ from package_cache_scenario import (
     CargoInvocation,
     CargoWorld,
     SampledProbe,
-    build_world,
+    create_world,
     gated_cargo,
-    make_gate,
+    install_gate,
     park_probes,
 )
 from package_cache_timing import HOST_TIMING
@@ -56,7 +56,7 @@ def cargo_path() -> Path:
 def world(tmp_path: Path, cargo_path: Path) -> cabc.Iterator[CargoWorld]:
     """Provide an isolated Cargo home served by a loopback registry."""
     with LoopbackRegistry(tmp_path / "registry") as registry:
-        yield build_world(tmp_path / "world", registry, cargo_path, os.environ)
+        yield create_world(tmp_path / "world", registry, cargo_path, os.environ)
 
 
 class _Run(typ.NamedTuple):
@@ -78,7 +78,7 @@ def _run_cargo(world: CargoWorld, cargo_path: Path, name: str, manifest: Path) -
     _Run
         The parked probes, in arrival order, and the final captured stderr.
     """
-    gate = make_gate(world)
+    gate = install_gate(world)
     invocation = CargoInvocation(
         cargo=str(cargo_path),
         subcommand=SUBCOMMANDS[name],

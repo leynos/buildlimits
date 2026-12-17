@@ -25,7 +25,7 @@ from package_cache_knock_on import (
     run_knock_on,
 )
 from package_cache_registry import LoopbackRegistry
-from package_cache_scenario import build_world
+from package_cache_scenario import create_world
 from package_cache_timing import HOST_TIMING
 from systemd_harness import Harness, systemd_user_marks
 
@@ -53,7 +53,7 @@ def _scenario(tmp_path: Path, *, shipped_adapter: bool, dwell: float) -> KnockOn
         owned.callback(harness.close)
         harness.start()
         registry = owned.enter_context(LoopbackRegistry(tmp_path / "registry"))
-        world = build_world(tmp_path / "world", registry, Path(cargo), os.environ)
+        world = create_world(tmp_path / "world", registry, Path(cargo), os.environ)
         target = (
             harness.adapter
             if shipped_adapter

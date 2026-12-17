@@ -194,7 +194,7 @@ def test_the_gate_hands_out_the_lowest_unseen_probe_and_never_repeats(
     """
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
-        gate = ProbeGate(root / "gate", "python3")
+        gate = ProbeGate.install(root / "gate", "python3")
         parked: set[int] = set()
         handed: list[int] = []
         for operation in operations:
@@ -318,7 +318,7 @@ def test_park_probes_gives_up_on_the_callers_clock(tmp_path: Path) -> None:
 
     returned = park_probes(
         typ.cast("typ.Any", _Observed(_RunningCommand(_ScriptedGate([None])))),
-        ProbeGate(tmp_path / "gate", "python3"),
+        ProbeGate.install(tmp_path / "gate", "python3"),
         lambda: pytest.fail("no probe parked, so there is nothing to sample"),
         timing=Timing(lambda: now[0], sleep),
     )

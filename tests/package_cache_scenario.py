@@ -132,13 +132,15 @@ def world_environment(
     }
 
 
-def build_world(
+def create_world(
     root: Path,
     registry: LoopbackRegistry,
     cargo: Path,
     host_environment: cabc.Mapping[str, str],
 ) -> CargoWorld:
     """Create an isolated Cargo home and one crate with, one without, a lock file.
+
+    This writes under ``root`` and runs ``cargo generate-lockfile`` once.
 
     Parameters
     ----------
@@ -302,12 +304,12 @@ def gated_cargo(
     return start_cargo(owned, world, environment, invocation)
 
 
-def make_gate(world: CargoWorld) -> ProbeGate:
-    """Create the probe gate beside the world's files.
+def install_gate(world: CargoWorld) -> ProbeGate:
+    """Install the probe gate beside the world's files.
 
     Returns
     -------
     ProbeGate
         A gate whose script is ready to be a ``RUSTC_WRAPPER``.
     """
-    return ProbeGate(world.root / "gate", sys.executable)
+    return ProbeGate.install(world.root / "gate", sys.executable)

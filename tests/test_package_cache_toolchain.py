@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from package_cache_knock_on import build_rig
 from package_cache_registry import LoopbackRegistry
-from package_cache_scenario import CargoInvocation, build_world, start_cargo
+from package_cache_scenario import CargoInvocation, create_world, start_cargo
 from package_cache_timing import HOST_TIMING
 
 if typ.TYPE_CHECKING:
@@ -61,7 +61,7 @@ def _rig(
     work.mkdir()
     harness = typ.cast("typ.Any", types.SimpleNamespace(env=host, work=work))
     registry = LoopbackRegistry(root / "registry")
-    world = build_world(root / "world", registry, cargo, host)
+    world = create_world(root / "world", registry, cargo, host)
     return build_rig(owned, harness, world, Path("/bin/true"), HOST_TIMING)
 
 

@@ -12,18 +12,18 @@ import dataclasses as dc
 import functools
 import typing as typ
 
-from package_cache_probe_gate import sample_locks
+from package_cache_probe_gate import ParkedProbe, ProbeGate, sample_locks
 from package_cache_scenario import (
     TOOLCHAIN_VARIABLE,
     CargoInvocation,
     CargoWorld,
-    make_gate,
+    install_gate,
     park_probes,
     start_cargo,
     stderr_text,
     strip_inherited_settings,
 )
-from package_cache_timing import ExitClock
+from package_cache_timing import ExitClock, Timing
 from rustc_query_host_checks import finish_barriers, require
 from rustc_query_host_support import (
     ESTATE_RUSTFLAGS,
@@ -37,8 +37,6 @@ if typ.TYPE_CHECKING:
     import contextlib
     from pathlib import Path
 
-    from package_cache_probe_gate import ParkedProbe, ProbeGate
-    from package_cache_timing import Timing
     from systemd_harness import Harness
 
 LOCK_WAIT_MARKER = "waiting for file lock on package cache"
@@ -109,7 +107,7 @@ def build_rig(  # ruff: ignore[too-many-arguments, too-many-positional-arguments
     Rig
         The shared scenario state.
     """
-    gate = make_gate(world)
+    gate = install_gate(world)
     # ``cargo_environment`` drops the toolchain choice. Take the world's, so the
     # measured commands run the Cargo that prepared the world.
     toolchain = {
@@ -238,23 +236,14 @@ def stage_knock_on(rig: Rig) -> Staged:
     return Staged(holder, held_probe, waiter, release, barriers)
 
 
-def run_knock_on(rig: Rig, dwell: float) -> KnockOn:
-    """Stage the scenario, release the holder's probe and record what follows.
-
-    Parameters
-    ----------
-    rig : Rig
-        The shared scenario state.
-    dwell : float
-        Longest to wait, after the probe is released, for both Cargo commands
-        to finish with the pool still full.
+def _release_and_observe(rig: Rig, staged: Staged, dwell: float) -> KnockOn:
+    """Release the holder's probe, watch both commands, then drain the pool.
 
     Returns
     -------
     KnockOn
-        The observations, taken after the pool has been released and drained.
+        What happened within ``dwell`` seconds of the release, and both results.
     """
-    staged = stage_knock_on(rig)
     waiter_exit = ExitClock(staged.waiter.process, rig.timing.clock).start()
     released_at = rig.timing.clock()
     rig.gate.release(staged.held_probe)
@@ -274,3 +263,22 @@ def run_knock_on(rig: Rig, dwell: float) -> KnockOn:
         waiter=results[1],
         waiter_exit_seconds=waiter_exit.ended_at(FINISH_SECONDS) - released_at,
     )
+
+
+def run_knock_on(rig: Rig, dwell: float) -> KnockOn:
+    """Stage the scenario, release the holder's probe and record what follows.
+
+    Parameters
+    ----------
+    rig : Rig
+        The shared scenario state.
+    dwell : float
+        Longest to wait, after the probe is released, for both Cargo commands
+        to finish with the pool still full.
+
+    Returns
+    -------
+    KnockOn
+        The observations, taken after the pool has been released and drained.
+    """
+    return _release_and_observe(rig, stage_knock_on(rig), dwell)

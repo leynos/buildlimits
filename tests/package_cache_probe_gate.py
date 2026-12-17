@@ -151,18 +151,18 @@ def sample_locks(cargo_home: Path) -> LockSample:
 class ProbeGate:
     """A ``RUSTC_WRAPPER`` that parks every probe until the test releases it.
 
+    Constructing a gate touches nothing; :meth:`install` writes its script.
+
     Parameters
     ----------
     directory : Path
-        Empty directory that owns the gate script and its parked records.
-    python : str
-        Interpreter written into the gate script's shebang.
+        Directory that owns the gate script and its parked records.
 
     Examples
     --------
     Park, inspect and release probes as they arrive::
 
-        gate = ProbeGate(tmp_path / "gate", sys.executable)
+        gate = ProbeGate.install(tmp_path / "gate", sys.executable)
         environment["RUSTC_WRAPPER"] = str(gate.script)
         while (probe := gate.take_probe()) is None:
             time.sleep(0.05)
@@ -170,20 +170,39 @@ class ProbeGate:
         gate.release(probe)
     """
 
-    def __init__(self, directory: Path, python: str) -> None:
-        """Write the executable gate script into ``directory``."""
+    def __init__(self, directory: Path) -> None:
+        """Name the gate's files in ``directory`` without creating them."""
         self._directory = directory
-        directory.mkdir()
         self.script = directory / "probe-gate"
-        self.script.write_text(
+        self._seen: set[int] = set()
+
+    @classmethod
+    def install(cls, directory: Path, python: str) -> typ.Self:
+        """Create ``directory`` and write the executable gate script into it.
+
+        Parameters
+        ----------
+        directory : Path
+            Directory to create for the gate; it must not exist yet.
+        python : str
+            Interpreter written into the gate script's shebang.
+
+        Returns
+        -------
+        ProbeGate
+            A gate whose script is ready to be a ``RUSTC_WRAPPER``.
+        """
+        gate = cls(directory)
+        directory.mkdir()
+        gate.script.write_text(
             _GATE_SOURCE.format(
                 python=python,
                 directory=str(directory),
                 timeout=PARK_TIMEOUT_SECONDS,
             )
         )
-        self.script.chmod(0o755)
-        self._seen: set[int] = set()
+        gate.script.chmod(0o755)
+        return gate
 
     def take_probe(self) -> ParkedProbe | None:
         """Take the next parked probe; no later call returns it again.
