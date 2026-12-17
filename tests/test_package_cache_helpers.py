@@ -20,13 +20,13 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from package_cache_knock_on import ExitClock
 from package_cache_probe_gate import ParkedProbe, ProbeGate
 from package_cache_scenario import (
     INHERITED_CARGO_SETTINGS,
     park_probes,
     strip_inherited_settings,
 )
+from package_cache_timing import ExitClock
 
 RIG_OWNED = ("CARGO_HOME", "CARGO_TARGET_DIR")
 HOST_ONLY_SETTINGS = [n for n in INHERITED_CARGO_SETTINGS if n not in RIG_OWNED]

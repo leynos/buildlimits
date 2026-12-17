@@ -19,8 +19,7 @@ if typ.TYPE_CHECKING:
     import contextlib
     from pathlib import Path
 
-type Clock = cabc.Callable[[], float]
-"""A monotonic clock, in seconds, that the caller supplies."""
+    from package_cache_timing import Clock
 
 RUN_SECONDS = 120
 """Longest a gated Cargo command may run before the scenario gives up."""

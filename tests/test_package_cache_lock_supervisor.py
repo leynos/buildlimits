@@ -19,10 +19,10 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from package_cache_control_adapter import install_unexempted_adapter
 from package_cache_knock_on import (
     KnockOn,
     build_rig,
-    install_unexempted_adapter,
     run_knock_on,
 )
 from package_cache_registry import LoopbackRegistry

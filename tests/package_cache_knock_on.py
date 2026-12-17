@@ -9,20 +9,19 @@ the pool is still full (issue #115).
 """
 
 import dataclasses as dc
-import threading
 import typing as typ
 
 from package_cache_scenario import (
     TOOLCHAIN_VARIABLE,
     CargoInvocation,
     CargoWorld,
-    Clock,
     make_gate,
     park_probes,
     start_cargo,
     stderr_text,
     strip_inherited_settings,
 )
+from package_cache_timing import ExitClock
 from rustc_query_host_checks import finish_barriers, require
 from rustc_query_host_support import (
     ESTATE_RUSTFLAGS,
@@ -38,25 +37,12 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from package_cache_probe_gate import ParkedProbe, ProbeGate
+    from package_cache_timing import Clock
 
 LOCK_WAIT_MARKER = "waiting for file lock on package cache"
 """Cargo's own words when it blocks on ``.package-cache``."""
 PARK_SECONDS = 60
 FINISH_SECONDS = 90
-
-_CONTROL_SOURCE = """#!{python}
-import os
-import sys
-from pathlib import Path
-
-from buildlimits.adapter import run
-from buildlimits.adapter_invocation import Invocation
-from buildlimits.toolchain_env import toolchain_environment
-
-argv = sys.argv[1:]
-env = toolchain_environment(argv, os.environ, str(Path.cwd()))
-sys.exit(run(Invocation(argv, True, env)))
-"""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -91,96 +77,6 @@ class KnockOn:
     fetches after it takes the lock, so even the remaining wait is only bounded
     from above.
     """
-
-
-class _Waitable(typ.Protocol):
-    """Anything with a blocking ``wait``, as a ``Popen`` has."""
-
-    def wait(self) -> int:
-        """Block until the process exits and return its status."""
-        ...
-
-
-class ExitClock:
-    """Record when a process exits, whatever else is slow to look.
-
-    ``ObservedProcess.finish`` reads the clock after the process exits, after
-    its stderr reader joins and, in a sequence of ``finish`` calls, after the
-    earlier ones return. A waiter's duration taken there carries all of that
-    delay. A thread parked in ``wait`` stamps the exit as it happens.
-    """
-
-    def __init__(self, process: _Waitable, clock: Clock) -> None:
-        """Hold ``process`` and the ``clock`` that stamps its exit.
-
-        Construction starts nothing; call :meth:`start`.
-        """
-        self._process = process
-        self._clock = clock
-        self._ended = 0.0
-        self._exited = threading.Event()
-
-    def start(self) -> typ.Self:
-        """Park a thread in ``wait`` so the exit is stamped as it happens.
-
-        Returns
-        -------
-        ExitClock
-            This clock, already watching the process.
-        """
-        threading.Thread(target=self._wait, daemon=True).start()
-        return self
-
-    def _wait(self) -> None:
-        """Stamp the clock's time at which the process exits."""
-        self._process.wait()
-        self._ended = self._clock()
-        self._exited.set()
-
-    def ended_at(self, timeout: float) -> float:
-        """Return the monotonic time the process exited.
-
-        Parameters
-        ----------
-        timeout : float
-            Longest to wait for the exit, in seconds.
-
-        Returns
-        -------
-        float
-            The clock's time stamped when the process exited.
-
-        Raises
-        ------
-        RuntimeError
-            If the process has not exited within ``timeout``.
-        """
-        if not self._exited.wait(timeout):
-            msg = "the process had not exited when its exit time was read"
-            raise RuntimeError(msg)
-        return self._ended
-
-
-def install_unexempted_adapter(harness: Harness, python: str) -> Path:
-    """Write an adapter entry point that admits every probe, as before #31.
-
-    Parameters
-    ----------
-    harness : Harness
-        Supplies the work directory.
-    python : str
-        Interpreter written into the script's shebang.
-
-    Returns
-    -------
-    Path
-        An executable that sends its argv through compile admission without
-        consulting the query exemption.
-    """
-    script = harness.work / "admit-everything"
-    script.write_text(_CONTROL_SOURCE.format(python=python))
-    script.chmod(0o755)
-    return script
 
 
 def build_rig(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # one argument per collaborator the rig wires together; pylint: disable=too-many-arguments,too-many-positional-arguments
