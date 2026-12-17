@@ -1,0 +1,427 @@
+{
+  "initial": {
+    "cancels_used": 0,
+    "free": 1,
+    "promoted": false,
+    "promotion_refused": false,
+    "queue": [],
+    "running": 0,
+    "token_requested": false,
+    "tracked": "none",
+    "tracked_overtaken": 0
+  },
+  "steps": [
+    {
+      "action": "SubmitOrdinary",
+      "state": {
+        "cancels_used": 0,
+        "free": 1,
+        "promoted": false,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 0,
+            "preferred": false,
+            "tracked": true
+          }
+        ],
+        "running": 0,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 0
+      }
+    },
+    {
+      "action": "SubmitOrdinary",
+      "state": {
+        "cancels_used": 0,
+        "free": 1,
+        "promoted": false,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 0,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 0,
+            "preferred": false,
+            "tracked": false
+          }
+        ],
+        "running": 0,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 0
+      }
+    },
+    {
+      "action": "SubmitOrdinary",
+      "state": {
+        "cancels_used": 0,
+        "free": 1,
+        "promoted": false,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 0,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 0,
+            "preferred": false,
+            "tracked": false
+          },
+          {
+            "bypass": 0,
+            "preferred": false,
+            "tracked": false
+          }
+        ],
+        "running": 0,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 0
+      }
+    },
+    {
+      "action": "CancelTail",
+      "state": {
+        "cancels_used": 1,
+        "free": 1,
+        "promoted": false,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 0,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 0,
+            "preferred": false,
+            "tracked": false
+          }
+        ],
+        "running": 0,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 0
+      }
+    },
+    {
+      "action": "SubmitPreferred",
+      "state": {
+        "cancels_used": 1,
+        "free": 1,
+        "promoted": false,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 0,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 0,
+            "preferred": false,
+            "tracked": false
+          },
+          {
+            "bypass": 0,
+            "preferred": true,
+            "tracked": false
+          }
+        ],
+        "running": 0,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 0
+      }
+    },
+    {
+      "action": "TokenArrives",
+      "state": {
+        "cancels_used": 1,
+        "free": 0,
+        "promoted": true,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 1,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 1,
+            "preferred": false,
+            "tracked": false
+          }
+        ],
+        "running": 1,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 1
+      }
+    },
+    {
+      "action": "SubmitPreferred",
+      "state": {
+        "cancels_used": 1,
+        "free": 0,
+        "promoted": true,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 1,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 1,
+            "preferred": false,
+            "tracked": false
+          },
+          {
+            "bypass": 0,
+            "preferred": true,
+            "tracked": false
+          }
+        ],
+        "running": 1,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 1
+      }
+    },
+    {
+      "action": "GroupEnds",
+      "state": {
+        "cancels_used": 1,
+        "free": 1,
+        "promoted": true,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 1,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 1,
+            "preferred": false,
+            "tracked": false
+          },
+          {
+            "bypass": 0,
+            "preferred": true,
+            "tracked": false
+          }
+        ],
+        "running": 0,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 1
+      }
+    },
+    {
+      "action": "TokenArrives",
+      "state": {
+        "cancels_used": 1,
+        "free": 0,
+        "promoted": true,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 2,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 2,
+            "preferred": false,
+            "tracked": false
+          }
+        ],
+        "running": 1,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 2
+      }
+    },
+    {
+      "action": "SubmitPreferred",
+      "state": {
+        "cancels_used": 1,
+        "free": 0,
+        "promoted": true,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 2,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 2,
+            "preferred": false,
+            "tracked": false
+          },
+          {
+            "bypass": 0,
+            "preferred": true,
+            "tracked": false
+          }
+        ],
+        "running": 1,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 2
+      }
+    },
+    {
+      "action": "GroupEnds",
+      "state": {
+        "cancels_used": 1,
+        "free": 1,
+        "promoted": true,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 2,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 2,
+            "preferred": false,
+            "tracked": false
+          },
+          {
+            "bypass": 0,
+            "preferred": true,
+            "tracked": false
+          }
+        ],
+        "running": 0,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 2
+      }
+    },
+    {
+      "action": "TokenArrives",
+      "state": {
+        "cancels_used": 1,
+        "free": 0,
+        "promoted": true,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 3,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 3,
+            "preferred": false,
+            "tracked": false
+          }
+        ],
+        "running": 1,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 3
+      }
+    },
+    {
+      "action": "SubmitPreferred",
+      "state": {
+        "cancels_used": 1,
+        "free": 0,
+        "promoted": true,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 3,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 3,
+            "preferred": false,
+            "tracked": false
+          },
+          {
+            "bypass": 0,
+            "preferred": true,
+            "tracked": false
+          }
+        ],
+        "running": 1,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 3
+      }
+    },
+    {
+      "action": "GroupEnds",
+      "state": {
+        "cancels_used": 1,
+        "free": 1,
+        "promoted": true,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 3,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 3,
+            "preferred": false,
+            "tracked": false
+          },
+          {
+            "bypass": 0,
+            "preferred": true,
+            "tracked": false
+          }
+        ],
+        "running": 0,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 3
+      }
+    },
+    {
+      "action": "TokenArrives",
+      "state": {
+        "cancels_used": 1,
+        "free": 0,
+        "promoted": true,
+        "promotion_refused": false,
+        "queue": [
+          {
+            "bypass": 3,
+            "preferred": false,
+            "tracked": true
+          },
+          {
+            "bypass": 3,
+            "preferred": false,
+            "tracked": false
+          }
+        ],
+        "running": 1,
+        "token_requested": true,
+        "tracked": "waiting",
+        "tracked_overtaken": 3
+      }
+    }
+  ],
+  "ending": "lasso",
+  "cycle_start": 12
+}

@@ -31,15 +31,15 @@ def _is_cloexec(fd: int) -> bool:
 @pytest.fixture
 def lock_fds(tmp_path: Path) -> cabc.Iterator[list[int]]:
     """Open three inheritable lock-file descriptors, as the launcher passes."""
-    fds = [os.open(tmp_path / f"{n}.lock", os.O_RDWR | os.O_CREAT) for n in range(3)]
-    for fd in fds:
-        os.set_inheritable(fd, True)
-    try:
+    with contextlib.ExitStack() as cleanup:
+        fds: list[int] = []
+        for n in range(3):
+            fd = os.open(tmp_path / f"{n}.lock", os.O_RDWR | os.O_CREAT)
+            # Registered before anything else can fail, so no descriptor leaks.
+            cleanup.callback(os.close, fd)
+            os.set_inheritable(fd, True)
+            fds.append(fd)
         yield fds
-    finally:
-        for fd in fds:
-            with contextlib.suppress(OSError):
-                os.close(fd)
 
 
 def test_a_listed_descriptor_is_closed_on_exec_and_an_unlisted_one_is_not(
@@ -62,6 +62,32 @@ def test_malformed_entries_are_reported_and_the_rest_still_apply(
     assert _is_cloexec(lock_fds[0]), "the first good entry applies"
     assert _is_cloexec(lock_fds[1]), "the last good entry applies"
     assert not _is_cloexec(lock_fds[2]), "an unlisted fd is untouched"
+
+
+def _in_digits(number: int, zero: str) -> str:
+    """Write ``number`` in the decimal digits that start at ``zero``."""
+    return "".join(chr(ord(zero) + int(digit)) for digit in str(number))
+
+
+def test_digits_outside_ascii_are_reported_and_name_no_descriptor(
+    lock_fds: list[int],
+) -> None:
+    """Only ASCII digits name a descriptor, whatever ``int`` would accept.
+
+    ``str.isdigit`` accepts all three spellings. ``int`` reads the first two as
+    the descriptor's number and raises ``ValueError`` for the superscript.
+    """
+    entries = [
+        _in_digits(lock_fds[0], "\N{FULLWIDTH DIGIT ZERO}"),
+        _in_digits(lock_fds[1], "\N{ARABIC-INDIC DIGIT ZERO}"),
+        "\N{SUPERSCRIPT THREE}",
+    ]
+    value = ",".join([*entries, str(lock_fds[2])])
+    ignored = lease_fds.close_on_exec({VARIABLE: value})
+    assert ignored == entries, "every non-ASCII entry is reported"
+    assert not _is_cloexec(lock_fds[0]), "full-width digits name nothing"
+    assert not _is_cloexec(lock_fds[1]), "Arabic-Indic digits name nothing"
+    assert _is_cloexec(lock_fds[2]), "the ASCII entry after them still applies"
 
 
 @pytest.mark.parametrize("value", [None, ""])
