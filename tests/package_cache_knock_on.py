@@ -119,7 +119,6 @@ def build_rig(  # ruff: ignore[too-many-arguments, too-many-positional-arguments
         cargo_environment(
             harness,
             gate.script,
-            harness.work / "unused-timing.jsonl",
             extra={
                 "CARGO_HOME": str(world.cargo_home),
                 "RUSTFLAGS": ESTATE_RUSTFLAGS,
