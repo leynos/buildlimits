@@ -140,7 +140,9 @@ def test_the_command_defaults_are_the_real_query_and_the_real_reader() -> None:
     """The signature shows what runs; nothing is chosen from what was injected."""
     # Defaults rather than ``inspect.signature``: the annotations name types that
     # are only imported for the type checker.
-    argv, query, units = status_cli.main.__defaults__ or ()
+    defaults = status_cli.main.__defaults__
+    assert defaults is not None, "the command has defaults"
+    argv, query, units = defaults
     assert argv is None, "the arguments default to the process's own"
     assert query is status_cli.status_client.query, "the real query is the default"
     assert units is unit_faults.read_units, "the real reader is the default"

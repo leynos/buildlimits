@@ -13,7 +13,7 @@ import typing as typ
 import hypothesis as hp
 import hypothesis.strategies as st
 import pytest
-from unit_manager_double import ARCHIVE, SUPERVISOR, job_row, manager, reply, unit_row
+from unit_manager_double import ARCHIVE, SUPERVISOR, job_row, manager, unit_row
 
 from buildlimits import status_cli, systemd, unit_faults
 from buildlimits.status_render import render
@@ -152,7 +152,10 @@ def test_a_well_formed_row_for_another_unit_is_ignored_without_error() -> None:
 def test_an_escaped_error_stays_within_the_bound_and_ascii() -> None:
     """Escaping expands non-ASCII text, so the bound is applied after it."""
     noisy = "\u00e9" * 400
-    refused = lambda argv: subprocess.CompletedProcess(argv, 1, "", noisy)  # noqa: E731
+
+    def refused(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
+        """Refuse with a long non-ASCII message."""
+        return subprocess.CompletedProcess(argv, 1, "", noisy)
 
     reading = unit_faults.read_units(refused)
 
@@ -186,11 +189,19 @@ JSON_VALUES = st.recursive(
 )
 
 
-def _answering(signature: str, rows: object, stdout: str | None) -> Run:
-    """Answer each call with ``stdout``, or a typed envelope of ``rows``."""
+@st.composite
+def _answers(draw: st.DrawFn) -> Run:
+    """Draw how the manager answers: refusing, raw text, or a typed envelope."""
+    stderr = draw(st.text())
+    stdout = draw(st.one_of(st.none(), st.text()))
+    rows = draw(JSON_VALUES)
+    signature = draw(st.sampled_from([UNIT_SIGNATURE, JOB_SIGNATURE, "s"]))
+    is_refused = draw(st.booleans())
 
     def run(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
         """Answer both manager calls the same way."""
+        if is_refused:
+            return subprocess.CompletedProcess(argv, 1, "", stderr)
         body = stdout
         if body is None:
             body = json.dumps({"type": signature, "data": [rows]})
@@ -199,26 +210,10 @@ def _answering(signature: str, rows: object, stdout: str | None) -> Run:
     return run
 
 
-@hp.given(
-    rows=JSON_VALUES,
-    stdout=st.one_of(st.none(), st.text()),
-    stderr=st.text(),
-    is_refused=st.booleans(),
-    signature=st.sampled_from([UNIT_SIGNATURE, JOB_SIGNATURE, "s"]),
-)
-def test_a_reading_never_raises_and_bounds_its_error(
-    rows: object, stdout: str | None, stderr: str, is_refused: bool, signature: str
-) -> None:
+@hp.given(answer=_answers())
+def test_a_reading_never_raises_and_bounds_its_error(answer: Run) -> None:
     """Whatever the manager answers, the reading is a value within its bounds."""
-    answer = _answering(signature, rows, stdout)
-
-    def run(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
-        """Answer, or refuse with ``stderr`` as a busy bus does."""
-        if is_refused:
-            return subprocess.CompletedProcess(argv, 1, "", stderr)
-        return answer(argv)
-
-    reading = unit_faults.read_units(run)
+    reading = unit_faults.read_units(answer)
 
     assert reading.error is None or reading.error.isascii(), "an ASCII error"
     assert reading.error is None or len(reading.error) <= BOUND, "a bounded error"

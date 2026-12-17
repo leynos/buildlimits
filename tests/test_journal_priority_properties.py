@@ -56,7 +56,7 @@ def _field_matches(rule: journal_priority.Rule, record: dict[str, str]) -> bool:
         value = record.get(PREFIX + rule.field.upper(), "")
         if rule.values is not None:
             return value in rule.values
-        return re.fullmatch("[0-9]+", value) is not None and int(value) > 0
+        return re.fullmatch(r"[0-9]+", value) is not None and int(value) > 0
     return True
 
 
