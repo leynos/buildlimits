@@ -7,6 +7,8 @@ effects. It introduces no independent cleanup or token-accounting authority.
 import dataclasses as dc
 import typing as typ
 
+from buildlimits.priority_class import PriorityClass, classify
+
 if typ.TYPE_CHECKING:
     import datetime as dt
     import socket
@@ -49,6 +51,9 @@ class Pending:
     is_request_labelled : bool
         Whether the launch was composed through a shim, so its outcome is
         labelled from the request's own evidence rather than a counter window.
+    priority_class : PriorityClass
+        Whether the compile gates later ones, derived once from the request's
+        own argument vector when it is recorded (ADR 017).
     """
 
     request_id: int
@@ -64,3 +69,15 @@ class Pending:
     cache_path: str = "direct"
     admitted_at: dt.datetime | None = None
     is_request_labelled: bool = False
+    priority_class: PriorityClass = dc.field(init=False)
+
+    def __post_init__(self) -> None:
+        """Classify the request once; classification only ever reads it."""
+        self.priority_class = classify(
+            self.request.argv, self.request.env, self.request.cwd
+        )
+
+    @property
+    def is_gating(self) -> bool:
+        """Whether the request is a gating compile."""
+        return self.priority_class is PriorityClass.GATING

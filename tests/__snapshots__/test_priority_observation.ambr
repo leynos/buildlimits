@@ -1,0 +1,31 @@
+# serializer version: 1
+# name: test_metrics_command_reports_classified_finishes
+  dict({
+    'finished': dict({
+      'gating': 2,
+      'ordinary': 1,
+    }),
+    'wait_seconds': dict({
+      'gating': dict({
+        'count': 2,
+        'maximum': 5.0,
+        'p50': 2.0,
+        'p90': 5.0,
+        'p99': 5.0,
+      }),
+      'ordinary': dict({
+        'count': 1,
+        'maximum': 8.0,
+        'p50': 8.0,
+        'p90': 8.0,
+        'p99': 8.0,
+      }),
+    }),
+  })
+# ---
+# name: test_status_command_marks_only_queued_gating_requests
+  list([
+    'waiting 0.0s: lib in /',
+    'waiting 0.0s: proc-macro in / (gating)',
+  ])
+# ---

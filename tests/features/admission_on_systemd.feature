@@ -9,6 +9,20 @@ Feature: Compile admission on a real systemd user manager
     Then every build succeeds
     And no more than 2 compilers ever ran at once
 
+  Scenario Outline: Priority affects launch order but both classes are always reported
+    Given a supervisor with <mode> priority and its only slot occupied
+    When a library queues before a proc-macro
+    Then build-limits-status counts both classes and marks only the proc-macro
+    When the occupied slot is released
+    Then every build succeeds
+    And the compilers launch in the order <first> then <second>
+
+    Examples:
+      | mode    | first   | second  |
+      | default | library | derive  |
+      | off     | library | derive  |
+      | gating  | derive  | library |
+
   Scenario: Streams and exit status are preserved
     Given a supervisor with 1 slot
     When a build reads its input, writes to both streams and exits with 7
@@ -61,7 +75,7 @@ Feature: Compile admission on a real systemd user manager
     Then the server is still compiling
     And the slot is still held
     When the server's compilation finishes
-    Then the slot is still held
+    Then the idle server returns the slot
     When the managed sccache server stops
     Then the slot is free again
 

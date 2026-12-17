@@ -6,6 +6,7 @@ import statistics
 import typing as typ
 
 from buildlimits.metrics_pressure_report import pressure_sections
+from buildlimits.metrics_priority_report import priority_sections
 from buildlimits.metrics_records import of_event, present_samples
 
 if typ.TYPE_CHECKING:
@@ -120,6 +121,7 @@ def report(window: Window) -> dict[str, object]:
             )
         ],
         **pressure_sections(window.records, percentiles),
+        **priority_sections(supervisor, percentiles),
     }
 
 
