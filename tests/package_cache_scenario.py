@@ -23,8 +23,10 @@ if typ.TYPE_CHECKING:
     import contextlib
     from pathlib import Path
 
-    from package_cache_timing import Clock
+    from package_cache_timing import Timing
 
+PROBE_POLL_SECONDS = 0.05
+"""Pause between looks for a newly parked probe."""
 RUN_SECONDS = 120
 """Longest a gated Cargo command may run before the scenario gives up."""
 
@@ -206,12 +208,12 @@ class SampledProbe:
     locks: LockSample
 
 
-def park_probes(  # ruff: ignore[too-many-arguments]  # one argument per collaborator and the injected clock; pylint: disable=too-many-arguments
+def park_probes(  # ruff: ignore[too-many-arguments]  # one argument per collaborator and the injected timing; pylint: disable=too-many-arguments
     observed: ObservedProcess,
     gate: ProbeGate,
     sample: cabc.Callable[[], LockSample],
     *,
-    clock: Clock,
+    timing: Timing,
     until: cabc.Callable[[SampledProbe], bool] | None = None,
 ) -> list[SampledProbe]:
     """Sample and release parked probes until the command ends or ``until`` holds.
@@ -224,8 +226,8 @@ def park_probes(  # ruff: ignore[too-many-arguments]  # one argument per collabo
         The gate Cargo's ``RUSTC_WRAPPER`` points at.
     sample : Callable[[], LockSample]
         Samples Cargo's locks; called once for each probe, while it is parked.
-    clock : Callable[[], float]
-        A monotonic clock, in seconds, that bounds the loop at ``RUN_SECONDS``.
+    timing : Timing
+        Paces the polling and bounds the loop at ``RUN_SECONDS``.
     until : Callable[[SampledProbe], bool] | None
         Stops the loop *without releasing* the first probe it accepts, so the
         caller can hold that probe parked.
@@ -237,10 +239,11 @@ def park_probes(  # ruff: ignore[too-many-arguments]  # one argument per collabo
         ``until`` stopped the loop.
     """
     probes: list[SampledProbe] = []
-    deadline = clock() + RUN_SECONDS
-    while observed.process.poll() is None and clock() < deadline:
-        probe = gate.take_probe(0.5)
+    deadline = timing.clock() + RUN_SECONDS
+    while observed.process.poll() is None and timing.clock() < deadline:
+        probe = gate.take_probe()
         if probe is None:
+            timing.sleep(PROBE_POLL_SECONDS)
             continue
         sampled = SampledProbe(probe, sample())
         probes.append(sampled)

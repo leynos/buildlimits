@@ -32,14 +32,14 @@ from rustc_query_host_support import (
     cargo_environment,
     hold_pool,
 )
-from systemd_harness import Harness, wait_for
 
 if typ.TYPE_CHECKING:
     import contextlib
     from pathlib import Path
 
     from package_cache_probe_gate import ParkedProbe, ProbeGate
-    from package_cache_timing import Clock
+    from package_cache_timing import Timing
+    from systemd_harness import Harness
 
 LOCK_WAIT_MARKER = "waiting for file lock on package cache"
 """Cargo's own words when it blocks on ``.package-cache``."""
@@ -56,8 +56,8 @@ class Rig:
     world: CargoWorld
     gate: ProbeGate
     environment: dict[str, str]
-    clock: Clock
-    """Monotonic seconds; every timing in the scenario reads this one clock."""
+    timing: Timing
+    """Paces this module's polling and stamps its measurements."""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -86,7 +86,7 @@ def build_rig(  # ruff: ignore[too-many-arguments, too-many-positional-arguments
     harness: Harness,
     world: CargoWorld,
     target: Path,
-    clock: Clock,
+    timing: Timing,
 ) -> Rig:
     """Wire Cargo's compiler wrapper to the gate, then to ``target``.
 
@@ -101,8 +101,8 @@ def build_rig(  # ruff: ignore[too-many-arguments, too-many-positional-arguments
     target : Path
         The executable each released probe runs: the shipped adapter, or the
         unexempted control.
-    clock : Callable[[], float]
-        A monotonic clock, in seconds, for every timing the scenario takes.
+    timing : Timing
+        Paces the scenario's polling and stamps its measurements.
 
     Returns
     -------
@@ -129,7 +129,7 @@ def build_rig(  # ruff: ignore[too-many-arguments, too-many-positional-arguments
             | toolchain,
         )
     )
-    return Rig(owned, harness, world, gate, environment, clock)
+    return Rig(owned, harness, world, gate, environment, timing)
 
 
 def _cargo(
@@ -168,7 +168,7 @@ def park_lock_holder(rig: Rig) -> tuple[ObservedProcess, ParkedProbe]:
         holder,
         rig.gate,
         functools.partial(sample_locks, rig.world.cargo_home),
-        clock=rig.clock,
+        timing=rig.timing,
         until=lambda sampled: sampled.locks.package_cache_held,
     )
     require(
@@ -188,7 +188,7 @@ def start_blocked_waiter(rig: Rig) -> ObservedProcess:
     """
     waiter = _cargo(rig, ("fetch",), rig.world.locked, is_gated=False)
     require(
-        condition=wait_for(
+        condition=rig.timing.wait_until(
             lambda: LOCK_WAIT_MARKER in stderr_text(waiter).casefold(), PARK_SECONDS
         ),
         message=f"the waiter never blocked on the lock:\n{stderr_text(waiter)}",
@@ -255,11 +255,11 @@ def run_knock_on(rig: Rig, dwell: float) -> KnockOn:
         The observations, taken after the pool has been released and drained.
     """
     staged = stage_knock_on(rig)
-    waiter_exit = ExitClock(staged.waiter.process, rig.clock).start()
-    released_at = rig.clock()
+    waiter_exit = ExitClock(staged.waiter.process, rig.timing.clock).start()
+    released_at = rig.timing.clock()
     rig.gate.release(staged.held_probe)
     holder, waiter = staged.holder, staged.waiter
-    both_finished = wait_for(
+    both_finished = rig.timing.wait_until(
         lambda: holder.process.poll() is not None and waiter.process.poll() is not None,
         dwell,
     )

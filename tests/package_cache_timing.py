@@ -1,13 +1,50 @@
 """The clock the package-cache scenarios read and the exits they time with it."""
 
+import dataclasses as dc
 import threading
+import time
 import typing as typ
+
+from harness_processes import wait_for
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 type Clock = cabc.Callable[[], float]
 """A monotonic clock, in seconds, that the caller supplies."""
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Timing:
+    """The one clock a scenario polls and measures with.
+
+    A test supplies a pair it controls, so a deadline passes without a wait.
+    """
+
+    clock: Clock
+    sleep: cabc.Callable[[float], None]
+    """Sleeps for a number of seconds between polls."""
+
+    def wait_until(self, condition: cabc.Callable[[], bool], timeout: float) -> bool:
+        """Poll ``condition`` until it holds or ``timeout`` seconds pass.
+
+        Parameters
+        ----------
+        condition : Callable[[], bool]
+            The condition to poll.
+        timeout : float
+            The longest to wait, in this timing's seconds.
+
+        Returns
+        -------
+        bool
+            Whether the condition held before the deadline.
+        """
+        return wait_for(condition, timeout, clock=self.clock, sleep=self.sleep)
+
+
+HOST_TIMING = Timing(time.monotonic, time.sleep)
+"""The host's own clock, for scenarios that run real processes."""
 
 
 class _Waitable(typ.Protocol):

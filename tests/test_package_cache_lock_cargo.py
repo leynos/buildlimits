@@ -12,7 +12,6 @@ import contextlib
 import functools
 import os
 import shutil
-import time
 import typing as typ
 from pathlib import Path
 
@@ -28,6 +27,7 @@ from package_cache_scenario import (
     make_gate,
     park_probes,
 )
+from package_cache_timing import HOST_TIMING
 from rustc_query_host_support import ESTATE_RUSTFLAGS
 
 if typ.TYPE_CHECKING:
@@ -91,7 +91,7 @@ def _run_cargo(world: CargoWorld, cargo_path: Path, name: str, manifest: Path) -
             observed,
             gate,
             functools.partial(sample_locks, world.cargo_home),
-            clock=time.monotonic,
+            timing=HOST_TIMING,
         )
         result = observed.finish(60)
     assert result.status == 0, result.stderr

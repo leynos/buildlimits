@@ -14,8 +14,6 @@ import json
 import os
 import typing as typ
 
-from systemd_harness import wait_for
-
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
@@ -166,7 +164,8 @@ class ProbeGate:
 
         gate = ProbeGate(tmp_path / "gate", sys.executable)
         environment["RUSTC_WRAPPER"] = str(gate.script)
-        probe = gate.take_probe(timeout=30)
+        while (probe := gate.take_probe()) is None:
+            time.sleep(0.05)
         locks = sample_locks(cargo_home)
         gate.release(probe)
     """
@@ -186,22 +185,20 @@ class ProbeGate:
         self.script.chmod(0o755)
         self._seen: set[int] = set()
 
-    def take_probe(self, timeout: float) -> ParkedProbe | None:
+    def take_probe(self) -> ParkedProbe | None:
         """Take the next parked probe; no later call returns it again.
 
+        This never waits, so the caller's clock is the only one polling reads.
         The probe stays parked until :meth:`release`.
-
-        Parameters
-        ----------
-        timeout : float
-            How long to wait for a probe to park.
 
         Returns
         -------
         ParkedProbe | None
-            The probe, or ``None`` when none parked before the deadline.
+            The untaken probe with the lowest process id, or ``None`` when
+            there is none yet.
         """
-        pid = self._next_pid_within(timeout)
+        parked = {int(path.stem) for path in self._directory.glob("*.json")}
+        pid = min(parked - self._seen, default=None)
         if pid is None:
             return None
         self._seen.add(pid)
@@ -211,23 +208,3 @@ class ProbeGate:
     def release(self, probe: ParkedProbe) -> None:
         """Let a parked probe run its real command."""
         (self._directory / f"{probe.pid}.go").touch()
-
-    def _next_pid_within(self, timeout: float) -> int | None:
-        """Wait for a parked record that has not been taken yet.
-
-        Returns
-        -------
-        int | None
-            The lowest unseen parked process id, or ``None`` on timeout.
-        """
-        found: list[int] = []
-
-        def has_new_probe() -> bool:
-            found[:] = sorted(
-                int(path.name.removesuffix(".json"))
-                for path in self._directory.glob("*.json")
-                if int(path.name.removesuffix(".json")) not in self._seen
-            )
-            return bool(found)
-
-        return found[0] if wait_for(has_new_probe, timeout=timeout) else None

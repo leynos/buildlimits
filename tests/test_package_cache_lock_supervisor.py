@@ -14,7 +14,6 @@ import contextlib
 import os
 import shutil
 import sys
-import time
 import typing as typ
 from pathlib import Path
 
@@ -27,6 +26,7 @@ from package_cache_knock_on import (
 )
 from package_cache_registry import LoopbackRegistry
 from package_cache_scenario import build_world
+from package_cache_timing import HOST_TIMING
 from systemd_harness import Harness, systemd_user_marks
 
 if typ.TYPE_CHECKING:
@@ -60,7 +60,7 @@ def _scenario(tmp_path: Path, *, shipped_adapter: bool, dwell: float) -> KnockOn
             else install_unexempted_adapter(harness, sys.executable)
         )
         return run_knock_on(
-            build_rig(owned, harness, world, target, time.monotonic), dwell
+            build_rig(owned, harness, world, target, HOST_TIMING), dwell
         )
 
 

@@ -7,7 +7,6 @@ need no rustup, no toolchain and no network.
 
 import contextlib
 import os
-import time
 import types
 import typing as typ
 from pathlib import Path
@@ -16,6 +15,7 @@ import pytest
 from package_cache_knock_on import build_rig
 from package_cache_registry import LoopbackRegistry
 from package_cache_scenario import CargoInvocation, build_world, start_cargo
+from package_cache_timing import HOST_TIMING
 
 if typ.TYPE_CHECKING:
     from package_cache_knock_on import Rig
@@ -62,7 +62,7 @@ def _rig(
     harness = typ.cast("typ.Any", types.SimpleNamespace(env=host, work=work))
     registry = LoopbackRegistry(root / "registry")
     world = build_world(root / "world", registry, cargo, host)
-    return build_rig(owned, harness, world, Path("/bin/true"), time.monotonic)
+    return build_rig(owned, harness, world, Path("/bin/true"), HOST_TIMING)
 
 
 def test_a_toolchain_selected_only_by_the_environment_runs_every_command(

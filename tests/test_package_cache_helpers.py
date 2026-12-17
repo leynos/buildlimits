@@ -25,11 +25,12 @@ from hypothesis import strategies as st
 from package_cache_probe_gate import LockSample, ParkedProbe, ProbeGate, sample_locks
 from package_cache_scenario import (
     INHERITED_CARGO_SETTINGS,
+    RUN_SECONDS,
     SampledProbe,
     park_probes,
     strip_inherited_settings,
 )
-from package_cache_timing import ExitClock
+from package_cache_timing import ExitClock, Timing
 
 RIG_OWNED = ("CARGO_HOME", "CARGO_TARGET_DIR")
 HOST_ONLY_SETTINGS = [n for n in INHERITED_CARGO_SETTINGS if n not in RIG_OWNED]
@@ -204,7 +205,7 @@ def test_the_gate_hands_out_the_lowest_unseen_probe_and_never_repeats(
                 )
             elif operation is None:
                 waiting = parked - set(handed)
-                probe = gate.take_probe(0)
+                probe = gate.take_probe()
                 assert (probe.pid if probe else None) == min(waiting, default=None), (
                     "the lowest probe that has not been handed out, or none"
                 )
@@ -242,9 +243,8 @@ class _ScriptedGate:
         # Releasing is recording, so the list's own ``append`` is the method.
         self.release = self.released.append
 
-    def take_probe(self, timeout: float) -> ParkedProbe | None:
+    def take_probe(self) -> ParkedProbe | None:
         """Return the next scripted arrival."""
-        del timeout
         arrival = self.arrivals.pop(0)
         if arrival is None:
             return None
@@ -293,7 +293,7 @@ def test_park_probes_releases_in_arrival_order_and_keeps_the_accepted_one(
         typ.cast("typ.Any", _Observed(_RunningCommand(gate))),
         typ.cast("typ.Any", gate),
         gate.sample,
-        clock=lambda: 0.0,
+        timing=Timing(lambda: 0.0, lambda _: None),
         until=(lambda sampled: sampled.locks.package_cache_held)
         if uses_until
         else None,
@@ -306,3 +306,22 @@ def test_park_probes_releases_in_arrival_order_and_keeps_the_accepted_one(
     assert gate.released == [sampled.probe for sampled in expected], (
         "released in arrival order, and never the probe the caller keeps parked"
     )
+
+
+def test_park_probes_gives_up_on_the_callers_clock(tmp_path: Path) -> None:
+    """A probe that never parks costs the caller's time and no real wait."""
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        """Advance the clock instead of sleeping."""
+        now[0] += seconds
+
+    returned = park_probes(
+        typ.cast("typ.Any", _Observed(_RunningCommand(_ScriptedGate([None])))),
+        ProbeGate(tmp_path / "gate", "python3"),
+        lambda: pytest.fail("no probe parked, so there is nothing to sample"),
+        timing=Timing(lambda: now[0], sleep),
+    )
+
+    assert not returned, "no probe was seen"
+    assert now[0] == pytest.approx(RUN_SECONDS, abs=1), "the loop ran to its deadline"
