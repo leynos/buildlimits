@@ -69,7 +69,8 @@ def test_the_stated_limits_name_the_bias_rather_than_a_count() -> None:
         "the stated interval matches the sampler's cadence (R9)"
     )
     assert (
-        "solo and unanimous" in outcome_evidence.QUIET_WINDOW_CAVEAT
+        "shim evidence, solo windows and unanimous windows"
+        in outcome_evidence.QUIET_WINDOW_CAVEAT
         and "busy, mixed" in outcome_evidence.QUIET_WINDOW_CAVEAT
     ), "the label limit names the selection and the traffic it misses (R2)"
 

@@ -238,9 +238,10 @@ def test_store_cli_text_and_json_snapshots_include_semantic_sample_sizes(
     assert "covered 2026-10-24T12:00:00Z to 2026-10-24T12:00:00Z" in text_output, (
         "the text report states the covered span"
     )
-    assert "caveat: labels come from solo and unanimous windows" in text_output, (
-        "the text report states the quiet-window limit"
-    )
+    assert (
+        "caveat: labels come from shim evidence, solo windows and unanimous windows"
+        in text_output
+    ), "the text report states the quiet-window limit"
     assert text_output == snapshot(name="h2-text"), (
         'store_cli_text_and_json_sna...: text_output == snapshot(name="h2-tex'
     )

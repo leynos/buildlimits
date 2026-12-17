@@ -10,7 +10,8 @@ if typ.TYPE_CHECKING:
     import datetime as dt
 
 QUIET_WINDOW_CAVEAT = (
-    "labels come from solo and unanimous windows, so this sample may not "
+    "labels come from shim evidence, solo windows and unanimous windows, so "
+    "this sample may not "
     "represent busy, mixed traffic"
 )
 CHILD_SIGHTING_CAVEAT = (
