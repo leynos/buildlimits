@@ -8,6 +8,7 @@ number never escalates, and an event no rule names is routine.
 
 import io
 import os
+import re
 import tempfile
 
 import hypothesis as hp
@@ -25,6 +26,9 @@ VALUES = st.one_of(
     st.sampled_from(TOKENS),
     st.integers(min_value=-2, max_value=5).map(str),
     st.sampled_from(["many", "", "1.5", "0x1", " 1"]),
+    # Digits that ``str.isdigit`` accepts but are not a plain count: ``int``
+    # refuses the superscript and reads the others as numbers.
+    st.sampled_from(["\u00b2", "\u2460", "\u0663", "\uff11"]),
 )
 RECORDS = st.builds(
     lambda event, fields: {
@@ -52,7 +56,7 @@ def _field_matches(rule: journal_priority.Rule, record: dict[str, str]) -> bool:
         value = record.get(PREFIX + rule.field.upper(), "")
         if rule.values is not None:
             return value in rule.values
-        return value.isascii() and value.isdigit() and int(value) > 0
+        return re.fullmatch("[0-9]+", value) is not None and int(value) > 0
     return True
 
 

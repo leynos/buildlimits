@@ -203,7 +203,9 @@ def _matches(rule: Rule, record: cabc.Mapping[str, str]) -> bool:
     value = record.get(f"BUILD_LIMITS_{rule.field.upper()}", "")
     if rule.values is not None:
         return value in rule.values
-    return value.isdigit() and int(value) > 0
+    # ``isdigit`` also accepts superscripts, which ``int`` refuses, and digits of
+    # other scripts, which it reads as a count the producer never writes.
+    return value.isascii() and value.isdigit() and int(value) > 0
 
 
 def metric_priority(record: cabc.Mapping[str, str]) -> Priority:

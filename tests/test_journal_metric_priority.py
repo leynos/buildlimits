@@ -74,11 +74,27 @@ def test_every_event_is_classified_so_a_new_one_forces_a_decision() -> None:
     )
 
 
-def test_a_malformed_counter_is_routine_rather_than_a_fault() -> None:
-    """A record the boundary would have dropped cannot raise or escalate."""
+@pytest.mark.parametrize(
+    "counter",
+    ["many", "\u00b2", "\u2460", "\u0663", "\uff11"],
+    ids=[
+        "word",
+        "superscript-two",
+        "circled-one",
+        "arabic-indic-three",
+        "fullwidth-one",
+    ],
+)
+def test_a_malformed_counter_is_routine_rather_than_a_fault(counter: str) -> None:
+    """A record the boundary would have dropped cannot raise or escalate.
+
+    ``str.isdigit`` accepts superscripts that ``int`` refuses, and ``int``
+    accepts decimal digits of other scripts that are not a plain count, so the
+    counter rule admits only the ASCII digits.
+    """
     record = {
         "BUILD_LIMITS_EVENT": "cache_recovery",
-        "BUILD_LIMITS_RECOVERY_EXHAUSTIONS": "many",
+        "BUILD_LIMITS_RECOVERY_EXHAUSTIONS": counter,
     }
     priority = journal_priority.metric_priority(record)
     assert priority is journal_priority.Priority.INFO, "treated as routine"
