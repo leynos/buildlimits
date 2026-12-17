@@ -306,8 +306,34 @@ def _drain(
     return results[0], results[1]
 
 
+@dc.dataclass(frozen=True, slots=True)
+class Staged:
+    """The scenario once the pool is held and the waiter is blocked."""
+
+    holder: ObservedProcess
+    held_probe: ParkedProbe
+    waiter: ObservedProcess
+    release: Path
+    barriers: list[typ.Any]
+
+
+def stage_knock_on(rig: Rig) -> Staged:
+    """Park the holder, fill the pool and block the waiter on the lock.
+
+    Returns
+    -------
+    Staged
+        Both Cargos and the pool's controls, with the holder's probe still
+        parked.
+    """
+    holder, held_probe = park_lock_holder(rig)
+    release, barriers = hold_pool(rig.owned, rig.harness)
+    waiter = start_blocked_waiter(rig)
+    return Staged(holder, held_probe, waiter, release, barriers)
+
+
 def run_knock_on(rig: Rig, dwell: float) -> KnockOn:
-    """Hold the pool, block a waiter on the lock, then release the holder's probe.
+    """Stage the scenario, release the holder's probe and record what follows.
 
     Parameters
     ----------
@@ -322,21 +348,20 @@ def run_knock_on(rig: Rig, dwell: float) -> KnockOn:
     KnockOn
         The observations, taken after the pool has been released and drained.
     """
-    holder, held_probe = park_lock_holder(rig)
-    release, barriers = hold_pool(rig.owned, rig.harness)
-    waiter = start_blocked_waiter(rig)
-    waiter_exit = ExitClock(waiter.process, rig.clock).start()
+    staged = stage_knock_on(rig)
+    waiter_exit = ExitClock(staged.waiter.process, rig.clock).start()
     released_at = rig.clock()
-    rig.gate.release(held_probe)
+    rig.gate.release(staged.held_probe)
+    holder, waiter = staged.holder, staged.waiter
     both_finished = wait_for(
         lambda: holder.process.poll() is not None and waiter.process.poll() is not None,
         dwell,
     )
     pool_status = rig.harness.status()
-    release.touch()
-    results = _drain((holder, waiter), barriers)
+    staged.release.touch()
+    results = _drain((holder, waiter), staged.barriers)
     return KnockOn(
-        held_probe=held_probe,
+        held_probe=staged.held_probe,
         both_finished_while_pool_held=both_finished,
         pool_status=pool_status,
         holder=results[0],

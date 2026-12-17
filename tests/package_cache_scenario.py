@@ -1,7 +1,6 @@
 """Run real Cargo behind the probe gate and report what each probe saw."""
 
 import dataclasses as dc
-import os
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed Cargo argv, no shell.
 import sys
 import typing as typ
@@ -79,24 +78,49 @@ class CargoWorld:
     registry: LoopbackRegistry
     unresolved: Path
     locked: Path
-
-    @property
-    def environment(self) -> dict[str, str]:
-        """A host environment with every inherited compiler override removed."""
-        inherited = {
-            name: value
-            for name, value in os.environ.items()
-            if name not in CLEAN_COMPILER_ENVIRONMENT
-            and name not in INHERITED_CARGO_SETTINGS
-        }
-        return inherited | {
-            "CARGO_HOME": str(self.cargo_home),
-            "CARGO_TARGET_DIR": str(self.root / "target"),
-            "CARGO_TERM_COLOR": "never",
-        }
+    environment: cabc.Mapping[str, str]
+    """The host's environment, minus every inherited compiler and Cargo setting."""
 
 
-def build_world(root: Path, registry: LoopbackRegistry, cargo: Path) -> CargoWorld:
+def world_environment(
+    host: cabc.Mapping[str, str], root: Path, cargo_home: Path
+) -> dict[str, str]:
+    """Derive the environment Cargo runs under from the host's.
+
+    Parameters
+    ----------
+    host : Mapping[str, str]
+        The environment to start from; the caller passes ``os.environ``.
+    root : Path
+        The world's root; the target directory lives under it.
+    cargo_home : Path
+        The isolated Cargo home.
+
+    Returns
+    -------
+    dict[str, str]
+        ``host`` without any compiler override or inherited Cargo setting, and
+        with the isolated Cargo home and target directory set.
+    """
+    inherited = {
+        name: value
+        for name, value in host.items()
+        if name not in CLEAN_COMPILER_ENVIRONMENT
+        and name not in INHERITED_CARGO_SETTINGS
+    }
+    return inherited | {
+        "CARGO_HOME": str(cargo_home),
+        "CARGO_TARGET_DIR": str(root / "target"),
+        "CARGO_TERM_COLOR": "never",
+    }
+
+
+def build_world(
+    root: Path,
+    registry: LoopbackRegistry,
+    cargo: Path,
+    host_environment: cabc.Mapping[str, str],
+) -> CargoWorld:
     """Create an isolated Cargo home and one crate with, one without, a lock file.
 
     Parameters
@@ -107,6 +131,8 @@ def build_world(root: Path, registry: LoopbackRegistry, cargo: Path) -> CargoWor
         The running registry the Cargo home is pointed at.
     cargo : Path
         The Cargo executable used to write the locked crate's ``Cargo.lock``.
+    host_environment : Mapping[str, str]
+        The environment the world's own is derived from.
 
     Returns
     -------
@@ -122,6 +148,7 @@ def build_world(root: Path, registry: LoopbackRegistry, cargo: Path) -> CargoWor
         registry=registry,
         unresolved=registry_project(root / "unresolved", "unresolved"),
         locked=registry_project(root / "locked", "locked"),
+        environment=world_environment(host_environment, root, cargo_home),
     )
     # No compiler wrapper is set, so generating the lock file never reaches the
     # gate or a supervisor: only the scenario's own commands do.

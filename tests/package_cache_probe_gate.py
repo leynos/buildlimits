@@ -8,6 +8,7 @@ printed, without any timing assumption (issue #115).
 """
 
 import dataclasses as dc
+import enum
 import fcntl
 import json
 import os
@@ -68,11 +69,22 @@ class ParkedProbe:
         return "___" in self.argv
 
 
-def flock_is_held(path: Path) -> bool:
-    """Report whether another process holds an exclusive lock on a file.
+class LockState(enum.Enum):
+    """What trying an exclusive lock on a Cargo lock file showed."""
 
-    The check takes and drops the lock without blocking, so call it only while
-    the lock's would-be holder is parked and cannot be racing for it.
+    ABSENT = "absent"
+    """The file does not exist yet, so nothing can hold it."""
+    FREE = "free"
+    """The lock was taken and dropped: no other process held it."""
+    HELD = "held"
+    """Another process holds the lock."""
+
+
+def try_exclusive_flock(path: Path) -> LockState:
+    """Take and drop a non-blocking exclusive lock to see who holds a file.
+
+    The probe briefly takes the lock itself, so call it only while the lock's
+    would-be holder is parked and cannot be racing for it.
 
     Parameters
     ----------
@@ -81,21 +93,32 @@ def flock_is_held(path: Path) -> bool:
 
     Returns
     -------
-    bool
-        ``True`` when a non-blocking exclusive ``flock`` is refused; ``False``
-        when the lock is free or the file does not exist yet.
+    LockState
+        ``HELD`` when the non-blocking ``flock`` is refused, ``FREE`` when it
+        was granted, and ``ABSENT`` when the file does not exist.
     """
     try:
         descriptor = os.open(path, os.O_RDWR)
     except FileNotFoundError:
-        return False
+        return LockState.ABSENT
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        return True
+        return LockState.HELD
     finally:
         os.close(descriptor)
-    return False
+    return LockState.FREE
+
+
+def _is_held(path: Path) -> bool:
+    """Say whether another process holds ``path``; an absent file is not held.
+
+    Returns
+    -------
+    bool
+        ``True`` only when ``try_exclusive_flock`` reports ``HELD``.
+    """
+    return try_exclusive_flock(path) is LockState.HELD
 
 
 class ProbeGate:
@@ -160,10 +183,8 @@ class ProbeGate:
         return ParkedProbe(
             pid=pid,
             argv=tuple(argv),
-            package_cache_held=flock_is_held(cargo_home / ".package-cache"),
-            package_cache_mutate_held=flock_is_held(
-                cargo_home / ".package-cache-mutate"
-            ),
+            package_cache_held=_is_held(cargo_home / ".package-cache"),
+            package_cache_mutate_held=_is_held(cargo_home / ".package-cache-mutate"),
         )
 
     def release(self, probe: ParkedProbe) -> None:

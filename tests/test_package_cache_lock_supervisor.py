@@ -11,6 +11,7 @@ blocks an unrelated second Cargo on the lock, and releases the probe:
 """
 
 import contextlib
+import os
 import shutil
 import sys
 import time
@@ -52,7 +53,7 @@ def _scenario(tmp_path: Path, *, shipped_adapter: bool, dwell: float) -> KnockOn
         owned.callback(harness.close)
         harness.start()
         registry = owned.enter_context(LoopbackRegistry(tmp_path / "registry"))
-        world = build_world(tmp_path / "world", registry, Path(cargo))
+        world = build_world(tmp_path / "world", registry, Path(cargo), os.environ)
         target = (
             harness.adapter
             if shipped_adapter

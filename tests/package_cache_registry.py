@@ -101,28 +101,36 @@ class LoopbackRegistry(contextlib.AbstractContextManager["LoopbackRegistry"]):
     """
 
     def __init__(self, root: Path) -> None:
-        """Write the registry tree and bind its loopback listener."""
-        handler = functools.partial(_QuietHandler, directory=str(root))
-        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        self._server.daemon_threads = True
-        self.port = int(self._server.server_address[1])
-        _write_registry_files(root, self.port)
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        """Remember ``root``; nothing is written or bound until ``__enter__``."""
+        self._root = root
+        self._server: http.server.ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self.port = 0
+        """The loopback port; zero until the registry is entered."""
 
     def __enter__(self) -> typ.Self:
-        """Start serving requests.
+        """Write the registry tree, bind the listener and start serving.
 
         Returns
         -------
         LoopbackRegistry
             This registry, already serving.
         """
+        handler = functools.partial(_QuietHandler, directory=str(self._root))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.daemon_threads = True
+        self._server = server
+        self.port = int(server.server_address[1])
+        _write_registry_files(self._root, self.port)
+        self._thread = threading.Thread(target=server.serve_forever, daemon=True)
         self._thread.start()
         return self
 
     def __exit__(self, *exc_info: object) -> None:
         """Stop serving and release the listening socket and worker threads."""
         del exc_info
+        if self._server is None or self._thread is None:
+            return
         self._server.shutdown()
         self._server.server_close()
         self._thread.join(timeout=SERVER_JOIN_SECONDS)

@@ -9,6 +9,7 @@ stalled build.
 """
 
 import contextlib
+import os
 import shutil
 import time
 import typing as typ
@@ -54,7 +55,7 @@ def cargo_path() -> Path:
 def world(tmp_path: Path, cargo_path: Path) -> cabc.Iterator[CargoWorld]:
     """Provide an isolated Cargo home served by a loopback registry."""
     with LoopbackRegistry(tmp_path / "registry") as registry:
-        yield build_world(tmp_path / "world", registry, cargo_path)
+        yield build_world(tmp_path / "world", registry, cargo_path, os.environ)
 
 
 class _Run(typ.NamedTuple):
