@@ -28,9 +28,9 @@ the prediction benchmark has no labelled data.
 
 The issue proposed reading sccache's per-compile debug log. A verification
 spike on sccache 0.14.0, the version the production host runs, rejected that
-source; the evidence is in D1. This record records the design the user chose
-instead: run the compiler through a thin shim, because sccache itself decides,
-per request, whether a compiler runs.
+source; the evidence is in D1. This record records the design adopted instead:
+run the compiler through a thin shim, because sccache itself decides, per
+request, whether a compiler runs.
 
 ## Decision drivers
 
@@ -232,9 +232,12 @@ at a graceful stop is emitted `unattributed` with `supervisor_stopped`.
 ### D6: the counter window stays as the fallback
 
 A launch that cannot be shimmed enters the window exactly as before, with the
-same reasons. The supervisor counts why a launch fell back
-(`compiler_unresolved`, `compiler_unsupported`, `shim_unavailable`) in a
-bounded map shown by status, so an operator can see why windows still appear.
+same reasons. The supervisor counts why a launch fell back (for example
+`compiler_unsupported`, `proxy_unanswered` and `shim_is_proxy`; the users'
+guide lists them all) in a bounded map shown by status, so an operator can see
+why windows still appear. The adapter forwards why it could not name a compiler
+in `BUILD_LIMITS_COMPILER_UNRESOLVED`, a closed value the supervisor validates
+and strips, and the shim's refusals carry their own closed category.
 
 ### D7: version the store and keep history readable
 

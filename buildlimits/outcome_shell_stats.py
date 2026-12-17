@@ -24,7 +24,7 @@ class OutcomeCounters:
     attributed: int = 0
     labelled: int = 0
     outcomes: int = 0
-    label_fallbacks: dict[str, int] = dc.field(default_factory=dict)
+    label_fallbacks: cabc.Mapping[str, int] = dc.field(default_factory=dict)
     record_omitted: int = 0
     record_omitted_key: int = 0
     record_omitted_label_time: int = 0

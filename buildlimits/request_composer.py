@@ -15,7 +15,11 @@ import shutil
 import typing as typ
 from pathlib import Path
 
-from buildlimits.compiler_resolution import COMPILER_VARIABLE
+from buildlimits.compiler_resolution import (
+    COMPILER_VARIABLE,
+    RESOLUTION_FAILURES,
+    UNRESOLVED_VARIABLE,
+)
 from buildlimits.compiler_shim import MARKER_VARIABLE, ShimError, install_shim
 
 if typ.TYPE_CHECKING:
@@ -143,7 +147,7 @@ def _without_internal_variables(env: cabc.Mapping[str, str]) -> dict[str, str]:
     return {
         name: value
         for name, value in env.items()
-        if name not in {COMPILER_VARIABLE, MARKER_VARIABLE}
+        if name not in {COMPILER_VARIABLE, MARKER_VARIABLE, UNRESOLVED_VARIABLE}
     }
 
 
@@ -181,6 +185,11 @@ class ShimComposer:
         """
         if not argv or Path(argv[0]).name != _WRAPPED_COMPILER:
             return FallbackPlan("compiler_unsupported")
+        # The adapter already tried to name the compiler and says why it could
+        # not; only a closed reason is believed, anything else is ignored.
+        sent_reason = env.get(UNRESOLVED_VARIABLE)
+        if sent_reason in RESOLUTION_FAILURES:
+            return FallbackPlan(sent_reason)
         compiler = locate(argv[0], env)
         if compiler is None:
             return FallbackPlan("compiler_unresolved")
@@ -217,8 +226,8 @@ class ShimComposer:
             return self._fallback(original, clean, decision.reason)
         try:
             shim = install_shim(self._shims, str(decision.compiler))
-        except ShimError:
-            return self._fallback(original, clean, "shim_unavailable")
+        except ShimError as error:
+            return self._fallback(original, clean, error.reason)
         marker = self._marker_source.clear_and_reserve(group_id)
         sent = {**clean, MARKER_VARIABLE: str(marker)}
         return Labelled((str(shim), *original[1:]), sent, shim, marker)

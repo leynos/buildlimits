@@ -18,7 +18,7 @@ import subprocess
 import typing as typ
 from pathlib import Path
 
-from buildlimits.compiler_shim import is_rustup_proxy
+from buildlimits.compiler_shim import ShimError, is_rustup_proxy
 from buildlimits.toolchain_env import toolchain_environment
 
 if typ.TYPE_CHECKING:
@@ -27,16 +27,35 @@ if typ.TYPE_CHECKING:
 COMPILER_VARIABLE = "BUILD_LIMITS_COMPILER"
 """The request-environment variable that carries the resolved compiler."""
 
+UNRESOLVED_VARIABLE = "BUILD_LIMITS_COMPILER_UNRESOLVED"
+"""The request-environment variable that carries why no compiler was named.
+
+Only the closed :data:`ResolutionFailure` values are ever sent or accepted, so
+the supervisor can count the reason without reading anything free-form."""
+
 RESOLUTION_TIMEOUT_SECONDS = 10.0
 
 type Runner = cabc.Callable[..., subprocess.CompletedProcess[str]]
 
 type ResolutionFailure = typ.Literal[
-    "no_compiler", "toolchain_argument", "proxy_unanswered", "proxy_answer_unusable"
+    "no_compiler",
+    "toolchain_argument",
+    "proxy_unanswered",
+    "proxy_answer_unusable",
+    "proxy_check_failed",
 ]
 """Why no concrete compiler could be named: nothing to run, an explicit
-``+toolchain``, a proxy that did not answer, or an answer that is not a usable
-non-proxy compiler."""
+``+toolchain``, a proxy that did not answer, an answer that is not a usable
+non-proxy compiler, or a compiler the file system could not be asked about."""
+
+RESOLUTION_FAILURES = frozenset({
+    "no_compiler",
+    "toolchain_argument",
+    "proxy_unanswered",
+    "proxy_answer_unusable",
+    "proxy_check_failed",
+})
+"""Every value of :data:`ResolutionFailure`, for validating what a request sends."""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -139,7 +158,11 @@ def resolve_compiler_may_start_proxy(
     path = _locate(argv[0], env, cwd) if argv else None
     if path is None:
         return Unresolved("no_compiler")
-    if not is_rustup_proxy(path):
+    try:
+        is_proxy = is_rustup_proxy(path)
+    except ShimError:
+        return Unresolved("proxy_check_failed")
+    if not is_proxy:
         return Resolved(str(path))
     if len(argv) > 1 and argv[1].startswith("+"):
         return Unresolved("toolchain_argument")
@@ -176,7 +199,11 @@ def _ask_proxy(
     candidate = Path(lines[-1].strip()) / "bin" / proxy.name
     if not (candidate.is_file() and _is_executable(candidate)):
         return Unresolved("proxy_answer_unusable")
-    if is_rustup_proxy(candidate):
+    try:
+        is_proxy = is_rustup_proxy(candidate)
+    except ShimError:
+        return Unresolved("proxy_check_failed")
+    if is_proxy:
         return Unresolved("proxy_answer_unusable")
     return Resolved(str(candidate))
 
@@ -222,11 +249,21 @@ def prepare_request_environment(
     dict[str, str]
         A copy of ``env`` with ``BUILD_LIMITS_COMPILER`` set when the concrete
         compiler differs from ``argv[0]``, and the loader path repaired for
-        that compiler as rustup would have repaired it.
+        that compiler as rustup would have repaired it, or with
+        ``BUILD_LIMITS_COMPILER_UNRESOLVED`` set to the closed reason when no
+        compiler could be named.
     """
-    sent = {name: value for name, value in env.items() if name != COMPILER_VARIABLE}
+    sent = {
+        name: value
+        for name, value in env.items()
+        if name not in {COMPILER_VARIABLE, UNRESOLVED_VARIABLE}
+    }
     found = resolve_compiler_may_start_proxy(argv, sent, cwd, run=run)
-    if isinstance(found, Resolved) and found.path != argv[0]:
+    if isinstance(found, Unresolved):
+        # The supervisor counts this reason, so an operator can tell a proxy
+        # that timed out from a missing compiler without reading source.
+        sent[UNRESOLVED_VARIABLE] = found.reason
+    elif found.path != argv[0]:
         sent[COMPILER_VARIABLE] = found.path
         # Rustup prepends the toolchain's lib directory to a poisoned loader
         # path; the shim runs the concrete compiler directly, so it must

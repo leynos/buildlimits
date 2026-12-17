@@ -33,8 +33,31 @@ _DIGEST_LENGTH = 16
 _MODE = 0o755
 
 
+type ShimFailure = typ.Literal[
+    "shim_not_concrete",
+    "shim_is_proxy",
+    "shim_install_failed",
+    "shim_untrusted",
+    "proxy_check_failed",
+]
+"""Why a shim could not be made: the compiler is not an absolute executable, is
+a rustup proxy, could not be installed, did not match the expected script, or
+could not be inspected. A closed set, so a count by reason stays bounded."""
+
+
 class ShimError(Exception):
-    """A shim could not be created or trusted."""
+    """A shim could not be created or trusted, for a closed reason.
+
+    Attributes
+    ----------
+    reason : ShimFailure
+        The category, safe to count and report without paths or process output.
+    """
+
+    def __init__(self, message: str, reason: ShimFailure) -> None:
+        """Keep the human message and the closed reason apart."""
+        super().__init__(message)
+        self.reason: ShimFailure = reason
 
 
 def is_compile_call(arguments: cabc.Sequence[str]) -> bool:
@@ -87,15 +110,32 @@ def is_rustup_proxy(path: str | Path) -> bool:
     Returns
     -------
     bool
-        ``True`` when the compiler is a rustup proxy.
+        ``True`` when the compiler is a rustup proxy. A path with nothing at it
+        is not one.
+
+    Raises
+    ------
+    ShimError
+        With reason ``proxy_check_failed`` when the file system cannot answer,
+        for example because a directory is unreadable. That is not the same
+        as "not a proxy", and a caller must not treat it as one.
+
+    Examples
+    --------
+    >>> is_rustup_proxy("/no/such/dir/rustc")
+    False
     """
     candidate = Path(path)
-    if candidate.resolve().name == "rustup":
-        return True
-    sibling = candidate.parent / "rustup"
-    with contextlib.suppress(OSError):
+    try:
+        if candidate.resolve().name == "rustup":
+            return True
+        sibling = candidate.parent / "rustup"
         return sibling.is_file() and candidate.samefile(sibling)
-    return False
+    except FileNotFoundError, NotADirectoryError:
+        return False
+    except OSError as error:
+        message = f"cannot tell whether the compiler is a rustup proxy: {error}"
+        raise ShimError(message, "proxy_check_failed") from error
 
 
 def shim_script(compiler: str) -> str:
@@ -221,7 +261,7 @@ def install_shim(root: Path, compiler: str) -> Path:
             _link_into_place(path, script)
     except OSError as error:
         message = f"cannot install the compiler shim: {error}"
-        raise ShimError(message) from error
+        raise ShimError(message, "shim_install_failed") from error
     _require_expected(path, script)
     return path
 
@@ -237,13 +277,13 @@ def _require_concrete(compiler: str) -> None:
     path = Path(compiler)
     if not path.is_absolute() or not path.name:
         message = "the compiler must be an absolute path"
-        raise ShimError(message)
+        raise ShimError(message, "shim_not_concrete")
     if not (path.is_file() and os.access(path, os.X_OK)):
         message = "the compiler is not an executable file"
-        raise ShimError(message)
+        raise ShimError(message, "shim_not_concrete")
     if is_rustup_proxy(path):
         message = "a rustup proxy cannot be wrapped: sccache bypasses it"
-        raise ShimError(message)
+        raise ShimError(message, "shim_is_proxy")
 
 
 def _link_into_place(path: Path, script: str) -> None:
@@ -273,7 +313,7 @@ def _require_expected(path: Path, script: str) -> None:
         executable = os.access(path, os.X_OK)
     except (OSError, UnicodeDecodeError) as error:
         message = f"cannot read the compiler shim: {error}"
-        raise ShimError(message) from error
+        raise ShimError(message, "shim_untrusted") from error
     if found != script or not executable:
         message = "an existing compiler shim does not match the expected script"
-        raise ShimError(message)
+        raise ShimError(message, "shim_untrusted")

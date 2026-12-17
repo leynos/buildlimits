@@ -1,5 +1,6 @@
 """Composing a cached request with its shim, and collecting its evidence."""
 
+import typing as typ
 from pathlib import Path
 
 import pytest
@@ -7,7 +8,7 @@ from rustup_proxy_support import make_rustup_proxy
 
 from buildlimits.effects import Exit
 from buildlimits.request_collector import scope_unit
-from buildlimits.request_labels import RequestLabels
+from buildlimits.request_labels import NO_LABELS, RequestLabels
 
 SCRIPT = "#!/bin/sh\nexit 0\n"
 
@@ -93,7 +94,7 @@ def test_a_rustup_proxy_is_never_wrapped(tmp_path: Path) -> None:
     assert not plan.is_labelled, "a proxy is not wrapped"
     assert plan.argv == (str(proxy), "-vV"), "the request is untouched"
     assert "BUILD_LIMITS_REQUEST_MARKER" not in plan.env, "and carries no marker"
-    assert labels.fallbacks == {"shim_unavailable": 1}, labels.fallbacks
+    assert labels.fallbacks == {"shim_is_proxy": 1}, labels.fallbacks
 
 
 @pytest.mark.parametrize(
@@ -130,7 +131,7 @@ def test_a_failed_install_falls_back_instead_of_failing_the_build(
     plan = labels.compose_and_reserve((str(compiler), "-vV"), {}, "g1")
 
     assert not plan.is_labelled, "the request runs unlabelled"
-    assert labels.fallbacks == {"shim_unavailable": 1}, labels.fallbacks
+    assert labels.fallbacks == {"shim_install_failed": 1}, labels.fallbacks
 
 
 def _reported(tmp_path: Path, text: str) -> tuple[RequestLabels, Path]:
@@ -226,3 +227,60 @@ def test_constructing_the_labels_deletes_nothing_until_they_start(
 
     labels.start()
     assert not leftover.exists(), "start-up clears it"
+
+
+def test_the_shared_never_labelling_source_cannot_gather_fallbacks() -> None:
+    """One module-level instance serves every group, so its tally is read-only."""
+    writable = typ.cast("dict[str, int]", NO_LABELS.fallbacks)
+
+    with pytest.raises(TypeError):
+        writable["shim_unavailable"] = 1
+
+    assert not NO_LABELS.fallbacks, "nothing is ever composed, so nothing is counted"
+
+
+def test_a_compiler_that_is_not_executable_is_counted_as_not_concrete(
+    tmp_path: Path,
+) -> None:
+    """The shim's own refusal is reported by category, not as one generic reason."""
+    compiler = _compiler(tmp_path, "stable")
+    compiler.chmod(0o644)
+    labels = _labels(tmp_path)
+
+    plan = labels.compose_and_reserve((str(compiler), "-vV"), {}, "g1")
+
+    assert not plan.is_labelled, "an unusable compiler is not wrapped"
+    assert labels.fallbacks == {"shim_not_concrete": 1}, labels.fallbacks
+
+
+@pytest.mark.parametrize(
+    "reason",
+    ["proxy_unanswered", "proxy_answer_unusable", "toolchain_argument", "no_compiler"],
+)
+def test_the_reason_the_adapter_sent_is_counted_and_never_reaches_the_compiler(
+    tmp_path: Path, reason: str
+) -> None:
+    """A proxy timeout is told apart from a missing compiler, without paths."""
+    compiler = _compiler(tmp_path, "stable")
+    labels = _labels(tmp_path)
+
+    plan = labels.compose_and_reserve(
+        (str(compiler), "-vV"), {"BUILD_LIMITS_COMPILER_UNRESOLVED": reason}, "g1"
+    )
+
+    assert not plan.is_labelled, "the adapter could not name a compiler"
+    assert labels.fallbacks == {reason: 1}, labels.fallbacks
+    assert "BUILD_LIMITS_COMPILER_UNRESOLVED" not in plan.env, "the note is internal"
+
+
+def test_a_reason_that_is_not_in_the_closed_set_is_ignored(tmp_path: Path) -> None:
+    """Free-form text from a caller never becomes a counter key."""
+    compiler = _compiler(tmp_path, "stable")
+    labels = _labels(tmp_path)
+
+    plan = labels.compose_and_reserve(
+        (str(compiler), "-vV"), {"BUILD_LIMITS_COMPILER_UNRESOLVED": "/home/x"}, "g1"
+    )
+
+    assert plan.is_labelled, "an unknown note changes nothing"
+    assert not labels.fallbacks, labels.fallbacks

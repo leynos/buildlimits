@@ -10,6 +10,7 @@ failure falls back to the counter window for that request with a closed reason;
 nothing here can fail a build.
 """
 
+import types
 import typing as typ
 
 from buildlimits.request_collector import MarkerCollector
@@ -28,8 +29,8 @@ class LabelSource(typ.Protocol):
     """What :class:`~buildlimits.groups.Groups` needs from request labelling."""
 
     @property
-    def fallbacks(self) -> dict[str, int]:
-        """Launches left to the counter window, by closed reason."""
+    def fallbacks(self) -> cabc.Mapping[str, int]:
+        """Launches left to the counter window, by closed reason (read-only)."""
         ...
 
     def compose_and_reserve(
@@ -69,8 +70,12 @@ class NoLabels:
     """The label source for every mode that does not label per request."""
 
     def __init__(self) -> None:
-        """Start with no fallbacks, since nothing is ever composed."""
-        self.fallbacks: dict[str, int] = {}
+        """Start with no fallbacks, since nothing is ever composed.
+
+        The one shared instance serves every group, so the empty tally is a
+        read-only view that no caller can use to gather state.
+        """
+        self.fallbacks: cabc.Mapping[str, int] = types.MappingProxyType({})
 
     def compose_and_reserve(  # ruff: ignore[no-self-use] - protocol member.
         self,

@@ -231,4 +231,4 @@ def test_a_rustup_proxy_is_never_wrapped(world: _World, tmp_path: Path) -> None:
 
     assert not plan.is_labelled, "a proxy is left to the counter window"
     assert plan.argv == request.argv, "the argv is untouched"
-    assert world.labels.fallbacks == {"shim_unavailable": 1}, world.labels.fallbacks
+    assert world.labels.fallbacks == {"shim_is_proxy": 1}, world.labels.fallbacks

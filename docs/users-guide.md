@@ -334,8 +334,8 @@ own evidence instead
   Labelled rows carry the attribution `request`.
 - When a request cannot be wrapped (for example `+toolchain` arguments, or a
   compiler that is not `rustc`), it falls back to the counter window for that
-  request. The status line counts these as `window fallbacks`, by reason
-  (`compiler_unresolved`, `compiler_unsupported`, `shim_unavailable`).
+  request. The status line counts these as `window fallbacks`, by reason; see
+  [Why a request fell back](#why-a-request-fell-back).
 
 The status line reports `N labelled of M outcomes`, and the metrics report's
 `cache_outcomes` section carries `labelled` and `label_rate` beside the reason
@@ -348,6 +348,31 @@ readable. Before the first version 6 row, a restart seals an older active file
 in segmented mode and rewrites it in place in unsegmented mode. In segmented
 mode, a file within the segment size whose rows have expired is compacted
 instead, and an oversized file is sealed even then.
+
+### Why a request fell back
+
+The status line's `window fallbacks` clause counts launches that were left to
+the counter window, by a closed reason. None of them fails a build.
+
+| Reason                  | Meaning                                                            |
+| ----------------------- | ------------------------------------------------------------------ |
+| `compiler_unsupported`  | The compiler is not `rustc`, such as `clippy-driver`               |
+| `compiler_unresolved`   | The supervisor could not find the compiler the request names       |
+| `no_compiler`           | The adapter found no compiler to run                               |
+| `toolchain_argument`    | The request names a `+toolchain`, which is not resolved            |
+| `proxy_unanswered`      | A rustup proxy did not answer `--print sysroot` in time, or at all |
+| `proxy_answer_unusable` | The proxy named a toolchain without a usable `rustc`               |
+| `proxy_check_failed`    | The file system could not say whether the compiler is a proxy      |
+| `shim_not_concrete`     | The compiler is not an absolute path to an executable file         |
+| `shim_is_proxy`         | The compiler is a rustup proxy, which sccache would bypass         |
+| `shim_install_failed`   | The shim could not be written under the runtime directory          |
+| `shim_untrusted`        | A shim already there does not match the one this release writes    |
+
+_Table: Fallback reasons._
+
+The counts are cumulative since the supervisor started and appear only in the
+status output. The metrics report is built from stored outcome rows, which do
+not carry them.
 
 The metrics report's `cache_outcomes` section groups observed outcomes and
 attribution, reading failures and skipped readings, store operations, child

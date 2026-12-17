@@ -125,3 +125,24 @@ def test_launch_spec_is_a_pure_builder_of_the_composed_command(
     assert (spec.argv, spec.env) == (command.argv, command.env), "the command is used"
     assert not source.calls, "no shim or marker is reserved by the builder"
     assert _fields(entry) == before, "and the entry is untouched"
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_the_adapters_resolution_note_never_reaches_the_launch_environment(
+    selector: selectors.BaseSelector, *, cached: bool
+) -> None:
+    """The note is for the label source to count, not for the compiler to see."""
+    source = _SpySource(
+        Unlabelled(
+            ("rustc", "-vV"), {"BUILD_LIMITS_COMPILER_UNRESOLVED": "x", "K": "v"}
+        )
+    )
+    entry = launch_pending(
+        ("rustc", "-vV"), {"BUILD_LIMITS_COMPILER_UNRESOLVED": "x", "K": "v"}
+    )
+    entry.group_id = "g7"
+
+    command = compose_launch(_groups(selector, source), entry, cached=cached)
+
+    assert command.env.get("K") == "v", "the rest of the environment is kept"
+    assert "BUILD_LIMITS_COMPILER_UNRESOLVED" not in command.env, command.env

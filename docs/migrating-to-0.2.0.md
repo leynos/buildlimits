@@ -106,8 +106,8 @@ What an operator may notice:
   readers before writers.
 - **Status and metrics.** The status line reports `N labelled of M outcomes`
   and the counts of requests that fell back to the counter window, by reason
-  (`compiler_unresolved`, `compiler_unsupported`, `shim_unavailable`). The
-  metrics report's `cache_outcomes` section gains `labelled` and `label_rate`.
+  (listed in the users' guide under "Why a request fell back"). The metrics
+  report's `cache_outcomes` section gains `labelled` and `label_rate`.
 - **Files.** The supervisor writes a small shell shim per concrete `rustc` under
   `$XDG_RUNTIME_DIR/buildlimits/shims` and one marker file per live group under
   `$XDG_RUNTIME_DIR/buildlimits/markers`, and clears leftover markers at

@@ -271,3 +271,84 @@ def test_resolving_a_proxy_keeps_rustups_loader_path_repair(tmp_path: Path) -> N
     )
 
     assert env["LD_LIBRARY_PATH"] == f"{toolchain / 'lib'}:/poisoned", env
+
+
+def _deny_resolving(self: Path, *_args: object, **_kwargs: object) -> Path:
+    """Fail as an unreadable directory would, for any path."""
+    message = f"permission denied: {self.name}"
+    raise PermissionError(message)
+
+
+def test_a_compiler_the_file_system_cannot_inspect_is_not_taken_as_concrete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An I/O failure is a named reason, never an answer that it is no proxy."""
+    toolchain = _toolchain(tmp_path, "stable")
+    monkeypatch.setattr(Path, "resolve", _deny_resolving)
+
+    found = _resolution().resolve_compiler_may_start_proxy(
+        (str(toolchain / "bin" / "rustc"), "-vV"), {}, str(tmp_path), run=_Runner()
+    )
+
+    assert found == _resolution().Unresolved("proxy_check_failed"), found
+
+
+def test_the_proxy_check_raises_for_io_trouble_but_not_for_a_missing_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing at the path is a definite "no"; an unreadable path is an error."""
+    shim = outcome_module("compiler_shim")
+    assert shim.is_rustup_proxy(tmp_path / "missing" / "rustc") is False, "no file"
+
+    monkeypatch.setattr(Path, "resolve", _deny_resolving)
+    with pytest.raises(shim.ShimError) as raised:
+        shim.is_rustup_proxy(tmp_path / "rustc")
+
+    assert raised.value.reason == "proxy_check_failed", raised.value.reason
+
+
+@pytest.mark.parametrize(
+    ("runner", "reason"),
+    [
+        (_Runner(returncode=1), "proxy_unanswered"),
+        (_Runner(stdout="/no/such/toolchain\n"), "proxy_answer_unusable"),
+    ],
+)
+def test_an_unresolved_request_tells_the_supervisor_why(
+    tmp_path: Path, runner: _Runner, reason: str
+) -> None:
+    """The closed reason travels with the request, so it can be counted."""
+    proxy = _proxy(tmp_path)
+
+    env = _resolution().prepare_request_environment(
+        (str(proxy), "-vV"),
+        {"BUILD_LIMITS_COMPILER_UNRESOLVED": "caller's own note"},
+        str(tmp_path),
+        run=runner,
+    )
+
+    assert env["BUILD_LIMITS_COMPILER_UNRESOLVED"] == reason, env
+    assert "BUILD_LIMITS_COMPILER" not in env, "and no compiler is named"
+
+
+def test_a_resolved_request_carries_no_reason(tmp_path: Path) -> None:
+    """Only a failure leaves a note, and a caller's own note never survives."""
+    toolchain = _toolchain(tmp_path, "stable")
+    compiler = str(toolchain / "bin" / "rustc")
+
+    env = _resolution().prepare_request_environment(
+        (compiler, "-vV"),
+        {"BUILD_LIMITS_COMPILER_UNRESOLVED": "proxy_unanswered"},
+        str(tmp_path),
+        run=_Runner(),
+    )
+
+    assert "BUILD_LIMITS_COMPILER_UNRESOLVED" not in env, env
+
+
+def test_the_failures_a_request_may_send_are_exactly_the_closed_reasons() -> None:
+    """The supervisor accepts a reason only if the resolver can produce it."""
+    resolution = _resolution()
+    declared = frozenset(typ.get_args(resolution.ResolutionFailure.__value__))
+
+    assert declared == resolution.RESOLUTION_FAILURES, "the set and the type agree"
