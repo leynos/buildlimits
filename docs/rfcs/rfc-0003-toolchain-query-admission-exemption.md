@@ -196,13 +196,13 @@ Cargo never holds the lock across a queued real compile.
 ### Package-cache lock span: 11 December 2026
 
 Issue #115 built the controlled scenario that the earlier evidence lacked. It
-ran on a development host (not `rohga`) with Cargo 1.100.1 and rustc stable,
-using a private `CARGO_HOME`, a one-crate sparse registry served on loopback,
-and a `RUSTC_WRAPPER` gate that parks every compiler probe until the test
-releases it. While a probe was parked, the test tried a non-blocking exclusive
-`flock` on `.package-cache` and `.package-cache-mutate`; a refusal means
-another process holds the lock. The gate and the registry make no network
-request beyond loopback.
+ran on a development host with Cargo 1.100.1 and rustc stable, using a private
+`CARGO_HOME`, a one-crate sparse registry served on loopback, and a
+`RUSTC_WRAPPER` gate that parks every compiler probe until the test releases
+it. While a probe was parked, the test tried a non-blocking exclusive `flock` on
+`.package-cache` and `.package-cache-mutate`; a refusal means another process
+holds the lock. The gate and the registry make no network request beyond
+loopback.
 
 The premise holds, in one phase. The earlier attempt did not reach it because
 its project already had a `Cargo.lock`.
