@@ -267,7 +267,11 @@ def _cached_cancel(world: World) -> None:
     )
     kill_group(process)
     process.wait(timeout=30)
-    time.sleep(1.5)
+    # Assert only once the supervisor has handled the death: before that, a held
+    # slot proves nothing, because it has not yet looked at the build.
+    assert wait_for(lambda: bool(world.h.read_metric_events("request_finished"))), (
+        "the supervisor reports the cancelled build as finished"
+    )
 
 
 @then("the server is still compiling")
@@ -290,6 +294,12 @@ def _server_done(world: World) -> None:
     assert wait_for(lambda: world.h.server_children() == 0), (
         "visible compiler processes finish before testing the live-idle token"
     )
+
+
+@then("the idle server returns the slot")
+def _idle_returns_slot(world: World) -> None:
+    """Check that a live idle server's retained token returns to the pool."""
+    assert wait_for(lambda: world.h.status()["held"] == 0), world.h.status()
 
 
 @when("the managed sccache server stops")
