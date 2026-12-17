@@ -60,9 +60,8 @@ def _occupied(world: World, owned: contextlib.ExitStack, mode: str) -> Path:
     """Keep both requests waiting until the status checks have completed."""
     world.harness = Harness(1)
     if mode != "default":
-        with (world.h.runtime / "supervisor.toml").open(
-            "a", encoding="utf-8"
-        ) as config:
+        settings = world.h.runtime / "supervisor.toml"
+        with settings.open("a", encoding="utf-8") as config:
             config.write(f'admission_priority = "{mode}"\n')
     world.h.start()
     release, _barriers = hold_pool(owned, world.h)
@@ -100,11 +99,9 @@ def _status_classes(world: World) -> None:
 
 
 @when("the occupied slot is released")
-def _release_slot(world: World, release: Path) -> None:
-    """Release the barrier and wait for both adapters to finish."""
+def _release_slot(release: Path) -> None:
+    """Release the barrier so the queued compilers can start."""
     release.touch()
-    for process in world.builds:
-        process.wait(timeout=60)
 
 
 @then(parsers.parse("the compilers launch in the order {first} then {second}"))
@@ -130,16 +127,13 @@ def _concurrent(world: World, count: int) -> None:
     log = world.marker("events")
     script = f"echo start >> {log}; sleep 1; echo end >> {log}"
     world.builds = [world.run(script) for _ in range(count)]
-    for process in world.builds:
-        process.wait(timeout=60)
 
 
 @then("every build succeeds")
 def _all_succeed(world: World) -> None:
     """Check that every build exits successfully."""
-    assert [p.returncode for p in world.builds] == [0] * len(world.builds), (
-        "every build exits successfully"
-    )
+    exit_codes = [process.wait(timeout=60) for process in world.builds]
+    assert exit_codes == [0] * len(world.builds), "every build exits successfully"
 
 
 @then(parsers.parse("no more than {limit:d} compilers ever ran at once"))
