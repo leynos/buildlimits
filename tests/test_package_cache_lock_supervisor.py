@@ -13,6 +13,7 @@ blocks an unrelated second Cargo on the lock, and releases the probe:
 import contextlib
 import shutil
 import sys
+import time
 import typing as typ
 from pathlib import Path
 
@@ -57,7 +58,9 @@ def _scenario(tmp_path: Path, *, shipped_adapter: bool, dwell: float) -> KnockOn
             if shipped_adapter
             else install_unexempted_adapter(harness, sys.executable)
         )
-        return run_knock_on(build_rig(owned, harness, world, target), dwell)
+        return run_knock_on(
+            build_rig(owned, harness, world, target, time.monotonic), dwell
+        )
 
 
 @pytest.fixture

@@ -4,7 +4,6 @@ import dataclasses as dc
 import os
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed Cargo argv, no shell.
 import sys
-import time
 import typing as typ
 
 from package_cache_probe_gate import ParkedProbe, ProbeGate
@@ -20,6 +19,9 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import contextlib
     from pathlib import Path
+
+type Clock = cabc.Callable[[], float]
+"""A monotonic clock, in seconds, that the caller supplies."""
 
 RUN_SECONDS = 120
 """Longest a gated Cargo command may run before the scenario gives up."""
@@ -154,11 +156,12 @@ def stderr_text(observed: ObservedProcess) -> str:
     return "".join(line for _, line in list(observed.stderr_lines))
 
 
-def park_probes(
+def park_probes(  # ruff: ignore[too-many-arguments]  # one argument per collaborator and the injected clock; pylint: disable=too-many-arguments
     observed: ObservedProcess,
     gate: ProbeGate,
     cargo_home: Path,
     *,
+    clock: Clock,
     until: cabc.Callable[[ParkedProbe], bool] | None = None,
 ) -> list[ParkedProbe]:
     """Release parked probes in order until the command ends or ``until`` holds.
@@ -171,6 +174,8 @@ def park_probes(
         The gate Cargo's ``RUSTC_WRAPPER`` points at.
     cargo_home : Path
         Cargo home whose lock files are sampled at each probe.
+    clock : Callable[[], float]
+        A monotonic clock, in seconds, that bounds the loop at ``RUN_SECONDS``.
     until : Callable[[ParkedProbe], bool] | None
         Stops the loop *without releasing* the first probe it accepts, so the
         caller can hold that probe parked.
@@ -182,8 +187,8 @@ def park_probes(
         ``until`` stopped the loop.
     """
     probes: list[ParkedProbe] = []
-    deadline = time.monotonic() + RUN_SECONDS
-    while observed.process.poll() is None and time.monotonic() < deadline:
+    deadline = clock() + RUN_SECONDS
+    while observed.process.poll() is None and clock() < deadline:
         probe = gate.wait_for_probe(cargo_home, 0.5)
         if probe is None:
             continue
@@ -238,7 +243,7 @@ def gated_cargo(
     ObservedProcess
         The running command with timestamped stderr.
     """
-    environment = world.environment | {"RUSTC_WRAPPER": str(gate.script)}
+    environment = dict(world.environment) | {"RUSTC_WRAPPER": str(gate.script)}
     environment |= invocation.extra_environment
     return start_cargo(owned, world, environment, invocation)
 

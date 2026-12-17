@@ -10,6 +10,7 @@ stalled build.
 
 import contextlib
 import shutil
+import time
 import typing as typ
 from pathlib import Path
 
@@ -84,7 +85,7 @@ def _run_cargo(world: CargoWorld, cargo_path: Path, name: str, manifest: Path) -
     )
     with contextlib.ExitStack() as owned:
         observed = gated_cargo(owned, world, gate, invocation)
-        probes = park_probes(observed, gate, world.cargo_home)
+        probes = park_probes(observed, gate, world.cargo_home, clock=time.monotonic)
         result = observed.finish(60)
     assert result.status == 0, result.stderr
     return _Run(probes, result.stderr)

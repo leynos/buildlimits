@@ -10,12 +10,12 @@ the pool is still full (issue #115).
 
 import dataclasses as dc
 import threading
-import time
 import typing as typ
 
 from package_cache_scenario import (
     CargoInvocation,
     CargoWorld,
+    Clock,
     make_gate,
     park_probes,
     start_cargo,
@@ -67,6 +67,8 @@ class Rig:
     world: CargoWorld
     gate: ProbeGate
     environment: dict[str, str]
+    clock: Clock
+    """Monotonic seconds; every timing in the scenario reads this one clock."""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -107,16 +109,31 @@ class ExitClock:
     delay. A thread parked in ``wait`` stamps the exit as it happens.
     """
 
-    def __init__(self, process: _Waitable) -> None:
-        """Start waiting for ``process`` to exit."""
+    def __init__(self, process: _Waitable, clock: Clock) -> None:
+        """Hold ``process`` and the ``clock`` that stamps its exit.
+
+        Construction starts nothing; call :meth:`start`.
+        """
+        self._process = process
+        self._clock = clock
         self._ended = 0.0
         self._exited = threading.Event()
-        threading.Thread(target=self._wait, args=(process,), daemon=True).start()
 
-    def _wait(self, process: _Waitable) -> None:
-        """Stamp the monotonic time at which the process exits."""
-        process.wait()
-        self._ended = time.monotonic()
+    def start(self) -> typ.Self:
+        """Park a thread in ``wait`` so the exit is stamped as it happens.
+
+        Returns
+        -------
+        ExitClock
+            This clock, already watching the process.
+        """
+        threading.Thread(target=self._wait, daemon=True).start()
+        return self
+
+    def _wait(self) -> None:
+        """Stamp the clock's time at which the process exits."""
+        self._process.wait()
+        self._ended = self._clock()
         self._exited.set()
 
     def ended_at(self, timeout: float) -> float:
@@ -130,7 +147,7 @@ class ExitClock:
         Returns
         -------
         float
-            The monotonic time stamped when the process exited.
+            The clock's time stamped when the process exited.
 
         Raises
         ------
@@ -165,8 +182,12 @@ def install_unexempted_adapter(harness: Harness, python: str) -> Path:
     return script
 
 
-def build_rig(
-    owned: contextlib.ExitStack, harness: Harness, world: CargoWorld, target: Path
+def build_rig(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # one argument per collaborator the rig wires together; pylint: disable=too-many-arguments,too-many-positional-arguments
+    owned: contextlib.ExitStack,
+    harness: Harness,
+    world: CargoWorld,
+    target: Path,
+    clock: Clock,
 ) -> Rig:
     """Wire Cargo's compiler wrapper to the gate, then to ``target``.
 
@@ -181,6 +202,8 @@ def build_rig(
     target : Path
         The executable each released probe runs: the shipped adapter, or the
         unexempted control.
+    clock : Callable[[], float]
+        A monotonic clock, in seconds, for every timing the scenario takes.
 
     Returns
     -------
@@ -200,7 +223,7 @@ def build_rig(
             },
         )
     )
-    return Rig(owned, harness, world, gate, environment)
+    return Rig(owned, harness, world, gate, environment, clock)
 
 
 def _cargo(
@@ -239,6 +262,7 @@ def park_lock_holder(rig: Rig) -> tuple[ObservedProcess, ParkedProbe]:
         holder,
         rig.gate,
         rig.world.cargo_home,
+        clock=rig.clock,
         until=lambda probe: probe.package_cache_held,
     )
     require(
@@ -301,8 +325,8 @@ def run_knock_on(rig: Rig, dwell: float) -> KnockOn:
     holder, held_probe = park_lock_holder(rig)
     release, barriers = hold_pool(rig.owned, rig.harness)
     waiter = start_blocked_waiter(rig)
-    waiter_exit = ExitClock(waiter.process)
-    released_at = time.monotonic()
+    waiter_exit = ExitClock(waiter.process, rig.clock).start()
+    released_at = rig.clock()
     rig.gate.release(held_probe)
     both_finished = wait_for(
         lambda: holder.process.poll() is not None and waiter.process.poll() is not None,
