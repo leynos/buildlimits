@@ -10,7 +10,9 @@ strip keeps, which probe the gate hands out next, and which probes
 ``park_probes`` releases.
 """
 
+import contextlib
 import dataclasses as dc
+import fcntl
 import json
 import tempfile
 import threading
@@ -20,9 +22,10 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from package_cache_probe_gate import ParkedProbe, ProbeGate
+from package_cache_probe_gate import LockSample, ParkedProbe, ProbeGate, sample_locks
 from package_cache_scenario import (
     INHERITED_CARGO_SETTINGS,
+    SampledProbe,
     park_probes,
     strip_inherited_settings,
 )
@@ -128,6 +131,54 @@ def test_the_strip_keeps_every_name_but_the_hosts_own(
     assert strip_inherited_settings(stripped) == stripped, "stripping is idempotent"
 
 
+LOCK_FILES = (".package-cache", ".package-cache-mutate")
+
+
+def _is_refused(path: Path) -> bool:
+    """Try ``path`` as another process would; report whether it is refused."""
+    with path.open("r+b") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+@pytest.mark.parametrize("held", [(), *((name,) for name in LOCK_FILES), LOCK_FILES])
+@pytest.mark.parametrize("mode", [fcntl.LOCK_SH, fcntl.LOCK_EX], ids=["sh", "ex"])
+def test_sampling_reports_the_locks_and_leaves_them_as_they_were(
+    tmp_path: Path, held: tuple[str, ...], mode: int
+) -> None:
+    """A free lock is free again afterwards, and a held one is still held."""
+    paths = [tmp_path / name for name in LOCK_FILES]
+    for path in paths:
+        path.write_bytes(b"cargo")
+    with contextlib.ExitStack() as holders:
+        for name in held:
+            holder = holders.enter_context((tmp_path / name).open("r+b"))
+            fcntl.flock(holder, mode)
+        before = [path.stat() for path in paths]
+
+        sample = sample_locks(tmp_path)
+
+        assert sample == LockSample(*(name in held for name in LOCK_FILES)), held
+        assert [_is_refused(path) for path in paths] == [
+            name in held for name in LOCK_FILES
+        ], "no lock was kept, and no holder lost one"
+        after = [path.stat() for path in paths]
+        assert [(s.st_ino, s.st_size, s.st_mtime_ns) for s in after] == [
+            (s.st_ino, s.st_size, s.st_mtime_ns) for s in before
+        ], "the lock files themselves were not changed"
+
+
+def test_sampling_does_not_create_missing_lock_files(tmp_path: Path) -> None:
+    """Before Cargo creates its lock files, sampling finds nothing held."""
+    assert sample_locks(tmp_path) == LockSample(
+        package_cache_held=False, package_cache_mutate_held=False
+    ), "an absent file is not held"
+    assert not list(tmp_path.iterdir()), "and it stays absent"
+
+
 _PIDS = st.integers(min_value=1, max_value=2**22)
 _OPERATIONS = st.lists(st.one_of(_PIDS, st.none()), max_size=40)
 
@@ -153,7 +204,7 @@ def test_the_gate_hands_out_the_lowest_unseen_probe_and_never_repeats(
                 )
             elif operation is None:
                 waiting = parked - set(handed)
-                probe = gate.wait_for_probe(root, 0)
+                probe = gate.take_probe(0)
                 assert (probe.pid if probe else None) == min(waiting, default=None), (
                     "the lowest probe that has not been handed out, or none"
                 )
@@ -183,28 +234,42 @@ class _Observed:
 class _ScriptedGate:
     """A gate that replays arrivals and records which probes it was told to run."""
 
-    def __init__(self, arrivals: list[ParkedProbe | None]) -> None:
+    def __init__(self, arrivals: list[SampledProbe | None]) -> None:
         """Replay ``arrivals`` in order; ``None`` is an interval with no probe."""
         self.arrivals = list(arrivals)
         self.released: list[ParkedProbe] = []
+        self._taken: list[SampledProbe] = []
         # Releasing is recording, so the list's own ``append`` is the method.
         self.release = self.released.append
 
-    def wait_for_probe(self, cargo_home: Path, timeout: float) -> ParkedProbe | None:
+    def take_probe(self, timeout: float) -> ParkedProbe | None:
         """Return the next scripted arrival."""
-        del cargo_home, timeout
-        return self.arrivals.pop(0)
+        del timeout
+        arrival = self.arrivals.pop(0)
+        if arrival is None:
+            return None
+        self._taken.append(arrival)
+        return arrival.probe
+
+    def sample(self) -> LockSample:
+        """Return the locks scripted for the probe taken last."""
+        taken = self._taken[-1]
+        assert taken.probe not in self.released, "locks are sampled before release"
+        return taken.locks
 
 
-def _probe(pid: int, *, held: bool) -> ParkedProbe:
+def _probe(pid: int, *, held: bool) -> SampledProbe:
     """Build a parked probe whose lock sample is ``held``.
 
     Returns
     -------
-    ParkedProbe
+    SampledProbe
         A bare ``rustc -vV`` probe.
     """
-    return ParkedProbe(pid, ("rustc", "-vV"), held, package_cache_mutate_held=False)
+    return SampledProbe(
+        ParkedProbe(pid, ("rustc", "-vV")),
+        LockSample(package_cache_held=held, package_cache_mutate_held=False),
+    )
 
 
 _ARRIVALS = st.lists(st.one_of(st.none(), st.booleans()), max_size=20).map(
@@ -217,24 +282,27 @@ _ARRIVALS = st.lists(st.one_of(st.none(), st.booleans()), max_size=20).map(
 
 @given(arrivals=_ARRIVALS, uses_until=st.booleans())
 def test_park_probes_releases_in_arrival_order_and_keeps_the_accepted_one(
-    arrivals: list[ParkedProbe | None], *, uses_until: bool
+    arrivals: list[SampledProbe | None], *, uses_until: bool
 ) -> None:
     """Every probe before the accepted one is released, in order; it is not."""
     gate = _ScriptedGate(arrivals)
     seen = [probe for probe in arrivals if probe is not None]
-    accepted = next((p for p in seen if p.package_cache_held), None)
+    accepted = next((p for p in seen if p.locks.package_cache_held), None)
 
     returned = park_probes(
         typ.cast("typ.Any", _Observed(_RunningCommand(gate))),
         typ.cast("typ.Any", gate),
-        Path(),
+        gate.sample,
         clock=lambda: 0.0,
-        until=(lambda probe: probe.package_cache_held) if uses_until else None,
+        until=(lambda sampled: sampled.locks.package_cache_held)
+        if uses_until
+        else None,
     )
 
     stop = seen.index(accepted) if uses_until and accepted is not None else None
     kept = seen if stop is None else seen[: stop + 1]
     assert returned == kept, "every probe seen, up to and including the accepted one"
-    assert gate.released == (kept if stop is None else seen[:stop]), (
+    expected = kept if stop is None else seen[:stop]
+    assert gate.released == [sampled.probe for sampled in expected], (
         "released in arrival order, and never the probe the caller keeps parked"
     )

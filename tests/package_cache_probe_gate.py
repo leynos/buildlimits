@@ -3,8 +3,8 @@
 Cargo runs its rustc probes (``rustc -vV`` and the ``___`` target-information
 query) through ``RUSTC_WRAPPER``. The gate is that wrapper: it records the probe,
 waits for the test to release it, and only then runs the real command. While a
-probe is parked the test can ask which Cargo locks are held and what Cargo has
-printed, without any timing assumption (issue #115).
+probe is parked the test can sample which Cargo locks are held and read what
+Cargo has printed, without any timing assumption (issue #115).
 """
 
 import dataclasses as dc
@@ -51,12 +51,10 @@ os.execvp(command[0], command)
 
 @dc.dataclass(frozen=True, slots=True)
 class ParkedProbe:
-    """One compiler probe parked at the gate, with the locks seen around it."""
+    """One compiler probe parked at the gate."""
 
     pid: int
     argv: tuple[str, ...]
-    package_cache_held: bool
-    package_cache_mutate_held: bool
 
     @property
     def is_version_query(self) -> bool:
@@ -121,6 +119,37 @@ def _is_held(path: Path) -> bool:
     return try_exclusive_flock(path) is LockState.HELD
 
 
+@dc.dataclass(frozen=True, slots=True)
+class LockSample:
+    """Which of a Cargo home's package-cache locks another process held."""
+
+    package_cache_held: bool
+    package_cache_mutate_held: bool
+
+
+def sample_locks(cargo_home: Path) -> LockSample:
+    """Take and drop each package-cache lock in turn to see whether it is held.
+
+    This is not a passive read: a free lock is briefly taken. Call it only
+    while the Cargo under test is parked at the gate and cannot want the lock.
+
+    Parameters
+    ----------
+    cargo_home : Path
+        The isolated Cargo home whose lock files are tried.
+
+    Returns
+    -------
+    LockSample
+        The locks that were refused. A file that does not exist is not held,
+        and is not created.
+    """
+    return LockSample(
+        package_cache_held=_is_held(cargo_home / ".package-cache"),
+        package_cache_mutate_held=_is_held(cargo_home / ".package-cache-mutate"),
+    )
+
+
 class ProbeGate:
     """A ``RUSTC_WRAPPER`` that parks every probe until the test releases it.
 
@@ -137,7 +166,8 @@ class ProbeGate:
 
         gate = ProbeGate(tmp_path / "gate", sys.executable)
         environment["RUSTC_WRAPPER"] = str(gate.script)
-        probe = gate.wait_for_probe(cargo_home, timeout=30)
+        probe = gate.take_probe(timeout=30)
+        locks = sample_locks(cargo_home)
         gate.release(probe)
     """
 
@@ -156,17 +186,13 @@ class ProbeGate:
         self.script.chmod(0o755)
         self._seen: set[int] = set()
 
-    def wait_for_probe(
-        self,
-        cargo_home: Path,
-        timeout: float,
-    ) -> ParkedProbe | None:
-        """Return the next newly parked probe, with Cargo's locks sampled.
+    def take_probe(self, timeout: float) -> ParkedProbe | None:
+        """Take the next parked probe; no later call returns it again.
+
+        The probe stays parked until :meth:`release`.
 
         Parameters
         ----------
-        cargo_home : Path
-            The isolated Cargo home whose lock files are sampled.
         timeout : float
             How long to wait for a probe to park.
 
@@ -180,19 +206,14 @@ class ProbeGate:
             return None
         self._seen.add(pid)
         argv = json.loads((self._directory / f"{pid}.json").read_text())
-        return ParkedProbe(
-            pid=pid,
-            argv=tuple(argv),
-            package_cache_held=_is_held(cargo_home / ".package-cache"),
-            package_cache_mutate_held=_is_held(cargo_home / ".package-cache-mutate"),
-        )
+        return ParkedProbe(pid=pid, argv=tuple(argv))
 
     def release(self, probe: ParkedProbe) -> None:
         """Let a parked probe run its real command."""
         (self._directory / f"{probe.pid}.go").touch()
 
     def _next_pid_within(self, timeout: float) -> int | None:
-        """Wait for a parked record that has not been returned yet.
+        """Wait for a parked record that has not been taken yet.
 
         Returns
         -------

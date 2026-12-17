@@ -9,8 +9,10 @@ the pool is still full (issue #115).
 """
 
 import dataclasses as dc
+import functools
 import typing as typ
 
+from package_cache_probe_gate import sample_locks
 from package_cache_scenario import (
     TOOLCHAIN_VARIABLE,
     CargoInvocation,
@@ -165,15 +167,15 @@ def park_lock_holder(rig: Rig) -> tuple[ObservedProcess, ParkedProbe]:
     probes = park_probes(
         holder,
         rig.gate,
-        rig.world.cargo_home,
+        functools.partial(sample_locks, rig.world.cargo_home),
         clock=rig.clock,
-        until=lambda probe: probe.package_cache_held,
+        until=lambda sampled: sampled.locks.package_cache_held,
     )
     require(
-        condition=bool(probes) and probes[-1].package_cache_held,
+        condition=bool(probes) and probes[-1].locks.package_cache_held,
         message=f"no probe parked under the lock: {probes}\n{stderr_text(holder)}",
     )
-    return holder, probes[-1]
+    return holder, probes[-1].probe
 
 
 def start_blocked_waiter(rig: Rig) -> ObservedProcess:

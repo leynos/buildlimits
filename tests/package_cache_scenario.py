@@ -5,7 +5,11 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed Cargo ar
 import sys
 import typing as typ
 
-from package_cache_probe_gate import ParkedProbe, ProbeGate
+from package_cache_probe_gate import (
+    LockSample,
+    ParkedProbe,
+    ProbeGate,
+)
 from package_cache_registry import LoopbackRegistry, registry_project
 from rustc_query_host_support import (
     CLEAN_COMPILER_ENVIRONMENT,
@@ -194,15 +198,23 @@ def stderr_text(observed: ObservedProcess) -> str:
     return "".join(line for _, line in list(observed.stderr_lines))
 
 
+@dc.dataclass(frozen=True, slots=True)
+class SampledProbe:
+    """A parked probe and the locks that were held while it was parked."""
+
+    probe: ParkedProbe
+    locks: LockSample
+
+
 def park_probes(  # ruff: ignore[too-many-arguments]  # one argument per collaborator and the injected clock; pylint: disable=too-many-arguments
     observed: ObservedProcess,
     gate: ProbeGate,
-    cargo_home: Path,
+    sample: cabc.Callable[[], LockSample],
     *,
     clock: Clock,
-    until: cabc.Callable[[ParkedProbe], bool] | None = None,
-) -> list[ParkedProbe]:
-    """Release parked probes in order until the command ends or ``until`` holds.
+    until: cabc.Callable[[SampledProbe], bool] | None = None,
+) -> list[SampledProbe]:
+    """Sample and release parked probes until the command ends or ``until`` holds.
 
     Parameters
     ----------
@@ -210,28 +222,29 @@ def park_probes(  # ruff: ignore[too-many-arguments]  # one argument per collabo
         The running Cargo command.
     gate : ProbeGate
         The gate Cargo's ``RUSTC_WRAPPER`` points at.
-    cargo_home : Path
-        Cargo home whose lock files are sampled at each probe.
+    sample : Callable[[], LockSample]
+        Samples Cargo's locks; called once for each probe, while it is parked.
     clock : Callable[[], float]
         A monotonic clock, in seconds, that bounds the loop at ``RUN_SECONDS``.
-    until : Callable[[ParkedProbe], bool] | None
+    until : Callable[[SampledProbe], bool] | None
         Stops the loop *without releasing* the first probe it accepts, so the
         caller can hold that probe parked.
 
     Returns
     -------
-    list[ParkedProbe]
+    list[SampledProbe]
         Every probe seen, in arrival order; the last is unreleased when
         ``until`` stopped the loop.
     """
-    probes: list[ParkedProbe] = []
+    probes: list[SampledProbe] = []
     deadline = clock() + RUN_SECONDS
     while observed.process.poll() is None and clock() < deadline:
-        probe = gate.wait_for_probe(cargo_home, 0.5)
+        probe = gate.take_probe(0.5)
         if probe is None:
             continue
-        probes.append(probe)
-        if until is not None and until(probe):
+        sampled = SampledProbe(probe, sample())
+        probes.append(sampled)
+        if until is not None and until(sampled):
             break
         gate.release(probe)
     return probes
