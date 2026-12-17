@@ -1,6 +1,7 @@
 """Reading, bounding and removing the per-request marker files."""
 
 import functools
+import os
 import typing as typ
 from pathlib import Path
 
@@ -146,6 +147,21 @@ def test_a_compile_beyond_the_bound_is_never_read_as_a_hit(tmp_path: Path) -> No
     _written(markers, "4242-g10", "probe\n" * 100_000 + f"compile {SCOPE}\n")
 
     assert markers.take("4242-g10", SCOPE) == "unreported", "the compile was cut off"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")
+def test_a_marker_the_shim_could_not_have_written_is_never_a_hit(
+    tmp_path: Path,
+) -> None:
+    """Probe lines in a read-only marker may have lost a compile record."""
+    markers = _directory(tmp_path)
+    path = _written(markers, "1-g1", "probe\nprobe\n")
+    path.chmod(0o444)
+
+    assert markers.read("1-g1", SCOPE) == "unreported", "refused, not a hit"
+
+    path.chmod(0o644)
+    assert markers.read("1-g1", SCOPE) == "probes_only", "a writable one is read"
 
 
 def test_the_directory_is_private_and_sweeps_leftovers(tmp_path: Path) -> None:

@@ -11,6 +11,7 @@ import contextlib
 import dataclasses as dc
 import os
 import re
+import stat
 import typing as typ
 
 if typ.TYPE_CHECKING:
@@ -180,16 +181,37 @@ class MarkerDirectory:
         return removed
 
 
+def _is_writable_by_us(status: os.stat_result) -> bool:
+    """Say whether the shim could have recorded in this marker.
+
+    A marker the supervisor's own user cannot write, or that another user owns,
+    may have refused the shim's compile record, so what it holds proves nothing.
+
+    Returns
+    -------
+    bool
+        ``True`` for a regular file this user owns and may write.
+    """
+    return (
+        stat.S_ISREG(status.st_mode)
+        and status.st_uid == os.geteuid()
+        and bool(status.st_mode & stat.S_IWUSR)
+    )
+
+
 def _read_bounded(path: Path) -> str | None:
     """Read at most the marker bound, refusing a symbolic link.
 
     Returns
     -------
     str | None
-        The text, or ``None`` when the file was longer than the bound.
+        The text, or ``None`` when the file was longer than the bound or is not
+        one the shim could have written.
     """
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(descriptor, "rb") as handle:
+        if not _is_writable_by_us(os.fstat(handle.fileno())):
+            return None
         data = handle.read(MAX_MARKER_BYTES + 1)
     if len(data) > MAX_MARKER_BYTES:
         return None
