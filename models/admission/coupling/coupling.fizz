@@ -28,6 +28,14 @@
 # is the state it lives in. No W1 property reads its position, which is why the
 # coupling model is still small enough to check.
 #
+# Selection and priority (issue #109, ADR 017). By default the tracked request
+# stays first-in, first-out within its class, which W2's liveness judgement
+# needs. `head-free-selection` lifts that (`TRACKED_FIFO = False`) so either
+# class may be granted at every arrival; any deterministic selection policy,
+# `admission_priority` included, refines that choice, so S1, S2 and L4a, which
+# hold there, carry over to it. Liveness does not carry over by refinement and
+# is not claimed there; ordinary-request progress is the priority model's L2.
+#
 # A nondeterministic branch inside one fair action does not guarantee progress,
 # so the progress this model assumes is carried by separate fair actions: one
 # per leader class, and one tick.
@@ -55,6 +63,14 @@ MANAGER_LIMITS = 1
 CACHED_GUARD = True
 MANAGER_GUARD = True
 
+# The tracked request is kept first-in, first-out among its own class, which is
+# what W2's liveness judgement needs. When False, either class may be granted at
+# every arrival, including ahead of the tracked request: the free selection that
+# any deterministic policy (`admission_priority = "gating"` among them) refines.
+# Only `head-free-selection` lifts it, and only the safety properties are
+# claimed there. See ADR 017.
+TRACKED_FIFO = True
+
 action Init:
   # Two tokens are free and one is retained by the initial starvation, which
   # is the state an incident begins in.
@@ -73,6 +89,9 @@ action Init:
   tracked_request = "none"
   tracked_ahead = 0
   tracked_cacheable = False
+  # Probe: a request of the other class was granted while the tracked request
+  # waited at the head. Only free selection can set it.
+  tracked_bypassed = False
   # The coarse transaction premise: a stop has been taken, and whether the
   # manager was unreadable at that instant. The snapshot is taken once,
   # because S1 is about the moment of issuance; a later fault is another event.
@@ -134,7 +153,8 @@ atomic fair action TokenArrivesCacheable:  # fairness: F5
   # token is free. Either class may be at the head unless the tracked request
   # is, which is the one position the state records.
   require (token_requested and free > 0 and q_cacheable > 0
-           and (tracked_request != "waiting"
+           and (not TRACKED_FIFO
+                or tracked_request != "waiting"
                 or tracked_ahead > 0
                 or tracked_cacheable))
   q_cacheable = q_cacheable - 1
@@ -147,7 +167,12 @@ atomic fair action TokenArrivesCacheable:  # fairness: F5
   else:
     running_uncached = running_uncached + 1
   if tracked_request == "waiting" and tracked_ahead == 0:
-    tracked_request = "admitted"
+    # With the guard in force only the tracked request's own class reaches
+    # here; under free selection the other class may pass it.
+    if tracked_cacheable:
+      tracked_request = "admitted"
+    else:
+      tracked_bypassed = True
   elif tracked_request == "waiting":
     tracked_ahead = tracked_ahead - 1
   # `_demand` asks again if anything still waits.
@@ -158,14 +183,18 @@ atomic fair action TokenArrivesUncached:  # fairness: F5
   # maps: buildlimits.effects.Launch
   # maps: buildlimits.effects.RequestToken
   require (token_requested and free > 0 and q_uncached > 0
-           and (tracked_request != "waiting"
+           and (not TRACKED_FIFO
+                or tracked_request != "waiting"
                 or tracked_ahead > 0
                 or not tracked_cacheable))
   q_uncached = q_uncached - 1
   free = free - 1
   running_uncached = running_uncached + 1
   if tracked_request == "waiting" and tracked_ahead == 0:
-    tracked_request = "admitted"
+    if not tracked_cacheable:
+      tracked_request = "admitted"
+    else:
+      tracked_bypassed = True
   elif tracked_request == "waiting":
     tracked_ahead = tracked_ahead - 1
   token_requested = q_cacheable + q_uncached > 0
@@ -381,3 +410,8 @@ exists assertion StopTakenProbe:
 exists assertion RefusalTaken:
   # L4a is about refusals; a pass where none was offered would be vacuous.
   return refusals > 0
+
+exists assertion TrackedBypassed:
+  # Evidence for `head-free-selection`: a request of the other class really was
+  # granted ahead of the tracked one. With the guard in force it is unreachable.
+  return tracked_bypassed

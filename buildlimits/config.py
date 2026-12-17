@@ -1,13 +1,8 @@
 """Supervisor configuration and the runtime paths the adapters share.
 
-The supervisor reads ``~/.config/buildlimits/supervisor.toml``, which the
-provisioning role writes. Every key is optional, so an unconfigured
-supervisor uses the defaults below. The adapters read nothing but the
-environment: ``BUILD_LIMITS_SOCKET`` overrides the supervisor socket, and
-``BUILD_LIMITS_HEARTBEAT_SECS`` the heartbeat interval.
-
-Sockets live under ``$XDG_RUNTIME_DIR`` because Unix socket paths are limited
-to about 108 bytes.
+The role writes optional settings to ``~/.config/buildlimits/supervisor.toml``.
+Adapters read only ``BUILD_LIMITS_SOCKET`` and ``BUILD_LIMITS_HEARTBEAT_SECS``.
+Sockets live under ``$XDG_RUNTIME_DIR`` to fit the Unix path limit.
 """
 
 import dataclasses as dc
@@ -16,7 +11,14 @@ import tomllib
 import typing as typ
 from pathlib import Path
 
-from buildlimits import cache_modes, config_retention, config_values
+from buildlimits import (
+    cache_modes,
+    config_mode_keys,
+    config_priority,
+    config_retention,
+    config_values,
+    oom_rank,
+)
 from buildlimits.outcome_retention import (
     DEFAULT_HEADROOM_BYTES,
     DEFAULT_MAX_AGE_DAYS,
@@ -26,10 +28,8 @@ from buildlimits.outcome_retention import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-# Derived rather than restated: ``cache_modes.MODES`` is the only place a mode
-# string is read, so a mode accepted here but missing there -- which would pass
-# validation and then compose no backend at all -- cannot be introduced.
-# ``direct`` leads, then the caching modes in the order the table declares them.
+# Keep direct first and derive cache modes from the backend registry so
+# validation cannot accept a mode that has no backend.
 CACHE_MODES: tuple[str, ...] = (
     "direct",
     *(mode for mode in cache_modes.MODES if mode != "direct"),
@@ -45,15 +45,6 @@ _CACHE_MODE_ERROR = f"cache_mode must be one of {', '.join(CACHE_MODES)}"
 # starts a second one inside the group's scope. Requiring the socket to be
 # written down makes the probed daemon the one every group runs against.
 _KACHE_SOCKET_ERROR = "kache_socket must be set when cache_mode is 'kache'"
-
-# Settings that only mean something in one cache mode. ``cache_recovery`` is
-# deliberately absent: ``starved`` is the default, so rejecting it in kache
-# mode would make the default configuration invalid on every kache host. It
-# stays accepted and inert instead; see ADR 006.
-_MODE_KEYS: dict[str, frozenset[str]] = {
-    "sccache": frozenset({"sccache_executable", "sccache_unit", "sccache_socket"}),
-    "kache": frozenset({"kache_executable", "kache_socket", "kache_cache_dir"}),
-}
 
 
 class ConfigError(Exception):
@@ -146,6 +137,12 @@ class SupervisorConfig:
         the retained byte budget.
     cache_outcomes_archive_preset : int
         XZ compression preset from 0 (fastest) to 9 (smallest).
+    admission_priority : str
+        ``off`` for first-in, first-out admission, or ``gating`` to let
+        proc-macro and build-script compiles overtake ordinary ones (ADR 017).
+    priority_max_bypass : int
+        How many times a request may be overtaken before it is protected;
+        inert while ``admission_priority`` is ``off``.
     recovery_marker : Path
         The restart barrier. The managed service refuses to start while this
         path exists, so recovery cannot leave the cache running with its
@@ -157,6 +154,11 @@ class SupervisorConfig:
         admitted group as ``KACHE_SOCKET_PATH``. Validation requires it when
         ``cache_mode`` is ``kache``; ``None`` is valid only in the other
         modes, where the key is inert.
+    compiler_oom_score_adj : int
+        The ``oom_score_adj`` each admitted compile is raised to, so the
+        kernel's OOM killer prefers it to the supervisor and the cache server.
+        A score at or below the supervisor's own changes nothing, because a
+        score is only ever raised.
     kache_cache_dir : Path or None
         The kache store health checks, exported to every admitted group as
         ``KACHE_CACHE_DIR``. ``None`` leaves the check to kache's own
@@ -187,6 +189,8 @@ class SupervisorConfig:
     cache_outcomes_max_records: int = 0
     cache_outcomes_archive_headroom_bytes: int = DEFAULT_HEADROOM_BYTES
     cache_outcomes_archive_preset: int = 6
+    admission_priority: str = "off"
+    priority_max_bypass: int = config_priority.DEFAULT_MAX_BYPASS
     recovery_marker: Path = dc.field(
         default_factory=lambda: runtime_dir() / "cache-recovery"
     )
@@ -198,6 +202,7 @@ class SupervisorConfig:
     # None means "kache's own store"; health cannot check it, so a host that
     # moves the store between filesystems must name it here.
     kache_cache_dir: Path | None = None
+    compiler_oom_score_adj: int = oom_rank.DEFAULT_SCORE
 
 
 def load(path: Path | None, *, header_floor: int | None = None) -> SupervisorConfig:
@@ -254,6 +259,32 @@ def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:
     ConfigError
         If a key is unknown or has the wrong type.
     """
+    values = _typed_settings(raw)
+    mode_error = config_mode_keys.foreign_key_error(values)
+    if mode_error is not None:
+        raise ConfigError(mode_error)
+    # Each supplied value has been converted to its field's declared type.
+    return SupervisorConfig(**typ.cast("dict[str, typ.Any]", values))
+
+
+def _typed_settings(raw: cabc.Mapping[str, object]) -> dict[str, object]:
+    """Convert explicit TOML settings before applying cross-field rules.
+
+    Returns
+    -------
+    dict[str, object]
+        Only supplied fields, so mode checks can distinguish omitted defaults.
+
+    Raises
+    ------
+    ConfigError
+        If a key is unknown or has the wrong type.
+
+    Examples
+    --------
+    >>> _typed_settings({"slots": 2})
+    {'slots': 2}
+    """
     fields = {field.name: field for field in dc.fields(SupervisorConfig)}
     values: dict[str, object] = {}
     for key, value in raw.items():
@@ -265,51 +296,7 @@ def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:
             msg = f"setting {key!r} has the wrong type"
             raise ConfigError(msg)
         values[key] = converted
-    _reject_foreign_keys(values)
-    # _coerce has converted each value to its field's declared type.
-    return SupervisorConfig(**typ.cast("dict[str, typ.Any]", values))
-
-
-def _reject_foreign_keys(values: cabc.Mapping[str, object]) -> None:
-    """Reject a written setting that the chosen cache mode cannot use.
-
-    Every key is optional, so what is invalid is decided by the keys the
-    operator actually wrote, not by a difference from the defaults. A key that
-    would look accepted and then do nothing is worse than an error: it hides a
-    mode that was not the one intended.
-
-    Only a clash between two cache backends is an error. ``direct`` names no
-    backend, so it owns no keys and a backend's settings are merely inert
-    there, as ``sccache_socket`` has always been.
-
-    Parameters
-    ----------
-    values : Mapping[str, object]
-        The converted settings, keyed as written in the document.
-
-    Raises
-    ------
-    ConfigError
-        If one backend's setting was written while another backend is
-        selected.
-    """
-    retention_error = config_retention.reject_written_keys(values)
-    if retention_error is not None:
-        raise ConfigError(retention_error)
-    mode = values.get("cache_mode", "sccache")
-    if mode not in _MODE_KEYS:
-        # ``validate`` owns an unknown mode's message, and ``direct`` owns no
-        # keys to clash with.
-        return
-    for owner, keys in _MODE_KEYS.items():
-        if owner == mode:
-            continue
-        for key in keys & values.keys():
-            msg = (
-                f"setting {key!r} is only valid when cache_mode is "
-                f"{owner!r}, not {mode!r}"
-            )
-            raise ConfigError(msg)
+    return values
 
 
 def validate(
@@ -387,11 +374,23 @@ def _range_rules(
             'cache_outcomes="record" requires cache_mode="sccache"',
         ),
         *config_retention.retention_rules(header_floor),
+        *config_priority.priority_rules(),
         (
             lambda config: (
                 min(config.cancel_grace_seconds, config.drain_timeout_seconds) > 0
             ),
             "grace and drain timeouts must be positive",
+        ),
+        (
+            lambda config: (
+                oom_rank.MIN_SCORE
+                <= config.compiler_oom_score_adj
+                <= oom_rank.MAX_SCORE
+            ),
+            (
+                "compiler_oom_score_adj must be between "
+                f"{oom_rank.MIN_SCORE} and {oom_rank.MAX_SCORE}"
+            ),
         ),
         (
             lambda config: config.compilers_slice.endswith(".slice"),

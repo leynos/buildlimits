@@ -73,6 +73,7 @@ class HarnessOptions:
 
     cache_recovery: str = "starved"
     cache_outcomes: str = "off"
+    compiler_oom_score_adj: int | None = None
 
 
 _DEFAULT_HARNESS_OPTIONS = HarnessOptions()
@@ -135,6 +136,7 @@ class Harness(
         self.nofile = nofile
         self.cache_recovery = options.cache_recovery
         self.cache_outcomes = options.cache_outcomes
+        self.compiler_oom_score_adj = options.compiler_oom_score_adj
         self.placement = Placement(self.parent_slice, nofile)
         self.cached_units: CachedUnits | None = None
         # Test seams for the cached supervisor unit: a directory of command

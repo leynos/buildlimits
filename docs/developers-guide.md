@@ -38,25 +38,25 @@ Run `make markdownlint` and `make nixie` after documentation changes, and
 `make audit` for the dependency vulnerability check. Narrower targets are for
 investigating a specific failure; reconcile with `make all` before committing.
 
-| Target                       | What it runs                                                                                      |
-| ---------------------------- | ------------------------------------------------------------------------------------------------- |
-| `make check-lock`            | `uv lock --check` before the mutable dependency sync                                              |
-| `make build`                 | `uv sync --group dev` into `.venv`                                                                |
-| `make check-fmt`             | Ruff 0.16.8 format check and mdtablefix 0.6.1 table check                                         |
-| `make fmt`                   | Applies Ruff formatting, import sorting and Markdown table fixes                                  |
-| `make lint`                  | Ruff, Interrogate (100%), Pylint and DF12 lints, Ambrleaks, Skylos, Vulture, duplication, actions |
-| `make typecheck`             | `ty` 0.0.89 against the project interpreter (`--python .venv`)                                    |
-| `make test`                  | pytest under xdist over `tests/` and the package's doctests                                       |
-| `make test-systemd-user`     | The host acceptance scenarios marked `systemd_user`; see §11.4                                    |
-| `make test-sccache-host`     | Opt-in real-binary and outcome latency checks; see §11.4                                          |
-| `make test-kache-host`       | Opt-in health and cacheable-compilation checks against a real kache; see §11.4                    |
-| `make fizzbee`               | Installs the pinned FizzBee checker into the shared XDG cache; a second run is a no-op            |
-| `make model-fidelity`        | Both drift reports and `tests/test_model_drift.py`; cheap, and run on every pull request          |
-| `make model-check`           | Both W1 matrices at the plan's bounds, then the `fizzbee`-marked judgement; nightly only          |
-| `make spelling`              | The shared en-GB-oxendict `typos-config-builder` gate                                             |
-| `make predict-dataset`       | Snapshots this host's recorded cache outcomes into `build/predict/history.jsonl`                  |
-| `make predict-benchmark`     | Compares the cache-hit predictors over that snapshot; see §2.2                                    |
-| `make outcome-archive-bench` | Measures archiving one segment and prints a JSON report; see §9.1                                 |
+| Target                       | What it runs                                                                                        |
+| ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| `make check-lock`            | `uv lock --check` before the mutable dependency sync                                                |
+| `make build`                 | `uv sync --group dev` into `.venv`                                                                  |
+| `make check-fmt`             | Ruff 0.16.8 format check and mdtablefix 0.6.1 table check                                           |
+| `make fmt`                   | Applies Ruff formatting, import sorting and Markdown table fixes                                    |
+| `make lint`                  | Ruff, Interrogate (100%), Pylint and DF12 lints, Ambrleaks, Skylos, Vulture, duplication, actions   |
+| `make typecheck`             | `ty` 0.0.89 against the project interpreter (`--python .venv`)                                      |
+| `make test`                  | pytest under xdist over `tests/` and the package's doctests                                         |
+| `make test-systemd-user`     | The host acceptance scenarios marked `systemd_user`; see §11.4                                      |
+| `make test-sccache-host`     | Opt-in real-binary and outcome latency checks; see §11.4                                            |
+| `make test-kache-host`       | Opt-in health and cacheable-compilation checks against a real kache; see §11.4                      |
+| `make fizzbee`               | Installs the pinned FizzBee checker into the shared XDG cache; a second run is a no-op              |
+| `make model-fidelity`        | All three model drift reports and `tests/test_model_drift.py`; cheap, and run on every pull request |
+| `make model-check`           | All three W1 matrices at the plan's bounds, then the `fizzbee`-marked judgement; nightly only       |
+| `make spelling`              | The shared en-GB-oxendict `typos-config-builder` gate                                               |
+| `make predict-dataset`       | Snapshots this host's recorded cache outcomes into `build/predict/history.jsonl`                    |
+| `make predict-benchmark`     | Compares the cache-hit predictors over that snapshot; see §2.2                                      |
+| `make outcome-archive-bench` | Measures archiving one segment and prints a JSON report; see §9.1                                   |
 
 _Table 1: Make targets and the gates behind them._
 
@@ -368,6 +368,12 @@ Each module owns one decision. This table is the single module inventory.
 | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `admission`, `effects`                                                             | Pure state machine: queue, tokens, draining                                                                                                                                                                                                                                                                                                       |
 | `admission`, `effects`                                                             | Pure state machine: queue, tokens, draining                                                                                                                                                                                                                                                                                                       |
+| `admission_selection`                                                              | Pure selection of the next queued request, respecting preferred requests and the bypass bound                                                                                                                                                                                                                                                     |
+| `priority_outputs`                                                                 | Check all declared probe destinations against the supplied output directory using lexical path normalization                                                                                                                                                                                                                                      |
+| `priority_policy`                                                                  | Combine immutable `CompileFacts` into a `PriorityClass` without reading compiler arguments, environment variables or paths                                                                                                                                                                                                                        |
+| `priority_class`                                                                   | Translate compiler arguments and environment into `CompileFacts` for `priority_policy.decide`                                                                                                                                                                                                                                                     |
+| `config_priority`                                                                  | Validation and effective bypass bound for the admission-priority settings                                                                                                                                                                                                                                                                         |
+| `supervisor_accept`                                                                | Uses supplied read and pause callbacks with `Admission`; submits a pending entry with `preferred=entry.is_gating` and returns effects for `Supervisor` to apply                                                                                                                                                                                   |
 | `admission_state`                                                                  | Group lifecycle values; the identifier-free `Counts` snapshot and the `Gauges` read-only views                                                                                                                                                                                                                                                    |
 | `supervisor`                                                                       | Event loop that carries out admission's effects                                                                                                                                                                                                                                                                                                   |
 | `supervisor_polling`                                                               | Poll cadence and ordered server, pool and cache checks; no token-release decisions                                                                                                                                                                                                                                                                |
@@ -386,6 +392,7 @@ Each module owns one decision. This table is the single module inventory.
 | `groups`, `group_drain`, `group_recovery`                                          | Compiler scopes; terminate, escalate and empty checks; consumed-exit recovery                                                                                                                                                                                                                                                                     |
 | `supervisor_placement`                                                             | Admitted compiler placement, terminal scope outcome and stop-mode classification                                                                                                                                                                                                                                                                  |
 | `launch`, `launch_setup`                                                           | Held launch child and bounded setup diagnostics                                                                                                                                                                                                                                                                                                   |
+| `oom_rank`                                                                         | `raise_score` and `OomRanker`: raise a held launch child's `oom_score_adj` before release, never lowering it and journalling a failure once; ADR 016                                                                                                                                                                                              |
 | `relocation`, `descriptors`                                                        | Pure descriptor placement planner; inherited-descriptor cleanup and plan execution                                                                                                                                                                                                                                                                |
 | `attributes`                                                                       | The caller's umask, niceness and resource limits                                                                                                                                                                                                                                                                                                  |
 | `pool`                                                                             | The token device, read on a thread of its own                                                                                                                                                                                                                                                                                                     |
@@ -428,6 +435,7 @@ Each module owns one decision. This table is the single module inventory.
 | `toolchain_env`                                                                    | Filesystem-only compiler lookup, loader-path repair and public `locate_executable` helper                                                                                                                                                                                                                                                         |
 | `rustc_query`, `rustc_query_grammar`, `rustc_query_workspace`, `rustc_cargo_probe` | Public dispatch and normalization; rustc argument grammar; wrapper identity; Cargo stdin grammar                                                                                                                                                                                                                                                  |
 | `service`, `service_readiness`, `config`                                           | The supervisor entry point, `READY=1` and `STATUS=` notifications, and settings                                                                                                                                                                                                                                                                   |
+| `config_mode_keys`                                                                 | `foreign_key_error(values)`: the written-key rule for settings that only mean something under one cache mode or recording state; `config.from_mapping` runs it before range validation and raises `ConfigError` with the message it returns                                                                                                       |
 | `config_retention`                                                                 | Retention settings, the `RetentionRule` alias and `retention_rules(header_floor)`; the old module-level `RETENTION_RULES` tuple is gone                                                                                                                                                                                                           |
 | `config_values`                                                                    | Type coercion from parsed TOML values to supervisor field types                                                                                                                                                                                                                                                                                   |
 | `status`, `status_client`, `status_render`, `status_cli`                           | The status document, its transport, rendering and command                                                                                                                                                                                                                                                                                         |
@@ -438,6 +446,7 @@ Each module owns one decision. This table is the single module inventory.
 | `document_cli`                                                                     | Shared raw `--json` parser for status and recovery document commands                                                                                                                                                                                                                                                                              |
 | `recover_client`, `recover_cli`                                                    | The recovery request and the `build-limits-recover` command                                                                                                                                                                                                                                                                                       |
 | `metrics*`, `journal`, `journal_native`                                            | Metric vocabulary, periodic gauge accumulator, native journal queries and reports                                                                                                                                                                                                                                                                 |
+| `metrics_priority_report`                                                          | Finished request counts and wait percentiles grouped by priority class, when the window includes classified requests                                                                                                                                                                                                                              |
 | `journal_policy`                                                                   | Which supervisor lines are written, and at which syslog priority                                                                                                                                                                                                                                                                                  |
 | `outcome_vocabulary`                                                               | Closed cache-outcome and reading-reason vocabularies                                                                                                                                                                                                                                                                                              |
 | `outcome_stats`                                                                    | Pure parsing of supported sccache statistics into validated counters                                                                                                                                                                                                                                                                              |
@@ -595,6 +604,20 @@ status redaction or error-reporting helper.
 mechanism. Its live query pipe uses the reserve in
 `descriptor_budget.DESCRIPTOR_RESERVE`.
 
+`config_mode_keys` holds the one configuration rule that depends on which keys
+the operator wrote rather than on the values the supervisor ended up with.
+`config.py` keeps the range checks over a finished configuration and sits at
+the module-size ceiling, so the written-key rule lives beside it and returns
+its message instead of raising. `foreign_key_error` first delegates the
+retention and recording checks to `config_retention.reject_written_keys`. It
+then looks at the cache mode: an unknown mode and `direct` yield no error here
+(the mode validator owns the unknown mode's message, and `direct` owns no keys
+to clash with). For `sccache` and `kache` it returns an error naming a written
+key that belongs to the other backend and the mode that key requires.
+`config.from_mapping` calls it before range validation and turns a message into
+a `ConfigError`. Add a setting that only one cache mode can use to `_MODE_KEYS`
+there, not to `config.py`.
+
 ## 5. Admission core
 
 `Admission` holds the queue, the admitted `Group` records and the flags
@@ -628,14 +651,61 @@ in the order the caller must carry them out:
 
 `Admission.counts()`, `tokens_held()` and the `admitting` and `winding_down`
 views come from the `Gauges` mixin in `admission_state`, which keeps the
-read-only accessors out of the decision logic. `counts()` returns a frozen
-`Counts` snapshot without identifiers. `tests/test_admission.py` drives the
-core with a Hypothesis `RuleBasedStateMachine` against a model pool and a model
-server, checking token conservation, that waiting requests hold nothing, that
-tokens return only after emptiness, that server work never exceeds cached
-tokens, and that nothing launches while unhealthy. The same module pins the
-import boundary: `admission`, `effects` and `attributes` import no wire,
-framing, reply or request module.
+read-only accessors out of the decision logic. Only `Admission` owns the
+outstanding token request, decides demand and builds queue notifications.
+`counts()` returns a frozen `Counts` snapshot without identifiers.
+`tests/test_admission.py` drives the core with a Hypothesis
+`RuleBasedStateMachine` against a model pool and a model server, checking token
+conservation, that waiting requests hold nothing, that tokens return only after
+emptiness, that server work never exceeds cached tokens, and that nothing
+launches while unhealthy. The same module pins the import boundary: `admission`,
+`effects` and `attributes` import no wire, framing, reply or request module.
+
+### 5.1. Queue order and priority
+
+`admission_selection` owns who takes the next token. `choose` is a pure
+function of the queue, the preferred set and the bypass counts; `Priority`
+holds that state, and `Admission.token_arrived` asks `Priority.take` instead of
+popping the head. With `max_bypass = 0`, the default, it always pops the head,
+so queue order is unchanged. Otherwise the oldest preferred request is promoted
+only when every request ahead of it has been overtaken fewer than `max_bypass`
+times, and each overtaken request's count rises by one. A request at the bound
+therefore stops all later promotion, which gives RFC 0002's Q3 and RFC 0001's
+L2; ADR 017 has the induction.
+
+`buildlimits.priority_class.classify` translates the wire values `argv`, `env`
+and `cwd` into immutable `priority_policy.CompileFacts`. Unreadable arguments
+yield no positive evidence. Only `priority_policy.decide` combines these facts
+to identify proc-macros, build-script binaries and confined stdin probes. Other
+request adapters can reuse this rule without parsing rustc flags. `Pending`
+classifies once when it is recorded, so the class is always available to
+metrics and status, and `supervisor_accept` passes it to
+`Admission.submit(preferred=...)`. `config_priority` derives the bound from
+`admission_priority` and `priority_max_bypass`. Recording never reads back into
+admission: the only path from a class to the queue is the `preferred` flag. Any
+later producer of that flag, such as the timed-build class of issue 71, reuses
+`Priority` and its proof; see section 11.6 for the model.
+
+These helpers stay private to their callers. `config._typed_settings` converts
+only supplied keys before mode validation. `Supervisor._cache_wiring` shares
+the selected adapters between the watch and recovery. The status builder
+`_admission_document` combines readiness counts and the queue class split.
+
+`rustc_options.VALUE_OPTIONS` records the operand boundaries shared by the
+priority classifier and outcome key normalization. Each consumer owns its own
+semantics. A probe requires a single stdin input after consuming option values,
+so a search path such as `-L -` cannot supply that input. Unrecognized options
+leave the request ordinary. Repeating `--crate-name`, `--out-dir` or `-o` also
+makes the entire request ordinary, even for a proc-macro. Both `--crate-type`
+and `--emit` may repeat.
+
+The status builder counts classes from the same queue rows it displays. For
+stdin feature probes, `priority_outputs.confined_outputs` checks the
+destinations collected by the compiler adapter. It uses only the supplied paths
+and working directory. Both `--out-dir` and `-o` destinations must stay within
+`OUT_DIR`, except that `-o -` explicitly discards output to standard output.
+Explicit output paths in `--emit` are destinations too. A probe that names an
+emission path outside `OUT_DIR` remains ordinary.
 
 ## 6. Supervisor shell
 
@@ -707,6 +777,22 @@ it, because `StartTransientUnit` returns before the move. Only then does
 `launch._become_compiler` disables the inherited wake-up descriptor, closes
 unrelated inherited descriptors, applies the relocation plan within the
 reachable hard `RLIMIT_NOFILE`, then applies the caller's attributes.
+
+While the child waits, `Groups.place` also calls `OomRanker.rank` for its pid.
+The child's `oom_score_adj` is raised to `compiler_oom_score_adj` (default 800)
+so the kernel's OOM killer prefers a compile to the supervisor and the cache
+server, which run at the user manager's floor of 100. The score is inherited by
+everything the compiler forks. The write is never fatal: a failure returns
+`False`, is journalled once per supervisor process, and is passed to the
+ranker's `failure_observer` with a bounded reason (`failure_reason`) every
+time; the supervisor wires that to the `oom_rank_failure` metric. A cache-miss
+compile run by the sccache server is not a descendant of the child and keeps
+the server's score; see
+[ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md). The `/proc` the
+score is written through is the ranker's `proc_root` field, so a test injects a
+stand-in directory instead of patching module state. A placement test that
+reports a made-up pid must use one above the kernel's largest `pid_max`
+(2**22), so the real `/proc` can never hold it.
 
 `relocation.relocation_plan` is pure: it validates the source-to-target
 mapping, places descriptors directly, and parks at most one cycle source in the
@@ -893,15 +979,17 @@ reachability or make supervisor calls. It applies this precedence: `unhealthy`,
 `saturated` and `draining` set `admission.ready` to `true`.
 
 The `admission` status object publishes `state`, `ready`, a count-only
-`reason`, and the `running`, `draining`, `server_drain` and `queued` counts.
-The classifier's `Counts.queued` and the published `queued` value both come
-from the admission queue, not `Requests.pending`; the latter may not yet have
-requester metadata. A `draining` state means the snapshot shows a current
-progress path, not that the path is guaranteed to finish. The classifier is
-read-only: it never releases or reassigns a token. A retained server-drain
-token returns either from the drain probe's attribution of a live reading or
-from the transaction's verified stopped-and-empty accounting; the classifier
-does neither.
+`reason`, and the `running`, `draining`, `server_drain` and `queued` counts. It
+also publishes `queued_gating` and `queued_ordinary`, derived from the priority
+classes of recorded requests that remain in the admission queue. Each recorded
+entry in the `queued` list carries its `priority` class. The classifier's
+`Counts.queued` and the published `queued` value both come from the admission
+queue, not `Requests.pending`; the latter may not yet have requester metadata. A
+`draining` state means the snapshot shows a current progress path, not that
+the path is guaranteed to finish. The classifier is read-only: it never
+releases or reassigns a token. A retained server-drain token returns either
+from the drain probe's attribution of a live reading or from the transaction's
+verified stopped-and-empty accounting; the classifier does neither.
 
 The `devhost.buildlimits` provisioning collection and its role live in
 dev-env-rocky, which owns host provisioning. That external consumer must use
@@ -1028,23 +1116,29 @@ from admission and build results. `SupervisorTelemetry` groups the supervisor's
 optional metrics and span ports without coupling their output contracts.
 `metrics_query` owns the capped `journalctl` query, `metrics_records` validates
 records and source trust (`present_samples` and `of_event` select report
-inputs), and `metrics_report` and `metrics_pressure_report` aggregate.
+inputs), and `metrics_report`, `metrics_pressure_report` and
+`metrics_priority_report` aggregate their respective report sections.
 High-water values are producer-lifetime maxima; drain counters are cumulative
 snapshots and are never summed.
 
 Per-request records carry only request-specific fields. `request_admitted`
-holds the cache path and backend; `request_finished` holds the outcome, reason,
-cancellation, cache path, wait and runtime. Neither repeats a supervisor-wide
-count. `metrics_gauges.GaugeAccumulator` owns that snapshot instead. `observe`
-folds one sample into the interval peaks and a producer-side integral of queue
-depth, `is_due` answers whether a record is called for, `record` shapes it, and
-`settle(..., accepted=...)` closes the interval or defers the next attempt. A
-record is due when the interval has elapsed, when a stepped count moved by at
-least `GAUGE_STEP` and `GAUGE_MIN_SPACING_SECONDS` has passed, or when shutdown
-forces one. `is_due` and `record` are queries; only `observe` and `settle`
-change state. Retry deferral stays in the accumulator because it is the same
-spacing policy that defers a step-triggered record, and `settle` is the one
-place that learns whether the interval was delivered.
+holds the cache path, backend and `priority_class`; `request_finished` holds
+the outcome, reason, cancellation, cache path, wait, runtime and
+`priority_class`. The class is one of the closed tokens `gating` and
+`ordinary`, and is recorded whether or not `admission_priority` is enabled. The
+`priority_sections` function adds a `priority` section for classified finished
+requests, with per-class finished counts and wait percentiles. A legacy window
+without any class retains the earlier report shape. Neither record repeats a
+supervisor-wide count. `metrics_gauges.GaugeAccumulator` owns that snapshot
+instead. `observe` folds one sample into the interval peaks and a producer-side
+integral of queue depth, `is_due` answers whether a record is called for,
+`record` shapes it, and `settle(..., accepted=...)` closes the interval or
+defers the next attempt. A record is due when the interval has elapsed, when a
+stepped count moved by at least `GAUGE_STEP` and `GAUGE_MIN_SPACING_SECONDS`
+has passed, or when shutdown forces one. `is_due` and `record` are queries; only
+`observe` and `settle` change state. Retry deferral stays in the accumulator
+because it is the same spacing policy that defers a step-triggered record, and
+`settle` is the one place that learns whether the interval was delivered.
 `metrics_schema.SUPERVISOR_WIDE_FIELDS` names the split so producers and tests
 can assert it. A failed emission keeps its peaks and integral and defers the
 next attempt by the minimum spacing, so a lost record costs one interval rather
@@ -1955,6 +2049,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `listener_helpers.py`                     | `watched_listener` (under `ListenerPressure` control), `unix_listener` (scoped) and `open_unix_listener` (caller-managed)                                                                                                                                                                                                                                                                                                                                                                              |
 | `cache_recovery_helpers.py`               | `CacheState`, `gauges`, `fixture_cgroup`, `settle_transaction` and scripted managers                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `cache_recovery_harness.py`               | `Harness`, `HarnessFactory`, `harness_for`, `opened_recovery` and the admission seeding helpers                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `config_support.py`                       | `load_config_text(tmp_path, text)`: write a supervisor settings document and load it with `config.load`; used by `test_oom_config.py` and `test_config_priority.py`                                                                                                                                                                                                                                                                                                                                    |
 | `cache_recovery_machines.py`              | `machine_for`, `metered_machine`, `scripted_machine`, `tick_phase` and `ScriptedCache`                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `admission_drain_helpers.py`              | `release_for(admission, active_compiles)`: select the groups `server_release.releasable` covers and apply them through `Admission.release_drained`; use it instead of the removed admission-side capacity method                                                                                                                                                                                                                                                                                       |
 | `cache_recovery_systemd_world.py`         | `RecoveryWorld`, the isolated supervisor and waited builds behind the real-manager recovery scenarios                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -2291,24 +2386,62 @@ run is a no-op. The
 [users' guide's prerequisites](users-guide.md#prerequisites) state the same
 requirements for a reader who is only running the checks.
 
-The W1 model is split into a coupling half (`models/admission/coupling`,
-properties S1, S2 and L4a) and a transaction half
-(`models/admission/transaction`, properties S2, L1, L3 and L4b). S2 appears in
-both because each half restates the token accounting over its own state. One
-model per directory is a requirement, not tidiness: `source_text()`
-concatenates every `*.fizz` file in a directory, so two models side by side
-would be read as one.
+The W1 suite has three model directories. The coupling model
+(`models/admission/coupling`) checks S1, S2 and L4a. The transaction model
+(`models/admission/transaction`) checks S2, L1, L3 and L4b. The priority model
+(`models/admission/priority`) checks S2, Q3 and L2, and covers queue ordering
+for issue #109. S2 appears in all three because each model restates token
+accounting over its own state. Each model lives in its own directory because
+`source_text()` concatenates every `*.fizz` file there; colocating models would
+make the checker read them as one specification.
 
-Each half omits the production paths the other transcribes and records them
-under `[exclusions]` with a reason, so no single directory's drift report
-proves coverage. `tests/test_model_drift.py` makes the union claim instead: it
-asserts that the halves' mappings together cover every in-scope inventory item,
-that W1's out-of-scope paths are among the agreed exclusions, and that every
-exclusion gives a reason. An exclusion cannot stand in for a mapping: a path
-excluded by both halves and mapped by neither is reported as a gap, so
-subtracting every exclusion from the inventory would hide exactly the loss the
-claim exists to find. Prefer that test to reading one report and assuming the
-rest is handled.
+Each model omits production paths covered by the others and records them under
+`[exclusions]` with a reason, so no single directory's drift report proves
+coverage. `tests/test_model_drift.py` makes the union claim instead: it asserts
+that the three mappings together cover every in-scope inventory item, that W1's
+out-of-scope paths are among the agreed exclusions, and that every exclusion
+gives a reason. An exclusion cannot stand in for a mapping: a path excluded by
+all three models and mapped by none is reported as a gap. Subtracting every
+exclusion from the inventory would hide exactly the loss the claim exists to
+find.
+
+The priority model is the queue's order and nothing else. It transcribes
+`admission_selection.choose` and `Priority.take` over one token and a queue of
+at most three requests, with a bypass limit of two (production defaults to
+four; a small limit keeps the state space small while still letting a request
+be bypassed more than once, refused further promotion and then served). Group
+endings are one action, and the cache is absent, because priority changes only
+which request takes a token and the coupling model already transcribes
+composition. One ordinary request is tracked. Q3, the bypass bound of RFC 0002,
+is checked twice: against every waiting request's counter and against
+`tracked_overtaken`, which counts later arrivals admitted ahead of the tracked
+request from queue positions alone, so a counter that drifts cannot hide a
+violation. L2 is RFC 0001's queue progress: the tracked request leaves the
+queue however many preferred requests keep arriving, under weak fairness of
+token arrival (F5) and of group endings (F2). Counts saturate one above the
+limit, because no decision reads a larger value and a count that grew for ever
+would leave no cycle for a lasso to be found in.
+
+Its matrix is `head` (S2, Q3, L2 hold; promotion, a bypassed request, a refused
+promotion and an admitted tracked request are all reachable), two seeded faults
+that remove the bypass guard (`head-no-bypass-guard` must break Q3 with a
+finite path and `head-starved-ordinary` must break L2 with a lasso), and the
+control `head-fifo`, whose limit of zero is the production default and which
+must still make queue progress. The model does not cover the classifier or
+wall-clock time; `tests/test_priority_class.py` and the Hypothesis machine in
+`tests/test_admission_priority_properties.py` carry those.
+
+The coupling model has a control for this change, `head-free-selection`. The
+tracked request is first-in, first-out among its class by default
+(`TRACKED_FIFO = True`), which the W2 liveness judgement needs. The control
+sets it to false, so either class may be granted at every arrival, and requires
+S1, S2 and L4a to hold with the probe `TrackedBypassed` reached. The bounded
+safety argument preserves queue length and the cacheability of grants across
+cancellations. It does not preserve waiter identity. L4a holds by construction.
+Ordinary-request progress comes from the priority model's L2 under Q3.
+[ADR 017](adrs/adr-0017-priority-admission-for-gating-compiles.md) gives the
+mapping and its limits. Each control in `tests/modelcheck_matrix.py` maps its
+subjects to the exact verdicts they must earn.
 
 `check` exits 0 when every configuration meets its expectations, 1 when one
 does not, and 2 when the tool itself failed; `--bounds` names the declared
@@ -2335,9 +2468,9 @@ run that exhausted its bound can still report a pass. `--fixpoint` is the
 documented defence: every configuration that should pass is run again at twice
 its bound, and the two state counts must be equal. `make model-check` passes
 it, so the nightly matrix enforces the comparison. The `min_states` floor in
-each half's `configurations.toml` is a second, cheaper check: it is set to half
-the measured count, so it catches a collapsed state space but does not turn a
-legitimate model change into a failure.
+each model's `configurations.toml` is a second, cheaper check: it is set to
+half the measured count, so it catches a collapsed state space but does not
+turn a legitimate model change into a failure.
 
 A run whose evidence is unusable keeps what it can, bounded and redacted. The
 adapter deletes the scratch directory as the call returns, so a graph that
@@ -2412,14 +2545,15 @@ survival check only, so "what must not be recorded" stays in
 `fizzbee_redaction`. All of this is a reason an artefact is read before it is
 committed, not a reason to trust one that was not.
 
-The two obligations have different costs and run in different places.
-`make model-fidelity` runs both drift reports and the drift tests; it compares
-text with an import of the production package, so it costs seconds and runs on
-every pull request. `make model-check` explores both state spaces at the plan's
-bounds, writes `.model-check/<half>.json` and then judges those artefacts with
-the `fizzbee`-marked tests; it costs minutes and runs nightly. The nightly
-workflow is the only place the full matrix is expected to run, so a property
-that fails there is a bounds or model regression rather than a slow runner.
+The fidelity and exploration checks have different costs and run in different
+places. `make model-fidelity` runs all three drift reports and the drift tests;
+it compares text with an import of the production package, so it costs seconds
+and runs on every pull request. `make model-check` explores all three state
+spaces at the plan's bounds, writes `.model-check/<model>.json` and then judges
+those artefacts with the `fizzbee`-marked tests; it costs minutes and runs
+nightly. The nightly workflow is the only place the full matrix is expected to
+run, so a property that fails there is a bounds or model regression rather than
+a slow runner.
 
 The package is a hexagon: the pure modules hold the policy, `ports.py` names
 the collaborators, and everything outside them is where a process, a file or
@@ -2614,11 +2748,11 @@ composite actions.
   locally under `act`.
 - `mutation-testing.yml` runs mutmut over `buildlimits/` daily at 09:30 UTC.
 - `model-check-nightly.yml` runs `make model-check` daily at 04:17 UTC and on
-  dispatch: both W1 state spaces at the plan's bounds, then the
+  dispatch: all three W1 state spaces at the plan's bounds, then the
   `fizzbee`-marked judgement. Its `timeout-minutes: 60` is the nightly
   tolerance, so a run that exceeds it is a bounds regression rather than a slow
   machine.
-- `model-fidelity.yml` runs `make model-fidelity` on pull requests: the two
+- `model-fidelity.yml` runs `make model-fidelity` on pull requests: all three
   drift reports and the drift tests, which compare the models with the
   production surface rather than exploring a state space.
 - `release.yml` builds the pure-Python wheel when a `v*.*.*` tag is pushed and

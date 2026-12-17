@@ -654,6 +654,8 @@ ignore_names = [
     "daemon_threads",
     # pytest runs this autouse fixture by request; no test names it.
     "_append_completion_barrier",
+    # Production reads this seam; a placement test replaces it with a double.
+    "oom_ranker",
     # Vulture cannot resolve quoted cast types imported only for type checks.
     "RecorderEvent",
     "OutcomeStorePort",

@@ -117,7 +117,9 @@ def test_an_uncached_launch_drops_the_callers_sccache_layer(
 class _Child:
     """A held launch child that records whether it was abandoned."""
 
-    pid = 4242
+    # Above the kernel's largest ``pid_max`` (2**22), so the real ``/proc`` can
+    # never hold it and the OOM ranking of this made-up child fails harmlessly.
+    pid = 4_194_305
 
     def __init__(self) -> None:
         """Start as a live, held child."""
