@@ -241,17 +241,21 @@ released. The same scenario through the shipped adapter finished both commands
 in 0.3 to 0.5 s with the pool still full and nothing queued: the plain `-vV`
 exemption from #27 is the one that removes the delay.
 
-Read the durations as upper bounds, not as lock waits. The first measurements
-(3.2 s, and 3.4 s in an earlier run, for the blocked waiter; 0.3 to 0.5 s for
-the exempt run) came from the scenario's `waiter_blocked_seconds`, which took
-its end from `ObservedProcess.finish`, which reads the clock after the process
-exits and after its stderr reader joins, and after the holder's own `finish`
-returned. Slow observation therefore inflated them. A waiter's exit is also
-later than its lock acquisition, because it still fetches once it holds the
-lock, so even a perfect exit time bounds the wait from above. The scenario now
-stamps the waiter's exit on a thread parked in `wait` (`ExitClock`) and reports
-it as `waiter_exit_seconds`. The figures above have not been re-measured with
-it.
+Read the durations as upper bounds on the remaining lock wait, not as lock
+waits. Each interval starts when the holder's probe is released, which is after
+the waiter had already reported that it was blocked. It therefore excludes the
+wait before the release and bounds only the wait that remains after it, not the
+total package-cache lock wait. It also includes the fetch the waiter performs
+once it holds the lock. The first measurements (3.2 s, and 3.4 s in an earlier
+run, for the blocked waiter; 0.3 to 0.5 s for the exempt run) came from the
+scenario's `waiter_blocked_seconds`, which took its end from
+`ObservedProcess.finish`, which reads the clock after the process exits and
+after its stderr reader joins, and after the holder's own `finish` returned.
+Slow observation therefore inflated them. A waiter's exit is also later than
+its lock acquisition, because it still fetches once it holds the lock, so even
+a perfect exit time bounds the wait from above. The scenario now stamps the
+waiter's exit on a thread parked in `wait` (`ExitClock`) and reports it as
+`waiter_exit_seconds`. The figures above have not been re-measured with it.
 
 Two consequences follow. First, the exemption's value does not depend on the
 estate-flag grammar: a Cargo that resolves afresh was already safe once bare

@@ -79,11 +79,14 @@ class KnockOn:
     holder: ProcessResult
     waiter: ProcessResult
     waiter_exit_seconds: float
-    """Release to the waiter's exit: an upper bound on its lock wait.
+    """Release to the waiter's exit: an upper bound on its remaining lock wait.
 
-    The clock stops when the process exits, independently of when anything
-    collects its result. The waiter still fetches after it takes the lock, so
-    this is never the lock wait itself.
+    The interval starts when the holder's probe is released, after the waiter
+    has already reported that it is blocked, so it excludes the wait before the
+    release and is not the total lock wait. The clock stops when the process
+    exits, independently of when anything collects its result. The waiter still
+    fetches after it takes the lock, so even the remaining wait is only bounded
+    from above.
     """
 
 
