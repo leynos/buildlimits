@@ -20,6 +20,7 @@ import typing as typ
 from buildlimits import (
     recovery_abandon,
     recovery_account,
+    recovery_guidance,
     recovery_outlook,
     recovery_roots,
     recovery_starvation,
@@ -252,8 +253,8 @@ class CacheRecovery:
     def _starved(self, now: float) -> None:
         """Open the automatic transaction only for live-cache starvation."""
         self.drain_age.record(self.counts().server_drain, now=now)
-        age = self.drain_age.elapsed(now)
-        reading = self._reading(now, age)
+        reading = self._reading(now, self.drain_age.elapsed(now))
+        recovery_guidance.warn_if_stale(self.drain_age, reading)
         reason = recovery_starvation.starvation(reading)
         if reason is not None:
             self._begin("starved", now, reason)

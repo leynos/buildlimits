@@ -151,6 +151,11 @@ class StarvationReading:
 class RetainedDrainAge(RunSince):
     """Measure how long server-drain tokens have been held without a break.
 
+    Attributes
+    ----------
+    is_announced : bool
+        Whether this run's stale warning has been written.
+
     Examples
     --------
     >>> age = RetainedDrainAge()
@@ -162,6 +167,8 @@ class RetainedDrainAge(RunSince):
     >>> age.elapsed(30.0)
     0.0
     """
+
+    is_announced: bool = False
 
     def record(self, server_drain: int, *, now: float) -> None:
         """Record one reading of the retained count.

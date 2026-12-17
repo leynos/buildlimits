@@ -12,9 +12,10 @@ import typing as typ
 import uuid
 
 import pytest
+from cache_recovery_systemd_world import RecoveryWorld
 from harness_processes import journal_records
 from harness_units import manager_env, stop_units, unit_properties
-from systemd_harness import Harness, systemd_user_marks, wait_for
+from systemd_harness import Harness, kill_group, systemd_user_marks, wait_for
 
 from buildlimits import unit_faults
 
@@ -30,6 +31,8 @@ ADMITTING = "build-limits-supervisor: admitting up to"
 UNREACHABLE = "the managed sccache server is unreachable; compiling directly"
 INFO = "6"
 WARNING = "4"
+RETAINED = "retained detached work"
+RECOVERY_OPENED = "manual recovery of the managed cache"
 
 
 @contextlib.contextmanager
@@ -79,6 +82,51 @@ def test_a_fault_line_carries_warning_and_a_routine_line_does_not() -> None:
         assert {r["PRIORITY"] for r in faults} == {WARNING}, (
             "systemd parsed the prefix as the priority, not as message text"
         )
+
+
+def test_an_opened_recovery_is_found_by_the_warning_filter() -> None:
+    """An opened recovery is in ``-p warning``; start-up and retention are not."""
+    world = RecoveryWorld()
+    try:
+        harness = world.harness
+        harness.start()
+        unit = harness.unit
+        assert not journal_records(unit, lines=600, priority="warning"), (
+            "a healthy start-up writes nothing at warning or above"
+        )
+
+        world.start_waiting_build("sleep 300")
+        world.release_jobserver()
+        assert wait_for(lambda: harness.server_children() >= 1, timeout=30), (
+            harness.journal()
+        )
+        build = world.processes[0]
+        world.cancelled.append(build)
+        kill_group(build)
+        build.wait(timeout=30)
+        assert wait_for(lambda: RETAINED in harness.drain_fault(), timeout=30), (
+            harness.journal()
+        )
+        retention = _lines(harness, RETAINED)
+        assert retention, "the retention was journalled"
+        assert {r["PRIORITY"] for r in retention} == {INFO}, "retention is routine"
+        assert not journal_records(unit, lines=600, priority="warning"), (
+            "a retained token alone is not a warning"
+        )
+
+        assert world.recover().returncode == 0, world.recovered
+        opened = _lines(harness, RECOVERY_OPENED)
+        assert opened, harness.journal()
+        assert {r["PRIORITY"] for r in opened} == {WARNING}, "the opening warns"
+        warned = journal_records(unit, lines=600, priority="warning")
+        assert {r["PRIORITY"] for r in warned} <= {"0", "1", "2", "3", WARNING}, (
+            "the filter shows nothing below warning"
+        )
+        assert any(RECOVERY_OPENED in str(r.get("MESSAGE", "")) for r in warned), (
+            "journalctl -p warning finds the injected fault"
+        )
+    finally:
+        world.close()
 
 
 @pytest.fixture

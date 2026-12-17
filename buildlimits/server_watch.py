@@ -30,7 +30,7 @@ from buildlimits.cache_modes import (
     is_cache,
     is_detached_mode,
     mode_name,
-    mode_unavailable,
+    reachability_line,
 )
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.drain_ports import DrainCommandPorts
@@ -343,58 +343,23 @@ class ServerWatch:
                 log(f"{fault}; {outcome}", priority=Priority.WARNING)
         elif fault is None and reachable != self.admission.cached:
             log(
-                _reachability_line(self.cache_mode, reachable=reachable),
+                reachability_line(self.cache_mode, reachable=reachable),
                 priority=Priority.NOTICE if reachable else Priority.WARNING,
             )
         if reachable != self._reachable:
-            self.metrics.emit(
-                "cache_reachability",
-                **gauge_fields(self.admission.counts()),
-                reachable=reachable,
+            # The supervisor starts before the cache it owns, so a first miss
+            # with nothing composing has lost nothing. The record would be
+            # written at warning, and a healthy start-up writes none.
+            is_start_up_miss = (
+                self._reachable is None
+                and not reachable
+                and fault is None
+                and not self.admission.cached
             )
+            if not is_start_up_miss:
+                self.metrics.emit(
+                    "cache_reachability",
+                    **gauge_fields(self.admission.counts()),
+                    reachable=reachable,
+                )
             self._reachable = reachable
-
-
-def _reachability_line(cache_mode: str, *, reachable: bool) -> str:
-    """Word a composition change for the configured backend.
-
-    A detached backend is a service this supervisor owns, so the line says so.
-    An in-scope backend is not, and calling it a managed server would send the
-    operator looking for a unit that does not exist.
-
-    Parameters
-    ----------
-    cache_mode : str
-        The configured cache mode.
-    reachable : bool
-        The reading the line reports.
-
-    Returns
-    -------
-    str
-        The journal line.
-
-    Examples
-    --------
-    >>> _reachability_line("sccache", reachable=True)
-    'the managed sccache server is reachable; caching compilations'
-    >>> _reachability_line("sccache", reachable=False)
-    'the managed sccache server is unreachable; compiling directly'
-    >>> _reachability_line("kache", reachable=False)
-    'kache is unavailable; compiling directly'
-    >>> _reachability_line("kache", reachable=True)
-    'kache is caching compilations'
-    """
-    name = mode_name(cache_mode)
-    # The detached wording keeps main's established "is reachable; caching
-    # compilations" line, so an operator's journal and any probe that matches
-    # on it are unchanged by the arrival of a second backend. Only an
-    # in-scope backend, whose health is a daemon it does not own, gets the
-    # shorter form.
-    if is_detached_mode(cache_mode):
-        if reachable:
-            return f"the managed {name} server is reachable; caching compilations"
-        return f"the managed {name} server is unreachable; compiling directly"
-    if reachable:
-        return f"{name} is caching compilations"
-    return f"{name} is {mode_unavailable(cache_mode)}; compiling directly"

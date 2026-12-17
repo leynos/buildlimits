@@ -11,16 +11,16 @@ if typ.TYPE_CHECKING:
 
 
 def capture_lines(
-    monkeypatch: pytest.MonkeyPatch, module: types.ModuleType
+    monkeypatch: pytest.MonkeyPatch, *modules: types.ModuleType
 ) -> list[tuple[str, Priority]]:
-    """Replace ``module.log`` and collect each line with its priority.
+    """Replace each module's ``log`` and collect each line with its priority.
 
     Parameters
     ----------
     monkeypatch : pytest.MonkeyPatch
         Fixture used to replace the module's writer.
-    module : types.ModuleType
-        The module whose ``log`` name is replaced.
+    *modules : types.ModuleType
+        The modules whose ``log`` name is replaced; they share one list.
 
     Returns
     -------
@@ -35,5 +35,6 @@ def capture_lines(
         """Keep one line with its priority."""
         lines.append((message, priority))
 
-    monkeypatch.setattr(module, "log", record)
+    for module in modules:
+        monkeypatch.setattr(module, "log", record)
     return lines

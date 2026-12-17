@@ -2224,27 +2224,28 @@ The diagnostic lines the supervisor writes to standard error take the same
 priority through a leading `<N>` that systemd reads when standard error is its
 journal stream. A terminal or a redirected file never shows the prefix.
 
-| Line                                                                               | Priority |
-| ---------------------------------------------------------------------------------- | -------- |
-| `cache recovery needs operator action: ...`                                        | err      |
-| `drain requires operator action: ...` (mandatory guidance)                         | err      |
-| `internal error; draining before exit: ...`                                        | err      |
-| `group <id>: ...` when placement or release failed                                 | err      |
-| `group <id>: cannot raise oom_score_adj ...`                                       | warning  |
-| `<trigger> recovery of the managed cache: ...`                                     | warning  |
-| `cache recovery: <fault>`                                                          | warning  |
-| `cache recovery: stopping the managed cache with compiler roots still visible ...` | warning  |
-| a reclaim that could not complete after an interrupted recovery                    | warning  |
-| `holding tokens ...` after a failed drain check, and the other drain fault lines   | warning  |
-| `holding tokens for ...` after a reading that succeeded but left tokens held       | info     |
-| `drain recovery is pending automatically; ...` (fallback guidance)                 | warning  |
-| `unhealthy: ...; draining before exit`                                             | warning  |
-| `request accept pressure: ...`                                                     | warning  |
-| the cache-unreachable line, `... ; compiling directly`                             | warning  |
-| the cache-unreachable line, `... ; still caching`                                  | warning  |
-| a stray kache process outside every admitted scope                                 | warning  |
-| the release line that returned tokens held for detached work                       | notice   |
-| a cache reachable again, or a stray process cleared                                | notice   |
+| Line                                                                                   | Priority |
+| -------------------------------------------------------------------------------------- | -------- |
+| `cache recovery needs operator action: ...`                                            | err      |
+| `drain requires operator action: ...` (mandatory guidance)                             | err      |
+| `internal error; draining before exit: ...`                                            | err      |
+| `group <id>: ...` when placement, release or the compiler's exec failed                | err      |
+| `group <id>: cannot raise oom_score_adj ...`                                           | warning  |
+| `<trigger> recovery of the managed cache: ...`                                         | warning  |
+| `cache recovery: <fault>`                                                              | warning  |
+| `cache recovery: stopping the managed cache with compiler roots still visible ...`     | warning  |
+| a reclaim that could not complete after an interrupted recovery                        | warning  |
+| `holding tokens ...` after a failed drain check, and the other drain fault lines       | warning  |
+| `holding tokens for ...` after a reading that succeeded but left tokens held           | info     |
+| `tokens have been held for visible cache work for <n>s and no recovery is opening ...` | warning  |
+| `drain recovery is pending automatically; ...` (fallback guidance)                     | warning  |
+| `unhealthy: ...; draining before exit`                                                 | warning  |
+| `request accept pressure: ...`                                                         | warning  |
+| the cache-unreachable line, `... ; compiling directly`                                 | warning  |
+| the cache-unreachable line, `... ; still caching`                                      | warning  |
+| a stray kache process outside every admitted scope                                     | warning  |
+| the release line that returned tokens held for detached work                           | notice   |
+| a cache reachable again, or a stray process cleared                                    | notice   |
 
 The cache-unreachable line has two endings. `compiling directly` means the
 cache has been withdrawn and builds compile without it. `still caching` means a
@@ -2252,7 +2253,19 @@ cache that was already composing failed its first periodic probe while the
 supervisor owns the cache service: composition stays on, so one slow answer
 cannot withdraw it, and the withdrawal is written as `compiling directly` if
 the next probe fails too. A cache that was not composing has nothing to keep,
-so it settles on its first failed reading and writes `compiling directly`.
+so it settles on its first failed reading and writes `compiling directly`. The
+supervisor starts before the cache service it owns, so the first reading that
+finds a cache which has never served is not a loss: it writes no line and no
+`cache_reachability` record, and a healthy start-up leaves nothing at warning.
+
+A retention is routine while it is young: a cancelled build leaves a compiler
+tree for seconds. Once the tokens have been held for 300 seconds without a
+break, the supervisor writes one warning for that retention. When automatic
+recovery opens for it, the opening line
+(`starved recovery of the managed cache: …`) is that warning. When it cannot
+open (the `manual` policy, or no request waiting), the
+`tokens have been held ...` line is written instead, so a prolonged hold always
+appears in `journalctl -p warning`.
 
 [ADR 015](adrs/adr-0015-fault-priorities-in-the-journal.md) records the
 decision and the states deliberately left at info.

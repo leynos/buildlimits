@@ -1,5 +1,6 @@
 """Each launch failure a group's lifecycle reports is an error-priority line."""
 
+import os
 import selectors
 import typing as typ
 from pathlib import Path
@@ -13,10 +14,8 @@ from buildlimits import groups as groups_module
 from buildlimits import launch
 from buildlimits.groups import Groups, Running
 from buildlimits.journal_priority import Priority
+from buildlimits.launch import HeldChild
 from buildlimits.systemd import SystemdError
-
-if typ.TYPE_CHECKING:
-    from buildlimits.launch import HeldChild
 
 
 class _Child:
@@ -99,3 +98,25 @@ def test_a_failed_release_is_an_error(
     assert not groups.release(running), "the failed release is reported"
     _assert_one_error(written)
     assert "launch release failed" in written[0][0], written
+
+
+def test_a_compiler_that_cannot_start_is_an_error(
+    selector: selectors.BaseSelector, written: list[tuple[str, Priority]]
+) -> None:
+    """A released child that reports an exec failure is written at error priority."""
+    groups = _placing_groups(selector, object())
+    read, write = os.pipe2(os.O_CLOEXEC | os.O_NONBLOCK)
+    child = HeldChild(0, None, read)
+    groups.running["g1"] = Running("g1", 1, Path("/scope"), child)
+    selector.register(read, selectors.EVENT_READ, ("errors", "g1"))
+    try:
+        os.write(write, b"stage=exec")
+        os.close(write)
+        write = -1
+        assert groups.exec_outcome("g1") == (1, "stage=exec"), "the failure is read"
+        _assert_one_error(written)
+        assert "stage=exec" in written[0][0], written
+    finally:
+        if write >= 0:
+            os.close(write)
+        child.close()

@@ -304,7 +304,8 @@ def _record_retention(
     state.fault_roots = decision.reading.active_compiles
     if changed:
         # Routine on a busy host: a cancelled build leaves a compiler tree for
-        # seconds. The over-threshold case warns where recovery opens for it.
+        # seconds. Past the stale limit the recovery machine warns, either by
+        # opening for it or, when none can open, with its own once-only line.
         journal.write(f"{FAULT_PREFIXES['live_work']}{fault}", priority=Priority.INFO)
 
 

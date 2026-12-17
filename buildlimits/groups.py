@@ -267,7 +267,7 @@ class Groups:
             return None
         if message is None:
             return None
-        log(f"group {group_id}: {message}")
+        log(f"group {group_id}: {message}", priority=Priority.ERR)
         return running.request_id, message
 
     def reap(self) -> list[tuple[Running, Exit]]:

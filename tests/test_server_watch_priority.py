@@ -14,6 +14,9 @@ from buildlimits.sccache import SccacheError
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from conftest import RecordingSink
+
+    from buildlimits.metrics import Metrics
     from buildlimits.server_watch import ServerWatch
 
 
@@ -50,3 +53,37 @@ def test_a_reachability_change_is_written_at_its_priority(
     written = capture_lines(monkeypatch, server_watch)
     build().refresh_cache_mode()
     assert [priority for _, priority in written] == [expected], written
+
+
+def _reachability_history(metric_sink: RecordingSink) -> str:
+    """Spell the reachability records as one digit each, oldest first.
+
+    Returns
+    -------
+    str
+        ``1`` for a reachable record and ``0`` for an unreachable one.
+    """
+    return "".join(str(r["BUILD_LIMITS_REACHABLE"]) for r in metric_sink.records)
+
+
+def test_a_cache_that_is_not_up_yet_at_start_up_is_not_a_loss(
+    metrics: Metrics, metric_sink: RecordingSink
+) -> None:
+    """The supervisor starts before its cache, so a first miss loses nothing.
+
+    The reachability record at ``reachable=0`` is written at warning priority,
+    so a healthy start-up must not emit one while the cache has never served.
+    The first reading that finds the cache emits the transition as usual.
+    """
+    server = FakeServer(reachable=False)
+    watch = _watch(server, Admission(cached=False))
+    watch.metrics = metrics
+    watch.refresh_cache_mode()
+    assert not _reachability_history(metric_sink), "a cache never composed is not lost"
+    server.reachable = True
+    watch.refresh_cache_mode()
+    assert _reachability_history(metric_sink) == "1", "finding the cache is counted"
+    server.reachable = False
+    watch.refresh_cache_mode()
+    watch.refresh_cache_mode()
+    assert _reachability_history(metric_sink) == "10", "a real loss is a transition"

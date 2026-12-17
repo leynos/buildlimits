@@ -2,8 +2,6 @@
 
 import collections.abc as cabc
 import json
-import subprocess
-import sys
 
 import pytest
 import test_cache_recovery_systemd_readiness_steps as readiness_steps
@@ -141,21 +139,7 @@ def _retained_for_visible_work(recovery_world: RecoveryWorld) -> None:
 @when("the operator recovers the shared admission and waits for it")
 def _recover(recovery_world: RecoveryWorld) -> None:
     """Run the operator's own command against this isolated supervisor."""
-    recovery_world.recovered = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            (
-                "import sys; from buildlimits.recover_cli import main; "
-                "sys.exit(main(['--wait', '--wait-timeout', '240']))"
-            ),
-        ],
-        env=recovery_world.harness.env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=300,
-    )
+    recovery_world.recover()
 
 
 @then("the recovery completes and frees the held token")
