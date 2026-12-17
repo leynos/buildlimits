@@ -5,7 +5,7 @@ Request paths belong to the caller, so this check never consults the
 supervisor's filesystem or follows symbolic links.
 """
 
-import posixpath
+from pathlib import PurePosixPath
 
 
 def confined_outputs(destinations: list[str], out_dir: str, cwd: str) -> bool:
@@ -32,23 +32,35 @@ def confined_outputs(destinations: list[str], out_dir: str, cwd: str) -> bool:
     )
 
 
-def _is_under(path: str, base: str) -> bool:
-    """Report whether a normalized path is the base or lies beneath it.
+def _is_under(path: PurePosixPath, base: PurePosixPath) -> bool:
+    """Check normalized ancestry, treating either POSIX root as the root.
 
     Returns
     -------
     bool
-        Whether ``path`` equals ``base`` or has it as a directory prefix.
+        Whether the path is the base or one of its descendants.
     """
-    return path == base or path.startswith(base.rstrip("/") + "/")
+    if base.parent == base:
+        return path.is_absolute() if base.is_absolute() else path == base
+    return path.is_relative_to(base)
 
 
-def _absolute(path: str, cwd: str) -> str:
-    """Resolve a path lexically, touching no filesystem.
+def _absolute(path: str, cwd: str) -> PurePosixPath:
+    """Collapse parent steps lexically without crossing the request root.
 
     Returns
     -------
-    str
-        The normalized absolute path.
+    PurePosixPath
+        The normalized path after joining with the supplied working directory.
     """
-    return posixpath.normpath(posixpath.join(cwd, path))
+    joined = PurePosixPath(cwd, path)
+    # Pure paths preserve parent steps because a component could be a
+    # symlink. Here the contract is lexical and the filesystem is off limits.
+    parts: list[str] = []
+    for part in joined.parts:
+        can_step_back = bool(parts) and parts[-1] != ".."
+        if part != ".." or not can_step_back:
+            parts.append(part)
+        elif parts[-1] != joined.anchor:
+            parts.pop()
+    return PurePosixPath(*parts)

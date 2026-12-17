@@ -19,6 +19,11 @@ from buildlimits.priority_outputs import confined_outputs
         (["-", "out/nested/../a=b"], "/work/out", True),
         (["out/one", "out/../two"], "out", False),
         (["out-sibling/one"], "out", False),
+        (["/../../out/file"], "/out", True),
+        (["/work/out/file"], "out/nested/..", True),
+        (["//work/out/file"], "/work/out", False),
+        (["//work/out/file"], "/", True),
+        (["out//./file"], "out", True),
     ],
 )
 def test_all_destinations_must_be_confined(
