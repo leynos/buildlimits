@@ -27,3 +27,22 @@ def test_a_clean_units_section_adds_nothing() -> None:
     assert render({**HEALTHY, "units": {"failed": [], "jobs": []}}) == render(
         HEALTHY
     ), "an empty section does not change the text"
+
+
+def test_entries_that_are_not_mappings_are_dropped() -> None:
+    """A malformed section never raises: only mapping entries become lines."""
+    units = {
+        "failed": ["a.service", {"unit": "b.service", "sub_state": "failed"}, 3],
+        "jobs": [None, ["x"]],
+    }
+    assert unit_lines({"units": units}) == ["failed unit b.service: failed"], (
+        "only the mapping entry is reported"
+    )
+
+
+def test_sections_that_are_not_lists_are_dropped() -> None:
+    """A units section whose lists are the wrong shape adds no lines."""
+    assert unit_lines({"units": {"failed": "oops", "jobs": {"a": 1}}}) == [], (
+        "wrong-shaped lists add nothing"
+    )
+    assert unit_lines({"units": "oops"}) == [], "a non-mapping section adds nothing"

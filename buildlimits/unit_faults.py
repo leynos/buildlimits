@@ -108,8 +108,11 @@ def read_units(runner: Runner = systemd.run) -> UnitReading:
     Returns
     -------
     UnitReading
-        The reading, with ``error`` set rather than raising when the manager
-        cannot be asked or answers in an unexpected shape.
+        The reading. Each manager call is read on its own, so a refused job
+        listing leaves the failed units in the reading and the other way round.
+        ``error`` is set, never raised, when a call cannot be made, answers in
+        an unexpected shape, or carries a row that does not fit its signature;
+        it is ASCII and at most 240 characters.
 
     Examples
     --------
@@ -118,14 +121,16 @@ def read_units(runner: Runner = systemd.run) -> UnitReading:
     >>> read_units(refuse).error
     'public user bus: no bus'
     """
-    try:
-        failed = _rows(runner, _UNIT_SIGNATURE, "ListUnitsByPatterns", *_FAILED_ARGS)
-        jobs = _rows(runner, _JOB_SIGNATURE, "ListJobs")
-    except (_ManagerAnswerError, systemd.SystemdError) as error:
-        return UnitReading(error=ascii(str(error)[:240])[1:-1])
+    failed, failed_error = _list(
+        runner, _UNIT_SIGNATURE, _UNIT_SHAPE, "ListUnitsByPatterns", *_FAILED_ARGS
+    )
+    jobs, jobs_error = _list(runner, _JOB_SIGNATURE, _JOB_SHAPE, "ListJobs")
+    # The same refusal on both calls is one fact, so it is named once.
+    errors = dict.fromkeys(error for error in (failed_error, jobs_error) if error)
     return UnitReading(
         failed=tuple(_present(_fault(row) for row in failed)),
         jobs=tuple(_present(_job(row) for row in jobs)),
+        error=_bounded("; ".join(errors)) if errors else None,
     )
 
 
@@ -133,14 +138,54 @@ def read_units(runner: Runner = systemd.run) -> UnitReading:
 # units answers only ours.
 _FAILED_ARGS = ("asas", "1", "failed", "1", UNIT_PATTERN)
 
+# The field types of one row of each answer, in signature order. A row is
+# checked against its whole shape before it is filtered by name, so a short or
+# mistyped row is an error rather than a unit that silently is not ours.
+_UNIT_SHAPE = (str, str, str, str, str, str, str, int, str, str)
+_JOB_SHAPE = (int, str, str, str, str, str)
+
+
+def _bounded(text: str) -> str:
+    """Escape ``text`` to ASCII and limit the escaped line to 240 characters.
+
+    The limit applies after escaping, which can expand each character several
+    times over, so the line a status report prints stays bounded.
+
+    Returns
+    -------
+    str
+        The escaped, truncated text.
+    """
+    return ascii(text)[1:-1][:240]
+
+
+def _list(
+    runner: Runner,
+    signature: str,
+    shape: tuple[type, ...],
+    method: str,
+    *arguments: str,
+) -> tuple[list[list[object]], str | None]:
+    """Call one manager method, reporting a failure instead of raising.
+
+    Returns
+    -------
+    tuple[list[list[object]], str | None]
+        The validated rows and no error, or no rows and why the call failed.
+    """
+    try:
+        return _rows(runner, signature, shape, method, *arguments), None
+    except (_ManagerAnswerError, systemd.SystemdError) as error:
+        return [], str(error)
+
 
 def _fault(row: list[object]) -> UnitFault | None:
-    """Read one ``ListUnitsByPatterns`` row.
+    """Read one validated ``ListUnitsByPatterns`` row.
 
     Returns
     -------
     UnitFault | None
-        The unit, or ``None`` for a row that is too short or is not ours.
+        The unit, or ``None`` for a well-formed row that is not ours.
     """
     match row:
         case [str() as name, _description, _load, active, sub, *_rest] if (
@@ -152,12 +197,12 @@ def _fault(row: list[object]) -> UnitFault | None:
 
 
 def _job(row: list[object]) -> UnitJob | None:
-    """Read one ``ListJobs`` row.
+    """Read one validated ``ListJobs`` row.
 
     Returns
     -------
     UnitJob | None
-        The job, or ``None`` for a row that is too short or is not ours.
+        The job, or ``None`` for a well-formed row that is not ours.
     """
     match row:
         case [_id, str() as unit, kind, state, *_rest] if unit.startswith(UNIT_PREFIX):
@@ -178,19 +223,24 @@ def _present[T](entries: cabc.Iterable[T | None]) -> cabc.Iterator[T]:
 
 
 def _rows(
-    runner: Runner, signature: str, method: str, *arguments: str
+    runner: Runner,
+    signature: str,
+    shape: tuple[type, ...],
+    method: str,
+    *arguments: str,
 ) -> list[list[object]]:
-    """Call one manager method and return its typed rows.
+    """Call one manager method and return its validated rows.
 
     Returns
     -------
     list[list[object]]
-        The rows of the manager's answer.
+        The rows of the manager's answer, each fitting ``shape``.
 
     Raises
     ------
     _ManagerAnswerError
-        If the call failed or the answer is not a list of rows.
+        If the call failed, the answer is not a list of rows, or a row does not
+        fit ``shape``.
     """
     result = runner(busctl_argv("call", SERVICE, ROOT, _MANAGER, method, *arguments))
     if result.returncode:
@@ -205,20 +255,42 @@ def _rows(
     if rows is None:
         msg = f"public user bus answered {method} in an unexpected shape"
         raise _ManagerAnswerError(msg)
-    return rows
+    if not all(_fits(row, shape) for row in rows):
+        msg = f"public user bus answered {method} with a malformed row"
+        raise _ManagerAnswerError(msg)
+    return typ.cast("list[list[object]]", rows)
 
 
-def _typed_rows(body: object, signature: str) -> list[list[object]] | None:
+def _fits(row: object, shape: tuple[type, ...]) -> bool:
+    """Say whether ``row`` is a list of exactly the field types in ``shape``.
+
+    Returns
+    -------
+    bool
+        ``True`` for a well-formed row. A boolean is not an integer here, since
+        D-Bus never answers one in an integer field.
+    """
+    return (
+        isinstance(row, list)
+        and len(row) == len(shape)
+        and all(
+            isinstance(field, kind) and not isinstance(field, bool)
+            for field, kind in zip(row, shape, strict=True)
+        )
+    )
+
+
+def _typed_rows(body: object, signature: str) -> list[object] | None:
     """Unwrap busctl's single-result envelope when it has ``signature``.
 
     Returns
     -------
-    list[list[object]] | None
-        The well-formed rows, or ``None`` when the envelope is malformed.
+    list[object] | None
+        The rows as sent, or ``None`` when the envelope is malformed.
     """
     match body:
         case {"type": str() as found, "data": [list() as rows]} if found == signature:
-            return [row for row in rows if isinstance(row, list)]
+            return rows
         case _:
             return None
 

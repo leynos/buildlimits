@@ -35,8 +35,8 @@ _READY_HELP = (
 
 def main(
     argv: cabc.Sequence[str] | None = None,
-    query: cabc.Callable[[], dict[str, object]] | None = None,
-    units: unit_faults.UnitReader | None = None,
+    query: cabc.Callable[[], dict[str, object]] = status_client.query,
+    units: unit_faults.UnitReader | None = unit_faults.read_units,
 ) -> int:
     """Print the supervisor's status.
 
@@ -44,13 +44,14 @@ def main(
     ----------
     argv : Sequence[str] | None
         Command-line arguments; ``sys.argv[1:]`` when ``None``.
-    query : Callable[[], dict[str, object]] | None
-        Fetches the status document; the supervisor's socket when ``None``.
+    query : Callable[[], dict[str, object]]
+        Fetches the status document; the supervisor's socket by default.
     units : Callable[[], UnitReading] | None
-        Reads the failed buildlimits units from the user manager. ``None``
-        means the real manager when ``query`` is also the real one, and no
-        reading when a test injected ``query``, so a test double for the
-        supervisor never reaches the machine's own units.
+        Reads the failed buildlimits units from the user manager; the real
+        manager by default. ``None`` reads no units, which a test that supplies
+        its own ``query`` passes so that the double never reaches the machine's
+        own units. The two seams are independent: injecting one changes nothing
+        about the other.
 
     Returns
     -------
@@ -66,20 +67,16 @@ def main(
         help=_READY_HELP,
     )
     options = parser.parse_args(argv)
-    read_units = units
-    if query is None:
-        query = status_client.query
-        read_units = unit_faults.read_units if units is None else units
     try:
         state = query()
     except status_client.StatusQueryError as error:
         print(f"build-limits-status: {error}", file=sys.stderr)
         # A dead supervisor is when its failed neighbours matter most.
-        if read_units is not None:
-            _print_unit_faults(read_units)
+        if units is not None:
+            _print_unit_faults(units)
         return 1
-    if read_units is not None:
-        state["units"] = unit_faults.as_document(read_units())
+    if units is not None:
+        state["units"] = unit_faults.as_document(units())
     print(json.dumps(state, indent=2) if options.json else render(state))
     return _ready_exit(state) if options.ready else (0 if state.get("healthy") else 1)
 

@@ -5,6 +5,7 @@ import subprocess
 import typing as typ
 
 import pytest
+from unit_manager_double import ARCHIVE, SUPERVISOR, job_row, manager, reply, unit_row
 
 from buildlimits import status_cli, unit_faults
 from buildlimits.status_render import render
@@ -12,47 +13,12 @@ from buildlimits.status_render import render
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-ARCHIVE = "buildlimits-outcome-archive.service"
-SUPERVISOR = "buildlimits-supervisor.service"
 HEALTHY = {"healthy": True, "capacity": 2, "held": 0, "cache_mode": "direct"}
-
-
-def _unit_row(name: str, active: str = "failed", sub: str = "failed") -> list[object]:
-    """Describe one unit as ListUnitsByPatterns answers."""
-    return [name, name, "loaded", active, sub, "", "/org/unit", 0, "", "/"]
-
-
-def _job_row(unit: str, kind: str, state: str) -> list[object]:
-    """Describe one job as ListJobs answers."""
-    return [7, unit, kind, state, "/org/job", "/org/unit"]
-
-
-def _reply(
-    signature: str, rows: list[list[object]]
-) -> subprocess.CompletedProcess[str]:
-    """Wrap rows in the typed JSON envelope ``busctl --json=short`` prints."""
-    body = json.dumps({"type": signature, "data": [rows]})
-    return subprocess.CompletedProcess([], 0, body, "")
-
-
-def manager(
-    failed: list[list[object]], jobs: list[list[object]]
-) -> cabc.Callable[[cabc.Sequence[str]], subprocess.CompletedProcess[str]]:
-    """Answer the two manager calls the reader makes, recording nothing else."""
-
-    def run(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
-        """Answer one of the two calls from the scripted rows."""
-        if "ListUnitsByPatterns" in argv:
-            return _reply("a(ssssssouso)", failed)
-        assert "ListJobs" in argv, f"unexpected manager call: {argv}"
-        return _reply("a(usssoo)", jobs)
-
-    return run
 
 
 def test_a_failed_unit_is_read_from_the_user_manager() -> None:
     """The archive's failed oneshot is found without any journal parsing."""
-    reading = unit_faults.read_units(manager([_unit_row(ARCHIVE)], []))
+    reading = unit_faults.read_units(manager([unit_row(ARCHIVE)], []))
     assert reading.error is None, "the manager answered"
     assert [fault.name for fault in reading.failed] == [ARCHIVE], "the failed unit"
     assert reading.failed[0].sub_state == "failed", "its sub-state"
@@ -61,8 +27,8 @@ def test_a_failed_unit_is_read_from_the_user_manager() -> None:
 def test_only_buildlimits_jobs_are_reported() -> None:
     """A queued stop of the supervisor matters; another unit's job does not."""
     jobs = [
-        _job_row(SUPERVISOR, "stop", "running"),
-        _job_row("other.service", "start", "waiting"),
+        job_row(SUPERVISOR, "stop", "running"),
+        job_row("other.service", "start", "waiting"),
     ]
     reading = unit_faults.read_units(manager([], jobs))
     assert [(job.unit, job.job_type, job.state) for job in reading.jobs] == [
@@ -72,14 +38,14 @@ def test_only_buildlimits_jobs_are_reported() -> None:
 
 def test_a_last_failed_unit_is_never_dropped_behind_many_others() -> None:
     """65 matching rows are all reported, so a late archive failure shows."""
-    failed = [_unit_row(f"buildlimits-watchdog-{n}.service") for n in range(64)]
+    failed = [unit_row(f"buildlimits-watchdog-{n}.service") for n in range(64)]
     jobs = [
-        _job_row(f"buildlimits-job-{n}.service", "stop", "waiting") for n in range(64)
+        job_row(f"buildlimits-job-{n}.service", "stop", "waiting") for n in range(64)
     ]
     reading = unit_faults.read_units(
         manager(
-            [*failed, _unit_row(ARCHIVE)],
-            [*jobs, _job_row(SUPERVISOR, "stop", "running")],
+            [*failed, unit_row(ARCHIVE)],
+            [*jobs, job_row(SUPERVISOR, "stop", "running")],
         )
     )
     assert len(reading.failed) == 65, "no failed unit is omitted"
@@ -95,7 +61,7 @@ def test_the_query_names_the_failed_state_and_the_unit_pattern() -> None:
     def run(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
         """Record the call and answer with no rows."""
         calls.append(list(argv))
-        return _reply(
+        return reply(
             "a(ssssssouso)" if "ListUnitsByPatterns" in argv else "a(usssoo)", []
         )
 
@@ -125,7 +91,7 @@ def test_an_unreadable_manager_is_reported_not_raised(runner: object) -> None:
 
 def test_a_failed_unit_is_rendered_and_a_clean_host_is_quiet() -> None:
     """The text report names the unit; a healthy host adds no line."""
-    failed = unit_faults.read_units(manager([_unit_row(ARCHIVE)], []))
+    failed = unit_faults.read_units(manager([unit_row(ARCHIVE)], []))
     text = render({**HEALTHY, "units": unit_faults.as_document(failed)})
     assert f"failed unit {ARCHIVE}" in text, text
     clean = render({
@@ -142,7 +108,7 @@ def test_the_command_reports_a_failed_unit_in_text_and_json(
 
     def units() -> unit_faults.UnitReading:
         """Read one failed archive unit."""
-        return unit_faults.read_units(manager([_unit_row(ARCHIVE)], []))
+        return unit_faults.read_units(manager([unit_row(ARCHIVE)], []))
 
     assert status_cli.main([], query=lambda: dict(HEALTHY), units=units) == 0, (
         "a failed side unit does not change the supervisor's health exit status"
@@ -164,15 +130,25 @@ def test_an_unreachable_supervisor_still_reports_failed_units(
 
     def units() -> unit_faults.UnitReading:
         """Read one failed supervisor unit."""
-        return unit_faults.read_units(manager([_unit_row(SUPERVISOR)], []))
+        return unit_faults.read_units(manager([unit_row(SUPERVISOR)], []))
 
     assert status_cli.main([], query=refuse, units=units) == 1, "still a failure"
     assert f"failed unit {SUPERVISOR}" in capsys.readouterr().err, "named on stderr"
 
 
-def test_an_injected_query_reads_no_host_state(
+def test_the_command_defaults_are_the_real_query_and_the_real_reader() -> None:
+    """The signature shows what runs; nothing is chosen from what was injected."""
+    # Defaults rather than ``inspect.signature``: the annotations name types that
+    # are only imported for the type checker.
+    argv, query, units = status_cli.main.__defaults__ or ()
+    assert argv is None, "the arguments default to the process's own"
+    assert query is status_cli.status_client.query, "the real query is the default"
+    assert units is unit_faults.read_units, "the real reader is the default"
+
+
+def test_an_injected_query_reads_units_only_when_a_reader_is_injected(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A test double for the supervisor never reaches the machine's own manager."""
-    status_cli.main(["--json"], query=lambda: dict(HEALTHY))
+    status_cli.main(["--json"], query=lambda: dict(HEALTHY), units=None)
     assert "units" not in json.loads(capsys.readouterr().out), "document unchanged"

@@ -1,5 +1,6 @@
 """Tests for fetching, describing and printing the supervisor's status."""
 
+import functools
 import json
 import socket
 import typing as typ
@@ -20,6 +21,9 @@ from buildlimits.protocol import (
 )
 from buildlimits.status_client import StatusQueryError, query
 from buildlimits.supervisor import Supervisor
+
+# These tests supply the supervisor and must never reach the host's own manager.
+status_main = functools.partial(status_cli.main, units=None)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -149,7 +153,7 @@ def test_the_command_prints_and_reports_health(
 ) -> None:
     """The exit status says whether the supervisor answered and is healthy."""
     argv, state, expected, code = case
-    assert status_cli.main(argv, query=lambda: state) == code, "the exit status"
+    assert status_main(argv, query=lambda: state) == code, "the exit status"
     assert expected in capsys.readouterr().out, "the document is printed"
 
 
@@ -165,7 +169,7 @@ def test_the_command_reports_an_unreachable_supervisor(
         msg = "cannot query the supervisor at /x.sock: refused"
         raise StatusQueryError(msg)
 
-    assert status_cli.main(argv, query=fail) == 1, "the command fails"
+    assert status_main(argv, query=fail) == 1, "the command fails"
     captured = capsys.readouterr()
     assert not captured.out, "nothing is printed as a status"
     assert captured.err == (
@@ -229,7 +233,7 @@ def test_ready_exit_contract(
     diagnostic: str,
 ) -> None:
     """Readiness exits preserve the document and distinguish bad health."""
-    assert status_cli.main(["--ready"], query=lambda: state) == code, (
+    assert status_main(["--ready"], query=lambda: state) == code, (
         "the readiness result has its documented exit code"
     )
     captured = capsys.readouterr()
@@ -242,7 +246,7 @@ def test_ready_json_prints_the_full_document_unchanged(
 ) -> None:
     """The readiness exit option does not change JSON output."""
     state = {**HEALTHY, "admission": {"state": "ready", "ready": True}}
-    assert status_cli.main(["--ready", "--json"], query=lambda: state) == 0, (
+    assert status_main(["--ready", "--json"], query=lambda: state) == 0, (
         "ready JSON status exits successfully"
     )
     captured = capsys.readouterr()
@@ -257,7 +261,7 @@ def test_help_documents_readiness_exit_codes(
 ) -> None:
     """Command help explains the distinct readiness results."""
     with pytest.raises(SystemExit) as caught:
-        status_cli.main(["--help"])
+        status_main(["--help"])
     assert caught.value.code == 0, "help exits successfully"
     help_text = " ".join(capsys.readouterr().out.split())
     assert help_text.endswith(status_cli._READY_HELP), (
