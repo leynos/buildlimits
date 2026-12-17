@@ -2266,8 +2266,13 @@ break, the supervisor writes one warning for that retention. When automatic
 recovery opens for it, the opening line
 (`starved recovery of the managed cache: …`) is that warning. When it cannot
 open (the `manual` policy, or no request waiting), the
-`tokens have been held ...` line is written instead, so a prolonged hold always
-appears in `journalctl -p warning`.
+`tokens have been held ...` line is written instead, so a prolonged hold with
+the managed `sccache` server appears in `journalctl -p warning`.
+
+In `kache` mode the supervisor owns no cache service to recover and writes no
+guidance it cannot honour, so a long hold stays at info and writes no warning.
+Do not rely on `-p warning` to find it; read `build-limits-status`, which still
+shows the held tokens.
 
 [ADR 015](adrs/adr-0015-fault-priorities-in-the-journal.md) records the
 decision and the states deliberately left at info.
