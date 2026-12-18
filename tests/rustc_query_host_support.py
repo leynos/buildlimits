@@ -169,20 +169,21 @@ class ProcessResult:
 def cargo_environment(
     harness: Harness,
     shim: Path,
-    timing_log: Path,
+    timing_log: Path | None = None,
     *,
     extra: cabc.Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Build a cold, private Cargo environment using the timing shim.
+    """Build a cold, private Cargo environment around a compiler wrapper.
 
     Parameters
     ----------
     harness : Harness
         The isolated systemd harness.
     shim : Path
-        The installed timing shim.
-    timing_log : Path
-        The shim's JSON-lines output path.
+        The executable Cargo runs as ``RUSTC_WRAPPER``.
+    timing_log : Path | None
+        Where a timing shim writes its JSON lines; omit it for a wrapper that
+        records no timings.
     extra : Mapping[str, str] | None
         Additional caller-supplied environment values.
 
@@ -210,9 +211,10 @@ def cargo_environment(
                 ),
             )
         ),
-        "RUSTC_QUERY_TIMING_LOG": str(timing_log),
         "RUSTC_WRAPPER": str(shim),
     })
+    if timing_log is not None:
+        environment["RUSTC_QUERY_TIMING_LOG"] = str(timing_log)
     if extra is not None:
         environment.update(extra)
     return environment
