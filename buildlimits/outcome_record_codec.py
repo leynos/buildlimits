@@ -13,6 +13,7 @@ from buildlimits.outcome_record_format import (
     _SUMMARY_FIELDS,
     FORMAT_NAME,
     FORMAT_VERSION,
+    REQUEST_ATTRIBUTION_VERSION,
     DecodedStore,
     OutcomeRecord,
     RecordFailure,
@@ -229,6 +230,13 @@ def _decode_outcome(
     if any(stamp is INVALID_TIMESTAMP for stamp in (admitted, completed)):
         return RecordFailure("corrupt")
     if not _valid_outcome_fields(value):
+        return RecordFailure("corrupt")
+    if (
+        version < REQUEST_ATTRIBUTION_VERSION
+        and value.get("outcome_attribution") == "request"
+    ):
+        # The encoder refuses this pairing, so an older header that carries it
+        # was not written by a build that could have dated the row.
         return RecordFailure("corrupt")
     return OutcomeRecord(
         key,

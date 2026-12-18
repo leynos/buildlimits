@@ -308,6 +308,76 @@ build-limits-cache-replay h3
 build-limits-cache-replay h2
 ```
 
+### Per-request cache labels on busy hosts
+
+On a host that is always building, the counter window never finds a quiet
+point, so most outcomes used to arrive as `unattributed` with
+`window_overflow`. With `cache_outcomes = "record"` and
+`cache_mode = "sccache"` the supervisor now labels each cached request from its
+own evidence instead
+([ADR 014](adrs/adr-0014-per-request-cache-outcome-labels.md)):
+
+- `build-limits-rustc` resolves a rustup proxy to the concrete toolchain
+  `rustc` before admission, using the request's own environment and directory.
+  Resolution costs one `rustc --print sysroot` call (about 31 ms) per request
+  that goes through a proxy; a concrete compiler costs nothing.
+- The supervisor runs sccache over a small generated shell script (a shim) in
+  place of that `rustc`. sccache calls the compiler for hashing probes on every
+  request and for a real compile only on a miss, so the shim reports exactly
+  what sccache did. The cache key is unchanged and there is no cold start.
+- A request that exits successfully after probes only is a `hit`. One whose
+  compile ran in the cache server's scope is a `miss`; one whose compile ran in
+  the request's own scope, because sccache could not cache it or lost the
+  server mid-build, is `not_cached`. One that exits non-zero is `failed`; one
+  whose command line sccache cannot cache is `declined` or `not_compile`. If
+  the shim reports nothing, or its last record was cut short or its compile
+  record could not be written, the row is `unattributed` with
+  `shim_unreported`; if the group's exit was not observed, `exit_unknown`.
+  Shim-labelled rows carry the attribution `request`. Counter-window hits and
+  misses carry `solo` or `unanimous`.
+- When a request cannot be wrapped (for example `+toolchain` arguments, or a
+  compiler that is not `rustc`), it falls back to the counter window for that
+  request. The status line counts these as `window fallbacks`, by reason; see
+  [Why a request fell back](#why-a-request-fell-back).
+
+The status line reports `N labelled of M outcomes`, and the metrics report's
+`cache_outcomes` section carries `labelled` and `label_rate` beside the reason
+distribution. Shims live under `$XDG_RUNTIME_DIR/buildlimits/shims`, and each
+live group has one marker file under `.../markers`; the supervisor deletes a
+marker when the group ends and clears any left behind at start-up. Enabling
+this needs only a new build-limits release: no sccache restart and no sccache
+logging changes. The store moves to format version 6; version 5 history stays
+readable. Before the first version 6 row, a restart seals an older active file
+in segmented mode and rewrites it in place in unsegmented mode. In segmented
+mode, a file within the segment size whose rows have expired is compacted
+instead, and an oversized file is sealed even then.
+
+### Why a request fell back
+
+The status line's `window fallbacks` clause counts launches that were left to
+the counter window, by a closed reason. None of them fails a build.
+
+| Reason                   | Meaning                                                            |
+| ------------------------ | ------------------------------------------------------------------ |
+| `compiler_unsupported`   | The compiler is not `rustc`, such as `clippy-driver`               |
+| `compiler_unresolved`    | The supervisor could not find the compiler the request names       |
+| `no_compiler`            | The adapter found no compiler to run                               |
+| `toolchain_argument`     | The request names a `+toolchain`, which is not resolved            |
+| `proxy_unanswered`       | A rustup proxy did not answer `--print sysroot` in time, or at all |
+| `proxy_answer_unusable`  | The proxy named a toolchain without a usable `rustc`               |
+| `proxy_check_failed`     | The file system could not say whether the compiler is a proxy      |
+| `compiler_lookup_failed` | The file system could not say whether the compiler file exists     |
+| `shim_not_concrete`      | The compiler is not an absolute path to an executable file         |
+| `shim_is_proxy`          | The compiler is a rustup proxy, which sccache would bypass         |
+| `shim_install_failed`    | The shim could not be written under the runtime directory          |
+| `shim_untrusted`         | A shim already there does not match the one this release writes    |
+
+_Table: Fallback reasons._
+
+The counts are cumulative since the supervisor started and appear only in the
+status output. The metrics report is built from journal events, which do not
+carry them.
+
 The metrics report's `cache_outcomes` section groups observed outcomes and
 attribution, reading failures and skipped readings, store operations, child
 sightings and sampling failures. H2 and H3 replay read the local store only. H3
@@ -323,10 +393,10 @@ and the report schema are unchanged. H2 evaluates only sampled keys that have
 both a hit and a miss, and requires 100 evaluable rows and 2,000 attributed
 outcomes. H2 reports `supported` at 95% agreement, `refuted` below 90%, and
 `inconclusive` between those thresholds. Both commands print the time span the
-store covers and the limits of their sample: labels come from solo and
-unanimous windows, so a verdict may not represent busy, mixed traffic, and H2
-also states that child sightings are sampled, which biases the sighting clue
-towards long misses.
+store covers and the limits of their sample: labels come from shim evidence,
+solo windows and unanimous windows, so a verdict may not represent busy, mixed
+traffic, and H2 also states that child sightings are sampled, which biases the
+sighting clue towards long misses.
 
 While cached requests are moving, the supervisor samples the managed server's
 control group every 250 ms and inspects at most 64 processes per sample. It
@@ -1112,17 +1182,20 @@ An outcome row records three separate moments, never one reused as another:
 - the UTC decision moment, read where admission is decided rather than derived
   from the later label time;
 - the UTC completion moment, when the launch's group completion was handled;
-- the label-availability moment, when the observer accepted the reading that
-  justifies the row's label.
+- the label-availability moment, when the supervisor accepted the evidence
+  that justifies the row's label: the statistics reading for a counter-window
+  label, or the shim marker for a request label.
 
 The availability moment is the row's own `observed_at`, and
 `label_time_provenance` states whether that time is proof. The current recorder
-writes `verified` because it dates every row at the reading that produced the
-label. A row without the marker predates it, proves nothing about when its
-label became known, and is withheld: the historical observation time is a lower
-bound, never a release time. The snapshot states the same fact as
-`label_observed_verified`, and a version 3 or later event that omits it, or
-sets it to a non-boolean, is refused.
+writes `verified` for both kinds of row. A counter-window hit or miss is dated
+at the statistics reading that produced it. A request-labelled hit or miss is
+dated when the group's scope empties and the supervisor reads the shim marker;
+no statistics reading is involved. A row without `label_time_provenance`
+predates it, proves nothing about when its label became known, and is withheld:
+the historical observation time is a lower bound, never a release time. The
+snapshot states the same fact as `label_observed_verified`, and a version 3 or
+later event that omits it, or sets it to a non-boolean, is refused.
 
 The row also carries a bounded attempt identifier and the supervisor generation
 that wrote it. The pair names one invocation: an exact repeated append is an
@@ -1135,19 +1208,22 @@ to a prediction only when it became available strictly earlier than that
 prediction's decision; a decision at exactly the availability instant does not
 see it. A completion time is retained for provenance and is never used instead.
 
-The store format is version 5 and the snapshot format is version 7. Version 1
-to 6 documents still load, with the newer evidence reported as `unrecorded` or
-absent rather than guessed. A history whose rows predate the availability
-marker reports `insufficient label-availability times` until new rows are
-recorded, and one whose rows predate the admission field reports
-`insufficient admission times`.
+The store format is version 6 and the snapshot format is version 7. Store
+documents of versions 1 to 5 and snapshots of versions 1 to 6 still load, with
+the newer evidence reported as `unrecorded` or absent rather than guessed. A
+history whose rows predate the availability marker reports
+`insufficient label-availability times` until new rows are recorded, and one
+whose rows predate the admission field reports `insufficient admission times`.
 
-A hit or miss label is dated when the statistics reading that produced it
-returned, not when the compilation finished. sccache exposes no label before
-that reading, so the recorded time is the earliest moment the label could have
-been known, and the benchmark never releases it earlier than that. The current
-store row states `label_time_provenance: "verified"`, because the recorder that
-wrote it is the one that dates every row at its reading. A version 1 or 2 row
+A counter-window hit or miss label is dated when the statistics reading that
+produced it returned, not when the compilation finished. sccache exposes no
+label before that reading, so the recorded time is the earliest moment the
+label could have been known. A request-labelled hit or miss does not use a
+reading: it is dated from the shim's marker evidence, when the group's scope
+emptied and the supervisor read its marker. In both cases the benchmark never
+releases a label earlier than its recorded time. The current store row states
+`label_time_provenance: "verified"`, because the recorder that wrote it is the
+one that dates every row, whichever way it was labelled. A version 1 or 2 row
 cannot prove which code dated it, so the dataset command marks every one of its
 label times unverified. The benchmark withholds an unverified label rather than
 scoring it, and reports the count as `unverified_label_time` in both the

@@ -31,8 +31,9 @@ from buildlimits.adapter_replies import next_reply as _next_reply
 from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce as _reproduce
 from buildlimits.adapter_signals import observe_signals
+from buildlimits.compiler_argv import compiler_argv
+from buildlimits.compiler_resolution import prepare_request_environment
 from buildlimits.framing import DescriptorSendPressureError
-from buildlimits.groups import compiler_argv
 from buildlimits.heartbeat import (
     Heartbeat,
     crate_label,
@@ -40,7 +41,7 @@ from buildlimits.heartbeat import (
     positive_seconds,
 )
 from buildlimits.heartbeat import write_line as _stderr
-from buildlimits.lease_fds import release as _release_lease_fds
+from buildlimits.lease_fds import release_and_warn as _release_leases
 from buildlimits.protocol import (
     Admitted,
     CompileRequest,
@@ -331,6 +332,11 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
             AdapterMetrics(heartbeat.clock, heartbeat.phase_started).exempted()
             compiler = compiler_argv(tuple(argv))
             os.execvpe(compiler[0], compiler, env)  # ruff: ignore[start-process-with-no-shell] - query is proven not to compile; become rustc directly.
+        if cacheable:
+            # The supervisor wraps a concrete compiler, never a rustup proxy
+            # (ADR 014 D2); only the adapter can ask the proxy in the
+            # caller's own directory and environment.
+            env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
         return run(Invocation(argv, cacheable, env))
     except (
         AdapterError,
@@ -340,27 +346,6 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
     ) as error:
         _stderr(f"build-limits: {error}")
         return FAILURE_STATUS
-
-
-def _release_leases() -> None:
-    """Stop rust-cleanup's lease descriptors reaching anything started from here.
-
-    Warns on stderr about each unusable entry and carries on; see
-    :func:`buildlimits.lease_fds.release` for the rules.
-
-    Examples
-    --------
-    >>> os.environ["RUST_CLEANUP_LEASE_FDS"] = "999999"  # not open: stale, silent
-    >>> _release_leases()
-    >>> "RUST_CLEANUP_LEASE_FDS" in os.environ
-    False
-    """
-    ignored = _release_lease_fds(os.environ)
-    if ignored:
-        _stderr(
-            "build-limits: warning: ignoring unusable RUST_CLEANUP_LEASE_FDS "
-            f"entries {ignored!r}"
-        )
 
 
 def rustc_main() -> int:

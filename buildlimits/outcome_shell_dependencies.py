@@ -10,6 +10,8 @@ beside the shell it configures rather than inside its constructor.
 import dataclasses as dc
 import typing as typ
 
+from buildlimits.request_labels import NO_LABELS
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import datetime as dt
@@ -20,6 +22,7 @@ if typ.TYPE_CHECKING:
         ServerProcessPort,
         StatisticsPort,
     )
+    from buildlimits.request_labels import LabelSource
 
 
 @dc.dataclass(slots=True)
@@ -46,6 +49,9 @@ class OutcomeDependencies:
         Names the clock domain and attempt namespace of this supervisor
         process. Production mints a random token once per process start; a
         test injects a fixed one so its rows are reproducible.
+    labels : LabelSource
+        The source the supervisor's groups use, so the shell reports its
+        fallback counts. Defaults to one that never labels.
     """
 
     environment: cabc.Mapping[str, str] | None = None
@@ -55,3 +61,4 @@ class OutcomeDependencies:
     reaper: ChildReaper | None = None
     wall_clock: cabc.Callable[[], dt.datetime] | None = None
     supervisor_generation: str | None = None
+    labels: LabelSource = NO_LABELS

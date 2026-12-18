@@ -25,7 +25,9 @@
 - [Migrating to 0.2.0](migrating-to-0.2.0.md) signposts the FizzBee model
   check, its prerequisites, the `make fizzbee`, `make model-fidelity` and
   `make model-check` targets, the `python -m modelcheck` command, the optional
-  outcome archiver and segmented store, and what a rollback removes.
+  outcome archiver and segmented store, per-request cache-outcome labels (store
+  format version 6, the `labelled` and `label_rate` fields and the shim and
+  marker files), and what a rollback removes.
 
 ## Decisions
 
@@ -75,6 +77,11 @@
   records the version 5 timing and correlation fields, the decision and
   availability boundaries, the attempt correlation identity, and the replay and
   reporting contract behind issue #69.
+- [ADR 014: per-request cache-outcome labels](adrs/adr-0014-per-request-cache-outcome-labels.md)
+  records the sccache 0.14 verification spike, the per-compiler shell shim and
+  marker file that label each request without a quiet point, the closed
+  classification table, the version 6 store and the counter-window fallback
+  behind issue #107.
 - [ADR 016: OOM rank for admitted compiles](adrs/adr-0016-oom-rank-for-admitted-compiles.md)
   records why the supervisor raises each launch child's `oom_score_adj`, the
   `compiler_oom_score_adj` setting, the once-only failure line, and the
