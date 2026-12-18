@@ -195,7 +195,6 @@ def cargo_environment(
     environment = harness.env.copy()
     for name in CLEAN_COMPILER_ENVIRONMENT:
         environment.pop(name, None)
-    environment.pop("RUSTUP_TOOLCHAIN", None)
     cargo_home = harness.work / "cargo-home"
     cargo_home.mkdir(exist_ok=True)
     environment.update({

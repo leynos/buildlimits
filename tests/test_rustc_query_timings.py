@@ -168,7 +168,6 @@ def _clean_environment(environment: cabc.Mapping[str, str]) -> dict[str, str]:
     cleaned = dict(environment)
     for name in CLEAN_COMPILER_ENVIRONMENT:
         cleaned.pop(name, None)
-    cleaned.pop("RUSTUP_TOOLCHAIN", None)
     return cleaned
 
 
