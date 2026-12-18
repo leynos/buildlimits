@@ -18,7 +18,7 @@ def test_the_refusal_line_is_a_warning(
 ) -> None:
     """The ranker's default writer marks its one failure line as a warning."""
     written = capture_lines(monkeypatch, journal)
-    ranker = oom_rank.OomRanker(proc_root=tmp_path)
+    ranker = oom_rank.warning_ranker(proc_root=tmp_path)
 
     assert ranker.rank(4242, 800, group_id="g1") is False, "no such process"
 

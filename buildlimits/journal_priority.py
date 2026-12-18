@@ -179,42 +179,51 @@ ROUTINE_EVENTS = frozenset({
 RULE_EVENTS = frozenset(rule.event for rule in RULES)
 
 
-def _matches(rule: Rule, record: cabc.Mapping[str, str]) -> bool:
-    """Report whether a validated record is in a rule's state.
+type Fields = cabc.Mapping[str, int | str | None]
+
+
+def _matches(rule: Rule, event: str, fields: Fields) -> bool:
+    """Report whether an event and its fields are in a rule's state.
 
     Returns
     -------
     bool
-        True when the record is of the rule's event and carries its state. A
-        counter that is not a plain non-negative integer never matches, so a
-        malformed field cannot raise or escalate a record.
+        True when the event is the rule's and carries its state. A counter is
+        an ``int`` by the time it arrives, and one that is not a positive
+        count (``None`` for text the producer never writes) never matches, so
+        a malformed field cannot raise or escalate a record.
 
     Examples
     --------
     >>> rule = Rule("health_changed", Priority.WARNING, "health", frozenset({"x"}))
-    >>> record = {"BUILD_LIMITS_EVENT": "health_changed", "BUILD_LIMITS_HEALTH": "x"}
-    >>> _matches(rule, record)
+    >>> _matches(rule, "health_changed", {"health": "x"})
     True
     """
-    if record.get("BUILD_LIMITS_EVENT") != rule.event:
+    if event != rule.event:
         return False
     if rule.field is None:
         return True
-    value = record.get(f"BUILD_LIMITS_{rule.field.upper()}", "")
+    value = fields.get(rule.field)
     if rule.values is not None:
         return value in rule.values
-    # ``isdigit`` also accepts superscripts, which ``int`` refuses, and digits of
-    # other scripts, which it reads as a count the producer never writes.
-    return value.isascii() and value.isdigit() and int(value) > 0
+    return isinstance(value, int) and value > 0
 
 
-def metric_priority(record: cabc.Mapping[str, str]) -> Priority:
+def metric_priority(event: str, fields: Fields) -> Priority:
     """Choose the priority journald records a metric at.
+
+    The policy reads the schema's own names: the event, and each field by its
+    unprefixed name with counters already parsed to integers. Turning a
+    ``BUILD_LIMITS_*`` record into that is the serialization side's job
+    (:func:`buildlimits.journal_native.policy_input`).
 
     Parameters
     ----------
-    record : Mapping[str, str]
-        The validated prefixed fields of one native record.
+    event : str
+        The metric event name.
+    fields : Mapping[str, int | str | None]
+        Each field by its schema name. Counters are ``int``, or ``None`` when
+        the producer's text was not a count.
 
     Returns
     -------
@@ -224,13 +233,13 @@ def metric_priority(record: cabc.Mapping[str, str]) -> Priority:
 
     Examples
     --------
-    >>> metric_priority({"BUILD_LIMITS_EVENT": "internal_error"}).name
+    >>> metric_priority("internal_error", {}).name
     'ERR'
-    >>> metric_priority({"BUILD_LIMITS_EVENT": "gauges"}).name
+    >>> metric_priority("gauges", {}).name
     'INFO'
     """
     priority = Priority.INFO
     for rule in RULES:
-        if _matches(rule, record):
+        if _matches(rule, event, fields):
             priority = min(priority, rule.priority)
     return priority

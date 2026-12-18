@@ -23,7 +23,7 @@ from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
-from buildlimits.oom_rank import OomRanker
+from buildlimits.oom_rank import OomRanker, warning_ranker
 from buildlimits.systemd import SystemdError
 from buildlimits.utc_text import utc_now
 
@@ -113,7 +113,7 @@ class Groups:
     slice_dir: Path | None = None
     guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
-    oom_ranker: OomRanker = dc.field(default_factory=OomRanker)
+    oom_ranker: OomRanker = dc.field(default_factory=warning_ranker)
 
     def place(self, entry: Pending, group_id: str, *, cached: bool) -> Running | None:
         """Start a held launch child for a request and move it into a scope.

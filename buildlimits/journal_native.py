@@ -4,7 +4,8 @@ import socket
 import typing as typ
 from pathlib import Path
 
-from buildlimits.journal_priority import metric_priority
+from buildlimits.journal_priority import Priority, metric_priority
+from buildlimits.metrics_schema import COUNTERS
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -132,7 +133,7 @@ class JournalSink:
         """
         fields = {
             "MESSAGE": message,
-            "PRIORITY": str(int(metric_priority(record))),
+            "PRIORITY": str(int(_record_priority(record))),
         }
         if self.identifier is not None:
             fields["SYSLOG_IDENTIFIER"] = self.identifier
@@ -141,6 +142,51 @@ class JournalSink:
             raise OSError(msg)
         fields.update(record)
         return _encode_fields(fields)
+
+
+_PREFIX = "BUILD_LIMITS_"
+
+
+def policy_input(
+    record: cabc.Mapping[str, str],
+) -> tuple[str, dict[str, int | str | None]]:
+    """Translate a prefixed record into the schema's own names and types.
+
+    This is the one place that strips the ``BUILD_LIMITS_`` prefix or reads a
+    counter. A counter is an ``int`` when its text is plain ASCII digits and
+    ``None`` otherwise (``str.isdigit`` would admit superscripts that ``int``
+    refuses), so the policy never parses wire text.
+
+    Returns
+    -------
+    tuple[str, dict[str, int | str | None]]
+        The event name, and each other field by its unprefixed lower-case name.
+
+    Examples
+    --------
+    >>> policy_input({"BUILD_LIMITS_EVENT": "x", "BUILD_LIMITS_FAILURES": "2"})
+    ('x', {'failures': 2})
+    """
+    fields: dict[str, int | str | None] = {}
+    for key, value in record.items():
+        name = key.removeprefix(_PREFIX).lower()
+        if name in COUNTERS:
+            ok = value.isascii() and value.isdigit()
+            fields[name] = int(value) if ok else None
+        elif name != "event":
+            fields[name] = value
+    return record.get(f"{_PREFIX}EVENT", ""), fields
+
+
+def _record_priority(record: cabc.Mapping[str, str]) -> Priority:
+    """Choose a record's priority from its translated event and fields.
+
+    Returns
+    -------
+    Priority
+        What :func:`buildlimits.journal_priority.metric_priority` decides.
+    """
+    return metric_priority(*policy_input(record))
 
 
 def _encode_fields(fields: cabc.Mapping[str, str]) -> bytes:

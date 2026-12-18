@@ -128,9 +128,6 @@ def failure_reason(error: OSError) -> str:
     return _REASON_BY_ERRNO.get(error.errno or 0, "other")
 
 
-_WARNING_WRITER = functools.partial(Journal().write, priority=Priority.WARNING)
-
-
 @dc.dataclass(slots=True)
 class OomRanker:
     """Raise launch children's scores and report a failure once.
@@ -154,9 +151,7 @@ class OomRanker:
         How many rankings have failed since the supervisor started.
     """
 
-    # ``Journal.write`` discards an unwritable stream: a closed journal must
-    # cost the build only the line, never its placement.
-    log: cabc.Callable[[str], None] = _WARNING_WRITER
+    log: cabc.Callable[[str], None]
     proc_root: Path = DEFAULT_PROC_ROOT
     failure_observer: cabc.Callable[[str], None] | None = None
     failures: int = 0
@@ -196,3 +191,30 @@ class OomRanker:
                 )
             return False
         return True
+
+
+def warning_ranker(
+    *,
+    proc_root: Path = DEFAULT_PROC_ROOT,
+    failure_observer: cabc.Callable[[str], None] | None = None,
+) -> OomRanker:
+    """Build a ranker that writes its one line to the journal at warning.
+
+    ``Journal.write`` discards an unwritable stream: a closed journal must cost
+    the build only the line, never its placement. The writer is made here, when
+    a ranker is built, rather than once when this module is imported.
+
+    Parameters
+    ----------
+    proc_root : Path
+        The ``/proc`` the scores are written through.
+    failure_observer : Callable[[str], None] | None
+        Called with the bounded failure reason on every failed ranking.
+
+    Returns
+    -------
+    OomRanker
+        A ranker whose refusal line is a warning.
+    """
+    write = functools.partial(Journal().write, priority=Priority.WARNING)
+    return OomRanker(log=write, proc_root=proc_root, failure_observer=failure_observer)

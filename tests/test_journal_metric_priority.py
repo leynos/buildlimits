@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from journal_fixtures import journal_fields, journal_receiver, priority_cases
 
-from buildlimits import journal_priority
+from buildlimits import journal_native, journal_priority
 from buildlimits.journal_native import MAX_DATAGRAM_BYTES, JournalSink
 from buildlimits.metrics import Metrics
 from buildlimits.metrics_schema import EVENTS
@@ -85,18 +85,42 @@ def test_every_event_is_classified_so_a_new_one_forces_a_decision() -> None:
         "fullwidth-one",
     ],
 )
+def test_the_adapter_hands_the_policy_schema_names_and_integer_counters() -> None:
+    """The prefix is stripped once, and a counter reaches the policy as an int."""
+    event, fields = journal_native.policy_input({
+        "BUILD_LIMITS_EVENT": "cache_recovery",
+        "BUILD_LIMITS_PHASE": "quiescing",
+        "BUILD_LIMITS_RECOVERY_ATTEMPTS": "2",
+    })
+    assert event == "cache_recovery", "the event is the bare name"
+    assert fields == {"phase": "quiescing", "recovery_attempts": 2}, fields
+
+
+@pytest.mark.parametrize(
+    "counter",
+    ["many", "\u00b2", "\u2460", "\u0663", "\uff11"],
+    ids=[
+        "word",
+        "superscript-two",
+        "circled-one",
+        "arabic-indic-three",
+        "fullwidth-one",
+    ],
+)
 def test_a_malformed_counter_is_routine_rather_than_a_fault(counter: str) -> None:
     """A record the boundary would have dropped cannot raise or escalate.
 
     ``str.isdigit`` accepts superscripts that ``int`` refuses, and ``int``
     accepts decimal digits of other scripts that are not a plain count, so the
-    counter rule admits only the ASCII digits.
+    adapter admits only the ASCII digits as a counter.
     """
     record = {
         "BUILD_LIMITS_EVENT": "cache_recovery",
         "BUILD_LIMITS_RECOVERY_EXHAUSTIONS": counter,
     }
-    priority = journal_priority.metric_priority(record)
+    event, fields = journal_native.policy_input(record)
+    assert fields["recovery_exhaustions"] is None, "not read as a count"
+    priority = journal_priority.metric_priority(event, fields)
     assert priority is journal_priority.Priority.INFO, "treated as routine"
 
 

@@ -787,15 +787,16 @@ so the kernel's OOM killer prefers a compile to the supervisor and the cache
 server, which run at the user manager's floor of 100. The score is inherited by
 everything the compiler forks. The write is never fatal: a failure returns
 `False`, is journalled once per supervisor process, and is passed to the
-ranker's `failure_observer` with a bounded reason (`failure_reason`) every
-time; the supervisor wires that to the `oom_rank_failure` metric. A cache-miss
-compile run by the sccache server is not a descendant of the child and keeps
-the server's score; see
-[ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md). The `/proc` the
-score is written through is the ranker's `proc_root` field, so a test injects a
-stand-in directory instead of patching module state. A placement test that
-reports a made-up pid must use one above the kernel's largest `pid_max`
-(2**22), so the real `/proc` can never hold it.
+ranker's `failure_observer` with a bounded reason (`failure_reason`) every time.
+`OomRanker` takes its `log` writer as an argument and `warning_ranker()`
+builds one that writes at warning, so no writer is bound at import; the
+supervisor wires that to the `oom_rank_failure` metric. A cache-miss compile
+run by the sccache server is not a descendant of the child and keeps the
+server's score; see [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md).
+The `/proc` the score is written through is the ranker's `proc_root` field, so
+a test injects a stand-in directory instead of patching module state. A
+placement test that reports a made-up pid must use one above the kernel's
+largest `pid_max` (2**22), so the real `/proc` can never hold it.
 
 `relocation.relocation_plan` is pure: it validates the source-to-target
 mapping, places descriptors directly, and parks at most one cycle source in the
@@ -1488,15 +1489,18 @@ operator may need to act on keeps the default priority and is always written.
 ### Fault priorities
 
 `journal_priority.RULES` is the one table of states and priorities (ADR 015).
-It is pure policy: `metric_priority` maps a validated native record to a
-`Priority`, and `journal_native` writes it as the record's `PRIORITY`. A
-diagnostic line takes its priority at its call site through
-`journal.log(priority=...)`; `journal_stream.line_prefix` turns that into a
-leading `<N>` only when the stream is systemd's journal stream, so a terminal
-or a file never shows it. Add a rule and its row in the users' guide table
-together: `tests/test_journal_metric_priority.py` fails when the table and the
-code differ, and when an event is neither ruled nor declared routine. A state
-that is routine on a busy host, such as a token held for a few seconds after a
+It is pure policy: `metric_priority(event, fields)` takes the schema's own
+names, with counters already integers, and returns a `Priority`.
+`journal_native.policy_input` is the one place that turns a prefixed native
+record into that (it strips `BUILD_LIMITS_` and parses counters), and
+`journal_native` writes the result as the record's `PRIORITY`. A diagnostic
+line takes its priority at its call site through `journal.log(priority=...)`;
+`journal_stream.line_prefix` turns that into a leading `<N>` only when the
+stream is systemd's journal stream, so a terminal or a file never shows it. Add
+a rule and its row in the users' guide table together:
+`tests/test_journal_metric_priority.py` fails when the table and the code
+differ, and when an event is neither ruled nor declared routine. A state that
+is routine on a busy host, such as a token held for a few seconds after a
 cancelled build, stays at info; only a state an operator should look for is a
 warning, and only one that needs them is an error.
 
