@@ -122,9 +122,13 @@ def test_an_opened_recovery_is_found_by_the_warning_filter() -> None:
         assert {r["PRIORITY"] for r in warned} <= {"0", "1", "2", "3", WARNING}, (
             "the filter shows nothing below warning"
         )
-        assert any(RECOVERY_OPENED in str(r.get("MESSAGE", "")) for r in warned), (
-            "journalctl -p warning finds the injected fault"
-        )
+        unrelated = [
+            str(r.get("MESSAGE", ""))
+            for r in warned
+            if RECOVERY_OPENED not in str(r.get("MESSAGE", ""))
+        ]
+        assert warned, "journalctl -p warning finds the injected fault"
+        assert not unrelated, f"the filter shows only the injected fault: {unrelated}"
     finally:
         world.close()
 

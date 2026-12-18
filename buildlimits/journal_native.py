@@ -5,7 +5,7 @@ import typing as typ
 from pathlib import Path
 
 from buildlimits.journal_priority import Priority, metric_priority
-from buildlimits.metrics_schema import COUNTERS
+from buildlimits.metrics_schema import COUNTERS, MAX_COUNTER
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -145,6 +145,9 @@ class JournalSink:
 
 
 _PREFIX = "BUILD_LIMITS_"
+# The schema caps every counter at MAX_COUNTER, so a longer run of digits is not
+# one; bounding it first also keeps int() clear of its 4300-digit limit.
+_MAX_COUNTER_DIGITS = len(str(MAX_COUNTER))
 
 
 def policy_input(
@@ -154,8 +157,10 @@ def policy_input(
 
     This is the one place that strips the ``BUILD_LIMITS_`` prefix or reads a
     counter. A counter is an ``int`` when its text is plain ASCII digits and
-    ``None`` otherwise (``str.isdigit`` would admit superscripts that ``int``
-    refuses), so the policy never parses wire text.
+    ``None`` otherwise: ``str.isdigit`` would admit superscripts that ``int``
+    refuses, and ``int`` refuses a run of more than 4300 digits, so the text
+    is also bounded to the schema's counter width. The policy never parses wire
+    text.
 
     Returns
     -------
@@ -171,7 +176,11 @@ def policy_input(
     for key, value in record.items():
         name = key.removeprefix(_PREFIX).lower()
         if name in COUNTERS:
-            ok = value.isascii() and value.isdigit()
+            ok = (
+                value.isascii()
+                and value.isdigit()
+                and len(value) <= _MAX_COUNTER_DIGITS
+            )
             fields[name] = int(value) if ok else None
         elif name != "event":
             fields[name] = value

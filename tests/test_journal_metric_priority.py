@@ -113,6 +113,18 @@ def test_a_malformed_counter_is_routine_rather_than_a_fault(counter: str) -> Non
     assert priority is journal_priority.Priority.INFO, "treated as routine"
 
 
+def test_an_oversized_counter_is_routine_rather_than_a_crash() -> None:
+    """``int`` refuses more than 4300 digits, so the adapter bounds the text first."""
+    record = {
+        "BUILD_LIMITS_EVENT": "cache_recovery",
+        "BUILD_LIMITS_RECOVERY_EXHAUSTIONS": "9" * 5000,
+    }
+    event, fields = journal_native.policy_input(record)
+    assert fields["recovery_exhaustions"] is None, "too long to be a count"
+    priority = journal_priority.metric_priority(event, fields)
+    assert priority is journal_priority.Priority.INFO, "treated as routine"
+
+
 def _documented_rows() -> set[tuple[str, str, str]]:
     """Read the users' guide's priority table as (event, state, priority)."""
     guide = Path(__file__).parents[1] / "docs" / "users-guide.md"

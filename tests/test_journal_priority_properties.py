@@ -13,9 +13,10 @@ import tempfile
 import hypothesis as hp
 import hypothesis.strategies as st
 
-from buildlimits import journal_priority
+from buildlimits import journal_native, journal_priority
 from buildlimits.journal_priority import RULES, Priority
 from buildlimits.journal_stream import JOURNAL_STREAM_VARIABLE, line_prefix
+from buildlimits.metrics_schema import COUNTERS, MAX_COUNTER
 
 EVENTS = sorted({rule.event for rule in RULES})
 FIELDS = sorted({rule.field for rule in RULES if rule.field is not None})
@@ -90,3 +91,34 @@ def test_a_prefix_appears_only_on_the_journal_stream(priority: Priority) -> None
         environ = {JOURNAL_STREAM_VARIABLE: f"{status.st_dev}:{status.st_ino}"}
         expected = "" if priority is Priority.INFO else f"<{int(priority)}>"
         assert line_prefix(priority, stream, environ) == expected, priority
+
+
+# Digits of every script, signs, separators and runs far past int()'s limit.
+COUNTER_TEXT = st.one_of(
+    st.text(max_size=40),
+    st.text(alphabet="0123456789\u00b2\u0663\uff11_+- .", max_size=40),
+    st.integers(min_value=0).map(str),
+    st.integers(min_value=4290, max_value=4400).map(lambda width: "9" * width),
+)
+
+
+@hp.given(st.sampled_from(sorted(COUNTERS)), COUNTER_TEXT)
+def test_the_adapter_reads_any_counter_text_as_a_count_or_nothing(
+    counter: str, text: str
+) -> None:
+    """Whatever the producer wrote, the adapter returns an integer or ``None``."""
+    _event, fields = journal_native.policy_input({
+        "BUILD_LIMITS_EVENT": "gauges",
+        f"BUILD_LIMITS_{counter.upper()}": text,
+    })
+    value = fields[counter]
+    is_count = text.isascii() and text.isdigit() and len(text) <= len(str(MAX_COUNTER))
+    assert value == (int(text) if is_count else None), (text, value)
+
+
+@hp.given(st.text(max_size=60))
+def test_any_stream_variable_yields_a_well_formed_prefix(variable: str) -> None:
+    """A malformed ``JOURNAL_STREAM`` never raises and never shows a prefix."""
+    with tempfile.TemporaryFile("w") as stream:
+        prefix = line_prefix(Priority.WARNING, stream, {JOURNAL_STREAM_VARIABLE: variable})
+    assert prefix in {"", f"<{int(Priority.WARNING)}>"}, (variable, prefix)
