@@ -43,9 +43,9 @@ def _oracle(event: str, fields: dict[str, object]) -> Priority:
 
 def _field_matches(rule: journal_priority.Rule, fields: dict[str, object]) -> bool:
     """Say whether a rule's field condition holds, written independently."""
+    value = fields.get(rule.field) if rule.field is not None else None
     if rule.field is None:
         return True
-    value = fields.get(rule.field)
     if rule.values is not None:
         return isinstance(value, str) and value in rule.values
     return type(value) is int and value > 0
