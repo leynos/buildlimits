@@ -16,7 +16,10 @@ admitted compiler.
 
 import contextlib
 import fcntl
+import os
 import typing as typ
+
+from buildlimits.heartbeat import write_line as _stderr
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -135,3 +138,25 @@ def _descriptor(entry: str) -> int | None:
         return None
     number = int(significant or "0")
     return number if FIRST_LEASE_DESCRIPTOR <= number <= LAST_DESCRIPTOR else None
+
+
+def release_and_warn() -> None:
+    """Stop rust-cleanup's lease descriptors reaching anything started from here.
+
+    Warns on stderr about each unusable entry and carries on; see
+    :func:`release` for the rules. This is what the adapters call, on the
+    process environment.
+
+    Examples
+    --------
+    >>> os.environ["RUST_CLEANUP_LEASE_FDS"] = "999999"  # not open: stale, silent
+    >>> release_and_warn()
+    >>> "RUST_CLEANUP_LEASE_FDS" in os.environ
+    False
+    """
+    ignored = release(os.environ)
+    if ignored:
+        _stderr(
+            "build-limits: warning: ignoring unusable RUST_CLEANUP_LEASE_FDS "
+            f"entries {ignored!r}"
+        )

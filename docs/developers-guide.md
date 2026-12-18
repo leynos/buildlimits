@@ -2030,11 +2030,11 @@ Keep these rules when changing it:
 rust-cleanup's `lease_handoff.child_environment` writes: comma-separated
 decimal integers) and sets `FD_CLOEXEC` on each named descriptor of this
 process. `adapter.rustc_main` and `adapter.rustdoc_main` call it first, through
-`release` below, before rustdoc resolution, the toolchain environment or any
-spawn, so an `sccache` client's auto-started server cannot inherit a lease
-descriptor and pin the lease. It also removes the descriptors from the set
-`descriptors` sends to the supervisor, so an admitted compiler does not receive
-them.
+`release_and_warn` below, before rustdoc resolution, the toolchain environment
+or any spawn, so an `sccache` client's auto-started server cannot inherit a
+lease descriptor and pin the lease. It also removes the descriptors from the set
+`descriptors` sends to the supervisor, so an admitted compiler does not
+receive them.
 
 Keep these rules when changing it:
 
@@ -2046,14 +2046,15 @@ Keep these rules when changing it:
   closed descriptor is skipped silently.
 - The report is a stderr warning, not a journal record: the adapter runs in
   Cargo's process tree, not under the supervisor's journal stream.
-- `lease_fds.release(env)` is what the adapters call: it runs `close_on_exec`
-  and then removes the variable from `os.environ`. The descriptors are
-  close-on-exec in every descendant, so the numbers are stale there, and a
-  descendant that reused one for a jobserver would otherwise have it marked
-  close-on-exec. rust-cleanup's nested launcher reads the variable through
-  `lease_handoff.inherited_lease_descriptors`, which checks each number with
-  `fstat` against the registry's lock files, so it loses nothing it could have
-  used.
+- `lease_fds.release_and_warn()` is what the adapters call, on `os.environ`;
+  it warns about unusable entries and runs `release(env)`, which runs
+  `close_on_exec` and then removes the variable from `os.environ`. The
+  descriptors are close-on-exec in every descendant, so the numbers are stale
+  there, and a descendant that reused one for a jobserver would otherwise have
+  it marked close-on-exec. rust-cleanup's nested launcher reads the variable
+  through `lease_handoff.inherited_lease_descriptors`, which checks each number
+  with `fstat` against the registry's lock files, so it loses nothing it could
+  have used.
 - [ADR 019](adrs/adr-0019-lease-descriptors-close-on-exec.md) records the
   decision.
 
