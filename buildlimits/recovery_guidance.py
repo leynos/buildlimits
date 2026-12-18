@@ -14,10 +14,14 @@ so its guidance is about the cache alone.
 import contextlib
 import typing as typ
 
+from buildlimits.cache_modes import is_detached_mode
 from buildlimits.journal import log
+from buildlimits.journal_priority import Priority
+from buildlimits.recovery_starvation import RECOVERY_STALE_DRAIN_SECONDS, starvation
 
 if typ.TYPE_CHECKING:
     from buildlimits.metrics import MetricsPort
+    from buildlimits.recovery_starvation import RetainedDrainAge, StarvationReading
 
 GUIDANCE: dict[str, str] = {
     "quiescing": (
@@ -62,7 +66,10 @@ def report_exhaustion(phase: str, metrics: MetricsPort) -> None:
         bug this surface makes visible.
     """
     with contextlib.suppress(OSError):
-        log(f"cache recovery needs operator action: {GUIDANCE[phase]}")
+        log(
+            f"cache recovery needs operator action: {GUIDANCE[phase]}",
+            priority=Priority.ERR,
+        )
     metrics.emit("cache_recovery", recovery_exhaustions=1, phase=phase)
 
 
@@ -84,6 +91,36 @@ def report_deadline_stop(waited: float, phase: str, metrics: MetricsPort) -> Non
     with contextlib.suppress(OSError):
         log(
             "cache recovery: stopping the managed cache with compiler roots "
-            f"still visible after {waited:.0f}s with no cached group moving"
+            f"still visible after {waited:.0f}s with no cached group moving",
+            priority=Priority.WARNING,
         )
     metrics.emit("cache_recovery", phase=phase, recovery_roots_deadline_stops=1)
+
+
+def warn_if_stale(clock: RetainedDrainAge, reading: StarvationReading) -> None:
+    """Warn once per unbroken run of held tokens that outlasts the stale limit.
+
+    An automatic opening writes its own warning. Without one (the manual
+    policy, or no request waiting) a prolonged retention would stay at info
+    and never reach ``journalctl -p warning``. A mode that owns no managed
+    server has no recovery to speak of, so it is not announced.
+
+    Parameters
+    ----------
+    clock : RetainedDrainAge
+        The retained-drain age, which also remembers that it has warned.
+    reading : StarvationReading
+        The one instant the trigger is judged against.
+    """
+    if reading.drain_age < RECOVERY_STALE_DRAIN_SECONDS:
+        clock.is_announced = False
+        return
+    is_silent = is_detached_mode(reading.cache_mode) and starvation(reading) is None
+    if is_silent and not clock.is_announced:
+        clock.is_announced = True
+        with contextlib.suppress(OSError):
+            log(
+                "tokens have been held for visible cache work for "
+                f"{reading.drain_age:.0f}s and no recovery is opening for them",
+                priority=Priority.WARNING,
+            )

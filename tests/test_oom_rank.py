@@ -310,7 +310,7 @@ def test_a_placement_raises_the_held_child_through_the_injected_proc_root(
     """A real ranker given a stand-in ``/proc`` writes the configured score."""
     path = _score_file(proc_root, CHILD_PID, 100)
     groups, entry = _placed(selector, monkeypatch, _RecordingRanker())
-    groups.oom_ranker = oom_rank.OomRanker(proc_root=proc_root)
+    groups.oom_ranker = oom_rank.warning_ranker(proc_root=proc_root)
 
     assert groups.place(entry, "g1", cached=False) is not None, "the group was placed"
     assert path.read_text(encoding="ascii").strip() == "650", (
@@ -318,12 +318,28 @@ def test_a_placement_raises_the_held_child_through_the_injected_proc_root(
     )
 
 
+# Under systemd the probe inspects the stream's descriptor, so a test of the
+# unwritable journal names a journal stream and the double must answer like a
+# stream with none.
+_NAMED_JOURNAL_STREAM = ("JOURNAL_STREAM", "8:12345")
+
+
+def _close_journal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replace standard error with a stream whose reader has gone.
+
+    The replacement happens in the test body, because pytest's capture installs
+    its own ``sys.stderr`` again when the test starts.
+    """
+    monkeypatch.setattr(sys, "stderr", broken_stream())
+    monkeypatch.setenv(*_NAMED_JOURNAL_STREAM)
+
+
 def test_an_unwritable_journal_does_not_fail_the_ranking(
     monkeypatch: pytest.MonkeyPatch, proc_root: Path
 ) -> None:
     """The diagnostic is best effort: a closed journal costs only the line."""
-    monkeypatch.setattr(sys, "stderr", broken_stream())
-    ranker = oom_rank.OomRanker(proc_root=proc_root)
+    _close_journal(monkeypatch)
+    ranker = oom_rank.warning_ranker(proc_root=proc_root)
 
     assert ranker.rank(CHILD_PID, 800, group_id="g1") is False, (
         "a refused write is reported as unranked, never raised"
@@ -335,8 +351,8 @@ def test_an_unwritable_journal_does_not_stop_a_placement(
 ) -> None:
     """A refused score and a closed journal still launch and register the child."""
     groups, entry = _placed(selector, monkeypatch, _RecordingRanker())
-    groups.oom_ranker = oom_rank.OomRanker(proc_root=proc_root)
-    monkeypatch.setattr(sys, "stderr", broken_stream())
+    groups.oom_ranker = oom_rank.warning_ranker(proc_root=proc_root)
+    _close_journal(monkeypatch)
 
     running = groups.place(entry, "g1", cached=False)
 

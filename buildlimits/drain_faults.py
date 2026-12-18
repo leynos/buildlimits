@@ -12,6 +12,7 @@ import typing as typ
 from buildlimits import drain_status
 from buildlimits.cache_backend import CacheError, LiveCacheWorkError
 from buildlimits.drain_guidance import FAULT_PREFIXES, classify, journal_prefix
+from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -53,7 +54,9 @@ def record_fault(
         case _:
             state.fault_roots = None
     if changed:
-        fault_ports.journal.write(f"{FAULT_PREFIXES[kind]}{fault}")
+        fault_ports.journal.write(
+            f"{FAULT_PREFIXES[kind]}{fault}", priority=Priority.WARNING
+        )
     if state.attempts >= DRAIN_FAILURE_LIMIT:
         state.next_poll = fault_ports.clock() + DRAIN_RETRY_SECONDS
         state.action_kind = kind
@@ -75,9 +78,10 @@ def _journal_recovery_action(
     if action is None or action == state.journaled_action:
         return
     state.journaled_action = action
-    prefix = journal_prefix(
-        is_fallback=drain_status.recovery_action_is_fallback(
-            state, is_pending=is_pending
-        )
+    is_fallback = drain_status.recovery_action_is_fallback(state, is_pending=is_pending)
+    # A fallback only asks the operator to wait for the pending automatic
+    # recovery; the mandatory wording is the one that needs somebody to act.
+    journal.write(
+        f"{journal_prefix(is_fallback=is_fallback)}: {action}",
+        priority=Priority.WARNING if is_fallback else Priority.ERR,
     )
-    journal.write(f"{prefix}: {action}")

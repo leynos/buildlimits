@@ -6,15 +6,54 @@ for the executable test, so those live here rather than being copied between
 the two.
 """
 
+import collections
+import functools
 import typing as typ
 
 import pytest
 
 from buildlimits import kache_guard
+from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
+
+
+class JournalledLines(collections.UserList[str]):
+    """The lines the guard wrote, with the priority each was written at."""
+
+    @functools.cached_property
+    def priorities(self) -> list[Priority]:
+        """The priority of each line, in the order written."""
+        return []
+
+
+def journalled_lines(monkeypatch: pytest.MonkeyPatch) -> JournalledLines:
+    """Replace the guard's journal and collect each line it would write.
+
+    Parameters
+    ----------
+    monkeypatch : pytest.MonkeyPatch
+        Fixture used to replace the guard's writer.
+
+    Returns
+    -------
+    JournalledLines
+        The lines the guard journals from now on, in order, each with the
+        priority it was written at in ``priorities``.
+    """
+    lines = JournalledLines()
+
+    def record(
+        message: str, *, priority: Priority = Priority.INFO, **_kwargs: object
+    ) -> None:
+        """Keep one line with its priority."""
+        lines.append(message)
+        lines.priorities.append(priority)
+
+    monkeypatch.setattr(kache_guard, "log", record)
+    return lines
 
 
 def fake_scope(slice_dir: Path, name: str, pids: cabc.Iterable[int]) -> Path:
@@ -67,7 +106,7 @@ def cache_processes(monkeypatch: pytest.MonkeyPatch) -> set[int]:
 
 def observed_stray(
     monkeypatch: pytest.MonkeyPatch, slice_dir: Path, cache_processes: set[int]
-) -> tuple[kache_guard.Strays, list[str]]:
+) -> tuple[kache_guard.Strays, JournalledLines]:
     """Leave one uncovered scope holding a cache process and capture the journal.
 
     Parameters
@@ -81,12 +120,11 @@ def observed_stray(
 
     Returns
     -------
-    tuple[kache_guard.Strays, list[str]]
+    tuple[kache_guard.Strays, JournalledLines]
         A reading that has not observed the slice yet, and the lines the guard
         journals from now on, in order.
     """
     fake_scope(slice_dir, "forgotten", [4242])
     cache_processes.update({4242})
-    lines: list[str] = []
-    monkeypatch.setattr(kache_guard, "log", lines.append)
+    lines = journalled_lines(monkeypatch)
     return kache_guard.Strays(), lines

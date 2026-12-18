@@ -35,7 +35,7 @@ def test_unhealthy_journal_fault_preserves_token_and_health_transition(
             "g1", 1, b"+", True, state=GroupState.SERVER_DRAIN
         )
 
-        def fail(_message: str) -> None:
+        def fail(_message: str, **_kwargs: object) -> None:
             """Refuse only a nonessential journal write."""
             raise BrokenPipeError(errno.EPIPE, "injected journal failure")
 

@@ -220,12 +220,16 @@ def test_status_command_marks_only_queued_gating_requests(
         supervisor.requests.pending[request_id] = pending
         supervisor.admission.submit(request_id, preferred=pending.is_gating)
 
-    assert status_cli.main(["--json"], query=supervisor.status) == 0, "healthy status"
+    assert status_cli.main(["--json"], query=supervisor.status, units=None) == 0, (
+        "healthy status"
+    )
     admission = json.loads(capsys.readouterr().out)["admission"]
     assert admission["queued_gating"] == 1, "the proc-macro waits"
     assert admission["queued_ordinary"] == 1, "the library waits"
 
-    assert status_cli.main([], query=supervisor.status) == 0, "healthy text status"
+    assert status_cli.main([], query=supervisor.status, units=None) == 0, (
+        "healthy text status"
+    )
     lines = capsys.readouterr().out.splitlines()
     waiting = [line for line in lines if line.startswith("waiting ")]
     assert [line.endswith(" (gating)") for line in waiting] == [False, True], (

@@ -3,6 +3,7 @@
 import contextlib
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from harness_units import manager_env
@@ -84,6 +85,31 @@ class RecoveryWorld:
             msg = "the build has no jobserver"
             raise AssertionError(msg)
         os.write(self.holders[index], b" ")
+
+    def recover(self) -> subprocess.CompletedProcess[str]:
+        """Run the operator's own recovery command against this supervisor.
+
+        Returns
+        -------
+        subprocess.CompletedProcess[str]
+            The finished command, also kept as ``recovered``.
+        """
+        self.recovered = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; from buildlimits.recover_cli import main; "
+                    "sys.exit(main(['--wait', '--wait-timeout', '240']))"
+                ),
+            ],
+            env=self.harness.env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=300,
+        )
+        return self.recovered
 
     def cache_active(self) -> bool:
         """Report whether the fixture cache's unit is active.

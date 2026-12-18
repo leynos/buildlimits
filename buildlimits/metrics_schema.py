@@ -296,6 +296,7 @@ COUNTERS = frozenset({
     "retained_logical_bytes",
     "retained_records",
     "retained_unmeasured_entries",
+    "oom_rank_refusals",
 })
 BOOLEANS = frozenset({
     "reachable",

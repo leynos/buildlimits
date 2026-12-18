@@ -12,8 +12,9 @@ verified XZ archives and applies the retention policy; it too is opt-in, and a
 host that writes none of its keys keeps the single-file store it has today. The
 same command also gains a `retain` subcommand that enforces retention without
 archiving sealed sources. The wheel still contains only `buildlimits`, and no
-existing threshold or configuration key changes. The retention and archive keys
-are new and optional, and the report, state, status and metric additions are
+existing threshold or configuration key changes, and the status document only
+gains an additive `units` object (below). The retention and archive keys are
+new and optional, and the report, state, status and metric additions are
 additive: `labelled`, `label_rate` and the status line
 `N labelled of M outcomes` (see
 [Per-request cache-outcome labels](#per-request-cache-outcome-labels)),
@@ -64,6 +65,8 @@ behaviour is described under
 | Journal lines      | One line per admission and per finish             | Routine lines only when requested                                                                                                    |
 | Drain release      | A token after verified stopped-and-empty only     | Attribution from the live compiler-tree count, with the stop proof kept for start-up and recovery                                    |
 | Drain progress     | One `drain_progress` record per drain success     | Repeated successes summarized                                                                                                        |
+| Journal priority   | Every record and line at priority 6               | Fault, recovery and archive states at warning, error or notice; see [Journal priorities](users-guide.md#journal-priorities)          |
+| Status units       | Supervisor state only                             | Adds failed `buildlimits-*` units and pending jobs (`units` in `--json`)                                                             |
 | Journal switch     | None                                              | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                                                                    |
 | Prediction         | None                                              | Adds opt-in `predict-dataset` and `predict-benchmark`                                                                                |
 | OOM ranking        | A compile inherits its launcher's `oom_score_adj` | Raised to `compiler_oom_score_adj` (default 800) before release                                                                      |

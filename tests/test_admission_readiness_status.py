@@ -1,6 +1,7 @@
 """Exercise readiness against retained tokens and verified recovery."""
 
 import collections.abc as cabc
+import functools
 import socket
 import typing as typ
 from pathlib import Path
@@ -14,6 +15,9 @@ from buildlimits.admission import Group, GroupState, ReturnToken
 from buildlimits.effects import Effect, Launch
 from buildlimits.protocol import StatusReport, encode_reply
 from buildlimits.status_client import query
+
+# These tests supply the supervisor and must never reach the host's own manager.
+status_main = functools.partial(status_cli.main, units=None)
 
 if typ.TYPE_CHECKING:
     from cache_recovery_harness import Harness, HarnessFactory
@@ -80,14 +84,14 @@ def _assert_blocked_status_and_cli(
     )
     assert admission == query_snapshot, "the blocked admission fields stay stable"
 
-    assert (
-        status_cli.main([], query=lambda: _query_through_status_frame(blocked)) == 0
-    ), "health-only callers keep their historical exit"
+    assert status_main([], query=lambda: _query_through_status_frame(blocked)) == 0, (
+        "health-only callers keep their historical exit"
+    )
     assert capsys.readouterr().out.splitlines()[0].startswith("admission blocked:"), (
         "plain status leads with the admission block"
     )
     assert (
-        status_cli.main(["--ready"], query=lambda: _query_through_status_frame(blocked))
+        status_main(["--ready"], query=lambda: _query_through_status_frame(blocked))
         == 3
     ), "readiness callers receive the operator-action exit"
     first_line = capsys.readouterr().out.splitlines()[0]
@@ -111,7 +115,7 @@ def _assert_repeated_queries_keep_tokens(
         harness.tick()
         still_blocked = _status(harness)
         assert (
-            status_cli.main(
+            status_main(
                 ["--ready"],
                 query=lambda state=still_blocked: _query_through_status_frame(state),
             )
@@ -156,8 +160,7 @@ def _account_recovery_and_assert_readiness(
     )
     assert ready_admission["ready"] is True, "readiness returns without a restart"
     assert (
-        status_cli.main(["--ready"], query=lambda: _query_through_status_frame(ready))
-        == 0
+        status_main(["--ready"], query=lambda: _query_through_status_frame(ready)) == 0
     ), "the CLI reports readiness after verified recovery"
 
 
@@ -237,9 +240,7 @@ def test_starved_policy_keeps_a_progressing_drain_ready(
     else:
         assert recovery["pending"] is True, "automatic recovery is due or running"
     assert (
-        status_cli.main(
-            ["--ready"], query=lambda: _query_through_status_frame(document)
-        )
+        status_main(["--ready"], query=lambda: _query_through_status_frame(document))
         == 0
     ), "a progressing automatic recovery exits ready"
     assert "admission draining:" in capsys.readouterr().out.splitlines()[0], (
@@ -264,9 +265,7 @@ def test_declining_server_load_releases_oldest_drain_first(
     draining_admission = typ.cast("dict[str, object]", draining["admission"])
     assert draining_admission["state"] == "draining", "the automatic path is visible"
     assert (
-        status_cli.main(
-            ["--ready"], query=lambda: _query_through_status_frame(draining)
-        )
+        status_main(["--ready"], query=lambda: _query_through_status_frame(draining))
         == 0
     ), "the automatic drain remains ready"
 
