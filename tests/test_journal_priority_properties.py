@@ -27,6 +27,7 @@ TOKENS = sorted({v for rule in RULES for v in (rule.values or ())})
 VALUES = st.one_of(
     st.sampled_from(TOKENS),
     st.integers(min_value=-2, max_value=5),
+    st.sampled_from([99, 100, 101, 200]),
     st.sampled_from(["many", "", "1.5"]),
     st.none(),
 )
@@ -52,7 +53,9 @@ def _field_matches(
         return True
     if rule.values is not None:
         return isinstance(value, str) and value in rule.values
-    return type(value) is int and value > 0
+    if type(value) is not int or value <= 0:
+        return False
+    return rule.every is None or value == 1 or value % rule.every == 0
 
 
 @hp.given(st.sampled_from(EVENTS), FIELD_SETS)

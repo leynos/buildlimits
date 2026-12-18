@@ -71,6 +71,10 @@ already there, never of a request, path or group identifier.
   exhaustiveness test fails.
 - The table is stateless, so it cannot see repetition. An `unsettled` archive
   run warns every time; two consecutive nights show as two warnings.
+  A fault that repeats once per compile is the exception: each `oom_rank_failure`
+  record carries its running count in `oom_rank_refusals`, and the table warns
+  on the first and on each multiple of 100, so the table stays stateless while a
+  refusal storm cannot flood `journalctl -p warning`.
 - States not named stay at info. A cache that is unreachable, a stray kache
   process and a reclaimed interrupted recovery are warnings because the
   supervisor already writes a line for each; load readings and retention trims

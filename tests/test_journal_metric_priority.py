@@ -155,6 +155,8 @@ def _condition(rule: journal_priority.Rule) -> str:
     """Word a rule's state as the users' guide's table does."""
     if rule.field is None:
         return "always"
+    if rule.every is not None:
+        return f"`{rule.field}` is 1 or a multiple of {rule.every}"
     if rule.values is None:
         return f"`{rule.field}` > 0"
     return f"`{rule.field}` = " + ", ".join(f"`{v}`" for v in sorted(rule.values))

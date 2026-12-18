@@ -206,12 +206,20 @@ group 7: cannot raise oom_score_adj to 800: Permission denied; compiles keep the
 
 The journal line appears once, but every refused ranking is counted. The
 supervisor writes an `oom_rank_failure` metric record for each one, carrying
-only the bounded `oom_rank_reason`: `denied` (the kernel or container refuses
+the running count in `oom_rank_refusals` and the bounded `oom_rank_reason`: `denied` (the kernel or container refuses
 the write), `gone` (the compile exited before it could be ranked), `invalid`
 (the score file held no number) or `other`. `build-limits-metrics` totals them
 as `oom_rank_failure_count` and splits them by reason in `oom_rank_failures`
 under `transitions`. A host that shows a steady `denied` count is running its
 compiles at the inherited score.
+
+A host that refuses the write refuses it for every compile, so only some of
+these records are warnings. The record for the first refusal is a warning, and
+so is each record whose `oom_rank_refusals` is a multiple of 100 after it; the
+rest are written at info. `journalctl -p warning` therefore shows the first
+refusal and then one line per hundred, each with the running count, while the
+count itself stays complete at the default priority. The count restarts at 1
+when the supervisor restarts.
 
 Check a running compile with `cat /proc/PID/oom_score_adj`.
 
@@ -2305,7 +2313,7 @@ state is written at info (6).
 | `cache_reachability`    | `reachable` = `0`                                                                                       | warning  | The cache became unreachable and builds compile directly.                         |
 | `pool_failure`          | always                                                                                                  | warning  | The token pool failed to read, return or poll a token.                            |
 | `internal_error`        | always                                                                                                  | err      | The control loop failed and the supervisor is draining.                           |
-| `oom_rank_failure`      | always                                                                                                  | warning  | A compile ran with its inherited `oom_score_adj` because the ranking was refused. |
+| `oom_rank_failure`      | `oom_rank_refusals` is 1 or a multiple of 100                                                           | warning  | A compile ran with its inherited `oom_score_adj` because the ranking was refused. |
 | `accept_pressure`       | `accept_state` = `paused`                                                                               | warning  | The listener paused for descriptor pressure.                                      |
 | `accept_pressure`       | `accept_state` = `resume_failed`                                                                        | err      | The listener could not be resumed.                                                |
 | `request_finished`      | `reason` = `launch_failed`                                                                              | err      | The supervisor could not place a compiler group in a scope.                       |

@@ -66,6 +66,9 @@ class Rule:
         record of the event.
     values : frozenset[str] | None
         The tokens that match; ``None`` matches a counter above zero.
+    every : int | None
+        For a counter rule: match only the first count and each multiple of
+        this number, so a repeated fault warns at a bounded rate.
 
     Examples
     --------
@@ -77,6 +80,12 @@ class Rule:
     priority: Priority
     field: str | None = None
     values: frozenset[str] | None = None
+    every: int | None = None
+
+
+# A refused OOM ranking repeats for every compile, so the running count warns
+# on the first refusal and then once per this many; the rest stay at info.
+OOM_REFUSAL_WARNING_EVERY = 100
 
 
 def _tokens(*values: str) -> frozenset[str]:
@@ -108,7 +117,12 @@ RULES: tuple[Rule, ...] = (
     Rule("health_changed", Priority.WARNING, "health", _tokens("unhealthy")),
     Rule("cache_reachability", Priority.WARNING, "reachable", _tokens("0")),
     Rule("pool_failure", Priority.WARNING),
-    Rule("oom_rank_failure", Priority.WARNING),
+    Rule(
+        "oom_rank_failure",
+        Priority.WARNING,
+        "oom_rank_refusals",
+        every=OOM_REFUSAL_WARNING_EVERY,
+    ),
     Rule("internal_error", Priority.ERR),
     Rule("accept_pressure", Priority.WARNING, "accept_state", _tokens("paused")),
     Rule("accept_pressure", Priority.ERR, "accept_state", _tokens("resume_failed")),
@@ -206,7 +220,9 @@ def _matches(rule: Rule, event: str, fields: Fields) -> bool:
     value = fields.get(rule.field)
     if rule.values is not None:
         return value in rule.values
-    return isinstance(value, int) and value > 0
+    if not isinstance(value, int) or value <= 0:
+        return False
+    return rule.every is None or value == 1 or value % rule.every == 0
 
 
 def metric_priority(event: str, fields: Fields) -> Priority:

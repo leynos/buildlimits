@@ -144,16 +144,17 @@ class OomRanker:
     proc_root : Path
         The ``/proc`` the scores are written through; a test injects a
         stand-in so no in-process placement can touch a live process.
-    failure_observer : Callable[[str], None] | None
-        Called with the bounded :func:`failure_reason` on every failed
-        ranking, not only the first, so a metric can count them.
+    failure_observer : Callable[[str, int], None] | None
+        Called with the bounded :func:`failure_reason` and the running count
+        of failures on every failed ranking, not only the first, so a metric
+        can count them and bound how many it raises to a warning.
     failures : int
         How many rankings have failed since the supervisor started.
     """
 
     log: cabc.Callable[[str], None]
     proc_root: Path = DEFAULT_PROC_ROOT
-    failure_observer: cabc.Callable[[str], None] | None = None
+    failure_observer: cabc.Callable[[str, int], None] | None = None
     failures: int = 0
 
     def rank(self, pid: int, target: int, *, group_id: str) -> bool:
@@ -181,7 +182,7 @@ class OomRanker:
                 # A faulty observer must cost the build neither its ranking
                 # attempt nor its placement.
                 with contextlib.suppress(Exception):
-                    self.failure_observer(failure_reason(error))
+                    self.failure_observer(failure_reason(error), self.failures)
             if self.failures == 1:
                 reason = ascii(error.strerror or type(error).__name__)[1:-1]
                 self.log(
@@ -196,7 +197,7 @@ class OomRanker:
 def warning_ranker(
     *,
     proc_root: Path = DEFAULT_PROC_ROOT,
-    failure_observer: cabc.Callable[[str], None] | None = None,
+    failure_observer: cabc.Callable[[str, int], None] | None = None,
 ) -> OomRanker:
     """Build a ranker that writes its one line to the journal at warning.
 
@@ -208,8 +209,9 @@ def warning_ranker(
     ----------
     proc_root : Path
         The ``/proc`` the scores are written through.
-    failure_observer : Callable[[str], None] | None
-        Called with the bounded failure reason on every failed ranking.
+    failure_observer : Callable[[str, int], None] | None
+        Called with the bounded failure reason and the running count of
+        failures on every failed ranking.
 
     Returns
     -------
