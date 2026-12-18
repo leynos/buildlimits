@@ -56,7 +56,8 @@ def test_the_most_severe_matching_rule_wins(
     event: str, fields: dict[str, object]
 ) -> None:
     """The priority is the minimum over matching rules, never an average."""
-    assert journal_priority.metric_priority(event, fields) is _oracle(event, fields)
+    chosen = journal_priority.metric_priority(event, fields)
+    assert chosen is _oracle(event, fields), (event, fields)
 
 
 @hp.given(st.sampled_from(EVENTS), FIELD_SETS, st.sampled_from(FIELDS), VALUES)
