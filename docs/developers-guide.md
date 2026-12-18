@@ -1563,20 +1563,20 @@ operator may need to act on keeps the default priority and is always written.
 
 `journal_priority.RULES` is the one table of states and priorities (ADR 015).
 It is pure policy: `metric_priority(event, fields)` takes the schema's own
-names, with counters already integers, and returns a `Priority`.
-`Metrics.emit` takes the decision while the record is still structured:
+names, with counters already integers, and returns a `Priority`. `Metrics.emit`
+takes the decision while the record is still structured:
 `metric_priority.record_priority(event, fields)` parses the bounded counter
-text into integers (`metric_facts`, the one place that does) and asks the table.
-It hands the `Priority` to the sink as `MetricsSink.emit(record, priority=...)`,
-so `JournalSink` only writes it as the record's `PRIORITY` and reads neither the
-`BUILD_LIMITS_*` keys nor the table. A diagnostic
-line takes its priority at its call site through `journal.log(priority=...)`;
-`journal_stream.line_prefix` turns that into a leading `<N>` only when the
-stream is systemd's journal stream, so a terminal or a file never shows it. Add
-a rule and its row in the users' guide table together:
-`tests/test_journal_metric_priority.py` fails when the table and the code
-differ, and when an event is neither ruled nor declared routine. A state that
-is routine on a busy host, such as a token held for a few seconds after a
+text into integers (`metric_facts`, the one place that does) and asks the
+table. It hands the `Priority` to the sink as
+`MetricsSink.emit(record, priority=...)`, so `JournalSink` only writes it as
+the record's `PRIORITY` and reads neither the `BUILD_LIMITS_*` keys nor the
+table. A diagnostic line takes its priority at its call site through
+`journal.log(priority=...)`; `journal_stream.line_prefix` turns that into a
+leading `<N>` only when the stream is systemd's journal stream, so a terminal
+or a file never shows it. Add a rule and its row in the users' guide table
+together: `tests/test_journal_metric_priority.py` fails when the table and the
+code differ, and when an event is neither ruled nor declared routine. A state
+that is routine on a busy host, such as a token held for a few seconds after a
 cancelled build, stays at info; only a state an operator should look for is a
 warning, and only one that needs them is an error.
 

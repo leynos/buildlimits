@@ -47,9 +47,7 @@ def metric_facts(fields: cabc.Mapping[str, str]) -> Fields:
     for name, value in fields.items():
         if name not in COUNTERS:
             facts[name] = value
-        elif (
-            value.isascii() and value.isdigit() and len(value) <= _MAX_COUNTER_DIGITS
-        ):
+        elif value.isascii() and value.isdigit() and len(value) <= _MAX_COUNTER_DIGITS:
             facts[name] = int(value)
         else:
             facts[name] = None

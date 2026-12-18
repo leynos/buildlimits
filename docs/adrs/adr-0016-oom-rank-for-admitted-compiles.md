@@ -109,9 +109,9 @@ Adopt Option A now and Option C when issue 107's shim lands.
   supervisor wires it to one `oom_rank_failure` metric record, following the
   `DrainLoop.failure_observer` precedent. The record's fields are the closed
   token `oom_rank_reason` (`denied`, `gone`, `invalid` or `other`, chosen from
-  the errno alone) and the running count `oom_rank_refusals`, so no path, pid or group identifier reaches the journal.
-  `build-limits-metrics` reports `oom_rank_failure_count` and
-  `oom_rank_failures` under `transitions`.
+  the errno alone) and the running count `oom_rank_refusals`, so no path, pid
+  or group identifier reaches the journal. `build-limits-metrics` reports
+  `oom_rank_failure_count` and `oom_rank_failures` under `transitions`.
 
 ### The cache-miss compile
 

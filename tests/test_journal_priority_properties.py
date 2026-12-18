@@ -121,5 +121,7 @@ def test_the_adapter_reads_any_counter_text_as_a_count_or_nothing(
 def test_any_stream_variable_yields_a_well_formed_prefix(variable: str) -> None:
     """A malformed ``JOURNAL_STREAM`` never raises and never shows a prefix."""
     with tempfile.TemporaryFile("w") as stream:
-        prefix = line_prefix(Priority.WARNING, stream, {JOURNAL_STREAM_VARIABLE: variable})
+        prefix = line_prefix(
+            Priority.WARNING, stream, {JOURNAL_STREAM_VARIABLE: variable}
+        )
     assert prefix in {"", f"<{int(Priority.WARNING)}>"}, (variable, prefix)

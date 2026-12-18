@@ -56,7 +56,9 @@ def test_a_ranked_child_does_not_notify_the_observer(tmp_path: Path) -> None:
     score.write_text("100\n", encoding="ascii")
     reasons: list[str] = []
     ranker = oom_rank.OomRanker(
-        log=lambda _line: None, proc_root=tmp_path, failure_observer=lambda reason, _count: reasons.append(reason)
+        log=lambda _line: None,
+        proc_root=tmp_path,
+        failure_observer=lambda reason, _count: reasons.append(reason),
     )
 
     assert ranker.rank(CHILD_PID, 800, group_id="g1"), "the child was ranked"
