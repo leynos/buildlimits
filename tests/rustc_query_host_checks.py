@@ -65,7 +65,6 @@ def tool_version(command: list[str], label: str) -> str:
     environment = os.environ.copy()
     for name in ("RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"):
         environment.pop(name, None)
-    environment.pop("RUSTUP_TOOLCHAIN", None)
     result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed host probe argv.
         [executable, *command[1:]],
         capture_output=True,
