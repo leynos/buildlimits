@@ -6,12 +6,14 @@ from pathlib import Path
 import pytest
 from journal_fixtures import journal_fields, journal_receiver, priority_cases
 
-from buildlimits import journal_native, journal_priority
+from buildlimits import journal_priority
 from buildlimits.journal_native import MAX_DATAGRAM_BYTES, JournalSink
+from buildlimits.metric_priority import metric_facts, record_priority
 from buildlimits.metrics import Metrics
 from buildlimits.metrics_schema import EVENTS
 
 if typ.TYPE_CHECKING:
+    from conftest import RecordingSink
     from syrupy.assertion import SnapshotAssertion
 
 
@@ -74,55 +76,68 @@ def test_every_event_is_classified_so_a_new_one_forces_a_decision() -> None:
     )
 
 
-def test_the_adapter_hands_the_policy_schema_names_and_integer_counters() -> None:
-    """The prefix is stripped once, and a counter reaches the policy as an int."""
-    event, fields = journal_native.policy_input({
-        "BUILD_LIMITS_EVENT": "cache_recovery",
-        "BUILD_LIMITS_PHASE": "quiescing",
-        "BUILD_LIMITS_RECOVERY_ATTEMPTS": "2",
-    })
-    assert event == "cache_recovery", "the event is the bare name"
-    assert fields == {"phase": "quiescing", "recovery_attempts": 2}, fields
+def test_the_emitter_hands_the_policy_schema_names_and_integer_counters() -> None:
+    """A counter reaches the policy as an int, under its bare schema name."""
+    facts = metric_facts({"phase": "quiescing", "recovery_attempts": "2"})
+    assert facts == {"phase": "quiescing", "recovery_attempts": 2}, facts
 
 
 @pytest.mark.parametrize(
     "counter",
-    ["many", "\u00b2", "\u2460", "\u0663", "\uff11"],
+    ["many", "\u00b2", "\u2460", "\u0663", "\uff11", "9" * 5000],
     ids=[
         "word",
         "superscript-two",
         "circled-one",
         "arabic-indic-three",
         "fullwidth-one",
+        "five-thousand-digits",
     ],
 )
 def test_a_malformed_counter_is_routine_rather_than_a_fault(counter: str) -> None:
     """A record the boundary would have dropped cannot raise or escalate.
 
-    ``str.isdigit`` accepts superscripts that ``int`` refuses, and ``int``
-    accepts decimal digits of other scripts that are not a plain count, so the
-    adapter admits only the ASCII digits as a counter.
+    ``str.isdigit`` accepts superscripts that ``int`` refuses, ``int`` accepts
+    decimal digits of other scripts that are not a plain count, and ``int``
+    refuses more than 4300 digits, so only a bounded run of ASCII digits is a
+    counter.
     """
-    record = {
-        "BUILD_LIMITS_EVENT": "cache_recovery",
-        "BUILD_LIMITS_RECOVERY_EXHAUSTIONS": counter,
-    }
-    event, fields = journal_native.policy_input(record)
-    assert fields["recovery_exhaustions"] is None, "not read as a count"
-    priority = journal_priority.metric_priority(event, fields)
+    fields = {"recovery_exhaustions": counter}
+    assert metric_facts(fields)["recovery_exhaustions"] is None, "not read as a count"
+    priority = record_priority("cache_recovery", fields)
     assert priority is journal_priority.Priority.INFO, "treated as routine"
 
 
-def test_an_oversized_counter_is_routine_rather_than_a_crash() -> None:
-    """``int`` refuses more than 4300 digits, so the adapter bounds the text first."""
-    record = {
-        "BUILD_LIMITS_EVENT": "cache_recovery",
-        "BUILD_LIMITS_RECOVERY_EXHAUSTIONS": "9" * 5000,
-    }
-    event, fields = journal_native.policy_input(record)
-    assert fields["recovery_exhaustions"] is None, "too long to be a count"
-    priority = journal_priority.metric_priority(event, fields)
-    assert priority is journal_priority.Priority.INFO, "treated as routine"
+def test_the_emitter_decides_the_priority_and_the_sink_only_writes_it(
+    metric_sink: RecordingSink,
+) -> None:
+    """The decision is taken where the record is structured, then handed over."""
+    emitter = Metrics(metric_sink)
+    emitter.emit("cache_recovery", recovery_exhaustions=1)
+    emitter.emit("gauges", queued=2)
+    assert metric_sink.priorities == [
+        journal_priority.Priority.ERR,
+        journal_priority.Priority.INFO,
+    ], "each record carries the priority its meaning earns"
+
+
+def test_the_sink_writes_the_priority_it_is_given_and_never_reads_the_record(
+    tmp_path: Path,
+) -> None:
+    """A transport with no policy: the meaning of the record changes nothing."""
+    path = tmp_path / "journal.sock"
+    record = {"BUILD_LIMITS_EVENT": "internal_error"}
+    with journal_receiver(path) as receiver:
+        sink = JournalSink(path)
+        try:
+            assert sink.emit(record), "delivered with the default"
+            default = journal_fields(receiver.recv(MAX_DATAGRAM_BYTES))
+            assert sink.emit(record, priority=journal_priority.Priority.NOTICE)
+            given = journal_fields(receiver.recv(MAX_DATAGRAM_BYTES))
+        finally:
+            sink.close()
+    assert default["PRIORITY"] == "6", "an error event is not read from the record"
+    assert given["PRIORITY"] == "5", "the given priority is the one written"
 
 
 def _documented_rows() -> set[tuple[str, str, str]]:

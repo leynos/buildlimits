@@ -4,8 +4,7 @@ import socket
 import typing as typ
 from pathlib import Path
 
-from buildlimits.journal_priority import Priority, metric_priority
-from buildlimits.metrics_schema import COUNTERS, MAX_COUNTER
+from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -39,13 +38,18 @@ class JournalSink:
         self.identifier = identifier
         self._socket: socket.socket | None = None
 
-    def emit(self, record: cabc.Mapping[str, str]) -> bool:
+    def emit(
+        self, record: cabc.Mapping[str, str], *, priority: Priority = Priority.INFO
+    ) -> bool:
         """Serialize and send one record, reconnecting after socket errors.
 
         Parameters
         ----------
         record : Mapping[str, str]
             Validated prefixed fields, without journal-owned names.
+        priority : Priority
+            The journal ``PRIORITY`` the emitter decided for this record. The
+            sink only writes it; it never reads the record's meaning.
 
         Returns
         -------
@@ -62,6 +66,7 @@ class JournalSink:
         return self._emit(
             record,
             message=f"build-limits metric {record.get('BUILD_LIMITS_EVENT', '')}",
+            priority=priority,
         )
 
     def emit_trace(self, record: cabc.Mapping[str, str]) -> None:
@@ -82,7 +87,7 @@ class JournalSink:
                 ("BUILD_LIMITS_TRACE_RETRY_ATTEMPT", "retry_attempt"),
             )
         )
-        self._emit(record, message=message)
+        self._emit(record, message=message, priority=Priority.INFO)
 
     def close(self) -> None:
         """Release the lazy socket, allowing the next record to reopen it."""
@@ -90,7 +95,9 @@ class JournalSink:
         if conn is not None:
             conn.close()
 
-    def _emit(self, record: cabc.Mapping[str, str], *, message: str) -> bool:
+    def _emit(
+        self, record: cabc.Mapping[str, str], *, message: str, priority: Priority
+    ) -> bool:
         """Send one bounded record and reconnect after socket errors.
 
         Returns
@@ -105,7 +112,7 @@ class JournalSink:
             If serialization, connection or sending fails.
         """
         try:
-            payload = self._serialize_message(record, message)
+            payload = self._serialize_message(record, message, priority)
             if self._socket is None:
                 if not self.path.exists():
                     return False
@@ -118,7 +125,9 @@ class JournalSink:
             raise
         return True
 
-    def _serialize_message(self, record: cabc.Mapping[str, str], message: str) -> bytes:
+    def _serialize_message(
+        self, record: cabc.Mapping[str, str], message: str, priority: Priority
+    ) -> bytes:
         """Encode validated fields with the supplied bounded journal message.
 
         Returns
@@ -133,7 +142,7 @@ class JournalSink:
         """
         fields = {
             "MESSAGE": message,
-            "PRIORITY": str(int(_record_priority(record))),
+            "PRIORITY": str(int(priority)),
         }
         if self.identifier is not None:
             fields["SYSLOG_IDENTIFIER"] = self.identifier
@@ -142,60 +151,6 @@ class JournalSink:
             raise OSError(msg)
         fields.update(record)
         return _encode_fields(fields)
-
-
-_PREFIX = "BUILD_LIMITS_"
-# The schema caps every counter at MAX_COUNTER, so a longer run of digits is not
-# one; bounding it first also keeps int() clear of its 4300-digit limit.
-_MAX_COUNTER_DIGITS = len(str(MAX_COUNTER))
-
-
-def policy_input(
-    record: cabc.Mapping[str, str],
-) -> tuple[str, dict[str, int | str | None]]:
-    """Translate a prefixed record into the schema's own names and types.
-
-    This is the one place that strips the ``BUILD_LIMITS_`` prefix or reads a
-    counter. A counter is an ``int`` when its text is plain ASCII digits and
-    ``None`` otherwise: ``str.isdigit`` would admit superscripts that ``int``
-    refuses, and ``int`` refuses a run of more than 4300 digits, so the text
-    is also bounded to the schema's counter width. The policy never parses wire
-    text.
-
-    Returns
-    -------
-    tuple[str, dict[str, int | str | None]]
-        The event name, and each other field by its unprefixed lower-case name.
-
-    Examples
-    --------
-    >>> policy_input({"BUILD_LIMITS_EVENT": "x", "BUILD_LIMITS_FAILURES": "2"})
-    ('x', {'failures': 2})
-    """
-    fields: dict[str, int | str | None] = {}
-    for key, value in record.items():
-        name = key.removeprefix(_PREFIX).lower()
-        if name in COUNTERS:
-            ok = (
-                value.isascii()
-                and value.isdigit()
-                and len(value) <= _MAX_COUNTER_DIGITS
-            )
-            fields[name] = int(value) if ok else None
-        elif name != "event":
-            fields[name] = value
-    return record.get(f"{_PREFIX}EVENT", ""), fields
-
-
-def _record_priority(record: cabc.Mapping[str, str]) -> Priority:
-    """Choose a record's priority from its translated event and fields.
-
-    Returns
-    -------
-    Priority
-        What :func:`buildlimits.journal_priority.metric_priority` decides.
-    """
-    return metric_priority(*policy_input(record))
 
 
 def _encode_fields(fields: cabc.Mapping[str, str]) -> bytes:

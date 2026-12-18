@@ -24,7 +24,7 @@ class _RecordingJournal:
         self.events = events
         self.records: list[dict[str, str]] = []
 
-    def emit(self, record: cabc.Mapping[str, str]) -> bool:
+    def emit(self, record: cabc.Mapping[str, str], **_options: object) -> bool:
         """Keep one record and mark when emission happened."""
         self.records.append(dict(record))
         self.events.append("metric")

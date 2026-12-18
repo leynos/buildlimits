@@ -50,18 +50,20 @@ already there, never of a request, path or group identifier.
   supervisor already writes.
 - **A separate fault event.** Rejected for the same reason, and because it
   would need a new vocabulary entry for every fault.
-- **A priority field on `Metrics.emit`.** Rejected: every emitter would have to
-  carry the policy. A table beside the sink keeps the policy in one place and
-  lets a test prove it covers the whole event vocabulary.
+- **A priority argument from every emitter.** Rejected: every emitter would
+  have to carry the policy. `Metrics.emit` consults the one table itself, while
+  the record is still an event and bounded fields, and passes the resulting
+  `Priority` to the sink, which only writes it. A test proves the table covers
+  the whole event vocabulary.
 - **A typed fault vocabulary beside the schema.** Rejected: the schema's events,
   tokens and counters already are the vocabulary, and a second set of fault
   states would have to be kept in step with it. The policy does, however, read
   the schema's own names and types rather than wire text: `metric_priority`
   takes the event name and a mapping of unprefixed field names to values, with
-  counters already integers. `journal_native.policy_input` is the one place
-  that strips the `BUILD_LIMITS_` prefix or parses a counter, and a counter
-  that is not plain ASCII digits reaches the policy as `None`, which never
-  matches.
+  counters already integers. `metric_priority.metric_facts` is the one place
+  that parses a counter, and a counter that is not plain ASCII digits within
+  the schema's width reaches the policy as `None`, which never matches. No
+  code reads a `BUILD_LIMITS_*` key to decide a priority.
 
 ## Consequences
 

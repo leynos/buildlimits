@@ -13,9 +13,10 @@ import tempfile
 import hypothesis as hp
 import hypothesis.strategies as st
 
-from buildlimits import journal_native, journal_priority
+from buildlimits import journal_priority
 from buildlimits.journal_priority import RULES, Priority
 from buildlimits.journal_stream import JOURNAL_STREAM_VARIABLE, line_prefix
+from buildlimits.metric_priority import metric_facts
 from buildlimits.metrics_schema import COUNTERS, MAX_COUNTER
 
 EVENTS = sorted({rule.event for rule in RULES})
@@ -107,10 +108,7 @@ def test_the_adapter_reads_any_counter_text_as_a_count_or_nothing(
     counter: str, text: str
 ) -> None:
     """Whatever the producer wrote, the adapter returns an integer or ``None``."""
-    _event, fields = journal_native.policy_input({
-        "BUILD_LIMITS_EVENT": "gauges",
-        f"BUILD_LIMITS_{counter.upper()}": text,
-    })
+    fields = metric_facts({counter: text})
     value = fields[counter]
     is_count = text.isascii() and text.isdigit() and len(text) <= len(str(MAX_COUNTER))
     assert value == (int(text) if is_count else None), (text, value)

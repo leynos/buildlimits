@@ -213,9 +213,10 @@ def metric_priority(event: str, fields: Fields) -> Priority:
     """Choose the priority journald records a metric at.
 
     The policy reads the schema's own names: the event, and each field by its
-    unprefixed name with counters already parsed to integers. Turning a
-    ``BUILD_LIMITS_*`` record into that is the serialization side's job
-    (:func:`buildlimits.journal_native.policy_input`).
+    unprefixed name with counters already parsed to integers. The emitter
+    supplies that while the record is still structured
+    (:func:`buildlimits.metric_priority.metric_facts`), so no serialized key is
+    ever read.
 
     Parameters
     ----------

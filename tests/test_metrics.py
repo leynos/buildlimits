@@ -85,7 +85,7 @@ def test_sink_and_warning_failures_are_isolated() -> None:
     class BrokenSink:
         """A transport that exposes an arbitrary failure."""
 
-        def emit(self, record) -> bool:
+        def emit(self, record, **_options) -> bool:
             """Fail without emitting."""
             msg = "secret raw transport error"
             raise RuntimeError(msg)
@@ -137,7 +137,7 @@ def test_the_default_transport_reports_records_as_handled() -> None:
         """Report every record as undeliverable without raising."""
 
         @staticmethod
-        def emit(_record) -> bool:
+        def emit(_record, **_options) -> bool:
             """Refuse the record."""
             return False
 
