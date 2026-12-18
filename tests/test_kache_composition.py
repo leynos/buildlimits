@@ -22,7 +22,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from request_helpers import launch_pending
+from request_helpers import compose_spec, launch_pending
 from toolchain_trees import make_toolchain
 
 from buildlimits import compiler_argv
@@ -104,8 +104,8 @@ def test_kache_composition(
     expected: tuple[str, ...],
 ) -> None:
     """Every caller shape is composed with exactly one leading kache client."""
-    spec = _kache_groups(selector).launch_spec(
-        launch_pending(requested, CALLER_ENV), cached=True
+    spec = compose_spec(
+        _kache_groups(selector), launch_pending(requested, CALLER_ENV), cached=True
     )
     assert spec.argv == expected, "one managed client wraps the bare compiler"
 
@@ -131,8 +131,10 @@ def test_kache_groups_write_the_store_health_checked(
     The probe checks the directory it was configured with. A group that let
     kache resolve a different one would fill a filesystem nothing verified.
     """
-    spec = _kache_groups(selector).launch_spec(
-        launch_pending(("/t/rustc", "-vV"), CALLER_ENV), cached=True
+    spec = compose_spec(
+        _kache_groups(selector),
+        launch_pending(("/t/rustc", "-vV"), CALLER_ENV),
+        cached=True,
     )
     assert spec.env["KACHE_CACHE_DIR"] == str(STORE), (
         "the composed group writes the store health checked"
@@ -158,8 +160,10 @@ def test_an_uncached_group_forwards_the_callers_lines(
     selector: selectors.BaseSelector,
 ) -> None:
     """Only a cached group is composed, so an uncached one is untouched."""
-    spec = _kache_groups(selector).launch_spec(
-        launch_pending(("/t/rustc", "-vV"), CALLER_ENV), cached=False
+    spec = compose_spec(
+        _kache_groups(selector),
+        launch_pending(("/t/rustc", "-vV"), CALLER_ENV),
+        cached=False,
     )
     assert spec.argv == ("/t/rustc", "-vV"), spec.argv
     assert spec.env["SCCACHE_SERVER_UDS"] == CALLER_ENV["SCCACHE_SERVER_UDS"], (

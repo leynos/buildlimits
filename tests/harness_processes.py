@@ -17,7 +17,13 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
-def wait_for(condition: cabc.Callable[[], bool], timeout: float = 15.0) -> bool:
+def wait_for(
+    condition: cabc.Callable[[], bool],
+    timeout: float = 15.0,
+    *,
+    clock: cabc.Callable[[], float] = time.monotonic,
+    sleep: cabc.Callable[[float], None] = time.sleep,
+) -> bool:
     """Poll until a condition holds or the timeout expires.
 
     Parameters
@@ -26,6 +32,10 @@ def wait_for(condition: cabc.Callable[[], bool], timeout: float = 15.0) -> bool:
         The condition to poll.
     timeout : float
         The maximum wait in seconds.
+    clock : Callable[[], float]
+        The monotonic clock, in seconds, that the deadline is read from.
+    sleep : Callable[[float], None]
+        Sleeps for a number of seconds between polls.
 
     Returns
     -------
@@ -39,11 +49,11 @@ def wait_for(condition: cabc.Callable[[], bool], timeout: float = 15.0) -> bool:
         if wait_for(marker.exists, timeout=2):
             read_marker()
     """
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    deadline = clock() + timeout
+    while clock() < deadline:
         if condition():
             return True
-        time.sleep(0.05)
+        sleep(0.05)
     return condition()
 
 

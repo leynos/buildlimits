@@ -18,6 +18,7 @@ import os
 import resource
 import signal
 import typing as typ
+from pathlib import Path
 
 from buildlimits import descriptors
 from buildlimits.launch_setup import Setup
@@ -216,6 +217,22 @@ def spawn_held(spec: LaunchSpec) -> HeldChild:
         descriptors.close_all(remaining)
         raise
     return child
+
+
+def spawn_failure(spec: LaunchSpec, error: OSError) -> str:
+    """Describe a failed fork or pipe set-up in bounded, path-free terms.
+
+    Returns
+    -------
+    str
+        The program's base name, the errno and the descriptor limit, which is
+        what an operator needs to tell exhaustion from a missing program.
+    """
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    program = ascii(Path(spec.argv[0]).name[:160])[1:-1]
+    return (
+        f"cannot start {program}: stage=spawn errno={error.errno} nofile={soft}:{hard}"
+    )
 
 
 def read_exec_outcome(

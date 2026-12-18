@@ -12,12 +12,14 @@ from buildlimits.outcome_record_encode import header_floor_bytes
 from buildlimits.outcome_record_format import MAX_COMPACT_BYTES
 from buildlimits.outcome_recorder_types import (
     LaunchPayload,
+    Progress,
     Querying,
     RecorderState,
 )
 from buildlimits.outcome_retention import policy_from_settings
 from buildlimits.outcome_retention_report import RetentionLimits
 from buildlimits.outcome_sightings import request_metadata
+from buildlimits.request_labels import NO_LABELS, RequestLabels
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -31,7 +33,9 @@ if typ.TYPE_CHECKING:
         ServerProcessPort,
         StatisticsPort,
     )
+    from buildlimits.outcome_request_label import RequestEvidence
     from buildlimits.pending_request import Pending
+    from buildlimits.request_labels import LabelSource
     from buildlimits.supervisor import Supervisor
 
 OUTCOME_CLOSE_SECONDS = 1.0
@@ -86,6 +90,25 @@ class GroupEnding:
     group_id: str
     is_cached: bool
     is_clean: bool
+    evidence: RequestEvidence | None = None
+
+
+def is_gate_due(progress: Progress, now: float, next_gate_at: float) -> bool:
+    """Report whether a baseline exists and the next gate time arrived.
+
+    Returns
+    -------
+    bool
+        True only once the recorder has a baseline, no launch in the
+        attribution window has ended yet, and the later of the two scheduled
+        times has passed.
+    """
+    has_ended_launch = any(
+        entry.runtime_seconds is not None for entry in progress.window.entries
+    )
+    if progress.baseline is not None and not has_ended_launch:
+        return False
+    return now >= max(progress.next_read_at, next_gate_at)
 
 
 def mint_generation() -> str:
@@ -135,6 +158,7 @@ def launch_payload(entry: Pending, salt: Salt | None, generation: str) -> Launch
         parser_class=outcome_parser.parser_class(argv),
         metadata=request_metadata(argv),
         supervisor_generation=generation,
+        is_request_labelled=entry.is_request_labelled,
     )
 
 
@@ -219,20 +243,39 @@ class OutcomeShellPort(typ.Protocol):
         """Release all optional resources within the supplied bound."""
 
 
-def build_shell(supervisor: Supervisor) -> OutcomeShellPort:
+class OutcomeWiring(typ.NamedTuple):
+    """What the supervisor installs once outcome recording is configured.
+
+    The caller assigns both members, so every effect on the supervisor is
+    visible where :func:`build_shell` is called.
+    """
+
+    shell: OutcomeShellPort
+    labels: LabelSource
+
+
+def build_shell(supervisor: Supervisor) -> OutcomeWiring:
     """Create resource-owning collaborators only for explicit record mode.
+
+    Nothing here touches the marker directory: the label source it returns is
+    not yet started, and the caller starts it with :func:`start_labels`.
 
     Returns
     -------
-    OutcomeShellPort
-        An active, null, or fail-closed shell for the configured mode.
+    OutcomeWiring
+        The active, null or fail-closed shell for the configured mode, and the
+        label source its groups must use, not yet started; ``NO_LABELS`` unless
+        requests are labelled.
     """
     if supervisor.settings.cache_outcomes != "record":
-        return NullOutcomeShell()
+        return OutcomeWiring(NullOutcomeShell(), NO_LABELS)
     try:
+        from buildlimits.supervisor_outcomes import OutcomeDependencies as ShellPorts
         from buildlimits.supervisor_outcomes import OutcomeShell
 
-        return OutcomeShell(supervisor)
+        labels = _request_labels(supervisor)
+        shell = OutcomeShell(supervisor, dependencies=ShellPorts(labels=labels))
+        return OutcomeWiring(shell, labels)
     except Exception:  # ruff: ignore[blind-except] - recorder construction must not block supervisor startup.
         with contextlib.suppress(Exception):
             log("cache outcome recorder disabled during initialization")
@@ -242,7 +285,41 @@ def build_shell(supervisor: Supervisor) -> OutcomeShellPort:
                 outcome_reason="recorder_disabled",
                 readings_failed=1,
             )
-        return FailedOutcomeShell()
+        return OutcomeWiring(FailedOutcomeShell(), NO_LABELS)
+
+
+def _request_labels(supervisor: Supervisor) -> LabelSource:
+    """Name the label source for sccache recording; any other mode has none.
+
+    Only the sccache backend runs a compiler through a shim, so any other
+    mode keeps the counter window for every request.
+
+    Returns
+    -------
+    LabelSource
+        An unstarted :class:`RequestLabels`, or ``NO_LABELS``.
+    """
+    if supervisor.settings.cache_mode != "sccache":
+        return NO_LABELS
+    return RequestLabels(
+        supervisor.settings.socket_path.parent, supervisor.groups.process_id
+    )
+
+
+def start_labels(supervisor: Supervisor) -> None:
+    """Start the groups' label source: create the markers directory and sweep it.
+
+    The sweep deletes every file an earlier supervisor process left in the
+    directory, because none of them belongs to a live group. A source that
+    cannot start is replaced by ``NO_LABELS``, so each request keeps the
+    counter window and recording carries on.
+    """
+    try:
+        supervisor.groups.labels.start()
+    except OSError as error:
+        with contextlib.suppress(Exception):
+            log(f"request labels disabled: {type(error).__name__} preparing markers")
+        supervisor.groups.labels = NO_LABELS
 
 
 def exists_or_unknown(path: Path) -> bool:

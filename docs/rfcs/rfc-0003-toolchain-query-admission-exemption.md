@@ -193,6 +193,82 @@ real Clippy compilation was queued. This is a successful observation for that
 run: the recorded timestamped lock-wait set was empty. It is not proof that
 Cargo never holds the lock across a queued real compile.
 
+### Package-cache lock span: 11 December 2026
+
+Issue #115 built the controlled scenario that the earlier evidence lacked. It
+ran on a development host with Cargo 1.100.1 and rustc stable, using a private
+`CARGO_HOME`, a one-crate sparse registry served on loopback, and a
+`RUSTC_WRAPPER` gate that parks every compiler probe until the test releases
+it. While a probe was parked, the test tried a non-blocking exclusive `flock` on
+`.package-cache` and `.package-cache-mutate`; a refusal means another process
+holds the lock. The gate and the registry make no network request beyond
+loopback.
+
+The premise holds, in one phase. The earlier attempt did not reach it because
+its project already had a `Cargo.lock`.
+
+| Command, project state                                | Probes parked, in order                  | `.package-cache` while parked |
+| ----------------------------------------------------- | ---------------------------------------- | ----------------------------- |
+| `cargo metadata`, `fetch` or `check`, no `Cargo.lock` | `-vV`, `___`, `-vV` (order varies)       | held for exactly one `-vV`    |
+| the same commands, current `Cargo.lock`               | `-vV`, `___` (plus compiles for `check`) | never held                    |
+
+- Cargo takes `.package-cache` exclusively for resolution. When it has to
+  resolve afresh, it runs one further bare `rustc -vV` after the registry index
+  update and after writing `Cargo.lock`, still inside that lock. That is the
+  probe the 24 October holder was waiting on: a temporary crate has no
+  `Cargo.lock`.
+- The `___` target-information probe, including the form that carries the
+  estate's `RUSTFLAGS` and a `--target` form, ran outside the lock in every
+  observation. The exemption added for #113 therefore does not shorten the lock
+  span; it stops a queued `___` probe from delaying the holder before it
+  reaches the lock.
+- `.package-cache-mutate` is held shared while Cargo compiles. No probe ran
+  under it.
+- A `local-registry` source reproduces the same held probe, so the loopback
+  server is not what causes it. A current `Cargo.lock` is what avoids it.
+- The lock is held across that probe, so its hold time includes the probe's
+  queue wait plus its runtime (about 0.1 s unqueued). The test samples the lock
+  only while the probe is parked, so it shows that the lock is held then, not
+  exactly when Cargo acquired or released it.
+
+The knock-on delay reproduces. With a one-slot supervisor whose token was held
+by an unrelated compiler, the holder's parked `rustc -vV` was released through
+an adapter that admits every invocation, as before #27. The probe queued, and
+an unrelated `cargo fetch` that had blocked on `.package-cache` was still
+running when the scenario stopped waiting after 3 s with the pool held. Cargo
+reported "Blocking waiting for file lock on package cache" before the probe was
+released. The same scenario through the shipped adapter finished both commands
+in 0.3 to 0.5 s with the pool still full and nothing queued: the plain `-vV`
+exemption from #27 is the one that removes the delay.
+
+Read the durations as upper bounds on the remaining lock wait, not as lock
+waits. Each interval starts when the holder's probe is released, which is after
+the waiter had already reported that it was blocked. It therefore excludes the
+wait before the release and bounds only the wait that remains after it, not the
+total package-cache lock wait. It also includes the fetch the waiter performs
+once it holds the lock. The first measurements (3.2 s, and 3.4 s in an earlier
+run, for the blocked waiter; 0.3 to 0.5 s for the exempt run) came from the
+scenario's `waiter_blocked_seconds`, which took its end from
+`ObservedProcess.finish`, which reads the clock after the process exits and
+after its stderr reader joins, and after the holder's own `finish` returned.
+Slow observation therefore inflated them. A waiter's exit is also later than
+its lock acquisition, because it still fetches once it holds the lock, so even
+a perfect exit time bounds the wait from above. The scenario now stamps the
+waiter's exit on a thread parked in `wait` (`ExitClock`) and reports it as
+`waiter_exit_seconds`. The figures above have not been re-measured with it.
+
+Two consequences follow. First, the exemption's value does not depend on the
+estate-flag grammar: a Cargo that resolves afresh was already safe once bare
+`-vV` was exempt. Second, any change that makes the bare `-vV` probe admit
+again would reopen the knock-on for every crate without a `Cargo.lock`, so the
+held-pool test pins that form.
+
+The scenario is
+[the held-pool knock-on test](../../tests/test_package_cache_lock_supervisor.py).
+It is host acceptance (`make test-systemd-user`). The Cargo-only observations
+in [the lock-phase test](../../tests/test_package_cache_lock_cargo.py) need
+only Cargo, run in `make test`, and fail if a Cargo release moves the lock.
+
 ## Goals and non-goals
 
 - Goals:
@@ -320,17 +396,12 @@ estate's flags through a full pool without taking a token.
 
 ## Residual hazards and deferred work
 
-- The package-cache knock-on scenario from #113 is not reproduced. With
-  Cargo 1.100.1, a local-registry dependency and a wrapper that blocks the
-  `___` and `-vV` probes of `cargo check`, `.package-cache` and
-  `.package-cache-mutate` were not held at all during the probe. The 24 October
-  holder may have been in a network fetch or another Cargo phase, so a
-  deterministic test needs that phase identified first. No flaky test was
-  added. This remains a follow-up.
-- The package-cache lock's full acquisition and release span around Cargo
-  probes remains unknown. A parent-held or inherited lock is possible but
-  unconfirmed. The host acceptance observed no lock-wait lines in the metadata
-  scenarios; it cannot establish global absence of such waits.
+- The package-cache knock-on scenario from #113 is reproduced and pinned (see
+  "Package-cache lock span: 11 December 2026"). The lock is held only around
+  the bare `rustc -vV` that fresh resolution issues. Queued compiles do not hold
+  `.package-cache`; they hold `.package-cache-mutate` shared, which does not
+  block other builds. Commands other than `metadata`, `fetch` and `check` (for
+  example `cargo-dylint`'s own Cargo calls) were not observed separately.
 - Other host-wide locks, including possible registry or Git database locks,
   could produce the same ordering hazard. They have not been established by
   this evidence.

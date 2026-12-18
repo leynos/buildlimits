@@ -25,7 +25,9 @@
 - [Migrating to 0.2.0](migrating-to-0.2.0.md) signposts the FizzBee model
   check, its prerequisites, the `make fizzbee`, `make model-fidelity` and
   `make model-check` targets, the `python -m modelcheck` command, the optional
-  outcome archiver and segmented store, and what a rollback removes.
+  outcome archiver and segmented store, per-request cache-outcome labels (store
+  format version 6, the `labelled` and `label_rate` fields and the shim and
+  marker files), and what a rollback removes.
 
 ## Decisions
 
@@ -75,6 +77,11 @@
   records the version 5 timing and correlation fields, the decision and
   availability boundaries, the attempt correlation identity, and the replay and
   reporting contract behind issue #69.
+- [ADR 014: per-request cache-outcome labels](adrs/adr-0014-per-request-cache-outcome-labels.md)
+  records the sccache 0.14 verification spike, the per-compiler shell shim and
+  marker file that label each request without a quiet point, the closed
+  classification table, the version 6 store and the counter-window fallback
+  behind issue #107.
 - [ADR 015: fault priorities in the journal](adrs/adr-0015-fault-priorities-in-the-journal.md)
   records why each fault, recovery and archive state is written at a syslog
   priority through the records that already exist, and the states left at info,
@@ -87,6 +94,10 @@
   records why proc-macro and build-script compiles are admitted ahead of older
   ordinary compiles by bounded bypass, how they are classified, and why the
   behaviour ships behind a default-off switch for issue #109.
+- [ADR 019: lease descriptors close on exec](adrs/adr-0019-lease-descriptors-close-on-exec.md)
+  records why the adapters mark rust-cleanup lease descriptors close-on-exec,
+  why they keep their own copies, and why they then remove
+  `RUST_CLEANUP_LEASE_FDS`.
 
 ## Conventions
 
@@ -150,5 +161,6 @@
   prediction and later policy goals may apply to other backends.
 - [RFC 0003: Exempting safe rustc queries from compile
   admission](rfcs/rfc-0003-toolchain-query-admission-exemption.md) records the
-  package-cache lock hazard, the fail-closed query contract and its host
-  evidence. It replaces issue #27's reference to a nonexistent RFC path.
+  package-cache lock hazard and its measured span, the fail-closed query
+  contract and its host evidence. It replaces issue #27's reference to a
+  nonexistent RFC path.

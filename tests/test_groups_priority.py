@@ -10,6 +10,7 @@ from groups_helpers import refuse_fork
 from priority_capture import capture_lines
 from test_groups import _BrokenManager, _entry, _placing_groups
 
+from buildlimits import group_exec
 from buildlimits import groups as groups_module
 from buildlimits import launch
 from buildlimits.groups import Groups, Running
@@ -38,7 +39,7 @@ class _Child:
 @pytest.fixture
 def written(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Priority]]:
     """Collect each line the registry writes with its priority."""
-    return capture_lines(monkeypatch, groups_module)
+    return capture_lines(monkeypatch, groups_module, group_exec)
 
 
 def _assert_one_error(written: list[tuple[str, Priority]]) -> None:

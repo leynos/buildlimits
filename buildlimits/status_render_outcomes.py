@@ -55,7 +55,7 @@ def _counted_clauses(section: cabc.Mapping[str, object]) -> str:
     str
         The clauses, each starting with a comma, or the empty string.
     """
-    clauses = _omission_clause(section)
+    clauses = _label_clause(section) + _omission_clause(section)
     counts = (
         ("offered_uncorrelated_rows", "offered without a correlation pair"),
         ("offered_repeated_attempts", "offered repeating an attempt identity"),
@@ -65,6 +65,29 @@ def _counted_clauses(section: cabc.Mapping[str, object]) -> str:
         if isinstance(value, int) and value:
             clauses += f", {value} {description}"
     return clauses
+
+
+def _label_clause(section: cabc.Mapping[str, object]) -> str:
+    """Return the per-request label rate and why launches fell back to windows.
+
+    Returns
+    -------
+    str
+        The clause, or the empty string when nothing was labelled and nothing
+        fell back.
+    """
+    labelled = section.get("labelled", 0)
+    outcomes = section.get("outcomes", 0)
+    clause = ""
+    if isinstance(labelled, int) and labelled > 0:
+        clause = f", {labelled} labelled of {outcomes} outcomes"
+    fallbacks = section.get("label_fallbacks")
+    if isinstance(fallbacks, dict) and fallbacks:
+        shown = ", ".join(
+            f"{name} {count}" for name, count in sorted(fallbacks.items())
+        )
+        clause += f", window fallbacks: {shown}"
+    return clause
 
 
 def _omission_clause(section: cabc.Mapping[str, object]) -> str:

@@ -32,6 +32,8 @@ type OutcomeReason = typ.Literal[
     "no_baseline",
     "window_overflow",
     "recorder_disabled",
+    "shim_unreported",
+    "exit_unknown",
 ]
 type StoreReason = typ.Literal[
     "none",

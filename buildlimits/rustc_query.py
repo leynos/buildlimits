@@ -28,7 +28,7 @@ import os
 import typing as typ
 from pathlib import Path
 
-from buildlimits.groups import compiler_argv
+from buildlimits.compiler_argv import compiler_argv
 from buildlimits.rustc_query_grammar import is_query
 from buildlimits.rustc_query_workspace import is_workspace_query
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from groups_helpers import refuse_fork
-from request_helpers import launch_pending
+from request_helpers import compose_spec, launch_pending
 
 from buildlimits import cgroups, launch
 from buildlimits.cache_backend import CacheBackend, DirectCache
@@ -95,7 +95,7 @@ def test_a_cached_launch_uses_the_managed_server(
     selector: selectors.BaseSelector,
 ) -> None:
     """A cached group runs the managed client against the private socket."""
-    spec = _groups(selector).launch_spec(_entry(cacheable=True), cached=True)
+    spec = compose_spec(_groups(selector), _entry(cacheable=True), cached=True)
     assert spec.argv == ("/managed/sccache", "rustc", "-vV"), spec.argv
     assert spec.env["SCCACHE_SERVER_UDS"] == "/run/user/1/buildlimits/sccache.sock", (
         "the client is pointed at the managed server"
@@ -109,7 +109,7 @@ def test_an_uncached_launch_drops_the_callers_sccache_layer(
     selector: selectors.BaseSelector,
 ) -> None:
     """An uncached group runs the bare compiler, never the caller's client."""
-    spec = _groups(selector).launch_spec(_entry(cacheable=True), cached=False)
+    spec = compose_spec(_groups(selector), _entry(cacheable=True), cached=False)
     assert spec.argv == ("rustc", "-vV"), spec.argv
     assert "SCCACHE_SERVER_UDS" not in spec.env, "no server is named"
 
