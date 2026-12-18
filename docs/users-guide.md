@@ -1233,12 +1233,36 @@ agents and shells alike.
 | `BUILD_LIMITS_HEARTBEAT_SECS`   | `RUSTC_HEARTBEAT_SECS`, or `45` | Interval between waiting and compiling progress lines   |
 | `BUILD_LIMITS_RUSTUP`           | `rustup` on `PATH`              | The rustup used to resolve the real rustdoc             |
 | `BUILD_LIMITS_COMPILERS_SLICE`  | `buildlimits-compilers.slice`   | The slice whose scopes count as already admitted        |
+| `RUST_CLEANUP_LEASE_FDS`        | unset                           | Lease descriptors the adapters stop passing on          |
 
 _Table 3: Adapter environment variables._
 
 The two duration variables take seconds. A value that does not parse, or is not
 a finite positive number, is ignored as if it were unset, so a mistyped setting
 falls back to the default instead of failing the build.
+
+### Build-tree leases
+
+rust-cleanup's `rust-cleanup-lease` launcher holds a lock on each build tree
+and passes the descriptors into Cargo, publishing their numbers in
+`RUST_CLEANUP_LEASE_FDS` as comma-separated decimal integers. Both adapters
+mark those descriptors close-on-exec before they start anything. Without that,
+an `sccache` client that auto-starts its server would hand the lock to the
+daemon, which outlives the build, and the tree would stay protected from
+cleanup forever. Cargo and the launcher keep their own copies, so the lease
+still holds for as long as the build runs. The compiler started by an adapter
+does not see the descriptors either.
+
+Only the descriptors the variable names change, and only descriptors 3 and
+above. An entry that is not a decimal number in that range is ignored, and the
+adapter prints one
+`build-limits: warning: ignoring unusable RUST_CLEANUP_LEASE_FDS entries` line
+on stderr; the compile carries on. A number that is no longer open is skipped
+without a warning.
+
+The adapters then remove `RUST_CLEANUP_LEASE_FDS` from the environment they
+pass on, so a nested build cannot mistake a reused descriptor number for a
+lease.
 
 ## Choose a cache backend
 

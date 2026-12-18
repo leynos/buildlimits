@@ -40,6 +40,7 @@ from buildlimits.heartbeat import (
     positive_seconds,
 )
 from buildlimits.heartbeat import write_line as _stderr
+from buildlimits.lease_fds import release as _release_lease_fds
 from buildlimits.protocol import (
     Admitted,
     CompileRequest,
@@ -341,6 +342,27 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
         return FAILURE_STATUS
 
 
+def _release_leases() -> None:
+    """Stop rust-cleanup's lease descriptors reaching anything started from here.
+
+    Warns on stderr about each unusable entry and carries on; see
+    :func:`buildlimits.lease_fds.release` for the rules.
+
+    Examples
+    --------
+    >>> os.environ["RUST_CLEANUP_LEASE_FDS"] = "999999"  # not open: stale, silent
+    >>> _release_leases()
+    >>> "RUST_CLEANUP_LEASE_FDS" in os.environ
+    False
+    """
+    ignored = _release_lease_fds(os.environ)
+    if ignored:
+        _stderr(
+            "build-limits: warning: ignoring unusable RUST_CLEANUP_LEASE_FDS "
+            f"entries {ignored!r}"
+        )
+
+
 def rustc_main() -> int:
     """Run the ``RUSTC_WRAPPER`` adapter.
 
@@ -349,6 +371,7 @@ def rustc_main() -> int:
     int
         The compiler's exit status.
     """
+    _release_leases()
     return _main(sys.argv[1:], cacheable=True, exempt_queries=True)
 
 
@@ -360,6 +383,7 @@ def rustdoc_main() -> int:
     int
         Rustdoc's exit status.
     """
+    _release_leases()
     try:
         real = resolve_rustdoc(os.environ, str(Path.cwd()))
     except RustdocError as error:

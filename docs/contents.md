@@ -83,6 +83,10 @@
   records why proc-macro and build-script compiles are admitted ahead of older
   ordinary compiles by bounded bypass, how they are classified, and why the
   behaviour ships behind a default-off switch for issue #109.
+- [ADR 019: lease descriptors close on exec](adrs/adr-0019-lease-descriptors-close-on-exec.md)
+  records why the adapters mark rust-cleanup lease descriptors close-on-exec,
+  why they keep their own copies, and why they then remove
+  `RUST_CLEANUP_LEASE_FDS`.
 
 ## Conventions
 
