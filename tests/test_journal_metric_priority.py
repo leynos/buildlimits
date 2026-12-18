@@ -132,7 +132,8 @@ def test_the_sink_writes_the_priority_it_is_given_and_never_reads_the_record(
         try:
             assert sink.emit(record), "delivered with the default"
             default = journal_fields(receiver.recv(MAX_DATAGRAM_BYTES))
-            assert sink.emit(record, priority=journal_priority.Priority.NOTICE)
+            noticed = sink.emit(record, priority=journal_priority.Priority.NOTICE)
+            assert noticed, "delivered with the given priority"
             given = journal_fields(receiver.recv(MAX_DATAGRAM_BYTES))
         finally:
             sink.close()

@@ -98,20 +98,15 @@ class NullSink:
     """Discard metrics when no transport is available."""
 
     @staticmethod
-    def emit(
-        _record: cabc.Mapping[str, str],
-        /,
-        *,
-        priority: Priority = Priority.INFO,
-    ) -> bool:
+    def emit(_record: cabc.Mapping[str, str], /, **_options: object) -> bool:
         """Discard a record.
 
         Parameters
         ----------
         _record : Mapping[str, str]
             The already validated record, intentionally discarded.
-        priority : Priority
-            The decided priority, equally discarded.
+        **_options : object
+            Transport options such as ``priority``, equally discarded.
 
         Returns
         -------

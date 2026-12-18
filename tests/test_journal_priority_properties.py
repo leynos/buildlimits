@@ -53,9 +53,10 @@ def _field_matches(
         return True
     if rule.values is not None:
         return isinstance(value, str) and value in rule.values
-    if type(value) is not int or value <= 0:
+    if type(value) is not int:
         return False
-    return rule.every is None or value == 1 or value % rule.every == 0
+    step = rule.every or 1
+    return value > 0 and (value == 1 or value % step == 0)
 
 
 @hp.given(st.sampled_from(EVENTS), FIELD_SETS)

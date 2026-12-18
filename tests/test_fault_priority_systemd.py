@@ -33,6 +33,14 @@ INFO = "6"
 WARNING = "4"
 RETAINED = "retained detached work"
 RECOVERY_OPENED = "manual recovery of the managed cache"
+# What the warning filter may show once the recovery opens: its own line and
+# metric, and the unreachable cache that stopping the managed server causes.
+OPENING_WARNINGS = (
+    RECOVERY_OPENED,
+    "metric cache_recovery",
+    "metric cache_reachability",
+    UNREACHABLE,
+)
 
 
 @contextlib.contextmanager
@@ -125,10 +133,14 @@ def test_an_opened_recovery_is_found_by_the_warning_filter() -> None:
         unrelated = [
             str(r.get("MESSAGE", ""))
             for r in warned
-            if RECOVERY_OPENED not in str(r.get("MESSAGE", ""))
+            if not any(known in str(r.get("MESSAGE", "")) for known in OPENING_WARNINGS)
         ]
-        assert warned, "journalctl -p warning finds the injected fault"
-        assert not unrelated, f"the filter shows only the injected fault: {unrelated}"
+        assert any(RECOVERY_OPENED in str(r.get("MESSAGE", "")) for r in warned), (
+            "journalctl -p warning finds the injected fault"
+        )
+        assert not unrelated, (
+            f"the filter shows only the injected recovery: {unrelated}"
+        )
     finally:
         world.close()
 

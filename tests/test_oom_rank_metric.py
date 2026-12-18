@@ -84,14 +84,20 @@ def test_an_error_maps_to_one_bounded_reason(code: int, reason: str) -> None:
     assert oom_rank.failure_reason(OSError("no errno")) == "other", "no errno is other"
 
 
-def test_the_supervisor_emits_one_metric_per_failed_ranking(
-    supervisor: Supervisor, metrics: object, metric_sink: RecordingSink
-) -> None:
-    """The supervisor's ranker reports each refusal with a bounded reason."""
+def _refusing_ranker(supervisor: Supervisor, metrics: object) -> oom_rank.OomRanker:
+    """Point the supervisor's ranker at an empty ``/proc`` and its own metrics."""
     supervisor.metrics = typ.cast("typ.Any", metrics)
     ranker = supervisor.groups.oom_ranker
     ranker.log = lambda _line: None
     ranker.proc_root = Path("/nonexistent-proc")
+    return ranker
+
+
+def test_the_supervisor_emits_one_metric_per_failed_ranking(
+    supervisor: Supervisor, metrics: object, metric_sink: RecordingSink
+) -> None:
+    """The supervisor's ranker reports each refusal with a bounded reason."""
+    ranker = _refusing_ranker(supervisor, metrics)
 
     ranker.rank(CHILD_PID, 800, group_id="g-secret")
 
@@ -131,10 +137,7 @@ def test_a_refusal_storm_warns_on_the_first_and_every_hundredth(
     supervisor: Supervisor, metrics: object, metric_sink: RecordingSink
 ) -> None:
     """Every refusal is recorded with its running count; few are warnings."""
-    supervisor.metrics = typ.cast("typ.Any", metrics)
-    ranker = supervisor.groups.oom_ranker
-    ranker.log = lambda _line: None
-    ranker.proc_root = Path("/nonexistent-proc")
+    ranker = _refusing_ranker(supervisor, metrics)
 
     for _ in range(250):
         ranker.rank(CHILD_PID, 800, group_id="g1")

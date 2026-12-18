@@ -7,6 +7,7 @@ text into integers, and asks the pure table in
 writes the priority it is handed and never reads a ``BUILD_LIMITS_*`` key.
 """
 
+import re
 import typing as typ
 
 from buildlimits.journal_priority import Fields, Priority, metric_priority
@@ -17,7 +18,18 @@ if typ.TYPE_CHECKING:
 
 # The schema caps every counter at MAX_COUNTER, so a longer run of digits is not
 # one; bounding it first also keeps int() clear of its 4300-digit limit.
-_MAX_COUNTER_DIGITS = len(str(MAX_COUNTER))
+_COUNTER_TEXT = re.compile(rf"[0-9]{{1,{len(str(MAX_COUNTER))}}}")
+
+
+def _counter(text: str) -> int | None:
+    """Read counter text as an ``int`` only when it is a plain bounded count.
+
+    Returns
+    -------
+    int | None
+        The count, or ``None`` for text the producer never writes.
+    """
+    return int(text) if _COUNTER_TEXT.fullmatch(text) else None
 
 
 def metric_facts(fields: cabc.Mapping[str, str]) -> Fields:
@@ -43,15 +55,10 @@ def metric_facts(fields: cabc.Mapping[str, str]) -> Fields:
     >>> dict(metric_facts({"failures": "2", "phase": "quiescing"}))
     {'failures': 2, 'phase': 'quiescing'}
     """
-    facts: dict[str, int | str | None] = {}
-    for name, value in fields.items():
-        if name not in COUNTERS:
-            facts[name] = value
-        elif value.isascii() and value.isdigit() and len(value) <= _MAX_COUNTER_DIGITS:
-            facts[name] = int(value)
-        else:
-            facts[name] = None
-    return facts
+    return {
+        name: _counter(value) if name in COUNTERS else value
+        for name, value in fields.items()
+    }
 
 
 def record_priority(event: str, fields: cabc.Mapping[str, str]) -> Priority:
