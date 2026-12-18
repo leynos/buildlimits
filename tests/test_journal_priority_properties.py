@@ -31,7 +31,7 @@ VALUES = st.one_of(
 FIELD_SETS = st.dictionaries(st.sampled_from(FIELDS), VALUES, max_size=len(FIELDS))
 
 
-def _oracle(event: str, fields: dict[str, object]) -> Priority:
+def _oracle(event: str, fields: journal_priority.Fields) -> Priority:
     """State the rule: the most severe matching rule, or info."""
     matched = [
         rule.priority
@@ -41,7 +41,9 @@ def _oracle(event: str, fields: dict[str, object]) -> Priority:
     return min(matched, default=Priority.INFO)
 
 
-def _field_matches(rule: journal_priority.Rule, fields: dict[str, object]) -> bool:
+def _field_matches(
+    rule: journal_priority.Rule, fields: journal_priority.Fields
+) -> bool:
     """Say whether a rule's field condition holds, written independently."""
     value = fields.get(rule.field) if rule.field is not None else None
     if rule.field is None:
@@ -53,7 +55,7 @@ def _field_matches(rule: journal_priority.Rule, fields: dict[str, object]) -> bo
 
 @hp.given(st.sampled_from(EVENTS), FIELD_SETS)
 def test_the_most_severe_matching_rule_wins(
-    event: str, fields: dict[str, object]
+    event: str, fields: journal_priority.Fields
 ) -> None:
     """The priority is the minimum over matching rules, never an average."""
     chosen = journal_priority.metric_priority(event, fields)
@@ -62,7 +64,7 @@ def test_the_most_severe_matching_rule_wins(
 
 @hp.given(st.sampled_from(EVENTS), FIELD_SETS, st.sampled_from(FIELDS), VALUES)
 def test_an_extra_field_never_lowers_the_severity(
-    event: str, fields: dict[str, object], field: str, value: object
+    event: str, fields: journal_priority.Fields, field: str, value: int | str | None
 ) -> None:
     """Adding a field can match more rules, so severity never falls."""
     # A replaced field may remove a match, so only a field absent before counts.
