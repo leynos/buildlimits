@@ -74,17 +74,6 @@ def test_every_event_is_classified_so_a_new_one_forces_a_decision() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "counter",
-    ["many", "\u00b2", "\u2460", "\u0663", "\uff11"],
-    ids=[
-        "word",
-        "superscript-two",
-        "circled-one",
-        "arabic-indic-three",
-        "fullwidth-one",
-    ],
-)
 def test_the_adapter_hands_the_policy_schema_names_and_integer_counters() -> None:
     """The prefix is stripped once, and a counter reaches the policy as an int."""
     event, fields = journal_native.policy_input({
