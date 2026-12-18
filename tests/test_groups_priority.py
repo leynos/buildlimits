@@ -10,9 +10,8 @@ from groups_helpers import refuse_fork
 from priority_capture import capture_lines
 from test_groups import _BrokenManager, _entry, _placing_groups
 
-from buildlimits import group_exec
+from buildlimits import group_exec, launch
 from buildlimits import groups as groups_module
-from buildlimits import launch
 from buildlimits.groups import Groups, Running
 from buildlimits.journal_priority import Priority
 from buildlimits.launch import HeldChild
