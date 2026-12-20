@@ -178,6 +178,9 @@ def _recover_cache(
     _poll_drain(supervisor, state)
     held["held_while_active"] = supervisor.admission.tokens_held()
     (path / "cache.service" / "cgroup.procs").write_text("4242\n")
+    # The first idle reading starts the settle period; the next, 31 seconds
+    # later, finds the surplus has held and releases by attribution.
+    _poll_drain(supervisor, state)
     _poll_drain(supervisor, state)
     held["held_while_live_idle"] = supervisor.admission.tokens_held()
     state.stopped = True
