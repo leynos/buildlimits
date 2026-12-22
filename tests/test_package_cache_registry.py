@@ -147,6 +147,15 @@ def test_exit_waits_for_a_request_still_closing(tmp_path: Path) -> None:
     assert closed.is_set(), "the exit returned while a request was still open"
 
 
+def test_a_silent_client_cannot_hold_the_exit(tmp_path: Path) -> None:
+    """The registry closes a connection that never sends a request."""
+    with (
+        LoopbackRegistry(tmp_path / "registry") as registry,
+        socket.create_connection((LOOPBACK, registry.port), timeout=10) as client,
+    ):
+        assert client.recv(1) == b"", "the registry closes an idle connection"
+
+
 def test_a_served_registry_releases_the_port_on_exit(
     tmp_path: Path, bound_ports: list[int]
 ) -> None:

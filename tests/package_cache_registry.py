@@ -19,7 +19,7 @@ import typing as typ
 CRATE_NAME = "lockdep"
 CRATE_VERSION = "1.0.0"
 SERVER_JOIN_SECONDS = 10
-CLIENT_IDLE_SECONDS = 5
+CLIENT_IDLE_SECONDS = 2
 
 
 def _crate_archive() -> bytes:
