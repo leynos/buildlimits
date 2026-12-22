@@ -19,6 +19,7 @@ import typing as typ
 CRATE_NAME = "lockdep"
 CRATE_VERSION = "1.0.0"
 SERVER_JOIN_SECONDS = 10
+CLIENT_IDLE_SECONDS = 5
 
 
 def _crate_archive() -> bytes:
@@ -78,6 +79,10 @@ if typ.TYPE_CHECKING:
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):
     """Serve the registry tree without logging each request to stderr."""
 
+    # Leaving the registry waits for request threads, so a client that sends
+    # nothing must not hold one for ever.
+    timeout = CLIENT_IDLE_SECONDS
+
     @typ.override
     def log_message(self, format: str, *args: object) -> None:
         """Drop request logging; the tests assert on Cargo's own output."""
@@ -123,7 +128,9 @@ class LoopbackRegistry(contextlib.AbstractContextManager["LoopbackRegistry"]):
             server = entering.enter_context(
                 http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
             )
-            server.daemon_threads = True
+            # ``server_close`` joins only non-daemon request threads; a daemon
+            # one can still hold its connection's socket after the exit.
+            server.daemon_threads = False
             port = int(server.server_address[1])
             _write_registry_files(self._root, port)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -137,7 +144,7 @@ class LoopbackRegistry(contextlib.AbstractContextManager["LoopbackRegistry"]):
         return self
 
     def __exit__(self, *exc_info: object) -> None:
-        """Stop serving, join the serving thread and release the socket."""
+        """Stop serving, join every thread and release the sockets."""
         del exc_info
         self._owned.close()
 

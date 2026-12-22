@@ -5,9 +5,12 @@ registry that binds its port and then fails has to release the port itself.
 These tests make each later step of the entry fail and then bind the port.
 """
 
+import contextlib
+import http.client
 import http.server
 import socket
 import threading
+import time
 import typing as typ
 from unittest import mock
 
@@ -117,6 +120,30 @@ def test_a_failed_entry_releases_the_port(
     assert len(bound_ports) == 1, "the step failed after the port was bound"
     _assert_released(bound_ports[0])
     assert registry.port == 0, "a registry that never served names no port"
+
+
+def test_exit_waits_for_a_request_still_closing(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A request thread has released its socket when the ``with`` block ends."""
+    closed = threading.Event()
+    finish = http.server.SimpleHTTPRequestHandler.finish
+
+    def slow_finish(handler: http.server.SimpleHTTPRequestHandler) -> None:
+        """Hold the connection open past the serving loop's exit."""
+        # Longer than the serving loop's 0.5 s poll, which shutdown waits out.
+        time.sleep(1)
+        finish(handler)
+        closed.set()
+
+    monkeypatch.setattr(http.server.SimpleHTTPRequestHandler, "finish", slow_finish)
+    with LoopbackRegistry(tmp_path / "registry") as registry:
+        client = http.client.HTTPConnection(LOOPBACK, registry.port, timeout=10)
+        with contextlib.closing(client):
+            client.request("GET", "/index/config.json")
+            client.getresponse().read()
+
+    assert closed.is_set(), "the exit returned while a request was still open"
 
 
 def test_a_served_registry_releases_the_port_on_exit(
