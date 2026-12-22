@@ -211,7 +211,7 @@ class GaugePublisher:
         """
         try:
             snapshot = dict(self._snapshot())
-        except Exception:  # ruff: ignore[blind-except] - observation cannot affect admission.
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - observation cannot affect admission.
             self._accumulator.observe(None, now)
             return None
         self._accumulator.observe(snapshot, now)

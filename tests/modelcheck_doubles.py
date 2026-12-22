@@ -68,7 +68,7 @@ def captured(name: str) -> tuple[str, int, str | None]:
     FileNotFoundError
         If the named class was never recorded, which is a typo rather than an
         empty fixture. ``read_text`` raises it for the missing fixture files.
-    """  # ruff: ignore[docstring-extraneous-exception] - read_text raises it.
+    """  # ruff: ignore[extraneous-docstring-exception] - read_text raises it.
     directory = FIXTURES / name
     exit_text = (directory / "exit-code.txt").read_text(encoding="utf-8")
     graph = directory / "error-graph.json"

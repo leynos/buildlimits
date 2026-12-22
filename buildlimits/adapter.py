@@ -120,7 +120,7 @@ def run(
         If the supervisor cannot be reached or refuses the request.
     KeyboardInterrupt
         If the interpreter interrupts the invocation.
-    """  # ruff: ignore[docstring-extraneous-exception] - AdapterError propagates from admission helpers.
+    """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from admission helpers.
     env = invocation.env
     clock = retry.clock.now
     heartbeat = Heartbeat(
@@ -242,7 +242,7 @@ def _await_result(
         If descriptor pressure refuses a request before it is recorded.
     RestartingError
         If the supervisor restarts before the compiler was admitted.
-    """  # ruff: ignore[docstring-extraneous-exception] - raised via _refusal's result.
+    """  # ruff: ignore[extraneous-docstring-exception] - raised via _refusal's result.
     summary = attempt.summary
     progress = Progress()
     while True:
@@ -298,7 +298,7 @@ def _reply_or_restart(
         If the supervisor is lost after the compiler was admitted.
     RestartingError
         If the supervisor is lost before admission.
-    """  # ruff: ignore[docstring-extraneous-exception] - Progress builds it.
+    """  # ruff: ignore[extraneous-docstring-exception] - Progress builds it.
     try:
         if deadline is None:
             return _next_reply(conn, heartbeat)

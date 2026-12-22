@@ -316,7 +316,7 @@ def begin_fresh_recorder_query() -> tuple[ModuleType, object, _Outputs]:
     return recorder, state, output
 
 
-def complete_query(  # ruff: ignore[too-many-arguments]  # one argument per reading value; this helper is the packet's own contract; pylint: disable=too-many-arguments
+def complete_query(  # ruff: ignore[too-many-parameters]  # one argument per reading value; this helper is the packet's own contract; pylint: disable=too-many-arguments
     state: object,
     recorder: ModuleType,
     text: str,

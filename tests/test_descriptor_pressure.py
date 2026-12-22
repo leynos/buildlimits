@@ -186,12 +186,9 @@ def test_parent_isolation_failure_preserves_the_child_failure(
 
     monkeypatch.setattr(helper_module, "_collect_report", corrupt_parent)
     try:
-        with pytest.raises(BaseExceptionGroup) as failure:
+        # Both the report failure and the isolation failure are retained.
+        with pytest.RaisesGroup(RuntimeError, AssertionError):
             isolated(lambda _report: object())
-        kinds = {type(error) for error in failure.value.exceptions}
-        assert kinds == {RuntimeError, AssertionError}, (
-            "report failure and isolation failure are both retained"
-        )
     finally:
         for fd in extra:
             os.close(fd)

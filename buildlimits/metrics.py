@@ -323,7 +323,7 @@ class Metrics:
                 record[f"BUILD_LIMITS_{name.upper()}"] = bounded
         try:
             accepted = self.sink.emit(record)
-        except Exception:  # ruff: ignore[blind-except] - telemetry cannot change admission or compiler results.
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - telemetry cannot change admission or compiler results.
             self._drop()
             return False
         if not accepted:

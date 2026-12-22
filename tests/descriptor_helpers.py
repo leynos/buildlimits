@@ -94,13 +94,13 @@ def isolated(action: cabc.Callable[[int], object], soft: int = SOFT_LIMIT) -> ob
     failure = None
     try:
         result = _collect_report(read, child)
-    except BaseException as error:  # ruff: ignore[blind-except] - preserve the report failure while checking isolation.
+    except BaseException as error:  # ruff: ignore[catch-exception-or-base-exception] - preserve the report failure while checking isolation.
         failure = error
     finally:
         _finish_reporter(read, child)
     try:
         _check_parent(limits, baseline)
-    except BaseException as parent_error:  # ruff: ignore[blind-except] - retain both independent failure causes.
+    except BaseException as parent_error:  # ruff: ignore[catch-exception-or-base-exception] - retain both independent failure causes.
         errors = [parent_error] if failure is None else [failure, parent_error]
         message = "experiment isolation failed"
         raise BaseExceptionGroup(message, errors) from None
@@ -278,7 +278,7 @@ def _action_result(
     """
     try:
         return action(write), 0
-    except BaseException as error:  # ruff: ignore[blind-except] - serialize every disposable child failure.
+    except BaseException as error:  # ruff: ignore[catch-exception-or-base-exception] - serialize every disposable child failure.
         return {
             "error": type(error).__name__,
             "errno": error.errno if isinstance(error, OSError) else None,

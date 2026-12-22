@@ -189,7 +189,7 @@ class PeerServerProcess:
     A refused connection returns ``None`` because no managed server is present.
     """
 
-    def __init__(  # ruff: ignore[too-many-arguments] - one keyword per injectable seam; pylint: disable=too-many-arguments
+    def __init__(  # ruff: ignore[too-many-parameters] - one keyword per injectable seam; pylint: disable=too-many-arguments
         self,
         socket_path: Path,
         *,

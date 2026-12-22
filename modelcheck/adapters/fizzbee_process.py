@@ -152,7 +152,7 @@ class FizzbeeChecker:
         ...     MaterializedSpec("head", "action Init:\n  n = 0\n", ())
         ... ).detail.startswith("the checker could not be started:")
         True
-        """  # ruff: ignore[docstring-extraneous-exception] - _checked writes the spec.
+        """  # ruff: ignore[extraneous-docstring-exception] - _checked writes the spec.
         directory = _scratch()
         started = time.monotonic()
         try:
@@ -393,7 +393,7 @@ def _graph(output: Path) -> str | None:
     --------
     >>> _graph(Path("/nonexistent")) is None
     True
-    """  # ruff: ignore[docstring-extraneous-exception] - read_text raises it.
+    """  # ruff: ignore[extraneous-docstring-exception] - read_text raises it.
     try:
         return (output / _GRAPH_NAME).read_text(encoding="utf-8")
     except FileNotFoundError:

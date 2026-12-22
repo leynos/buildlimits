@@ -171,7 +171,7 @@ class OutcomeShell:
             return supervisor_outcome_setup.disabled_description()
         try:
             return self._describe()
-        except Exception:  # ruff: ignore[blind-except] - a status read must not disable recording.
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - a status read must not disable recording.
             return {"enabled": False, "reason": "snapshot_unavailable"}
 
     def retention(self) -> dict[str, object]:
@@ -205,7 +205,7 @@ class OutcomeShell:
             return None
         try:
             return action(*args)
-        except Exception:  # ruff: ignore[blind-except] - keep recorder faults outside token and admission decisions.
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - keep recorder faults outside token and admission decisions.
             # The shield keeps a defective fault path inside this boundary, so
             # D19's totality does not depend on _disable being perfect.
             with contextlib.suppress(Exception):

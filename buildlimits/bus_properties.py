@@ -119,7 +119,7 @@ def _snapshot(runner: Runner, path: str, interface: str) -> dict[str, object]:
     ------
     BusQueryError
         If the response has no typed property map.
-    """  # ruff: ignore[docstring-extraneous-exception] - _value and _single_typed raise it.
+    """  # ruff: ignore[extraneous-docstring-exception] - _value and _single_typed raise it.
     response = _value(
         runner,
         "call",
@@ -170,7 +170,7 @@ def _single_path(response: dict[str, object]) -> str:
     ------
     BusQueryError
         If the response does not contain exactly one typed string path.
-    """  # ruff: ignore[docstring-extraneous-exception] - _single_typed raises it.
+    """  # ruff: ignore[extraneous-docstring-exception] - _single_typed raises it.
     return _single_typed(
         response, "o", str, "public user bus returned an invalid unit object path"
     )
@@ -273,7 +273,7 @@ def control_unit(runner: Runner, verb: str, unit: str, mode: str = "replace") ->
     ------
     BusQueryError
         If the bus refuses the job or the response is not a job object path.
-    """  # ruff: ignore[docstring-extraneous-exception] - _value raises it indirectly.
+    """  # ruff: ignore[extraneous-docstring-exception] - _value raises it indirectly.
     response = _value(runner, *control_unit_argv(verb, unit, mode))
     _single_path(response)
 

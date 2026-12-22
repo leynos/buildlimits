@@ -183,7 +183,7 @@ class Kache:
         """
         return shutil.which(self.executable)
 
-    def fallback_notice(self) -> str:  # ruff: ignore[no-self-use] - protocol member.
+    def fallback_notice(self) -> str:  # ruff: ignore[unused-self] - protocol member.
         """Explain an uncached group that the configuration meant to cache.
 
         kache has no managed server, so the notice names kache itself rather

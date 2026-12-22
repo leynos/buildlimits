@@ -78,7 +78,7 @@ class NoLabels:
         """
         self.fallbacks: cabc.Mapping[str, int] = types.MappingProxyType({})
 
-    def compose_and_reserve(  # ruff: ignore[no-self-use]  # protocol member; pylint: disable=too-many-arguments,too-many-positional-arguments
+    def compose_and_reserve(  # ruff: ignore[unused-self]  # protocol member; pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         argv: cabc.Sequence[str],
         env: cabc.Mapping[str, str],
@@ -98,7 +98,7 @@ class NoLabels:
     def start(self) -> None:
         """Do nothing: there is no marker directory to prepare."""
 
-    def take(  # ruff: ignore[no-self-use] - protocol member.  # pylint: disable=useless-return
+    def take(  # ruff: ignore[unused-self] - protocol member.  # pylint: disable=useless-return
         self, _group_id: str, _exit: Exit | None
     ) -> RequestEvidence | None:
         """Report that no group has evidence.

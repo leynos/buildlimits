@@ -90,7 +90,7 @@ def visible_roots(properties: cabc.Mapping[str, str], *, counter: Counter) -> in
     ------
     ValueError
         If the load properties are incomplete or contradict cgroup membership.
-    """  # ruff: ignore[docstring-extraneous-exception] - the private helpers raise it.
+    """  # ruff: ignore[extraneous-docstring-exception] - the private helpers raise it.
     main_pid = _server_pid(properties)
     control_group = properties["ControlGroup"]
     if not control_group:

@@ -140,7 +140,7 @@ def test_isolated_tool_default_matches_dev_group_pin(
         ),
         pytest.param(
             (
-                "dev = ['ruff==0.16.8']",
+                "dev = ['ruff==0.17.8']",
                 AssertionError,
                 "missing an exact ty==version pin",
             ),
