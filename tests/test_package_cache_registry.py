@@ -15,7 +15,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
-from package_cache_registry import LoopbackRegistry
+from package_cache_registry import LoopbackRegistry, QuietHandler
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -122,22 +122,23 @@ def test_a_failed_entry_releases_the_port(
     assert registry.port == 0, "a registry that never served names no port"
 
 
-def test_exit_waits_for_a_request_still_closing(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
+def test_exit_waits_for_a_request_still_closing(tmp_path: Path) -> None:
     """A request thread has released its socket when the ``with`` block ends."""
     closed = threading.Event()
-    finish = http.server.SimpleHTTPRequestHandler.finish
 
-    def slow_finish(handler: http.server.SimpleHTTPRequestHandler) -> None:
+    class SlowToFinish(QuietHandler):
         """Hold the connection open past the serving loop's exit."""
-        # Longer than the serving loop's 0.5 s poll, which shutdown waits out.
-        time.sleep(1)
-        finish(handler)
-        closed.set()
 
-    monkeypatch.setattr(http.server.SimpleHTTPRequestHandler, "finish", slow_finish)
-    with LoopbackRegistry(tmp_path / "registry") as registry:
+        @typ.override
+        def finish(self) -> None:
+            """Delay the close, then record that it happened."""
+            # Longer than the serving loop's 0.5 s poll, which ``shutdown``
+            # waits out.
+            time.sleep(1)
+            super().finish()
+            closed.set()
+
+    with LoopbackRegistry(tmp_path / "registry", SlowToFinish) as registry:
         client = http.client.HTTPConnection(LOOPBACK, registry.port, timeout=10)
         with contextlib.closing(client):
             client.request("GET", "/index/config.json")

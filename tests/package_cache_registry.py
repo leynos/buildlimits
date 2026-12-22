@@ -76,7 +76,7 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
 
-class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
     """Serve the registry tree without logging each request to stderr."""
 
     # Leaving the registry waits for request threads, so a client that sends
@@ -96,6 +96,8 @@ class LoopbackRegistry(contextlib.AbstractContextManager["LoopbackRegistry"]):
     ----------
     root : Path
         Empty directory the registry tree is written into.
+    handler_class : type[QuietHandler]
+        The request handler; a test substitutes one to control its timing.
 
     Examples
     --------
@@ -105,9 +107,12 @@ class LoopbackRegistry(contextlib.AbstractContextManager["LoopbackRegistry"]):
             registry.configure_cargo_home(tmp_path / "cargo-home")
     """
 
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self, root: Path, handler_class: type[QuietHandler] = QuietHandler
+    ) -> None:
         """Remember ``root``; nothing is written or bound until ``__enter__``."""
         self._root = root
+        self._handler_class = handler_class
         self._owned = contextlib.ExitStack()
         self.port = 0
         """The loopback port; zero until the registry is entered."""
@@ -123,7 +128,7 @@ class LoopbackRegistry(contextlib.AbstractContextManager["LoopbackRegistry"]):
         LoopbackRegistry
             This registry, already serving.
         """
-        handler = functools.partial(_QuietHandler, directory=str(self._root))
+        handler = functools.partial(self._handler_class, directory=str(self._root))
         with contextlib.ExitStack() as entering:
             server = entering.enter_context(
                 http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
