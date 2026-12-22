@@ -205,7 +205,7 @@ def test_the_decoder_is_bounded_to_a_dictionary_budget(
 
     def recording_decoder(
         *,
-        format: int = lzma.FORMAT_AUTO,  # ruff: ignore[builtin-argument-shadowing] - stdlib name.
+        format: int = lzma.FORMAT_AUTO,  # ruff: ignore[builtin-parameter-shadowing] - stdlib name.
         memlimit: int | None = None,
     ) -> lzma.LZMADecompressor:
         """Record the caller's budget, then decode as the real decoder does."""

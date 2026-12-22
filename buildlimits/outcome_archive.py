@@ -258,7 +258,7 @@ def _execute_or_fault(
     """
     try:
         return outcome_archive_execute.execute_locked(context, started, reading)
-    except BaseException as error:  # ruff: ignore[blind-except] - the caller classifies and re-raises it.
+    except BaseException as error:  # ruff: ignore[catch-exception-or-base-exception] - the caller classifies and re-raises it.
         # Every fault is classified by the caller's handlers, so it is
         # returned as a value rather than swallowed.
         return error

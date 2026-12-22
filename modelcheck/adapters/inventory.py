@@ -100,7 +100,7 @@ class BuildlimitsInventory(CodeInventory):
             That is a change to the surface the model was written against, and
             it should fail the check rather than quietly reduce the inventory
             to whatever still imported.
-        """  # ruff: ignore[docstring-extraneous-exception] - _enumerated raises it.
+        """  # ruff: ignore[extraneous-docstring-exception] - _enumerated raises it.
         self._items = frozenset(_enumerated(modules))
 
     @classmethod
@@ -137,7 +137,7 @@ class BuildlimitsInventory(CodeInventory):
         >>> inventory = BuildlimitsInventory.load()
         >>> "buildlimits.admission.Admission.submit" in inventory.items()
         True
-        """  # ruff: ignore[docstring-extraneous-exception] - _module raises it.
+        """  # ruff: ignore[extraneous-docstring-exception] - _module raises it.
         return cls({name: _module(name) for name in _MODULES})
 
     @typ.override
@@ -190,7 +190,7 @@ def _enumerated(modules: cabc.Mapping[str, types.ModuleType]) -> set[str]:
     MaterializeError
         If a module or alias the inventory reads is gone. The three helpers
         that read the production package raise it.
-    """  # ruff: ignore[docstring-extraneous-exception] - its readers raise it.
+    """  # ruff: ignore[extraneous-docstring-exception] - its readers raise it.
     found = {f"{_EFFECTS}.{kind.__name__}" for kind in _effect_types(modules)}
     found.update(f"{_PHASES[0]}.{phase}" for phase in _literals(modules, *_PHASES))
     found.update(f"{_FAULTS[0]}.{fault}" for fault in _literals(modules, *_FAULTS))

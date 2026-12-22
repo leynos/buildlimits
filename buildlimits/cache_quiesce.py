@@ -129,7 +129,7 @@ def quiesce_live_cache(
     StartupAccountingError
         If the barrier cannot be written, the stop is refused, or the cache is
         not verified stopped and empty within the timeout.
-    """  # ruff: ignore[docstring-extraneous-exception] - its helpers raise it.
+    """  # ruff: ignore[extraneous-docstring-exception] - its helpers raise it.
     try:
         cache.accounted_drain()
     except LiveCacheWorkError:

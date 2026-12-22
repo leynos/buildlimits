@@ -79,7 +79,7 @@ def run(
         If the byte limit is exceeded or output cannot be decoded.
     subprocess.TimeoutExpired
         If the query deadline expires.
-    """  # ruff: ignore[docstring-extraneous-exception] - raised by _capture and child.wait.
+    """  # ruff: ignore[extraneous-docstring-exception] - raised by _capture and child.wait.
     deadline = _Deadline(clock() + timeout, timeout, clock)
     with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed command and validated options from metrics_query.
         argv,
@@ -133,7 +133,7 @@ def _capture(
         If the read deadline expires.
     RuntimeError
         If the caller did not create the expected output pipes.
-    """  # ruff: ignore[docstring-extraneous-exception] - RuntimeError is raised by _register_output_pipes.
+    """  # ruff: ignore[extraneous-docstring-exception] - RuntimeError is raised by _register_output_pipes.
     buffers = (bytearray(), bytearray())
     size = 0
     with selectors.DefaultSelector() as selector:

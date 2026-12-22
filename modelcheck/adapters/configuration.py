@@ -150,7 +150,7 @@ class TomlConfigurations:
             If a source file is not UTF-8. Decoding it with a replacement
             character would check text the model does not contain, and a
             verdict about other text is worse than no verdict.
-        """  # ruff: ignore[docstring-extraneous-exception] - read_text raises both.
+        """  # ruff: ignore[extraneous-docstring-exception] - read_text raises both.
         files = sorted(self._directory.glob("*.fizz"))
         if not files:
             msg = f"{self._directory} holds no {_MODEL_SUFFIX} file"
@@ -178,7 +178,7 @@ class TomlConfigurations:
         UnicodeDecodeError
             If the file is not UTF-8. The parser decodes the bytes, so a file
             written in another encoding is refused rather than guessed at.
-        """  # ruff: ignore[docstring-extraneous-exception] - the table readers and the parser raise it.
+        """  # ruff: ignore[extraneous-docstring-exception] - the table readers and the parser raise it.
         tables = self._table("configurations")
         return tuple(itertools.starmap(configuration, tables.items()))
 
@@ -202,7 +202,7 @@ class TomlConfigurations:
         UnicodeDecodeError
             If the file is not UTF-8. The parser decodes the bytes, so a file
             written in another encoding is refused rather than guessed at.
-        """  # ruff: ignore[docstring-extraneous-exception] - the parser raises it.
+        """  # ruff: ignore[extraneous-docstring-exception] - the parser raises it.
         declared = self._table("exclusions")
         return {
             path: _reason(self._path, path, reason) for path, reason in declared.items()
@@ -249,7 +249,7 @@ class TomlConfigurations:
         ------
         MaterializeError
             If the file exists but is not valid TOML.
-        """  # ruff: ignore[docstring-extraneous-exception] - _parsed raises it.
+        """  # ruff: ignore[extraneous-docstring-exception] - _parsed raises it.
         if self._document is None:
             self._document = self._parsed()
         return self._document

@@ -110,7 +110,7 @@ def _release(supervisor: Supervisor) -> None:
     """
     try:
         supervisor.close()
-    except Exception as error:  # ruff: ignore[blind-except] - exit status must survive a failed release.
+    except Exception as error:  # ruff: ignore[catch-exception-or-base-exception] - exit status must survive a failed release.
         log(f"releasing the supervisor's descriptors failed: {type(error).__name__}")
 
 

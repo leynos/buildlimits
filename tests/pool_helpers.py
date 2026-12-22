@@ -100,7 +100,7 @@ class FakePool:
         ------
         OSError
             If the configured return fault is active.
-        """  # ruff: ignore[docstring-extraneous-exception] - the injected fault is typed OSError.
+        """  # ruff: ignore[extraneous-docstring-exception] - the injected fault is typed OSError.
         if self.give_back_error is not None:
             raise self.give_back_error
         self.returned.append(token)

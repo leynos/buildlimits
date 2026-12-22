@@ -132,7 +132,7 @@ def result_of(variant: str, *, probe_satisfied: bool = True) -> CheckResult:
 # fields its case is about. Grouping them into a parts object would move the
 # same names one level down and lengthen every call site. The arity is the
 # builder's interface, not an accident, so both limits are waived permanently.
-def configuration(  # ruff: ignore[too-many-arguments]  # one keyword per field, permanent; pylint: disable=too-many-arguments
+def configuration(  # ruff: ignore[too-many-parameters]  # one keyword per field, permanent; pylint: disable=too-many-arguments
     name: str,
     *,
     constants: dict[str, str] | None = None,

@@ -165,7 +165,7 @@ def make_app(  # pylint: disable=too-many-arguments  # ADR 008 supplies three ad
     )
 
     @app.command
-    def check(  # ruff: ignore[too-many-arguments] - one argument per option.
+    def check(  # ruff: ignore[too-many-parameters] - one argument per option.
         model_dir: Path,
         *,
         fizz: Path,

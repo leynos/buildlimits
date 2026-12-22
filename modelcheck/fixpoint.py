@@ -231,7 +231,7 @@ def _compared(
         read before the first run, so a configuration the comparison cannot
         use never reaches the checker: its result would have been discarded
         and the run's time spent proving nothing.
-    """  # ruff: ignore[docstring-extraneous-exception] - declared_bound raises it.
+    """  # ruff: ignore[extraneous-docstring-exception] - declared_bound raises it.
     bound = declared_bound(configuration)
     declared = _pass_run(text, configuration, "declared", checker)
     match declared:

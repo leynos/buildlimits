@@ -172,7 +172,7 @@ def is_populated(group_dir: Path) -> bool:
         If the group's state cannot be read for any other reason. An
         unreadable group is not known to be empty, and treating it as empty
         would return its token while its processes may still run.
-    """  # ruff: ignore[docstring-extraneous-exception] - re-raised by _raise_unless_gone.
+    """  # ruff: ignore[extraneous-docstring-exception] - re-raised by _raise_unless_gone.
     try:
         events = (group_dir / "cgroup.events").read_text(encoding="ascii")
     except OSError as error:
@@ -199,7 +199,7 @@ def member_pids(group_dir: Path) -> list[int]:
     OSError
         If a group that still exists cannot be read: an unreadable group is
         not an empty one.
-    """  # ruff: ignore[docstring-extraneous-exception] - re-raised by _raise_unless_gone.
+    """  # ruff: ignore[extraneous-docstring-exception] - re-raised by _raise_unless_gone.
     pids: list[int] = []
     for procs in _procs_files(group_dir):
         try:

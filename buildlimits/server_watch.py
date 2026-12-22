@@ -212,7 +212,7 @@ class ServerWatch:
         StartupAccountingError
             If the live cache cannot be stopped and verified; see
             :func:`buildlimits.cache_quiesce.quiesce_live_cache`.
-        """  # ruff: ignore[docstring-extraneous-exception] - cache_quiesce raises it.
+        """  # ruff: ignore[extraneous-docstring-exception] - cache_quiesce raises it.
         if is_detached_mode(self.cache_mode):
             cache_quiesce.quiesce_and_report(
                 self.server, barrier, timing, self._report_quiesce

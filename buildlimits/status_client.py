@@ -97,7 +97,7 @@ def exchange(conn: socket.socket, request: Request) -> Reply | None:
     A client connects first, so a refused connection never reaches here::
 
         reply = exchange(connect_unix(path, 5.0), StatusRequest())
-    """  # ruff: ignore[docstring-extraneous-exception] - the framing calls raise them.
+    """  # ruff: ignore[extraneous-docstring-exception] - the framing calls raise them.
     with conn:
         send_frame(conn, encode_request(request))
         frame = recv_frame(conn)

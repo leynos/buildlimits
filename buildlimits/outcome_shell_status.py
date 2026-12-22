@@ -25,5 +25,5 @@ def retention(supervisor: Supervisor, writer: OutcomeStorePort) -> dict[str, obj
     """
     try:
         return supervisor_outcome_setup.retention_document(supervisor, writer)
-    except Exception:  # ruff: ignore[blind-except] - a status read must not fail status.
+    except Exception:  # ruff: ignore[catch-exception-or-base-exception] - a status read must not fail status.
         return {"limits": None, "active": None, "reason": "snapshot_unavailable"}
