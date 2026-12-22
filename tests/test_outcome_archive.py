@@ -20,7 +20,7 @@ from buildlimits import (
     outcome_archive_lock,
     outcome_archive_quarantine,
 )
-from buildlimits.outcome_archive import inspect_store
+from buildlimits.outcome_archive import RunOptions, inspect_store
 from buildlimits.outcome_archive_exit import (
     EXIT_CORRUPT,
     EXIT_OK,
@@ -142,7 +142,7 @@ def test_inspect_is_a_dry_run(tmp_path: Path) -> None:
     store = tmp_path / "cache-outcomes.jsonl"
     write(store, records(NOW, 1), policy())
 
-    report = inspect_store(layout(tmp_path), policy())
+    report = inspect_store(layout(tmp_path), policy(), options=RunOptions(now=NOW))
 
     assert report.dry_run, "inspection is always a dry run"
     assert report.plan is not None, "inspection reports the plan it would run"

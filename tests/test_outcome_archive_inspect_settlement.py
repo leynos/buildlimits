@@ -52,6 +52,7 @@ def test_inspection_retries_a_seal_at_its_active_read(
             max_age_days=30,
             max_bytes=15_000_000_000,
         ),
+        options=RunOptions(now=NOW),
     )
 
     assert report.dry_run, "inspection never changes the store"
