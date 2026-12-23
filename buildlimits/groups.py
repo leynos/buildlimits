@@ -12,7 +12,7 @@ import os
 import selectors
 import typing as typ
 
-from buildlimits import cgroups, group_drain, kache_guard, launch
+from buildlimits import cgroups, group_drain, group_exec, kache_guard, launch
 from buildlimits.cache_backend import CacheBackend, DirectCache
 from buildlimits.cache_modes import is_cache
 from buildlimits.descriptors import close_all
@@ -20,7 +20,8 @@ from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
 from buildlimits.group_compose import compose_launch
 from buildlimits.journal import log
-from buildlimits.oom_rank import OomRanker
+from buildlimits.journal_priority import Priority
+from buildlimits.oom_rank import OomRanker, warning_ranker
 from buildlimits.request_collector import scope_unit
 from buildlimits.request_labels import NO_LABELS
 from buildlimits.systemd import SystemdError
@@ -119,7 +120,7 @@ class Groups:
     slice_dir: Path | None = None
     guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
-    oom_ranker: OomRanker = dc.field(default_factory=OomRanker)
+    oom_ranker: OomRanker = dc.field(default_factory=warning_ranker)
     labels: LabelSource = NO_LABELS
     process_id: int = dc.field(default_factory=os.getpid)
 
@@ -170,7 +171,7 @@ class Groups:
             # The request's descriptors stay with it and close when the
             # caller refuses it.
             entry.exec_error = launch.spawn_failure(spec, error)
-            log(f"group {group_id}: {entry.exec_error}")
+            log(f"group {group_id}: {entry.exec_error}", priority=Priority.ERR)
             self.labels.discard(group_id)
             return None
         fds, entry.fds = entry.fds, []
@@ -182,7 +183,8 @@ class Groups:
             entry.exec_error = child.abandon()
             log(
                 f"group {group_id}: {problem}"
-                + (f"; {entry.exec_error}" if entry.exec_error else "")
+                + (f"; {entry.exec_error}" if entry.exec_error else ""),
+                priority=Priority.ERR,
             )
             return None
         # Rank the child while it waits at its barrier, so the compiler and
@@ -208,7 +210,10 @@ class Groups:
         self.labels.discard(running.group_id)
         if running.exec_error:
             with contextlib.suppress(OSError):
-                log(f"group {running.group_id}: {running.exec_error}")
+                log(
+                    f"group {running.group_id}: {running.exec_error}",
+                    priority=Priority.ERR,
+                )
 
     def release(self, running: Running) -> bool:
         """Watch setup before releasing a child that is already in its scope.
@@ -242,7 +247,8 @@ class Groups:
             detail = f"; {running.exec_error}" if running.exec_error else ""
             log(
                 f"group {running.group_id}: launch release failed: "
-                f"{type(error).__name__}{detail}"
+                f"{type(error).__name__}{detail}",
+                priority=Priority.ERR,
             )
             return False
         return True
@@ -261,18 +267,7 @@ class Groups:
             The request and the reason its compiler failed to start, or
             ``None`` when it started or the outcome was already read.
         """
-        running = self.running.get(group_id)
-        if running is None or running.child.errors is None:
-            return None
-        message = launch.read_exec_outcome(
-            running.child, before_close=self.selector.unregister
-        )
-        if running.child.errors is not None:
-            return None
-        if message is None:
-            return None
-        log(f"group {group_id}: {message}")
-        return running.request_id, message
+        return group_exec.exec_outcome(self, group_id)
 
     def reap(self) -> list[tuple[Running, Exit]]:
         """Collect every group leader that has ended.

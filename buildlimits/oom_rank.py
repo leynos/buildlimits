@@ -24,11 +24,13 @@ Examples
 import contextlib
 import dataclasses as dc
 import errno
+import functools
 import os
 import typing as typ
 from pathlib import Path
 
 from buildlimits.journal import Journal
+from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -142,18 +144,17 @@ class OomRanker:
     proc_root : Path
         The ``/proc`` the scores are written through; a test injects a
         stand-in so no in-process placement can touch a live process.
-    failure_observer : Callable[[str], None] | None
-        Called with the bounded :func:`failure_reason` on every failed
-        ranking, not only the first, so a metric can count them.
+    failure_observer : Callable[[str, int], None] | None
+        Called with the bounded :func:`failure_reason` and the running count
+        of failures on every failed ranking, not only the first, so a metric
+        can count them and bound how many it raises to a warning.
     failures : int
         How many rankings have failed since the supervisor started.
     """
 
-    # ``Journal.write`` discards an unwritable stream: a closed journal must
-    # cost the build only the line, never its placement.
-    log: cabc.Callable[[str], None] = Journal().write
+    log: cabc.Callable[[str], None]
     proc_root: Path = DEFAULT_PROC_ROOT
-    failure_observer: cabc.Callable[[str], None] | None = None
+    failure_observer: cabc.Callable[[str, int], None] | None = None
     failures: int = 0
 
     def rank(self, pid: int, target: int, *, group_id: str) -> bool:
@@ -181,7 +182,7 @@ class OomRanker:
                 # A faulty observer must cost the build neither its ranking
                 # attempt nor its placement.
                 with contextlib.suppress(Exception):
-                    self.failure_observer(failure_reason(error))
+                    self.failure_observer(failure_reason(error), self.failures)
             if self.failures == 1:
                 reason = ascii(error.strerror or type(error).__name__)[1:-1]
                 self.log(
@@ -191,3 +192,31 @@ class OomRanker:
                 )
             return False
         return True
+
+
+def warning_ranker(
+    *,
+    proc_root: Path = DEFAULT_PROC_ROOT,
+    failure_observer: cabc.Callable[[str, int], None] | None = None,
+) -> OomRanker:
+    """Build a ranker that writes its one line to the journal at warning.
+
+    ``Journal.write`` discards an unwritable stream: a closed journal must cost
+    the build only the line, never its placement. The writer is made here, when
+    a ranker is built, rather than once when this module is imported.
+
+    Parameters
+    ----------
+    proc_root : Path
+        The ``/proc`` the scores are written through.
+    failure_observer : Callable[[str, int], None] | None
+        Called with the bounded failure reason and the running count of
+        failures on every failed ranking.
+
+    Returns
+    -------
+    OomRanker
+        A ranker whose refusal line is a warning.
+    """
+    write = functools.partial(Journal().write, priority=Priority.WARNING)
+    return OomRanker(log=write, proc_root=proc_root, failure_observer=failure_observer)

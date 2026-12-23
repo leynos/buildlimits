@@ -10,9 +10,10 @@ repository's module-size ceiling.
 import typing as typ
 from pathlib import Path
 
-from kache_guard_helpers import cache_processes, observed_stray
+from kache_guard_helpers import cache_processes, journalled_lines, observed_stray
 
 from buildlimits import kache_guard
+from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import pytest
@@ -33,6 +34,7 @@ def test_a_stray_is_journalled_once_per_change(
 
     assert len(lines) == 1, "two identical readings journal one line"
     assert "4242" in lines[0], f"the line names the process: {lines[0]}"
+    assert lines.priorities == [Priority.WARNING], "a stray is a warning"
 
 
 def test_a_cleared_stray_is_journalled(
@@ -52,14 +54,16 @@ def test_a_cleared_stray_is_journalled(
     assert lines[1] == "no stray kache process remains outside the admitted scopes", (
         lines[1]
     )
+    assert lines.priorities == [Priority.WARNING, Priority.NOTICE], (
+        "a stray warns and its clearing is a notice"
+    )
 
 
 def test_a_quiet_reading_is_not_journalled(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A guard that has never found anything says nothing at all."""
-    lines: list[str] = []
-    monkeypatch.setattr(kache_guard, "log", lines.append)
+    lines = journalled_lines(monkeypatch)
 
     kache_guard.Strays().refresh(tmp_path, [])
 

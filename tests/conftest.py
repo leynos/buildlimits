@@ -30,6 +30,7 @@ from fizzbee_spike import missing_opt_in_reason
 from restart_world import RestartWorld
 
 from buildlimits.config import SupervisorConfig
+from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 
@@ -93,14 +94,19 @@ class RecordingSink:
     def __init__(self) -> None:
         """Start without records."""
         self.records: list[dict[str, str]] = []
+        self.priorities: list[Priority] = []
 
-    def emit(self, record: cabc.Mapping[str, str]) -> bool:
-        """Keep an independent copy of one record.
+    def emit(
+        self, record: cabc.Mapping[str, str], *, priority: Priority = Priority.INFO
+    ) -> bool:
+        """Keep an independent copy of one record and the priority it came with.
 
         Parameters
         ----------
         record : Mapping[str, str]
             Validated journal fields.
+        priority : Priority
+            The priority the emitter decided.
 
         Returns
         -------
@@ -108,6 +114,7 @@ class RecordingSink:
             ``True``: the record was kept, so nothing was lost.
         """
         self.records.append(dict(record))
+        self.priorities.append(priority)
         return True
 
     def of_event(self, event: str) -> list[dict[str, str]]:

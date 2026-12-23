@@ -91,7 +91,9 @@ def journal(unit: str, lines: int = 60) -> str:
     ).stdout
 
 
-def journal_records(unit: str, lines: int = 200) -> list[dict[str, typ.Any]]:
+def journal_records(
+    unit: str, lines: int = 200, *, priority: str | None = None
+) -> list[dict[str, typ.Any]]:
     """Return a unit's recent journal as decoded structured records.
 
     :func:`journal` returns messages only. A scenario that has to read a
@@ -105,6 +107,10 @@ def journal_records(unit: str, lines: int = 200) -> list[dict[str, typ.Any]]:
         The unit whose journal is wanted.
     lines : int
         How many recent records to return.
+    priority : str or None
+        A ``journalctl -p`` filter such as ``warning``, or ``None`` for every
+        record. The filter is journald's own, so a test of it reads the same
+        view an operator does.
 
     Returns
     -------
@@ -123,6 +129,7 @@ def journal_records(unit: str, lines: int = 200) -> list[dict[str, typ.Any]]:
             "json",
             "-n",
             str(lines),
+            *(["-p", priority] if priority else []),
         ],
         capture_output=True,
         text=True,

@@ -8,6 +8,8 @@ import contextlib
 import math
 import typing as typ
 
+from buildlimits.journal_priority import Priority
+from buildlimits.metric_priority import record_priority
 from buildlimits.metrics_schema import (
     BOOLEANS as BOOLEANS,
 )
@@ -49,13 +51,17 @@ if typ.TYPE_CHECKING:
 class MetricsSink(typ.Protocol):
     """Transport for a validated native journal record."""
 
-    def emit(self, record: cabc.Mapping[str, str], /) -> bool:
+    def emit(
+        self, record: cabc.Mapping[str, str], /, *, priority: Priority = Priority.INFO
+    ) -> bool:
         """Send one bounded record.
 
         Parameters
         ----------
         record : Mapping[str, str]
             ASCII native journal fields with a fixed vocabulary.
+        priority : Priority
+            The priority the emitter decided; the transport only writes it.
 
         Returns
         -------
@@ -92,13 +98,15 @@ class NullSink:
     """Discard metrics when no transport is available."""
 
     @staticmethod
-    def emit(_record: cabc.Mapping[str, str], /) -> bool:
+    def emit(_record: cabc.Mapping[str, str], /, **_options: object) -> bool:
         """Discard a record.
 
         Parameters
         ----------
         _record : Mapping[str, str]
             The already validated record, intentionally discarded.
+        **_options : object
+            Transport options such as ``priority``, equally discarded.
 
         Returns
         -------
@@ -314,6 +322,7 @@ class Metrics:
             "BUILD_LIMITS_SOURCE": self.source,
             "BUILD_LIMITS_EVENT": event,
         }
+        kept: dict[str, str] = {}
         for name, value in fields.items():
             bounded = bounded_field(name, value)
             if bounded is None:
@@ -321,8 +330,9 @@ class Metrics:
                 self._warning()
             else:
                 record[f"BUILD_LIMITS_{name.upper()}"] = bounded
+                kept[name] = bounded
         try:
-            accepted = self.sink.emit(record)
+            accepted = self.sink.emit(record, priority=record_priority(event, kept))
         except Exception:  # ruff: ignore[catch-exception-or-base-exception] - telemetry cannot change admission or compiler results.
             self._drop()
             return False

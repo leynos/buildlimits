@@ -155,7 +155,7 @@ def test_a_failing_diagnostic_write_still_writes_the_terminal_record(
 ) -> None:
     """A broken stderr cannot keep the terminal record out of the journal."""
 
-    def _refuse(_line: str) -> None:
+    def _refuse(_line: str, **_kwargs: object) -> None:
         """Fail every diagnostic write the way a closed stderr does."""
         raise BrokenPipeError
 

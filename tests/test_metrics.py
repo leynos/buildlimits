@@ -1,6 +1,7 @@
 """Bounded vocabulary, numeric limits, failure isolation and secrecy."""
 
 import math
+from unittest import mock
 
 import pytest
 from hypothesis import given
@@ -81,14 +82,8 @@ def test_refusal_mapping(reason: str, expected: str) -> None:
 
 def test_sink_and_warning_failures_are_isolated() -> None:
     """Neither transport nor diagnostic exceptions can escape emission."""
-
-    class BrokenSink:
-        """A transport that exposes an arbitrary failure."""
-
-        def emit(self, record) -> bool:
-            """Fail without emitting."""
-            msg = "secret raw transport error"
-            raise RuntimeError(msg)
+    broken = mock.Mock()
+    broken.emit.side_effect = RuntimeError("secret raw transport error")
 
     warned: list[str] = []
 
@@ -98,7 +93,7 @@ def test_sink_and_warning_failures_are_isolated() -> None:
         msg = "secret diagnostic error"
         raise RuntimeError(msg)
 
-    emitter = Metrics(BrokenSink(), warn=broken_warning)
+    emitter = Metrics(broken, warn=broken_warning)
     emitter.emit("request_finished")
     emitter.emit("request_finished")
     emitter.emit("secret event")
@@ -137,7 +132,7 @@ def test_the_default_transport_reports_records_as_handled() -> None:
         """Report every record as undeliverable without raising."""
 
         @staticmethod
-        def emit(_record) -> bool:
+        def emit(_record, **_options: object) -> bool:
             """Refuse the record."""
             return False
 

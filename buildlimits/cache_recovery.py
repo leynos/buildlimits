@@ -20,11 +20,13 @@ import typing as typ
 from buildlimits import (
     recovery_abandon,
     recovery_account,
+    recovery_guidance,
     recovery_outlook,
     recovery_roots,
     recovery_starvation,
 )
 from buildlimits.journal import log
+from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
 from buildlimits.recovery_guidance import report_deadline_stop, report_exhaustion
 from buildlimits.recovery_reclaim import (
@@ -251,8 +253,8 @@ class CacheRecovery:
     def _starved(self, now: float) -> None:
         """Open the automatic transaction only for live-cache starvation."""
         self.drain_age.record(self.counts().server_drain, now=now)
-        age = self.drain_age.elapsed(now)
-        reading = self._reading(now, age)
+        reading = self._reading(now, self.drain_age.elapsed(now))
+        recovery_guidance.warn_if_stale(self.drain_age, reading)
         reason = recovery_starvation.starvation(reading)
         if reason is not None:
             self._begin("starved", now, reason)
@@ -270,7 +272,8 @@ class CacheRecovery:
             why = f" ({reason})" if reason else ""
             log(
                 f"{trigger} recovery of the managed cache{why}: writing the "
-                f"restart barrier {self.barrier.path}"
+                f"restart barrier {self.barrier.path}",
+                priority=Priority.WARNING,
             )
 
     def _step(self, now: float) -> None:
@@ -392,6 +395,6 @@ class CacheRecovery:
         self.metrics.emit("cache_recovery", phase=self._phase, recovery_attempts=1)
         if changed:
             with contextlib.suppress(OSError):
-                log(f"cache recovery: {detail}")
+                log(f"cache recovery: {detail}", priority=Priority.WARNING)
         if self._attempts == RECOVERY_FAILURE_LIMIT:
             report_exhaustion(self._phase, self.metrics)

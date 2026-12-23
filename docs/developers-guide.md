@@ -393,7 +393,7 @@ Each module owns one decision. This table is the single module inventory.
 | `request_observation`                                                              | The metric and journal dependencies one request table reports through                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `descriptor_policy`, `descriptor_budget`                                           | Pure budget arithmetic; OS sampling, retention accounting and status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `listener_pressure`                                                                | Listener backpressure after accept-time exhaustion                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `groups`, `group_drain`, `group_recovery`                                          | Compiler scopes; terminate, escalate and empty checks; consumed-exit recovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `groups`, `group_drain`, `group_exec`, `group_recovery`                            | Compiler scopes; terminate, escalate and empty checks; the exec-failure read, written at error priority; consumed-exit recovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `compiler_shim`                                                                    | Generates the per-compiler POSIX shell shim sccache runs; refuses rustup proxies (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `compiler_resolution`                                                              | Adapter-side resolution of a rustup proxy to its concrete compiler (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `request_marker`                                                                   | Parses and bounds the per-request marker files the shim writes (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -463,6 +463,9 @@ Each module owns one decision. This table is the single module inventory.
 | `metrics*`, `journal`, `journal_native`                                            | Metric vocabulary, periodic gauge accumulator, native journal queries and reports                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `metrics_priority_report`                                                          | Finished request counts and wait percentiles grouped by priority class, when the window includes classified requests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `journal_policy`                                                                   | Which supervisor lines are written, and at which syslog priority                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `journal_priority`, `metric_priority`                                              | The pure table of fault, recovery and archive states and the syslog priority each is written at; `metric_priority` reads it, and it reads no environment                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `journal_stream`                                                                   | Whether a stream is systemd's journal stream, and `line_prefix`, which turns a priority into the leading `<N>` only there                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `unit_faults`, `status_render_units`                                               | Failed `buildlimits-*` units and pending jobs read from the user manager through `busctl`, and their lines in the status text                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `outcome_vocabulary`                                                               | Closed cache-outcome and reading-reason vocabularies                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `outcome_stats`                                                                    | Pure parsing of supported sccache statistics into validated counters                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `outcome_attribution`                                                              | Pure whole-window classification of labelled sccache counter windows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -806,15 +809,18 @@ so the kernel's OOM killer prefers a compile to the supervisor and the cache
 server, which run at the user manager's floor of 100. The score is inherited by
 everything the compiler forks. The write is never fatal: a failure returns
 `False`, is journalled once per supervisor process, and is passed to the
-ranker's `failure_observer` with a bounded reason (`failure_reason`) every
-time; the supervisor wires that to the `oom_rank_failure` metric. A cache-miss
-compile run by the sccache server is not a descendant of the child and keeps
-the server's score; see
-[ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md). The `/proc` the
-score is written through is the ranker's `proc_root` field, so a test injects a
-stand-in directory instead of patching module state. A placement test that
-reports a made-up pid must use one above the kernel's largest `pid_max`
-(2**22), so the real `/proc` can never hold it.
+ranker's `failure_observer` every time, with two arguments: the bounded reason
+(`failure_reason`) and the running count of refusals. `OomRanker` takes its
+`log` writer as an argument, and `warning_ranker()` builds a ranker whose
+writer logs at warning, so no writer is bound at import. The supervisor wires
+the ranker's `failure_observer` to the `oom_rank_failure` metric, which carries
+them as `oom_rank_reason` and `oom_rank_refusals`. A cache-miss compile run by
+the sccache server is not a descendant of the child and keeps the server's
+score; see [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md). The
+`/proc` the score is written through is the ranker's `proc_root` field, so a
+test injects a stand-in directory instead of patching module state. A placement
+test that reports a made-up pid must use one above the kernel's largest
+`pid_max` (2**22), so the real `/proc` can never hold it.
 
 `relocation.relocation_plan` is pure: it validates the source-to-target
 mapping, places descriptors directly, and parks at most one cycle source in the
@@ -1061,20 +1067,32 @@ stop has established a visible root, and `elapsed(now)` reads it. The two
 policies share that arithmetic but keep separate `since` state, so resetting
 one clock does not reset the other's start. The accounting observation retires
 the age when a transaction releases the drain, so a drain that returns before
-the next idle tick starts its own clock. A partial release also restarts the
-age for the groups that remain: the trigger cannot identify which token the
-reading returned, so a newer drain never inherits an older one's staleness
-proof. The age is sound for the remaining token: attribution has already
-returned everything below the cached groups' capacity, so a token still held
-after the stale limit is covering work no owner can explain.
-`recovery_starvation.refusal` decides whether a transaction may open at all,
-and refuses only on a faulted manager transport. `blocked` decides whether the
-stop must wait, and adds the cached-moving clause. Opening early is safe
-because the open transaction holds new compiles off the cache.
+the next idle tick starts its own clock. A retirement that gives up because the
+restart keeps failing (`recovery_abandon.retire`) retires the age too. A
+partial release also restarts the age for the groups that remain: the trigger
+cannot identify which token the reading returned, so a newer drain never
+inherits an older one's staleness proof. The age is sound for the remaining
+token: attribution has already returned everything below the cached groups'
+capacity, so a token still held after the stale limit is covering work no owner
+can explain. `recovery_starvation.refusal` decides whether a transaction may
+open at all, and refuses only on a faulted manager transport. `blocked` decides
+whether the stop must wait, and adds the cached-moving clause. Opening early is
+safe because the open transaction holds new compiles off the cache.
 `recovery_starvation.proof` names which proof acted (`detached` or `stale`):
 the opening is journalled with its reason, which carries the retained age, and
 an age-opened transaction adds one to the `recovery_stale_openings` counter of
 the `cache_recovery` event.
+
+A long hold that opens no transaction, under the manual policy or with no
+request waiting, would leave nothing at warning.
+`recovery_guidance.warn_if_stale` covers it. `CacheRecovery` calls it on each
+idle tick, before it asks `starvation`, and it writes one warning for each
+unbroken run held for `RECOVERY_STALE_DRAIN_SECONDS` or longer.
+`RetainedDrainAge.is_announced` records that the run has been announced, and
+the function clears it when it next reads an age below the limit. It stays
+silent when `starvation` would open a transaction, because the opening writes
+its own warning, and in a mode that owns no managed server, which has no
+recovery to announce.
 
 Status reads the same clauses through
 `recovery_starvation.permits_but_for_time`, which asks everything the cooldown
@@ -1524,7 +1542,14 @@ for records in journals written before that rename.
 
 `journal` renders line text and writes it; `journal_policy` decides which lines
 are written and applies that decision. `journal.log` takes the stream it writes
-to and an explicit `priority_prefix`, and reads no environment. The policy has
+to, an explicit `priority_prefix` and a `priority` (default `Priority.INFO`,
+which writes no prefix); `Journal.write` and `JournalPort.write` take the same
+`priority` keyword. A caller that passes a `priority` and no prefix lets
+`journal_stream.line_prefix` resolve it, and that is the one place a diagnostic
+line reads the process environment: `line_prefix` falls back to `os.environ` for
+`JOURNAL_STREAM` only when no `environ` is passed, so a test sets the variable
+with `monkeypatch.setenv` rather than patching a module. A caller that has
+already resolved the prefix passes it and reads no environment. The policy has
 two units with one responsibility each: `journal_policy.resolve_routine_lines`
 returns a `RoutineLines` value object from an environment mapping, and
 `journal_policy.RoutineLineWriter` writes lines to one stream, applying that
@@ -1539,14 +1564,58 @@ a clean finish. `journal_policy.is_routine_finish` classifies a finish without
 doing I/O, and the caller pairs it with `journal.finished_line`. A routine line
 is written only when the variable is `1`, and then carries the `<7>` debug
 priority when the stream is the one `JOURNAL_STREAM` names.
-`journal_policy.journal_stream` reports that comparison as a `JournalStream`
-rather than a `bool`, so a stream the probe cannot inspect — replaced, in
-memory, or already closed — is reported as `UNINSPECTABLE` instead of being
-folded into `OTHER`; `resolve_routine_lines` resolves such a stream without a
-prefix, keeping the line visible rather than printing a literal `<7>`. The
-variable is the switch because `LogLevelMax=` on the user unit did not filter
-these lines under systemd 257. Anything an operator may need to act on keeps
-the default priority and is always written.
+`journal_stream.journal_stream` (which `journal_policy` re-exports) reports
+that comparison as a `JournalStream` rather than a `bool`, so a stream the
+probe cannot inspect — replaced, in memory, or already closed — is reported as
+`UNINSPECTABLE` instead of being folded into `OTHER`; `resolve_routine_lines`
+resolves such a stream without a prefix, keeping the line visible rather than
+printing a literal `<7>`. The variable is the switch because `LogLevelMax=` on
+the user unit did not filter these lines under systemd 257. Anything an
+operator may need to act on keeps the default priority and is always written.
+
+### Fault priorities
+
+`journal_priority.RULES` is the one table of states and priorities (ADR 015).
+It is pure policy: `metric_priority(event, fields)` takes the schema's own
+names, with counters already integers, and returns a `Priority`. `Metrics.emit`
+takes the decision while the record is still structured:
+`metric_priority.record_priority(event, fields)` parses the bounded counter
+text into integers (`metric_facts`, the one place that does) and asks the
+table. It hands the `Priority` to the sink as
+`MetricsSink.emit(record, priority=...)`, so `JournalSink` only writes it as
+the record's `PRIORITY` and reads neither the `BUILD_LIMITS_*` keys nor the
+table. A diagnostic line takes its priority at its call site through
+`journal.log(priority=...)`; `journal_stream.line_prefix` turns that into a
+leading `<N>` only when the stream is systemd's journal stream, so a terminal
+or a file never shows it.
+`cache_modes.reachability_line(cache_mode, reachable=...)` words the line
+`ServerWatch` writes when the cache becomes reachable or unreachable: it names
+a managed server only for a detached mode, and the caller chooses the priority.
+Add a rule and its row in the users' guide table together:
+`tests/test_journal_metric_priority.py` fails when the table and the code
+differ, and when an event is neither ruled nor declared routine. A state that
+is routine on a busy host, such as a token held for a few seconds after a
+cancelled build, stays at info; only a state an operator should look for is a
+warning, and only one that needs them is an error.
+
+`unit_faults.read_units(runner=systemd.run)` asks the user manager for failed
+`buildlimits-*` units and pending jobs through `busctl`, never raises, and
+returns an error string instead; the status command adds its lines without
+changing the exit status. The `runner` is the injection point: a test passes a
+function that answers each `busctl` call from scripted rows (see
+`tests/unit_manager_double.py`). The two calls are read independently, so a
+refusal of one keeps the rows of the other. Every row is checked against the
+whole shape of its signature before it is filtered by the `buildlimits-`
+prefix, so a short or mistyped row is an error rather than an absent unit. The
+error is escaped to ASCII and then limited to 240 characters. `as_document`
+turns a reading into the `units` object of the status document, and
+`UnitReader` names the zero-argument callable that produces a reading.
+
+`status_cli.main(argv, query, units)` takes both seams explicitly. `query`
+defaults to `status_client.query` and `units` to `unit_faults.read_units`; the
+two are independent. `units=None` reads no units, which a test that supplies
+its own `query` passes so that its double never reaches the machine's user
+manager.
 
 `request_observation.RequestObservation` bundles the places one request reports
 a terminal outcome: `metrics` is the failure-isolated emitter and `lines` is
@@ -2151,7 +2220,9 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `launch_helpers.py`                       | `plan`, `wait_reaped`, `outcome` and `clean_isolated_launch`                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `adapter_doubles.py`                      | `immediate_retry` and `script_adapter` for driving the adapter in-process                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `toolchain_trees.py`                      | `make_toolchain` and `make_shim`: fake toolchain and rustup-proxy trees that never run a compiler                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `journal_fixtures.py`                     | `journal_lines` (the shared record renderer), `journal_runner`, `fixture_query` and the native `journal_receiver`                                                                                                                                                                                                                                                                                                                                                                                      |
+| `journal_fixtures.py`                     | `journal_lines` (the shared record renderer), `journal_runner`, `fixture_query`, `priority_cases` (metric records and the priority each is sent with, from `fixtures/journal_priorities.json`) and the native `journal_receiver`                                                                                                                                                                                                                                                                       |
+| `priority_capture.py`                     | `capture_lines(monkeypatch, *modules)`: replace each module's `log` and collect every line with its `Priority`                                                                                                                                                                                                                                                                                                                                                                                         |
+| `unit_manager_double.py`                  | `unit_row`, `job_row`, `reply` and `manager`: a scripted `busctl` runner for the unit-fault reader                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `metrics_support.py`                      | `SwitchableSnapshot` and `unavailable_snapshot`: a cached-state reader a test can fail on demand                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `listener_helpers.py`                     | `watched_listener` (under `ListenerPressure` control), `unix_listener` (scoped) and `open_unix_listener` (caller-managed)                                                                                                                                                                                                                                                                                                                                                                              |
 | `cache_recovery_helpers.py`               | `CacheState`, `gauges`, `fixture_cgroup`, `settle_transaction` and scripted managers                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -2191,7 +2262,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `harness_config.py`                       | `KacheSettings` and `write_config`, the supervisor document a harness runs against                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `admission_operations.py`                 | `StepResult`, `first`, `first_uncancelled`, `cancel` and `step`: the one generated-operation driver both admission property modules sample                                                                                                                                                                                                                                                                                                                                                             |
 | `groups_helpers.py`                       | `FakeGroups` (with `on_place` and `advance`), a group registry that scripts whether placement succeeds                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `kache_guard_helpers.py`                  | `fake_scope`, the `cache_processes` fixture and `observed_stray` for the stray-process guard                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `kache_guard_helpers.py`                  | `fake_scope`, the `cache_processes` fixture, `observed_stray` and `journalled_lines` (a `JournalledLines` list that also keeps each line's priority) for the stray-process guard                                                                                                                                                                                                                                                                                                                       |
 | `kache_stand_in.py`                       | `StandInOptions`, `start_ready_kache`, `await_ready`, `assert_stand_in_is_running` and `stand_in_failure`: a kache-named stand-in held open by a pipe, the bundled start seams (source, name, arguments, timeout, start hook) and the diagnostics its failure paths carry                                                                                                                                                                                                                              |
 | `kache_harness_steps.py`                  | `KacheHarnessSteps`, the waiting and daemon steps the kache systemd scenarios share                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `supervisor_helpers.py`                   | `OneSlotScenario`, `one_slot_supervisor` (with its selectable port factory), `_empty_runner` and the `supervisor` fixture: scaffolding for direct-unit supervisor tests                                                                                                                                                                                                                                                                                                                                |

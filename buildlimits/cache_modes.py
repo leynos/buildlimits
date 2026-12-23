@@ -180,3 +180,51 @@ def is_detached_mode(mode: str) -> bool:
     (True, False)
     """
     return not facts(mode).in_scope_work
+
+
+def reachability_line(cache_mode: str, *, reachable: bool) -> str:
+    """Word a composition change for the configured backend.
+
+    The wording lives here with :func:`mode_name` and :func:`mode_unavailable`,
+    so that each backend's operator-facing name is stated in one module.
+
+    A detached backend is a service this supervisor owns, so the line says so.
+    An in-scope backend is not, and calling it a managed server would send the
+    operator looking for a unit that does not exist.
+
+    Parameters
+    ----------
+    cache_mode : str
+        The configured cache mode.
+    reachable : bool
+        The reading the line reports.
+
+    Returns
+    -------
+    str
+        The journal line.
+
+    Examples
+    --------
+    >>> reachability_line("sccache", reachable=True)
+    'the managed sccache server is reachable; caching compilations'
+    >>> reachability_line("sccache", reachable=False)
+    'the managed sccache server is unreachable; compiling directly'
+    >>> reachability_line("kache", reachable=False)
+    'kache is unavailable; compiling directly'
+    >>> reachability_line("kache", reachable=True)
+    'kache is caching compilations'
+    """
+    name = mode_name(cache_mode)
+    # The detached wording keeps main's established "is reachable; caching
+    # compilations" line, so an operator's journal and any probe that matches
+    # on it are unchanged by the arrival of a second backend. Only an
+    # in-scope backend, whose health is a daemon it does not own, gets the
+    # shorter form.
+    if is_detached_mode(cache_mode):
+        if reachable:
+            return f"the managed {name} server is reachable; caching compilations"
+        return f"the managed {name} server is unreachable; compiling directly"
+    if reachable:
+        return f"{name} is caching compilations"
+    return f"{name} is {mode_unavailable(cache_mode)}; compiling directly"

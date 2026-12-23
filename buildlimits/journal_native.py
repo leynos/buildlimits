@@ -1,8 +1,17 @@
-"""Best-effort native journal datagrams, without memfd or binary fields."""
+"""Best-effort native journal datagrams, without memfd or binary fields.
+
+A record's journald ``PRIORITY`` is decided before it arrives here:
+:class:`buildlimits.metrics.Metrics` asks the
+:mod:`buildlimits.journal_priority` table through
+:func:`buildlimits.metric_priority.record_priority` and passes the answer in.
+The sink only writes it.
+"""
 
 import socket
 import typing as typ
 from pathlib import Path
+
+from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -36,13 +45,18 @@ class JournalSink:
         self.identifier = identifier
         self._socket: socket.socket | None = None
 
-    def emit(self, record: cabc.Mapping[str, str]) -> bool:
+    def emit(
+        self, record: cabc.Mapping[str, str], *, priority: Priority = Priority.INFO
+    ) -> bool:
         """Serialize and send one record, reconnecting after socket errors.
 
         Parameters
         ----------
         record : Mapping[str, str]
             Validated prefixed fields, without journal-owned names.
+        priority : Priority
+            The journal ``PRIORITY`` the emitter decided for this record. The
+            sink only writes it; it never reads the record's meaning.
 
         Returns
         -------
@@ -59,6 +73,7 @@ class JournalSink:
         return self._emit(
             record,
             message=f"build-limits metric {record.get('BUILD_LIMITS_EVENT', '')}",
+            priority=priority,
         )
 
     def emit_trace(self, record: cabc.Mapping[str, str]) -> None:
@@ -79,7 +94,7 @@ class JournalSink:
                 ("BUILD_LIMITS_TRACE_RETRY_ATTEMPT", "retry_attempt"),
             )
         )
-        self._emit(record, message=message)
+        self._emit(record, message=message, priority=Priority.INFO)
 
     def close(self) -> None:
         """Release the lazy socket, allowing the next record to reopen it."""
@@ -87,7 +102,9 @@ class JournalSink:
         if conn is not None:
             conn.close()
 
-    def _emit(self, record: cabc.Mapping[str, str], *, message: str) -> bool:
+    def _emit(
+        self, record: cabc.Mapping[str, str], *, message: str, priority: Priority
+    ) -> bool:
         """Send one bounded record and reconnect after socket errors.
 
         Returns
@@ -102,7 +119,7 @@ class JournalSink:
             If serialization, connection or sending fails.
         """
         try:
-            payload = self._serialize_message(record, message)
+            payload = self._serialize_message(record, message, priority)
             if self._socket is None:
                 if not self.path.exists():
                     return False
@@ -115,7 +132,9 @@ class JournalSink:
             raise
         return True
 
-    def _serialize_message(self, record: cabc.Mapping[str, str], message: str) -> bytes:
+    def _serialize_message(
+        self, record: cabc.Mapping[str, str], message: str, priority: Priority
+    ) -> bytes:
         """Encode validated fields with the supplied bounded journal message.
 
         Returns
@@ -130,7 +149,7 @@ class JournalSink:
         """
         fields = {
             "MESSAGE": message,
-            "PRIORITY": "6",
+            "PRIORITY": str(int(priority)),
         }
         if self.identifier is not None:
             fields["SYSLOG_IDENTIFIER"] = self.identifier
