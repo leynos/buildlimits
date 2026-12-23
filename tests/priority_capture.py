@@ -30,9 +30,13 @@ def capture_lines(
     lines: list[tuple[str, Priority]] = []
 
     def record(
-        message: str, *, priority: Priority = Priority.INFO, **_kwargs: object
+        message: str,
+        *,
+        stream: typ.TextIO | None = None,
+        priority: Priority = Priority.INFO,
     ) -> None:
-        """Keep one line with its priority."""
+        """Keep one line with its priority, wherever it was to be written."""
+        del stream
         lines.append((message, priority))
 
     for module in modules:

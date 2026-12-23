@@ -45,9 +45,7 @@ def journalled_lines(monkeypatch: pytest.MonkeyPatch) -> JournalledLines:
     """
     lines = JournalledLines()
 
-    def record(
-        message: str, *, priority: Priority = Priority.INFO, **_kwargs: object
-    ) -> None:
+    def record(message: str, *, priority: Priority = Priority.INFO) -> None:
         """Keep one line with its priority."""
         lines.append(message)
         lines.priorities.append(priority)
