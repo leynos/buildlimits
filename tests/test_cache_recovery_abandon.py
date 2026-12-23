@@ -251,3 +251,22 @@ def test_a_manual_transaction_still_stops_with_no_retained_token(
     assert tick_phase(cache, 1.0) == "stopping", "the manual barrier is written"
     assert tick_phase(cache, 2.0) == "accounting", "the manual stop is issued"
     assert cache.cache.verbs == ["stop"], "only the stop was asked for"
+
+
+def test_a_retirement_that_gives_up_still_ends_the_retained_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    metric_sink: RecordingSink,
+) -> None:
+    """A later drain must not inherit the age of the one attribution ended."""
+    cache, now = _failure_scene(tmp_path, metric_sink)
+    unremovable_barrier(monkeypatch, cache.cache.marker)
+    cache.machine.drain_age.record(1, now=0.0)
+
+    now = _exhausted(cache, now, metric_sink)
+    cache.snapshot[0] = BUSY
+    cache.machine.tick(now + 1.0)
+
+    assert cache.machine.drain_age.elapsed(now + 1.0) < STALE_SECONDS, (
+        "the new retention is timed from its own start"
+    )

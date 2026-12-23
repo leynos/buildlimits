@@ -76,6 +76,9 @@ def retire(machine: RetirementPort, now: float) -> None:
     except (OSError, SystemdError) as error:
         machine.fail(now, restart_fault(error, machine.barrier))
         if machine.exhausted():
+            # The drain ended even though the restart did not: retire its age,
+            # or a new drain before the next idle tick would inherit it.
+            machine.drain_age.record(0, now=now)
             machine.finish(now)
             return
         # A later stop must not run without the barrier. The transaction stays
