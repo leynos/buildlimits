@@ -16,6 +16,7 @@ from cache_recovery_barrier_helpers import unremovable_barrier
 from cache_recovery_helpers import gauges
 from cache_recovery_machines import scripted_machine, tick_phase
 from cache_recovery_scenarios import retained_counts
+from priority_capture import capture_recovery, lines_at
 
 from buildlimits import cache_recovery
 from buildlimits.metrics import Metrics
@@ -270,3 +271,18 @@ def test_a_retirement_that_gives_up_still_ends_the_retained_run(
     assert cache.machine.drain_age.elapsed(now + 1.0) < STALE_SECONDS, (
         "the new retention is timed from its own start"
     )
+
+
+def test_running_out_of_attempts_writes_one_error_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, metric_sink: RecordingSink
+) -> None:
+    """The failing machine itself asks for the operator, once, at error."""
+    lines = capture_recovery(monkeypatch)
+    cache, now = _failure_scene(tmp_path, metric_sink)
+    unremovable_barrier(monkeypatch, cache.cache.marker)
+
+    _exhausted(cache, now, metric_sink)
+
+    errors = lines_at(lines, "ERR")
+    assert len(errors) == 1, lines
+    assert errors[0].startswith("cache recovery needs operator action"), errors

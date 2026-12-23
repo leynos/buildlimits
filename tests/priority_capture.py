@@ -2,6 +2,7 @@
 
 import typing as typ
 
+from buildlimits import cache_recovery, recovery_guidance
 from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
@@ -42,3 +43,32 @@ def capture_lines(
     for module in modules:
         monkeypatch.setattr(module, "log", record)
     return lines
+
+
+def capture_recovery(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Priority]]:
+    """Collect every line the recovery machine and its guidance write.
+
+    Returns
+    -------
+    list[tuple[str, Priority]]
+        The list :func:`capture_lines` fills for the two modules.
+    """
+    return capture_lines(monkeypatch, cache_recovery, recovery_guidance)
+
+
+def lines_at(lines: list[tuple[str, Priority]], name: str) -> list[str]:
+    """Pick the captured lines written at one priority.
+
+    Parameters
+    ----------
+    lines : list[tuple[str, Priority]]
+        What :func:`capture_lines` collected.
+    name : str
+        The :class:`Priority` member's name, such as ``"ERR"``.
+
+    Returns
+    -------
+    list[str]
+        The text of each matching line, in order.
+    """
+    return [text for text, priority in lines if priority is Priority[name]]

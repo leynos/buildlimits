@@ -12,22 +12,15 @@ import typing as typ
 import pytest
 from cache_recovery_machines import scripted_machine, tick_phase
 from cache_recovery_scenarios import retained_counts
-from priority_capture import capture_lines
+from priority_capture import capture_recovery, lines_at
 
-from buildlimits import cache_recovery, recovery_guidance
 from buildlimits.admission_state import Counts
-from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
 STALE_LIMIT_SECONDS = 300.0
 _NO_WAITER = Counts(0, 4, 3, 0, 1, capacity=4, cached_moving=3)
-
-
-def _warnings(lines: list[tuple[str, Priority]]) -> list[str]:
-    """Pick the warning lines out of everything written."""
-    return [text for text, priority in lines if priority is Priority.WARNING]
 
 
 @pytest.mark.parametrize(
@@ -44,23 +37,23 @@ def test_a_stale_hold_that_cannot_open_warns_once(
     policy: str,
 ) -> None:
     """Nothing opens, so the retention itself is written at warning, once."""
-    lines = capture_lines(monkeypatch, cache_recovery, recovery_guidance)
+    lines = capture_recovery(monkeypatch)
     cache = scripted_machine(tmp_path, [counts], roots=2)
     cache.machine.policy = policy
     tick_phase(cache, 0.0)
     assert tick_phase(cache, STALE_LIMIT_SECONDS - 1.0) == "idle", "nothing opens"
-    assert not _warnings(lines), "a young hold is routine"
+    assert not lines_at(lines, "WARNING"), "a young hold is routine"
     assert tick_phase(cache, STALE_LIMIT_SECONDS) == "idle", "still nothing opens"
-    assert "held for visible cache work" in "".join(_warnings(lines)), lines
+    assert "held for visible cache work" in "".join(lines_at(lines, "WARNING")), lines
     tick_phase(cache, STALE_LIMIT_SECONDS + 5.0)
-    assert len(_warnings(lines)) == 1, "one warning per unbroken retention"
+    assert len(lines_at(lines, "WARNING")) == 1, "one warning per unbroken retention"
 
 
 def test_a_hold_that_breaks_and_returns_warns_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Each unbroken retention earns its own warning."""
-    lines = capture_lines(monkeypatch, cache_recovery, recovery_guidance)
+    lines = capture_recovery(monkeypatch)
     cache = scripted_machine(tmp_path, [_NO_WAITER], roots=2)
     tick_phase(cache, 0.0)
     tick_phase(cache, STALE_LIMIT_SECONDS)
@@ -70,17 +63,17 @@ def test_a_hold_that_breaks_and_returns_warns_again(
     later = STALE_LIMIT_SECONDS + 10.0
     tick_phase(cache, later)
     tick_phase(cache, later + STALE_LIMIT_SECONDS)
-    assert len(_warnings(lines)) == 2, lines
+    assert len(lines_at(lines, "WARNING")) == 2, lines
 
 
 def test_a_stale_hold_that_opens_recovery_adds_no_second_warning(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The opening line is the warning when recovery does open."""
-    lines = capture_lines(monkeypatch, cache_recovery, recovery_guidance)
+    lines = capture_recovery(monkeypatch)
     cache = scripted_machine(tmp_path, [retained_counts(cached_moving=3)], roots=2)
     tick_phase(cache, 0.0)
     assert tick_phase(cache, STALE_LIMIT_SECONDS) == "quiescing", "age opens it"
-    warned = _warnings(lines)
+    warned = lines_at(lines, "WARNING")
     assert len(warned) == 1, lines
     assert "recovery of the managed cache" in warned[0], lines
