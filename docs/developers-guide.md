@@ -810,15 +810,16 @@ server, which run at the user manager's floor of 100. The score is inherited by
 everything the compiler forks. The write is never fatal: a failure returns
 `False`, is journalled once per supervisor process, and is passed to the
 ranker's `failure_observer` with a bounded reason (`failure_reason`) every time.
-`OomRanker` takes its `log` writer as an argument and `warning_ranker()`
-builds one that writes at warning, so no writer is bound at import; the
-supervisor wires that to the `oom_rank_failure` metric. A cache-miss compile
-run by the sccache server is not a descendant of the child and keeps the
-server's score; see [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md).
-The `/proc` the score is written through is the ranker's `proc_root` field, so
-a test injects a stand-in directory instead of patching module state. A
-placement test that reports a made-up pid must use one above the kernel's
-largest `pid_max` (2**22), so the real `/proc` can never hold it.
+`OomRanker` takes its `log` writer as an argument, and `warning_ranker()`
+builds a ranker whose writer logs at warning, so no writer is bound at import.
+The supervisor wires the ranker's `failure_observer` to the `oom_rank_failure`
+metric. A cache-miss compile run by the sccache server is not a descendant of
+the child and keeps the server's score; see
+[ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md). The `/proc` the
+score is written through is the ranker's `proc_root` field, so a test injects a
+stand-in directory instead of patching module state. A placement test that
+reports a made-up pid must use one above the kernel's largest `pid_max`
+(2**22), so the real `/proc` can never hold it.
 
 `relocation.relocation_plan` is pure: it validates the source-to-target
 mapping, places descriptors directly, and parks at most one cycle source in the

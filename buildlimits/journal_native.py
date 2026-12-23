@@ -1,4 +1,11 @@
-"""Best-effort native journal datagrams, without memfd or binary fields."""
+"""Best-effort native journal datagrams, without memfd or binary fields.
+
+A record's journald ``PRIORITY`` is decided before it arrives here:
+:class:`buildlimits.metrics.Metrics` asks the
+:mod:`buildlimits.journal_priority` table through
+:func:`buildlimits.metric_priority.record_priority` and passes the answer in.
+The sink only writes it.
+"""
 
 import socket
 import typing as typ

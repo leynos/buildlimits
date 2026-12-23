@@ -39,9 +39,10 @@ operator. Notice marks a fault that cleared or a recovery that completed.
 Everything else stays at info. The users' guide holds the operator-facing table
 and a test requires it to list every rule in the code.
 
-The change adds no line and no field. The identifier-free vocabularies of ADR
-013 are untouched: the priority is a function of tokens and counters that were
-already there, never of a request, path or group identifier.
+The change adds no line and no identifier-bearing field. The identifier-free
+vocabularies of ADR 013 are untouched: the priority is a function of tokens and
+counters, never of a request, path or group identifier. The one new field is
+the counter `oom_rank_refusals`, described under Consequences.
 
 ## Options considered
 

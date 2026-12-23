@@ -185,6 +185,9 @@ def is_detached_mode(mode: str) -> bool:
 def reachability_line(cache_mode: str, *, reachable: bool) -> str:
     """Word a composition change for the configured backend.
 
+    The wording lives here with :func:`mode_name` and :func:`mode_unavailable`,
+    so that each backend's operator-facing name is stated in one module.
+
     A detached backend is a service this supervisor owns, so the line says so.
     An in-scope backend is not, and calling it a managed server would send the
     operator looking for a unit that does not exist.

@@ -1,4 +1,13 @@
-"""Read whether a released launch child managed to execute its compiler."""
+"""Read whether a released launch child managed to execute its compiler.
+
+:meth:`buildlimits.groups.Groups.exec_outcome` delegates here. The child's
+error pipe is close-on-exec, so it closes empty when the compiler starts and
+carries a diagnostic when it does not. :func:`exec_outcome` consumes it once:
+when the pipe is done it is unregistered from ``Groups.selector`` and closed,
+and a failure is written to the journal at
+:attr:`~buildlimits.journal_priority.Priority.ERR` through
+:func:`buildlimits.journal.log`.
+"""
 
 import typing as typ
 

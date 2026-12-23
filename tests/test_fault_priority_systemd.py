@@ -155,13 +155,21 @@ def failed_unit() -> cabc.Iterator[str]:
         The failed unit's name.
     """
     unit = f"buildlimits-itest-{uuid.uuid4().hex[:8]}.service"
-    subprocess.run(
-        ["/usr/bin/systemd-run", "--user", "--quiet", f"--unit={unit}", "/bin/false"],
-        env=manager_env(),
-        check=True,
-        timeout=30,
-    )
+    # The manager may create the unit and the call still time out, so clearing
+    # it must cover the call too. Stopping a unit that never started is harmless.
     try:
+        subprocess.run(
+            [
+                "/usr/bin/systemd-run",
+                "--user",
+                "--quiet",
+                f"--unit={unit}",
+                "/bin/false",
+            ],
+            env=manager_env(),
+            check=True,
+            timeout=30,
+        )
         assert wait_for(
             lambda: unit_properties(unit, "ActiveState")["ActiveState"] == "failed",
             timeout=30,

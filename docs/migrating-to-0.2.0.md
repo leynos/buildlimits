@@ -12,9 +12,10 @@ verified XZ archives and applies the retention policy; it too is opt-in, and a
 host that writes none of its keys keeps the single-file store it has today. The
 same command also gains a `retain` subcommand that enforces retention without
 archiving sealed sources. The wheel still contains only `buildlimits`, and no
-existing threshold or configuration key changes, and the status document only
-gains an additive `units` object (below). The retention and archive keys are
-new and optional, and the report, state, status and metric additions are
+existing threshold or configuration key changes, and the status document's
+changes are additive, among them a `units` object (below) and `queued_gating`
+and `queued_ordinary` in its `admission` object. The retention and archive keys
+are new and optional, and the report, state, status and metric additions are
 additive: `labelled`, `label_rate` and the status line
 `N labelled of M outcomes` (see
 [Per-request cache-outcome labels](#per-request-cache-outcome-labels)),

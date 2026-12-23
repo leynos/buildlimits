@@ -2,20 +2,25 @@
 
 Operators look for trouble with ``journalctl -p warning``, so a fault that is
 written at the default priority is invisible to the first check they make.
-This module is the single table that says which state is written at which
-priority. Two outputs consult it: the native metric records
-(:func:`metric_priority`, which becomes journald's ``PRIORITY`` field) and the
-diagnostic lines the supervisor writes to standard error
-(:func:`buildlimits.journal_stream.line_prefix`, which becomes a leading
-``<N>`` that systemd parses when standard error is its journal stream).
+This module defines the priorities the supervisor writes, and holds the table
+that says which metric record is written at which priority
+(:func:`metric_priority`, which becomes journald's ``PRIORITY`` field).
+
+The diagnostic lines the supervisor writes to standard error do not consult the
+table: each call site names its :class:`Priority`, and
+:func:`buildlimits.journal_stream.line_prefix` renders it as a leading ``<N>``
+that systemd parses when standard error is its journal stream. The tests in
+``tests/test_journal_line_priority.py`` pin those call sites.
 
 This module is pure policy: it reads no environment and touches no stream.
 Deciding whether a stream is the journal's belongs to
 :mod:`buildlimits.journal_stream`.
 
-Priorities annotate records that already exist: they add no line and no field,
-so the identifier-free vocabularies of ADR 013 are untouched. The table is
-also documented for operators in the users' guide; a test ties the two.
+Priorities annotate records that already exist: they add no line and no
+identifier-bearing field, so the identifier-free vocabularies of ADR 013 are
+untouched. The one field added for the table's sake is the counter
+``oom_rank_refusals``. The table is also documented for operators in the
+users' guide; a test ties the two.
 """
 
 import dataclasses as dc
