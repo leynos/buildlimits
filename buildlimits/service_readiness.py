@@ -41,7 +41,7 @@ def _notify(message: bytes) -> None:
     ------
     OSError
         If the configured systemd notification socket cannot be reached.
-    """  # ruff: ignore[docstring-extraneous-exception] - socket creation and notification propagate OSError.
+    """  # ruff: ignore[extraneous-docstring-exception] - socket creation and notification propagate OSError.
     address = os.environ.get("NOTIFY_SOCKET")
     if not address:
         return

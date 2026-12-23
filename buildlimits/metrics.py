@@ -333,7 +333,7 @@ class Metrics:
                 kept[name] = bounded
         try:
             accepted = self.sink.emit(record, priority=record_priority(event, kept))
-        except Exception:  # ruff: ignore[blind-except] - telemetry cannot change admission or compiler results.
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - telemetry cannot change admission or compiler results.
             self._drop()
             return False
         if not accepted:

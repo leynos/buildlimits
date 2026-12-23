@@ -158,7 +158,7 @@ def read_process_starttime(pid: int, proc: Path = PROC) -> int:
     ``read_process_starttime(123, fixture_proc)`` reads
     ``fixture_proc/123/stat`` and applies the same field validation used by
     production process identity checks.
-    """  # ruff: ignore[docstring-extraneous-exception] - read_text and process_starttime propagate these failures.
+    """  # ruff: ignore[extraneous-docstring-exception] - read_text and process_starttime propagate these failures.
     stat_text = (proc / str(pid) / "stat").read_text(encoding="ascii")
     return process_starttime(stat_text)
 
@@ -187,7 +187,7 @@ def count_children(parent: int, members: cabc.Iterable[int], proc: Path = PROC) 
         If a live process's state cannot be read.
     ValueError
         If a process's state cannot be parsed.
-    """  # ruff: ignore[docstring-extraneous-exception] - raised by reading and parsing /proc.
+    """  # ruff: ignore[extraneous-docstring-exception] - raised by reading and parsing /proc.
     parents = _process_parents(parent, members, proc)
     # Orphan roots remain work even when the server is alive. Count trees,
     # not grandchildren such as linkers, so one tree needs one retained token.

@@ -287,7 +287,7 @@ class DirectCache:
     name = "direct"
     in_scope_work = True
 
-    def is_reachable(self) -> bool:  # ruff: ignore[no-self-use] - protocol member.
+    def is_reachable(self) -> bool:  # ruff: ignore[unused-self] - protocol member.
         """Answer ``True``, because there is no endpoint that could refuse.
 
         Returns
@@ -297,7 +297,7 @@ class DirectCache:
         """
         return True
 
-    def compose(  # ruff: ignore[no-self-use] - a CacheBackend protocol member.
+    def compose(  # ruff: ignore[unused-self] - a CacheBackend protocol member.
         self, argv: tuple[str, ...], env: cabc.Mapping[str, str]
     ) -> tuple[tuple[str, ...], dict[str, str]]:
         """Return the compiler invocation and environment unchanged.
@@ -309,7 +309,7 @@ class DirectCache:
         """
         return argv, dict(env)
 
-    def fallback_notice(self) -> str:  # ruff: ignore[no-self-use] - protocol member.
+    def fallback_notice(self) -> str:  # ruff: ignore[unused-self] - protocol member.
         """Explain nothing, because no cache was configured to fall back from.
 
         Returns

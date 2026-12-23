@@ -267,7 +267,7 @@ def _store_accounting_from(
     )
 
 
-def _require_cacheable(  # ruff: ignore[too-many-arguments,too-many-positional-arguments]  # one value per reconcilable count; pylint: disable=too-many-arguments,too-many-positional-arguments
+def _require_cacheable(  # ruff: ignore[too-many-parameters,too-many-positional-parameters]  # one value per reconcilable count; pylint: disable=too-many-arguments,too-many-positional-arguments
     cacheable: int,
     cacheable_labels: int,
     labels: int,

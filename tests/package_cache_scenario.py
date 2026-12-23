@@ -210,7 +210,7 @@ class SampledProbe:
     locks: LockSample
 
 
-def park_probes(  # ruff: ignore[too-many-arguments]  # one argument per collaborator and the injected timing; pylint: disable=too-many-arguments
+def park_probes(  # ruff: ignore[too-many-parameters]  # one argument per collaborator and the injected timing; pylint: disable=too-many-arguments
     observed: ObservedProcess,
     gate: ProbeGate,
     sample: cabc.Callable[[], LockSample],

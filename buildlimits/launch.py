@@ -329,7 +329,7 @@ def _become_compiler(  # pragma: no cover - runs in the forked child only.
             setup.limits = original_limits
         setup.stage = "exec"
         os.execvpe(spec.argv[0], list(spec.argv), spec.env)  # ruff: ignore[start-process-with-no-shell] - the compiler Cargo chose.
-    except BaseException as error:  # ruff: ignore[blind-except] - every setup failure must reach the supervisor.
+    except BaseException as error:  # ruff: ignore[catch-exception-or-base-exception] - every setup failure must reach the supervisor.
         with contextlib.suppress(BaseException):
             setup.report(spec.argv[0], error)
     os._exit(EXEC_FAILURE_STATUS)

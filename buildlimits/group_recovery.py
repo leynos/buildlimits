@@ -41,7 +41,7 @@ def reap_leaders(
     Exception
         The first diagnostic or effect failure, after processing the remaining
         observed exits. Admission still retains each token until scope emptiness.
-    """  # ruff: ignore[docstring-extraneous-exception] - re-raises the captured port exception.
+    """  # ruff: ignore[extraneous-docstring-exception] - re-raises the captured port exception.
     ended = [
         (running.group_id, admission.leader_exited(running.group_id, exit_))
         for running, exit_ in groups.reap()
@@ -53,7 +53,7 @@ def reap_leaders(
                 diagnose(group_id)
             finally:
                 apply(effects)
-        except Exception as error:  # ruff: ignore[blind-except] - process all consumed exits before surfacing the first fault.
+        except Exception as error:  # ruff: ignore[catch-exception-or-base-exception] - process all consumed exits before surfacing the first fault.
             failure = failure or error
     if failure is not None:
         raise failure

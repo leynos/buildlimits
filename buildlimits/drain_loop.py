@@ -101,7 +101,7 @@ class DrainLoop:
                 self.drain_metrics.control_cycle(
                     lambda: self._cycle(selector, effects, tick_seconds)
                 )
-            except Exception as error:  # ruff: ignore[blind-except] - retain the pool until admission permits exit.
+            except Exception as error:  # ruff: ignore[catch-exception-or-base-exception] - retain the pool until admission permits exit.
                 self._failure(error, effects.fail_health)
                 self.sleep(tick_seconds)
                 # An unavailable selector must not starve drain polling.
@@ -109,7 +109,7 @@ class DrainLoop:
                     self.drain_metrics.call(
                         "control_loop", effects.tick, pending=lambda _result: True
                     )
-                except Exception as retry_error:  # ruff: ignore[blind-except] - recovery failure cannot authorize exit.
+                except Exception as retry_error:  # ruff: ignore[catch-exception-or-base-exception] - recovery failure cannot authorize exit.
                     self._failure(retry_error, effects.fail_health)
         return status
 
@@ -149,7 +149,7 @@ class DrainLoop:
                 )
         try:
             fail_health("internal error; draining before exit")
-        except Exception:  # ruff: ignore[blind-except] - failed termination effects cannot release tokens.
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - failed termination effects cannot release tokens.
             self.recovery_action = (
                 "Restore supervisor drain controls; "
                 "existing compiler tokens remain held."

@@ -121,7 +121,7 @@ class ManagedSccache:
         composed["SCCACHE_IGNORE_SERVER_IO_ERROR"] = "1"
         return (self.executable, *argv), composed
 
-    def fallback_notice(  # ruff: ignore[no-self-use] - protocol member.
+    def fallback_notice(  # ruff: ignore[unused-self] - protocol member.
         self,
     ) -> str:
         """Explain an uncached group that the configuration meant to cache.
@@ -181,7 +181,7 @@ class ManagedSccache:
                 probe.close()
         return True
 
-    def _verify_stopped(  # ruff: ignore[no-self-use] - delegates to sccache_cgroup.
+    def _verify_stopped(  # ruff: ignore[unused-self] - delegates to sccache_cgroup.
         self, properties: cabc.Mapping[str, str]
     ) -> None:
         """Require stopped unit state and an empty cgroup before accounting.
@@ -193,7 +193,7 @@ class ManagedSccache:
         StoppedPopulatedCacheError
             If the service is stopped but its control group still holds
             processes, so surviving work may hold a shared jobserver slot.
-        """  # ruff: ignore[docstring-extraneous-exception] - sccache_cgroup raises both.
+        """  # ruff: ignore[extraneous-docstring-exception] - sccache_cgroup raises both.
         sccache_cgroup.verify_stopped_service(properties)
 
     def active_compiles(self, *, snapshot: cabc.Mapping[str, str] | None = None) -> int:
@@ -350,7 +350,7 @@ class ManagedSccache:
             If the manager refuses the job or cannot be reached. The unit may
             still be live afterwards: only :meth:`accounted_drain` proves that
             it stopped and emptied.
-        """  # ruff: ignore[docstring-extraneous-exception] - _control raises it.
+        """  # ruff: ignore[extraneous-docstring-exception] - _control raises it.
         self._control("stop")
 
     def start(self) -> None:
@@ -360,7 +360,7 @@ class ManagedSccache:
         ------
         SystemdError
             If the manager refuses the job or cannot be reached.
-        """  # ruff: ignore[docstring-extraneous-exception] - _control raises it.
+        """  # ruff: ignore[extraneous-docstring-exception] - _control raises it.
         self._control("start")
 
     def _control(self, verb: str) -> None:

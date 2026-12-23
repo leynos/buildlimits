@@ -99,7 +99,7 @@ def configuration(name: str, table: object) -> Configuration:
         module and in
         :mod:`modelcheck.adapters.configuration_values` raise it, naming the
         configuration and the field that is wrong.
-    """  # ruff: ignore[docstring-extraneous-exception] - the field readers raise it.
+    """  # ruff: ignore[extraneous-docstring-exception] - the field readers raise it.
     fields = _shape(name, "table", table, dict)
     _refuse_unknown(name, fields)
     return Configuration(
@@ -192,7 +192,7 @@ def _expectations(
     The fields arrive as ``object`` and are checked here rather than cast at
     the call site. Checking the shape is what turns a mistake such as
     ``holds = "S1"`` into a message naming the configuration.
-    """  # ruff: ignore[docstring-extraneous-exception] - the shape readers raise it.
+    """  # ruff: ignore[extraneous-docstring-exception] - the shape readers raise it.
     declared_holds = _shape(name, "holds", holds, list)
     declared_reachable = _shape(name, "reachable", reachable, list)
     declared_failures = _shape(name, "fails_as", fails_as, dict)

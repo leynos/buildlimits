@@ -75,7 +75,7 @@ def journal_note(journal: cabc.Callable[[str], Window], span: str) -> JournalPro
     """
     try:
         window = journal(span)
-    except Exception:  # ruff: ignore[blind-except] - provenance must never fail the snapshot.
+    except Exception:  # ruff: ignore[catch-exception-or-base-exception] - provenance must never fail the snapshot.
         return JournalUnavailable("journal query failed")
     return count_journal(
         window.records, since=span, cap=MAX_RECORDS, truncated=window.truncated

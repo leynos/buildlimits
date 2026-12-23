@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None, *, edges: Edges | None = None) -> int:
     return chosen.write_snapshot(snapshot, options.output)
 
 
-def _snapshot(  # ruff: ignore[too-many-arguments] - one explicit input per provenance source; pylint: disable=too-many-arguments
+def _snapshot(  # ruff: ignore[too-many-parameters] - one explicit input per provenance source; pylint: disable=too-many-arguments
     decoded: DecodedStore,
     config: Config,
     options: argparse.Namespace,

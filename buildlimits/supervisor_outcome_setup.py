@@ -276,7 +276,7 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
         labels = _request_labels(supervisor)
         shell = OutcomeShell(supervisor, dependencies=ShellPorts(labels=labels))
         return OutcomeWiring(shell, labels)
-    except Exception:  # ruff: ignore[blind-except] - recorder construction must not block supervisor startup.
+    except Exception:  # ruff: ignore[catch-exception-or-base-exception] - recorder construction must not block supervisor startup.
         with contextlib.suppress(Exception):
             log("cache outcome recorder disabled during initialization")
         with contextlib.suppress(Exception):

@@ -45,7 +45,7 @@ investigating a specific failure; reconcile with `make all` before committing.
 | ---------------------------- | --------------------------------------------------------------------------------------------------- |
 | `make check-lock`            | `uv lock --check` before the mutable dependency sync                                                |
 | `make build`                 | `uv sync --group dev` into `.venv`                                                                  |
-| `make check-fmt`             | Ruff 0.16.8 format check and mdtablefix 0.6.1 table check                                           |
+| `make check-fmt`             | Ruff 0.17.8 format check and mdtablefix 0.6.1 table check                                           |
 | `make fmt`                   | Applies Ruff formatting, import sorting and Markdown table fixes                                    |
 | `make lint`                  | Ruff, Interrogate (100%), Pylint and DF12 lints, Ambrleaks, Skylos, Vulture, duplication, actions   |
 | `make typecheck`             | `ty` 0.0.89 against the project interpreter (`--python .venv`)                                      |

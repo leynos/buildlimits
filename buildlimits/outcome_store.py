@@ -67,7 +67,7 @@ class StoreWriter(OutcomeStorePort):
     # names each collaborator separately rather than hiding it in a settings
     # object a reader would have to look up. The arity is the interface, not an
     # accident, so both limits are waived permanently.
-    def __init__(  # ruff: ignore[too-many-arguments]  # one keyword per seam, permanent; pylint: disable=too-many-arguments
+    def __init__(  # ruff: ignore[too-many-parameters]  # one keyword per seam, permanent; pylint: disable=too-many-arguments
         self,
         path: Path,
         *,

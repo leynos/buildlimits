@@ -37,7 +37,7 @@ class RecoveryBarrier:
         OSError
             If the barrier cannot be created: the cache could then come back
             while its work is still unaccounted.
-        """  # ruff: ignore[docstring-extraneous-exception] - mkdir and write_text raise it.
+        """  # ruff: ignore[extraneous-docstring-exception] - mkdir and write_text raise it.
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text("recovering\n", encoding="ascii")
 
@@ -51,5 +51,5 @@ class RecoveryBarrier:
             runtime directory or filesystem is no longer writable. A caller
             that only wants the barrier gone must not report a start that the
             unit's own condition would then skip.
-        """  # ruff: ignore[docstring-extraneous-exception] - unlink raises it.
+        """  # ruff: ignore[extraneous-docstring-exception] - unlink raises it.
         self.path.unlink(missing_ok=True)

@@ -183,7 +183,7 @@ def recv_frame(
         on the exception; all received rights are closed before waiting further.
     ValueError
         If the receive ceiling is outside the supported descriptor range.
-    """  # ruff: ignore[docstring-extraneous-exception] - frame validators raise ProtocolError.
+    """  # ruff: ignore[extraneous-docstring-exception] - frame validators raise ProtocolError.
     if not 0 <= max_fds <= MAX_FDS:
         msg = "descriptor receive ceiling is outside the protocol limit"
         raise ValueError(msg)

@@ -79,7 +79,7 @@ class KnockOn:
     """
 
 
-def build_rig(  # ruff: ignore[too-many-arguments, too-many-positional-arguments]  # one argument per collaborator the rig wires together; pylint: disable=too-many-arguments,too-many-positional-arguments
+def build_rig(  # ruff: ignore[too-many-parameters, too-many-positional-parameters]  # one argument per collaborator the rig wires together; pylint: disable=too-many-arguments,too-many-positional-arguments
     owned: contextlib.ExitStack,
     harness: Harness,
     world: CargoWorld,

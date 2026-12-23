@@ -131,7 +131,7 @@ def query(
         If query options are invalid.
     MetricsQueryError
         If journalctl fails, reports diagnostics or emits malformed JSON.
-    """  # ruff: ignore[docstring-extraneous-exception] - propagated by _validate_query_options, _query_lines and _decode.
+    """  # ruff: ignore[extraneous-docstring-exception] - propagated by _validate_query_options, _query_lines and _decode.
     seconds = _validate_query_options(since, max_records, source)
     argv = [
         "journalctl",
