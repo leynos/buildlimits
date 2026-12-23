@@ -809,17 +809,18 @@ so the kernel's OOM killer prefers a compile to the supervisor and the cache
 server, which run at the user manager's floor of 100. The score is inherited by
 everything the compiler forks. The write is never fatal: a failure returns
 `False`, is journalled once per supervisor process, and is passed to the
-ranker's `failure_observer` with a bounded reason (`failure_reason`) every time.
-`OomRanker` takes its `log` writer as an argument, and `warning_ranker()`
-builds a ranker whose writer logs at warning, so no writer is bound at import.
-The supervisor wires the ranker's `failure_observer` to the `oom_rank_failure`
-metric. A cache-miss compile run by the sccache server is not a descendant of
-the child and keeps the server's score; see
-[ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md). The `/proc` the
-score is written through is the ranker's `proc_root` field, so a test injects a
-stand-in directory instead of patching module state. A placement test that
-reports a made-up pid must use one above the kernel's largest `pid_max`
-(2**22), so the real `/proc` can never hold it.
+ranker's `failure_observer` every time, with two arguments: the bounded reason
+(`failure_reason`) and the running count of refusals. `OomRanker` takes its
+`log` writer as an argument, and `warning_ranker()` builds a ranker whose
+writer logs at warning, so no writer is bound at import. The supervisor wires
+the ranker's `failure_observer` to the `oom_rank_failure` metric, which carries
+them as `oom_rank_reason` and `oom_rank_refusals`. A cache-miss compile run by
+the sccache server is not a descendant of the child and keeps the server's
+score; see [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md). The
+`/proc` the score is written through is the ranker's `proc_root` field, so a
+test injects a stand-in directory instead of patching module state. A placement
+test that reports a made-up pid must use one above the kernel's largest
+`pid_max` (2**22), so the real `/proc` can never hold it.
 
 `relocation.relocation_plan` is pure: it validates the source-to-target
 mapping, places descriptors directly, and parks at most one cycle source in the
@@ -1066,20 +1067,32 @@ stop has established a visible root, and `elapsed(now)` reads it. The two
 policies share that arithmetic but keep separate `since` state, so resetting
 one clock does not reset the other's start. The accounting observation retires
 the age when a transaction releases the drain, so a drain that returns before
-the next idle tick starts its own clock. A partial release also restarts the
-age for the groups that remain: the trigger cannot identify which token the
-reading returned, so a newer drain never inherits an older one's staleness
-proof. The age is sound for the remaining token: attribution has already
-returned everything below the cached groups' capacity, so a token still held
-after the stale limit is covering work no owner can explain.
-`recovery_starvation.refusal` decides whether a transaction may open at all,
-and refuses only on a faulted manager transport. `blocked` decides whether the
-stop must wait, and adds the cached-moving clause. Opening early is safe
-because the open transaction holds new compiles off the cache.
+the next idle tick starts its own clock. A retirement that gives up because the
+restart keeps failing (`recovery_abandon.retire`) retires the age too. A
+partial release also restarts the age for the groups that remain: the trigger
+cannot identify which token the reading returned, so a newer drain never
+inherits an older one's staleness proof. The age is sound for the remaining
+token: attribution has already returned everything below the cached groups'
+capacity, so a token still held after the stale limit is covering work no owner
+can explain. `recovery_starvation.refusal` decides whether a transaction may
+open at all, and refuses only on a faulted manager transport. `blocked` decides
+whether the stop must wait, and adds the cached-moving clause. Opening early is
+safe because the open transaction holds new compiles off the cache.
 `recovery_starvation.proof` names which proof acted (`detached` or `stale`):
 the opening is journalled with its reason, which carries the retained age, and
 an age-opened transaction adds one to the `recovery_stale_openings` counter of
 the `cache_recovery` event.
+
+A long hold that opens no transaction, under the manual policy or with no
+request waiting, would leave nothing at warning.
+`recovery_guidance.warn_if_stale` covers it. `CacheRecovery` calls it on each
+idle tick, before it asks `starvation`, and it writes one warning for each
+unbroken run held for `RECOVERY_STALE_DRAIN_SECONDS` or longer.
+`RetainedDrainAge.is_announced` records that the run has been announced, and
+the function clears it when it next reads an age below the limit. It stays
+silent when `starvation` would open a transaction, because the opening writes
+its own warning, and in a mode that owns no managed server, which has no
+recovery to announce.
 
 Status reads the same clauses through
 `recovery_starvation.permits_but_for_time`, which asks everything the cooldown
@@ -1574,10 +1587,14 @@ the record's `PRIORITY` and reads neither the `BUILD_LIMITS_*` keys nor the
 table. A diagnostic line takes its priority at its call site through
 `journal.log(priority=...)`; `journal_stream.line_prefix` turns that into a
 leading `<N>` only when the stream is systemd's journal stream, so a terminal
-or a file never shows it. Add a rule and its row in the users' guide table
-together: `tests/test_journal_metric_priority.py` fails when the table and the
-code differ, and when an event is neither ruled nor declared routine. A state
-that is routine on a busy host, such as a token held for a few seconds after a
+or a file never shows it.
+`cache_modes.reachability_line(cache_mode, reachable=...)` words the line
+`ServerWatch` writes when the cache becomes reachable or unreachable: it names
+a managed server only for a detached mode, and the caller chooses the priority.
+Add a rule and its row in the users' guide table together:
+`tests/test_journal_metric_priority.py` fails when the table and the code
+differ, and when an event is neither ruled nor declared routine. A state that
+is routine on a busy host, such as a token held for a few seconds after a
 cancelled build, stays at info; only a state an operator should look for is a
 warning, and only one that needs them is an error.
 
