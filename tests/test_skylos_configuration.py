@@ -10,37 +10,8 @@ import pytest
 EXPECTED_ENTRYPOINTS = {
     "buildlimits.groups.Groups.advance": "buildlimits/groups.py",
     "buildlimits.groups.Groups.remove": "buildlimits/groups.py",
-    "buildlimits.nonblocking_child.NonBlockingChild.poll": (
-        "buildlimits/nonblocking_child.py"
-    ),
-    "buildlimits.nonblocking_child.NonBlockingChild._read_available": (
-        "buildlimits/nonblocking_child.py"
-    ),
-    "buildlimits.cache_recovery.CacheRecovery.tick": ("buildlimits/cache_recovery.py"),
-    "buildlimits.cache_recovery.CacheRecovery.request_stop": (
-        "buildlimits/cache_recovery.py"
-    ),
-    "buildlimits.cache_recovery.CacheRecovery._starved": (
-        "buildlimits/cache_recovery.py"
-    ),
-    "buildlimits.cache_recovery.CacheRecovery._step": ("buildlimits/cache_recovery.py"),
-    "buildlimits.cache_recovery.CacheRecovery._write_barrier": (
-        "buildlimits/cache_recovery.py"
-    ),
-    "buildlimits.cache_recovery.CacheRecovery._try_stop": (
-        "buildlimits/cache_recovery.py"
-    ),
-    "buildlimits.cache_recovery.CacheRecovery._try_start": (
-        "buildlimits/cache_recovery.py"
-    ),
-    "buildlimits.cache_recovery.CacheRecovery.reclaim_after_accounting": (
-        "buildlimits/cache_recovery.py"
-    ),
-    "buildlimits.recovery_starvation.RetainedDrainAge.record": (
-        "buildlimits/recovery_starvation.py"
-    ),
     "buildlimits.recovery_clock.RunSince.reset": "buildlimits/recovery_clock.py",
-    "buildlimits.recovery_clock.RunSince.record_run": ("buildlimits/recovery_clock.py"),
+    "buildlimits.recovery_clock.RunSince.record_run": "buildlimits/recovery_clock.py",
     "buildlimits.outcome_replay.H2Report.as_dict": "buildlimits/outcome_replay.py",
     "buildlimits.outcome_replay.H3Report.as_dict": "buildlimits/outcome_replay.py",
     "buildlimits.metrics.NullSink.emit": "buildlimits/metrics.py",
