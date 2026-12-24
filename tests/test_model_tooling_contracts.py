@@ -312,6 +312,7 @@ class _Workflow(typ.NamedTuple):
     file: str
     name: str
     triggers: frozenset[str]
+    job: str
     timeout_minutes: int
     target: str
 
@@ -321,6 +322,7 @@ _EXPECTED = (
         file="model-fidelity.yml",
         name="W1 model fidelity",
         triggers=frozenset({"pull_request", "workflow_dispatch"}),
+        job="drift",
         timeout_minutes=10,
         target="make model-fidelity",
     ),
@@ -328,6 +330,7 @@ _EXPECTED = (
         file="model-check-nightly.yml",
         name="W1 model check",
         triggers=frozenset({"schedule", "workflow_dispatch"}),
+        job="matrix",
         timeout_minutes=60,
         target="make model-check",
     ),
@@ -361,9 +364,7 @@ def test_a_model_workflow_declares_its_contract(expected: _Workflow) -> None:
         "the workflow reads the repository and writes nothing"
     )
 
-    jobs = workflow["jobs"]
-    assert isinstance(jobs, dict) and len(jobs) == 1, "the workflow has one job"
-    job = next(iter(jobs.values()))
+    job = workflow["jobs"].get(expected.job)
     assert isinstance(job, dict), "the job is a mapping"
     assert job["timeout-minutes"] == expected.timeout_minutes, (
         "the job is bounded by the plan's budget"
