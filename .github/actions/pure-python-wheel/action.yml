@@ -35,7 +35,7 @@ runs:
       run: uv build --wheel --out-dir "$OUT_DIR"
     - name: Upload wheel artefact
       if: inputs.upload-artefact == 'true'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ${{ inputs.artifact-name }}
         path: ${{ inputs.out-dir }}/*.whl
