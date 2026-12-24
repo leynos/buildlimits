@@ -2884,29 +2884,17 @@ reason when the code it names changes.
   collaborators and dataclass-held owners that a static call graph cannot
   resolve. Each is named by its full dotted path under
   `[[tool.skylos.dead_code.entrypoints]]`, with the call path that keeps it
-  alive. EP-M7 wires the statistics child through event-loop polling and
-  shutdown cancellation; the exact `NonBlockingChild.poll` and
-  `_read_available` entries remain because Skylos does not resolve its child
-  list dispatch. The stale cancellation entry was removed after integration.
-  The six `GaugeAccumulator` entries, `observe`, `is_due`, `record`, `settle`,
-  `_integrate` and `_crossed_a_step`, exist for the same reason:
-  `metrics_pressure.GaugePublisher` calls the accumulator through the
-  collaborator attribute it holds, and `observe` folds samples through the two
-  private helpers, so Skylos sees no edge to any of them. The supervisor's
-  tick, admission boundary and shutdown drive the publisher, and
-  `tests/test_metrics_gauges.py` with `tests/test_metrics_gauges_properties.py`
-  asserts the cadence, the integral, the peaks and the failed-emission merge.
-  If the publisher is ever inlined into its caller, re-run `make lint` before
-  trusting these entries.
+  alive. `df12-skylos prune` lists the entries that no longer hide a finding;
+  run it after refactoring a named member or updating the df12-python-lints pin.
 - **Prediction benchmark.** Every predictor is called through the `Predictor`
   protocol, so no static edge reaches the concrete classes. Its Skylos entry
   points name the protocol-dispatched methods of `LastOutcome`, `RollingRate`,
-  `ExponentialRate` and `LogisticModel`, and the private `_sigmoid` and
-  `outcome_value`. Serialization needs no entry: after the codec split the
-  encoders are module-level functions that their callers name directly. Its
-  duplication allowances cover matching import lists, the parallel dataset and
-  benchmark CLI wiring, and the assertion idioms each prediction test suite
-  repeats. Every entry and its reason is recorded in `pyproject.toml`.
+  `ExponentialRate` and `LogisticModel`, and the private `_sigmoid`.
+  Serialization needs no entry: after the codec split the encoders are
+  module-level functions that their callers name directly. Its duplication
+  allowances cover matching import lists, the parallel dataset and benchmark
+  CLI wiring, and the assertion idioms each prediction test suite repeats.
+  Every entry and its reason is recorded in `pyproject.toml`.
 - **Vulture.** Only `tests/` is scanned, so attributes that tests set and
   production code reads, mock configuration, runner doubles' `__call__` and the
   CrossHair contracts are listed in `ignore_names`; pytest-bdd steps and

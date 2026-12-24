@@ -89,8 +89,8 @@
       hidden action directories. The base Pylint sweep covers
       `$(PYLINT_TARGETS)` using the interpreter selected for the baseline:
       uv-managed CPython 3.14.
-      The minimum Python baseline is 3.14. DF12 Python Lints is pinned to
-      v0.4.0; it and Ambrleaks, Skylos, Vulture, and the duplication detector
+      The minimum Python baseline is 3.14. DF12 Python Lints is pinned
+      to a commit; it and Ambrleaks, Skylos, Vulture, and the duplication detector
       run as isolated tools on Python 3.14. Ambrleaks checks `tests/`, Skylos
       checks the repository, and Vulture checks test helpers. The strict
       Skylos and Vulture dead-code checks, shared Nose duplication gate, and
