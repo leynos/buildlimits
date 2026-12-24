@@ -16,6 +16,13 @@ EXPECTED_ENTRYPOINTS = {
     "buildlimits.outcome_replay.H3Report.as_dict": "buildlimits/outcome_replay.py",
     "buildlimits.metrics.NullSink.emit": "buildlimits/metrics.py",
 }
+# Files that need no exception stay in scope, so adding one back is noticed.
+SCOPED_PATHS = {
+    *EXPECTED_ENTRYPOINTS.values(),
+    "buildlimits/cache_recovery.py",
+    "buildlimits/nonblocking_child.py",
+    "buildlimits/recovery_starvation.py",
+}
 
 
 def test_skylos_exceptions_are_exact_and_name_existing_methods() -> None:
@@ -46,9 +53,8 @@ def _scoped_entries(repository: Path) -> list[dict[str, typ.Any]]:
     with (repository / "pyproject.toml").open("rb") as config_file:
         config = tomllib.load(config_file)
     entries = config["tool"]["skylos"]["dead_code"]["entrypoints"]
-    expected_paths = set(EXPECTED_ENTRYPOINTS.values())
     return [
-        entry for entry in entries if expected_paths.intersection(entry.get("path", ()))
+        entry for entry in entries if SCOPED_PATHS.intersection(entry.get("path", ()))
     ]
 
 
