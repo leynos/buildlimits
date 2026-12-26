@@ -2095,6 +2095,14 @@ Keep these rules when changing it:
 
 ### 10.2. Lease descriptors
 
+[RFC 0004](rfcs/rfc-0004-resource-lease-handoff.md) reserves the last right of
+a strict frame for custody. Only `lease_custody` validates the offer and
+confirms the scope with the producer. Keep this check inside placement, before
+the launch barrier opens. A refusal follows ordinary placement failure
+accounting. For cross-project tests set `BUILD_LIMITS_LEASE_LAUNCHER` to an
+absolute path to the matching `rust-cleanup-lease` and run
+`make test-systemd-user`.
+
 `lease_fds.close_on_exec(env)` reads `RUST_CLEANUP_LEASE_FDS` (the format
 rust-cleanup's `lease_handoff.child_environment` writes: comma-separated
 decimal integers) and sets `FD_CLOEXEC` on each named descriptor of this

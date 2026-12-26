@@ -74,6 +74,7 @@ class Invocation:
     env: cabc.Mapping[str, str] = dataclasses.field(
         default_factory=lambda: dict(os.environ)
     )
+    lease_control: int | None = None
 
 
 @dataclasses.dataclass(slots=True)

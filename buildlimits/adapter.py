@@ -5,7 +5,6 @@ Cargo calls rustc as ``<adapter> <compiler> <arguments...>`` and rustdoc as
 attributes and descriptors. Compiler streams remain unchanged; heartbeats use
 stderr. Nested tools reuse admission through ``/proc/self/cgroup`` membership;
 only the supervisor creates scopes and kills survivors before restart admission.
-Run ``python -m buildlimits.adapter <compiler> <arguments...>`` for diagnosis.
 """
 
 import functools
@@ -41,6 +40,7 @@ from buildlimits.heartbeat import (
     positive_seconds,
 )
 from buildlimits.heartbeat import write_line as _stderr
+from buildlimits.lease_custody import take_control
 from buildlimits.lease_fds import release_and_warn as _release_leases
 from buildlimits.protocol import (
     Admitted,
@@ -73,11 +73,6 @@ FAILURE_STATUS = 1
 def in_admitted_scope(env: cabc.Mapping[str, str]) -> bool:
     """Decide whether this process already runs inside an admitted scope.
 
-    Parameters
-    ----------
-    env : Mapping[str, str]
-        The environment, which may name a non-default compilers slice.
-
     Returns
     -------
     bool
@@ -97,16 +92,6 @@ def run(
     metrics: MetricsPort | None = None,
 ) -> int:
     """Run one compiler invocation under admission.
-
-    Parameters
-    ----------
-    invocation : Invocation
-        The compiler's argument vector, whether it may be cached, and the
-        environment to send and to read the adapter settings from.
-    retry : RetryWait
-        Monotonic time, sleeper and jitter for descriptor-pressure retries.
-    metrics : MetricsPort | None
-        Silent summary port; absent means native journal emission.
 
     Returns
     -------
@@ -134,7 +119,11 @@ def run(
         with observe_signals(summary.interrupted):
             attempt = AdmissionAttempt(heartbeat.clock() + unavailable, summary)
             request = functools.partial(_request_once, invocation, heartbeat, attempt)
-            exit_ = _retry_request(request, heartbeat, attempt, retry)
+            exit_ = (
+                request()
+                if invocation.lease_control is not None
+                else _retry_request(request, heartbeat, attempt, retry)
+            )
             summary.finish()
             return _reproduce(exit_)
     except KeyboardInterrupt:
@@ -202,7 +191,10 @@ def _send_compile_request(
         fd_targets=tuple(fds),
         label=heartbeat.label,
         cacheable=invocation.cacheable,
+        leased=invocation.lease_control is not None,
     )
+    if invocation.lease_control is not None:
+        fds.append(invocation.lease_control)
     frame = encode_request(request)
     remaining = attempt.deadline - heartbeat.clock()
     if remaining <= 0:
@@ -309,7 +301,13 @@ def _reply_or_restart(
         raise progress.restart(str(error)) from error
 
 
-def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> int:
+def _main(
+    argv: list[str],
+    *,
+    cacheable: bool,
+    exempt_queries: bool = False,
+    control: int | None = None,
+) -> int:
     """Run an adapter entry point.
 
     Returns
@@ -321,11 +319,12 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
         _stderr("build-limits: no compiler given")
         return USAGE_STATUS
     try:
-        # One effective environment serves all paths, so a launch under
-        # admission and either direct exec see the same compiler lookup.
         cwd = str(Path.cwd())
         env = toolchain_environment(argv, os.environ, cwd)
         if in_admitted_scope(env):
+            if control is not None:
+                _stderr("build-limits: nested lease handoff refused")
+                return FAILURE_STATUS
             os.execvpe(argv[0], argv, env)  # ruff: ignore[start-process-with-no-shell] - already admitted; become the compiler.
         if exempt_queries and is_toolchain_query(argv, env, cwd):
             heartbeat = Heartbeat(crate_label(argv), heartbeat_seconds(env))
@@ -333,11 +332,8 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
             compiler = compiler_argv(tuple(argv))
             os.execvpe(compiler[0], compiler, env)  # ruff: ignore[start-process-with-no-shell] - query is proven not to compile; become rustc directly.
         if cacheable:
-            # The supervisor wraps a concrete compiler, never a rustup proxy
-            # (ADR 014 D2); only the adapter can ask the proxy in the
-            # caller's own directory and environment.
             env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
-        return run(Invocation(argv, cacheable, env))
+        return run(Invocation(argv, cacheable and control is None, env, control))
     except (
         AdapterError,
         attributes.AttributeCaptureError,
@@ -354,27 +350,49 @@ def rustc_main() -> int:
     Returns
     -------
     int
-        The compiler's exit status.
+        Compiler exit status.
     """
-    _release_leases()
-    return _main(sys.argv[1:], cacheable=True, exempt_queries=True)
+    return _entry(rustdoc=False)
 
 
-def rustdoc_main() -> int:
-    """Run the ``RUSTDOC`` adapter.
+def _entry(*, rustdoc: bool) -> int:
+    """Prepare lease inheritance before resolving either compiler.
 
     Returns
     -------
     int
-        Rustdoc's exit status.
+        Adapter exit status.
     """
+    try:
+        control = take_control(os.environ)
+    except ValueError, OSError:
+        _stderr("build-limits: invalid resource lease offer")
+        return FAILURE_STATUS
     _release_leases()
+    if not rustdoc:
+        return _main(
+            sys.argv[1:],
+            cacheable=True,
+            exempt_queries=control is None,
+            control=control,
+        )
     try:
         real = resolve_rustdoc(os.environ, str(Path.cwd()))
     except RustdocError as error:
         _stderr(f"build-limits: {error}")
         return FAILURE_STATUS
-    return _main([real, *sys.argv[1:]], cacheable=False, exempt_queries=False)
+    return _main([real, *sys.argv[1:]], cacheable=False, control=control)
+
+
+def rustdoc_main() -> int:
+    """Run the rustdoc adapter.
+
+    Returns
+    -------
+    int
+        Compiler exit status.
+    """
+    return _entry(rustdoc=True)
 
 
 if __name__ == "__main__":

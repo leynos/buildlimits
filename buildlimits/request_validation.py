@@ -117,7 +117,7 @@ def prepare_compile(
         Validated attribute plan or bounded admission refusal. This query
         neither closes descriptors nor changes admission state.
     """
-    if received_count != len(request.fd_targets):
+    if received_count != len(request.fd_targets) + int(request.leased):
         return CompileRefusal("bad-request", "descriptor count mismatch")
     hard = context.current_limits["RLIMIT_NOFILE"][1]
     if hard != -1 and any(fd >= hard for fd in request.fd_targets):

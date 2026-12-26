@@ -159,6 +159,8 @@ def _compile_payload(**overrides: object) -> bytes:
         {"umask": True},
         {"rlimits": {"RLIMIT_NOFILE": [1]}},
         {"cacheable": "yes"},
+        {"type": "compile-lease-v1", "cacheable": True},
+        {"type": "compile-lease-v2", "cacheable": False},
     ],
 )
 def test_invalid_compile_fields_are_rejected(overrides: dict[str, object]) -> None:

@@ -98,6 +98,7 @@ class CompileRequest:
     fd_targets: tuple[int, ...]
     label: str
     cacheable: bool = True
+    leased: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -146,7 +147,7 @@ def encode_request(request: Request) -> bytes:
             payload = {"type": "recover"}
         case CompileRequest():
             payload = {
-                "type": "compile",
+                "type": "compile-lease-v1" if request.leased else "compile",
                 "argv": list(request.argv),
                 "cwd": request.cwd,
                 "env": request.env,
@@ -184,7 +185,7 @@ def decode_request(body: bytes) -> Request:
         return StatusRequest()
     if kind == "recover":
         return RecoverRequest()
-    if kind != "compile":
+    if not isinstance(kind, str) or kind not in {"compile", "compile-lease-v1"}:
         msg = f"unknown request type {kind!r}"
         raise ProtocolError(msg)
     return _checked(_compile_request(message))
@@ -221,6 +222,7 @@ def _compile_request(message: dict[str, object]) -> CompileRequest:
             ),
             label=wire.as_str(message["label"]),
             cacheable=wire.as_bool(message["cacheable"]),
+            leased=message["type"] == "compile-lease-v1",
         )
     except KeyError as error:
         msg = f"compile request lacks {error.args[0]!r}"
@@ -243,6 +245,9 @@ def _checked(request: CompileRequest) -> CompileRequest:
     """
     if not request.argv:
         msg = "compile request has an empty argument vector"
+        raise ProtocolError(msg)
+    if request.leased and request.cacheable:
+        msg = "lease custody requires a direct compiler"
         raise ProtocolError(msg)
     targets = request.fd_targets
     if len(set(targets)) != len(targets) or min(targets, default=0) < 0:

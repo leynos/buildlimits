@@ -295,7 +295,9 @@ def truncation_refusal(body: bytes | None, budget: int) -> Refused:
         return busy
     if not isinstance(request, CompileRequest):
         return busy
-    refusal = total_budget_refusal(len(request.fd_targets), budget)
+    refusal = total_budget_refusal(
+        len(request.fd_targets) + int(request.leased), budget
+    )
     return busy if refusal is None else Refused(refusal.reason, refusal.message)
 
 

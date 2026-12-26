@@ -1334,8 +1334,9 @@ mark those descriptors close-on-exec before they start anything. Without that,
 an `sccache` client that auto-starts its server would hand the lock to the
 daemon, which outlives the build, and the tree would stay protected from
 cleanup forever. Cargo and the launcher keep their own copies, so the lease
-still holds for as long as the build runs. The compiler started by an adapter
-does not see the descriptors either.
+still holds while either retains a copy. If every holder exits, surviving
+writers have no protection from this mechanism. The compiler started by an
+adapter does not see the descriptors either.
 
 Only the descriptors the variable names change, and only descriptors 3 and
 above. An entry that is not a decimal number in that range is ignored, and the
@@ -1347,6 +1348,17 @@ without a warning.
 The adapters then remove `RUST_CLEANUP_LEASE_FDS` from the environment they
 pass on, so a nested build cannot mistake a reused descriptor number for a
 lease.
+
+### Experimental resource lease handoff
+
+The [RFC 0004](rfcs/rfc-0004-resource-lease-handoff.md) trial requires a
+matched producer, cleaner, supervisor and adapter. Verify each revision before
+selecting `rust-cleanup-lease --lease-handoff v1 -- build-limits-rustc`
+followed by the compiler and arguments. Only directly invoked adapters and
+contained writers qualify. Never wrap Cargo itself in this mode. Older adapters
+can forward unknown rights. Mixed offers fail. Strict requests bypass caches,
+including detached cache services, and stop on failed acknowledgement. Drain
+all producer fences before rollback. Never remove a fence based on slot counts.
 
 ## Choose a cache backend
 

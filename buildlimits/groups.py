@@ -21,6 +21,7 @@ from buildlimits.effects import Exit
 from buildlimits.group_compose import compose_launch
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
+from buildlimits.lease_custody import confirm_custody
 from buildlimits.oom_rank import OomRanker, warning_ranker
 from buildlimits.request_collector import scope_unit
 from buildlimits.request_labels import NO_LABELS
@@ -175,9 +176,13 @@ class Groups:
             self.labels.discard(group_id)
             return None
         fds, entry.fds = entry.fds, []
-        close_all(fds)
         unit = scope_unit(group_id, self.process_id)
-        problem = self._place_in_scope(child, unit)
+        try:
+            problem = self._place_in_scope(child, unit)
+            if problem is None and entry.request.leased:
+                problem = confirm_custody(self.slice_dir / unit, fds[-1])
+        finally:
+            close_all(fds)
         if problem is not None:
             self.labels.discard(group_id)
             entry.exec_error = child.abandon()
@@ -341,7 +346,7 @@ class Groups:
             argv=command.argv,
             env=command.env,
             cwd=request.cwd,
-            received_fds=tuple(entry.fds),
+            received_fds=tuple(entry.fds[:-1] if request.leased else entry.fds),
             fd_targets=request.fd_targets,
             plan=entry.plan,
         )

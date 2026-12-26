@@ -273,9 +273,14 @@ def test_entry_points_hand_their_compiler_to_main(
     captured: dict[str, object] = {}
 
     def fake_main(
-        argv: list[str], *, cacheable: bool, exempt_queries: bool = False
+        argv: list[str],
+        *,
+        cacheable: bool,
+        exempt_queries: bool = False,
+        control: int | None = None,
     ) -> int:
         """Record the arguments _main received."""
+        assert control is None, "ordinary invocations have no lease channel"
         captured.update(argv=argv, cacheable=cacheable, exempt_queries=exempt_queries)
         return 7
 
