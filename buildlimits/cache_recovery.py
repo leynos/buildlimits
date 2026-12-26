@@ -92,7 +92,12 @@ class RecoveryInputs:
     cache_mode: str = dc.field(default="sccache", kw_only=True)
 
     def reading(
-        self, transaction: Transaction, now: float, drain_age: float
+        self,
+        transaction: Transaction,
+        now: float,
+        drain_age: float,
+        *,
+        counts: Counts | None = None,
     ) -> StarvationReading:
         """Read every input of the automatic trigger at one instant.
 
@@ -106,7 +111,7 @@ class RecoveryInputs:
             policy=transaction.policy,
             cooling=transaction.state.cooling,
             now=now,
-            counts=self.counts(),
+            counts=self.counts() if counts is None else counts,
             fault_kind=self.fault_kind(),
             zero_visible_roots=self.zero_visible_roots(),
             drain_age=drain_age,
@@ -183,7 +188,9 @@ class CacheRecovery:
         """Publish one immutable snapshot through the driver-owned cell."""
         self.transaction._state = state
 
-    def outlook(self, now: float) -> recovery_outlook.Outlook:
+    def outlook(
+        self, now: float, *, counts: Counts | None = None
+    ) -> recovery_outlook.Outlook:
         """Observe automatic recovery eligibility without advancing the machine.
 
         Returns
@@ -193,7 +200,9 @@ class CacheRecovery:
         """
         return recovery_outlook.project(
             self.state,
-            self.inputs.reading(self.transaction, now, self.drain_age.elapsed(now)),
+            self.inputs.reading(
+                self.transaction, now, self.drain_age.elapsed(now), counts=counts
+            ),
         )
 
     def describe(self, now: float) -> dict[str, object]:

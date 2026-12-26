@@ -128,3 +128,28 @@ def test_repeated_projection_is_independent(idle: status_snapshot.Snapshot) -> N
     fresh = status_snapshot.project(sample)
     assert fresh["cache_outcomes"] == {"counts": {"hit": 3}}, "no nested alias"
     assert "caching through sccache" in status_render.render(fresh), "cache enabled"
+
+
+def test_guard_observation_preserves_unknown_completeness(
+    idle: status_snapshot.Snapshot,
+) -> None:
+    """An empty or partial cached guard result does not claim complete coverage."""
+    for pids in ((), (4321,)):
+        cache = dc.replace(idle.cache, strays=pids, stray_source="last_guard_poll")
+        document = status_snapshot.project(dc.replace(idle, cache=cache))
+        assert document["stray_kache_processes"] == list(pids), "preserve observed PIDs"
+        assert document["stray_kache_observation_complete"] is False, "partial sample"
+        assert document["stray_kache_observation_source"] == "last_guard_poll", (
+            "retain provenance"
+        )
+
+
+def test_missing_guard_observation_is_unavailable(
+    idle: status_snapshot.Snapshot,
+) -> None:
+    """An empty initial cache observation is distinguished from a completed poll."""
+    cache = dc.replace(idle.cache, stray_source="unavailable")
+    document = status_snapshot.project(dc.replace(idle, cache=cache))
+    assert document["stray_kache_observation_source"] == "unavailable", "no poll yet"
+    strays = document["stray_kache_processes"]
+    assert isinstance(strays, list) and not strays, "no observed processes"
