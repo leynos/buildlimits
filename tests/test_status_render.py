@@ -151,3 +151,28 @@ def test_the_summary_reports_correlation_outcomes_and_omissions() -> None:
         "(1 without a key, 1 without a label time), 5 offered without a "
         "correlation pair, 7 offered repeating an attempt identity"
     ) in rendered, rendered
+
+
+@pytest.mark.parametrize(
+    ("source", "pids", "expected"),
+    [
+        ("unavailable", [], "kache guard observation unavailable"),
+        ("last_guard_poll", [], "incomplete and potentially stale"),
+        ("last_guard_poll", [4242], "incomplete and potentially stale"),
+    ],
+)
+def test_guard_uncertainty_is_visible(
+    source: str, pids: list[int], expected: str
+) -> None:
+    """An incomplete guard sample cannot establish current process coverage."""
+    state, _line = STATES["live-work-guidance"]
+    summary = render({
+        **state,
+        "stray_kache_processes": pids,
+        "stray_kache_observation_source": source,
+        "stray_kache_observation_complete": False,
+    })
+    assert expected in summary, "show uncertainty even without visible strays"
+    assert "no token covers it" not in summary, "avoid claims about current coverage"
+    if pids:
+        assert "4242" in summary, "retain the observed process identifier"
