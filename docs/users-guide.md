@@ -81,24 +81,65 @@ the maintenance procedures that need privileged access.
 
 ## Quick start
 
-With the pool present and the supervisor's user unit installed, point Cargo at
-the adapters in `~/.cargo/config.toml`:
+For a fresh, unmanaged Linux account, install the wheel with
+`uv tool install --python 3.14 /absolute/path/to/buildlimits.whl`, using the
+actual distribution filename. The wheel provides the commands. The following
+manual setup supplies the user units. It needs a running systemd user manager,
+cgroup v2 and a hard descriptor limit of at least 65,536. Check the manager
+limit with `systemctl --user show -p DefaultLimitNOFILE`.
+
+Use the default uv tool directory and check that
+`~/.local/bin/build-limits-supervisor` exists. Create
+`~/.config/buildlimits/supervisor.toml` with the two-slot local configuration in
+[Choosing a token pool](#choosing-a-token-pool). No Guildmaster service, group
+membership or device is needed. Leave existing managed units and configuration
+alone.
+
+In `~/.config/systemd/user/`, create `buildlimits.slice` and
+`buildlimits-compilers.slice`. Each needs only a `[Unit]` section with a
+`Description=` line naming the slice. In the same directory create
+`buildlimits-supervisor.service` with these contents.
+
+```ini
+[Unit]
+Description=Buildlimits compile admission
+Wants=buildlimits-compilers.slice
+After=buildlimits-compilers.slice
+
+[Service]
+Type=notify
+Slice=buildlimits.slice
+LimitNOFILE=65536:infinity
+ExecStart=%h/.local/bin/build-limits-supervisor --config %h/.config/buildlimits/supervisor.toml
+TimeoutStartSec=180
+TimeoutStopSec=infinity
+KillMode=mixed
+Restart=always
+RestartPreventExitStatus=2
+RestartSec=2
+UMask=0077
+
+[Install]
+WantedBy=default.target
+```
+
+Reload the manager, inspect the effective unit and start the supervisor.
+
+```bash
+systemctl --user daemon-reload
+systemctl --user cat buildlimits-supervisor.service
+systemctl --user enable --now buildlimits-supervisor.service
+build-limits-status --json
+```
+
+Check for `healthy` set to true, `pool_backend` set to `local`, a null `device`
+and capacity 2. Only then point Cargo at the adapters in
+`~/.cargo/config.toml`, preserving any unrelated settings.
 
 ```toml
 [build]
 rustc-wrapper = "build-limits-rustc"
 rustdoc = "build-limits-rustdoc"
-```
-
-Start the supervisor and confirm that it is healthy:
-
-```bash
-systemctl --user start buildlimits-supervisor.service
-build-limits-status
-```
-
-```plaintext
-capacity 2, held 0, healthy, caching through sccache, pool local (supervisor, enforced capacity)
 ```
 
 Any `cargo build`, `cargo test` or `cargo doc` now waits for a slot when the

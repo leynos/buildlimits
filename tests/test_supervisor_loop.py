@@ -354,3 +354,22 @@ def test_permission_failure_returns_grant(
     supervisor._pool_events()
     assert not supervisor.admission.healthy, "permission faults close admission"
     assert pool.returned == [b"grant"], "the delivered grant returns exactly once"
+
+
+@pytest.mark.parametrize("error_type", [OSError, ValueError])
+def test_persistent_observation_failure_returns_grant(
+    monkeypatch: pytest.MonkeyPatch, supervisor: Supervisor, error_type: type[Exception]
+) -> None:
+    """The shared clock can fail throughout health handling without losing a grant."""
+
+    def unavailable() -> float:
+        """Keep the observation source unavailable during the whole transition."""
+        raise error_type("clock unavailable")
+
+    supervisor.clock = unavailable
+    monkeypatch.setattr(supervisor.server, "clock", unavailable)
+    pool = FakePool(wake_fd=-1, scripted=[Token(b"grant")], outstanding=1)
+    supervisor.pool = typ.cast("TokenPool", pool)
+    supervisor._pool_events()
+    assert not supervisor.admission.healthy, "persistent clock faults close admission"
+    assert pool.returned == [b"grant"], "the unlaunched grant is returned once"

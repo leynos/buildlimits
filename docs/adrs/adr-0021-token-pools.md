@@ -19,7 +19,9 @@ recovery accounting, open either `local_pool.LocalPool` or `pool.TokenPool`.
 Both serve one outstanding request through a selector descriptor. Admission
 owns queueing and priority. The shell observes composition permission at
 delivery. An unavailable observation marks admission unhealthy so the grant
-returns through the ordinary late-grant transition.
+returns through the ordinary late-grant transition. Gauge sampling, including
+clock reads for effect timing and shutdown, must never prevent an ownership
+effect from running. A failed sample loses telemetry alone.
 
 Grant identities are opaque bytes. Only Guildmaster interprets a device byte.
 Local grants have fresh identities so returning a stale grant cannot restore
