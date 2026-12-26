@@ -74,6 +74,14 @@ class RecordingGroups:
         """Record a termination instead of signalling a scope."""
         self.terminate = self.terminated.append
 
+    def retry_termination(self, group_id: str) -> None:
+        """Recover only a termination for a known group."""
+        if group_id in self.running:
+            self.terminate(group_id)
+
+    def close_children(self) -> None:
+        """Leave the scripted groups untouched because they own no handles."""
+
     def advance(self, draining: object) -> list[str]:
         """Report no group as emptied."""
         del draining

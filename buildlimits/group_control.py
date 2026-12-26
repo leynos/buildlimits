@@ -1,0 +1,87 @@
+"""Capabilities used by placement, leader recovery and scope drain.
+
+Each consumer sees only the part of the Linux resource owner it needs.
+No protocol owns tokens or requires a child handle or a filesystem path.
+"""
+
+import enum
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from buildlimits.effects import Exit
+    from buildlimits.pending_request import Pending
+
+
+class Population(enum.Enum):
+    """Only EMPTY authorizes reporting an empty scope to admission."""
+
+    EMPTY = enum.auto()
+    POPULATED = enum.auto()
+    UNKNOWN = enum.auto()
+
+
+class Held(typ.Protocol):
+    """Opaque placement receipt with a bounded abandonment diagnostic."""
+
+    exec_error: str | None
+
+
+class Placement[Receipt: Held](typ.Protocol):
+    """A successful placement must be abandoned or released exactly once."""
+
+    def place(self, entry: Pending, group_id: str, *, cached: bool) -> Receipt | None:
+        """Hold the child until placement is verified, or clean up on failure."""
+        ...
+
+    def abandon_held(self, running: Receipt) -> None:
+        """Consume the held child when its requester disappears."""
+        ...
+
+    def release(self, running: Receipt) -> bool:
+        """Release after the reply, abandoning on failure."""
+        ...
+
+
+class Deadline(typ.Protocol):
+    """The escalation deadline lives on the original group record."""
+
+    group_id: str
+    kill_at: float | None
+
+
+class ScopeControl(typ.Protocol):
+    """Effects and observations for one pass over draining groups."""
+
+    def signal_scope(self, group_id: str, *, force: bool) -> None:
+        """Request graceful termination or escalate a due cancellation."""
+        ...
+
+    def population(self, group_id: str) -> Population:
+        """Return verified state or propagate the probe failure."""
+        ...
+
+
+class LeaderControl(typ.Protocol):
+    """Group operations required to recover lost admission effects."""
+
+    def reap(self) -> cabc.Iterable[tuple[Deadline, Exit]]:
+        """Consume each leader exit once, retaining its scope."""
+        ...
+
+    def retry_termination(self, group_id: str) -> None:
+        """Retry only if a group exists without an armed deadline."""
+        ...
+
+
+class DrainControl(typ.Protocol):
+    """Report the final observation before relinquishing scope resources."""
+
+    def advance(self, draining: cabc.Container[str]) -> list[str]:
+        """Report verified empty draining scopes only."""
+        ...
+
+    def remove(self, group_id: str) -> None:
+        """Close resources after the final observation."""
+        ...

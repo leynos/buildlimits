@@ -13,12 +13,12 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.admission import Admission, Effect
-    from buildlimits.groups import Groups
+    from buildlimits.group_control import DrainControl, LeaderControl
     from buildlimits.supervisor import Supervisor
 
 
 def reap_leaders(
-    groups: Groups,
+    groups: LeaderControl,
     admission: Admission,
     diagnose: cabc.Callable[[str], None],
     apply: cabc.Callable[[list[Effect]], None],
@@ -27,7 +27,7 @@ def reap_leaders(
 
     Parameters
     ----------
-    groups : Groups
+    groups : LeaderControl
         OS group ownership and leader wait statuses.
     admission : Admission
         Token owner receiving every observed exit.
@@ -59,12 +59,12 @@ def reap_leaders(
         raise failure
 
 
-def retry_termination(groups: Groups, admission: Admission) -> None:
+def retry_termination(groups: LeaderControl, admission: Admission) -> None:
     """Reconcile lost termination effects for cancelled or draining scopes.
 
     Parameters
     ----------
-    groups : Groups
+    groups : LeaderControl
         OS process groups and their escalation deadlines.
     admission : Admission
         Explicit cancellation and draining state. Ordinary running groups and
@@ -73,11 +73,8 @@ def retry_termination(groups: Groups, admission: Admission) -> None:
     for group in admission.groups.values():
         if group.state not in {GroupState.RUNNING, GroupState.DRAINING}:
             continue
-        running = groups.running.get(group.group_id)
-        if running is None or running.kill_at is not None:
-            continue
         if group.state is GroupState.DRAINING or group.cancelled:
-            groups.terminate(group.group_id)
+            groups.retry_termination(group.group_id)
 
 
 def empty_groups(supervisor: Supervisor) -> None:
@@ -92,7 +89,8 @@ def empty_groups(supervisor: Supervisor) -> None:
         for group in supervisor.admission.groups.values()
         if group.state is GroupState.DRAINING
     }
-    for group_id in supervisor.groups.advance(draining):
+    control: DrainControl = supervisor.groups
+    for group_id in control.advance(draining):
         group = supervisor.admission.groups[group_id]
         ending = supervisor_outcome_setup.GroupEnding(
             group_id,
@@ -100,6 +98,6 @@ def empty_groups(supervisor: Supervisor) -> None:
             is_clean=not group.may_orphan_server_work,
             evidence=supervisor.groups.labels.take(group_id, group.exit),
         )
-        supervisor.groups.remove(group_id)
+        control.remove(group_id)
         supervisor._apply(supervisor.admission.group_emptied(group_id))
         supervisor.outcomes.emptied(ending)

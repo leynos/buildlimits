@@ -9,6 +9,7 @@ import pytest
 from buildlimits import cgroups
 from buildlimits.admission import Group, GroupState
 from buildlimits.config import SupervisorConfig
+from buildlimits.group_scope import Scopes
 from buildlimits.groups import Running
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 
@@ -190,3 +191,45 @@ def test_empty_check_recovers_only_after_verified_empty_scope(
     assert "secret" not in str(metric_sink.records), (
         "probe error messages and causes never enter bounded fields"
     )
+
+
+def test_removed_scope_cannot_receive_a_late_signal(supervisor: Supervisor) -> None:
+    """Resolve the live registry at dispatch, even for an earlier control pass."""
+    groups = supervisor.groups
+    scopes = Scopes(groups.running, groups.drain_metrics)
+    groups.running.pop("g1")
+    with pytest.raises(KeyError, match="g1"):
+        scopes.signal_scope("g1", force=True)
+    with pytest.raises(KeyError, match="g1"):
+        scopes.population("g1")
+
+
+def test_retry_and_cleanup_share_the_original_owner(
+    supervisor: Supervisor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retry once before grace, then release the original child at shutdown."""
+    groups = supervisor.groups
+    signals: list[Path] = []
+    closed: list[str] = []
+
+    def terminate(path: Path, *, force: bool) -> None:
+        """Observe the ordinary signal without contacting Linux."""
+        assert not force, "a retry during grace cannot escalate"
+        signals.append(path)
+
+    class Child:
+        """Record shutdown cleanup on the registered child."""
+
+        @staticmethod
+        def close() -> None:
+            """Count close calls for this child."""
+            closed.append("g1")
+
+    running = groups.running["g1"]
+    running.child = typ.cast("HeldChild", Child())
+    monkeypatch.setattr(cgroups, "terminate", terminate)
+    groups.retry_termination("g1")
+    groups.retry_termination("g1")
+    assert signals == [running.scope_dir], "one retry arms the deadline"
+    groups.close_children()
+    assert closed == ["g1"], "one close per outstanding child"
