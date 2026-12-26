@@ -131,7 +131,7 @@ def _stray_lines(state: cabc.Mapping[str, object]) -> list[str]:
     Returns
     -------
     list[str]
-        One line when the guard reported a stray, otherwise none.
+        Guard uncertainty and any observed strays, or no lines when unguarded.
 
     Examples
     --------
@@ -143,6 +143,15 @@ def _stray_lines(state: cabc.Mapping[str, object]) -> list[str]:
     []
     """
     strays = state.get("stray_kache_processes")
+    source = state.get("stray_kache_observation_source")
+    if source == "unavailable":
+        return ["kache guard observation unavailable"]
+    if source == "last_guard_poll":
+        lines = ["last kache guard poll: incomplete and potentially stale"]
+        if strays:
+            observed = ", ".join(map(str, typ.cast("list[int]", strays)))
+            lines.append(f"observed outside admitted scopes at that poll: {observed}")
+        return lines
     if not strays:
         return []
     listed = ", ".join(str(pid) for pid in typ.cast("list[int]", strays))

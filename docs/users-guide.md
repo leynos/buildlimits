@@ -1432,9 +1432,15 @@ no daemon answers on the configured socket -- the build compiles directly with
 a notice on standard error and `direct_fallback` as its `cache_path`. Nothing
 is held up waiting for a daemon to appear.
 
-A `kache` or `kache-engine` process found outside every admitted scope is
-listed in `stray_kache_processes` in the status document, always present so
-that an empty list means "none found" rather than "not guarded". When the
+The status command uses the last guard poll instead of scanning for processes
+again. Before the first poll it reports that the observation is unavailable.
+Afterwards it warns that the reading may be incomplete or stale. Listed `kache`
+or `kache-engine` process IDs were outside admitted scopes at that poll. An
+empty list cannot rule out a stray process.
+
+The status document always includes `stray_kache_processes`. When the guard is
+enabled, `stray_kache_observation_source` is `unavailable` or
+`last_guard_poll`, and `stray_kache_observation_complete` is false. When the
 reading changes, the guard also writes a plain line to the journal, beginning
 `stray kache process outside admitted scopes:`. The guard reports; it never
 kills. In kache mode no such process ever holds a token, because no second
