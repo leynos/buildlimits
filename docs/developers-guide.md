@@ -623,18 +623,30 @@ mechanism. Its live query pipe uses the reserve in
 `descriptor_budget.DESCRIPTOR_RESERVE`.
 
 `config_mode_keys` holds the one configuration rule that depends on which keys
-the operator wrote rather than on the values the supervisor ended up with.
-`config.py` keeps the range checks over a finished configuration and sits at
-the module-size ceiling, so the written-key rule lives beside it and returns
-its message instead of raising. `foreign_key_error` first delegates the
-retention and recording checks to `config_retention.reject_written_keys`. It
-then looks at the cache mode: an unknown mode and `direct` yield no error here
-(the mode validator owns the unknown mode's message, and `direct` owns no keys
-to clash with). For `sccache` and `kache` it returns an error naming a written
-key that belongs to the other backend and the mode that key requires.
-`config.from_mapping` calls it before range validation and turns a message into
-a `ConfigError`. Add a setting that only one cache mode can use to `_MODE_KEYS`
-there, not to `config.py`.
+the operator wrote rather than on the values the supervisor ended up with. The
+rule returns its message to the settings policy. `foreign_key_error` first
+delegates the retention and recording checks to
+`config_retention.reject_written_keys`. It then looks at the cache mode: an
+unknown mode and `direct` yield no error here (the mode validator owns the
+unknown mode's message, and `direct` owns no keys to clash with). For `sccache`
+and `kache` it returns an error naming a written key that belongs to the other
+backend and the mode that key requires. `settings.from_mapping` calls it before
+range validation and turns a message into a `ConfigError`. Add backend-specific
+settings to `_MODE_KEYS` in `config_mode_keys`.
+
+`config.load` reads the optional TOML file. A missing file selects defaults.
+Read and decoding errors name the file. The compatibility constructor
+`config.SupervisorConfig` supplies the four host paths required by the frozen
+`settings.Settings` value. The socket override takes precedence over the
+runtime directory, which comes from `XDG_RUNTIME_DIR` or the user ID. Explicit
+file values take precedence over both.
+
+Pass the discovered defaults and parsed mapping to `settings.from_mapping`. It
+replaces only the written fields, keeping relative paths lexical.
+`settings.validate` checks the resulting value against the range and mode
+rules, including the caller's optional record header floor. Neither step reads
+the environment or opens files. Keep process control outside this policy by
+sharing only the score bounds and default in `oom_scores` with `oom_rank`.
 
 ## 5. Admission core
 
@@ -924,9 +936,9 @@ To add a backend:
 1. Add a row to `MODES` in `buildlimits.cache_modes`, which is the only place
    a mode string is read: it names the backend, says whether its work stays in
    the group's scope and whether it caches at all, and words what its absence
-   means. `buildlimits.config` derives the accepted modes from those rows, so a
-   mode present in one table and not the other cannot exist. Then add its keys
-   to `_MODE_KEYS` so that writing another backend's setting is an error.
+   means. `buildlimits.settings` derives the accepted modes from those rows, so
+   a mode present in one table and not the other cannot exist. Then add its
+   keys to `_MODE_KEYS` so that writing another backend's setting is an error.
 2. Write the adapter in its own module beside `sccache.py` and `kache.py`,
    implementing `CacheBackend` and, only if its work can outlive a group,
    `DetachedCacheBackend`.
