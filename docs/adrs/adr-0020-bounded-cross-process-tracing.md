@@ -81,11 +81,11 @@ before export. All integers use unsigned decimal notation except identifiers.
 
 Add optional `PARENT_SPAN_ID` within the same trace and at most one external
 link per span. A link requires all three of `LINK_ID`, `LINK_SPAN_ID` (same
-formats as the target) and `LINK_KIND` (`response`, `pool`, `held`, `retained`
-or `blocked`). Omit absent fields. Never include requester identifiers,
-arguments, environment values, paths, command output, raw errors, process
-identifiers, unit names, cache keys, arbitrary attributes or payloads. Use a
-constant journal message. Ignore ambient trace context and baggage.
+formats as the target) and `LINK_KIND` (`response`, `pool`, `held`, `retained`,
+`observed` or `blocked`). Omit absent fields. Never include requester
+identifiers, arguments, environment values, paths, command output, raw errors,
+process identifiers, unit names, cache keys, arbitrary attributes or payloads.
+Use a constant journal message. Ignore ambient trace context and baggage.
 
 ### Join rules
 
