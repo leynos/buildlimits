@@ -25,7 +25,9 @@ The supervisor serializes requests, drain observations and recovery ticks. An
 operator request applies the existing refusal rule. The automatic trigger uses
 the existing starvation predicate. Both take the hold upon opening. The driver
 renews the hold on every active tick, including backoff. A late cached grant
-blocks stop even after an earlier observation permitted it.
+blocks stop even after an earlier observation permitted it. Observations during
+backoff can interrupt an existing roots grace period without spending a retry.
+Only a due attempt can start a new grace period.
 
 A due tick selects at most one synchronous operation. The driver owns it until
 it returns an accepted, pending or failed result. No second poll can interleave
@@ -55,8 +57,25 @@ counters and clocks do not survive restart. No persistence format or status key
 changes. A future asynchronous driver would need explicit operation identities
 and cancellation reconciliation before allowing polls to overlap.
 
-The transaction model in RFC 0001 still maps one poll to one recovery step. Its
-phase vocabulary and ordering are unchanged. The model abstracts retry times
-and host failures. The replay tests check deterministic decisions, and the
-existing state-machine and systemd suites exercise retries, interruption and
-the actual manager boundary.
+## Replay and model boundaries
+
+Replay a request with the initial state, authorized trigger and monotonic
+opening time. For each tick supply the observed counts, drain age, root
+evidence and time, then the synchronous port results in call order. The policy
+plan describes a logical operation. To reproduce its individual host effects,
+replay the driver against scripted ports, as in
+`tests/test_recovery_feedback.py`. Compare both the ordered calls and the
+resulting immutable state. A successful clear permits start. A refused start
+spends one attempt. On retirement below the retry limit the driver then
+rewrites the barrier. A failed rewrite spends a second attempt and replaces the
+diagnostic. A successful rewrite retains the original start fault.
+
+The RFC 0001 transaction model checks ledger ownership and phase order. Its
+accounting step abstracts the service observation because the ledger cannot
+represent detached service activity after its last token returns. The phase
+inventory therefore cannot prove that a queued stop has completed. Check this
+separate backend contract at the driver boundary with
+`test_queued_stop_with_no_retained_tokens_still_needs_proof`. A live service
+with zero retained tokens must stay in accounting with its barrier intact. Only
+an integer zero from the stopped-and-empty probe authorizes restart. Missing,
+malformed and non-zero responses incur backoff.

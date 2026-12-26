@@ -201,6 +201,7 @@ class CacheRecovery:
         )
         if self.state.phase == "accounting" and now >= self.state.next_action:
             self.drain_age.record(reading.counts.server_drain, now=now)
+        self.transaction.state = plan.state
         if plan.refusal:
             self._apply(plan, policy_core.Failed(plan.refusal), now)
         elif plan.operation is not None:
@@ -278,7 +279,7 @@ class CacheRecovery:
                 case "stop":
                     self.request_stop()
                 case "account":
-                    self.cache.accounted_drain()
+                    return policy_core.accounting_result(self.cache.accounted_drain())
                 case "restart" | "retire":
                     return self._restart()
         except (LiveCacheWorkError, StoppedPopulatedCacheError) as error:
