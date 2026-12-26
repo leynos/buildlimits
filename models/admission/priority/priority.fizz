@@ -13,7 +13,7 @@
 #
 # The cache is absent on purpose. Priority changes only which request takes a
 # token, and composition is decided at the arrival by `cached` and
-# `cache_allowed()`, which the coupling half already transcribes. Group endings
+# `cache_permitted`, which the coupling half already transcribes. Group endings
 # are collapsed into one action: the draining and server-drain accounting that
 # follows a leader's exit is the coupling and transaction halves' subject.
 #

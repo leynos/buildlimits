@@ -7,9 +7,11 @@ then cache order. A failed check propagates through the existing drain loop.
 import typing as typ
 
 from buildlimits import kache_guard
+from buildlimits.pool_port import PoolFailure, Token
+from buildlimits.server_watch import ServerWatch
 
 if typ.TYPE_CHECKING:
-    from buildlimits.pool import TokenPool
+    from buildlimits.pool_port import PoolEvent, PoolPort
     from buildlimits.supervisor import Supervisor
 
 SERVER_POLL_SECONDS = 1.0
@@ -50,7 +52,7 @@ def _poll_pool(supervisor: Supervisor, now: float) -> None:
     if now < supervisor._next_health_poll:
         return
     supervisor._next_health_poll = now + HEALTH_POLL_SECONDS
-    pool: TokenPool | None = supervisor.pool
+    pool: PoolPort | None = supervisor.pool
     if pool is not None and not pool.is_same_device():
         if supervisor.admission.healthy:
             supervisor._metric("pool_failure", operation="device")
@@ -68,3 +70,26 @@ def _poll_cache(supervisor: Supervisor, now: float) -> None:
         supervisor._next_cache_poll = now + CACHE_POLL_SECONDS
         supervisor.server.refresh_cache_mode()
         kache_guard.refresh_guard(supervisor.groups)
+
+
+def deliver(supervisor: Supervisor, token: bytes) -> None:
+    """Sample permission before dequeueing, preserving ownership on failure."""
+    try:
+        permitted = ServerWatch.cache_allowed(supervisor.server)
+    except OSError, RuntimeError:
+        supervisor._unhealthy("cache permission observation failed")
+        permitted = False
+    supervisor._apply(
+        supervisor.admission.token_arrived(token, cache_permitted=permitted)
+    )
+
+
+def pool_events(supervisor: Supervisor, events: list[PoolEvent]) -> None:
+    """Feed tokens and pool failures into admission."""
+    for event in events:
+        match event:
+            case Token(value=value):
+                deliver(supervisor, value)
+            case PoolFailure(reason=reason):
+                supervisor._metric("pool_failure", operation="read")
+                supervisor._unhealthy(reason)

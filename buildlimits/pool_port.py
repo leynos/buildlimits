@@ -1,0 +1,62 @@
+"""The application contract for selector-driven capacity grants."""
+
+import dataclasses as dc
+import typing as typ
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Token:
+    """A token read from the pool.
+
+    Attributes
+    ----------
+    value : bytes
+        Opaque grant identity, returned unchanged.
+    """
+
+    value: bytes
+
+
+@dc.dataclass(frozen=True, slots=True)
+class PoolFailure:
+    """The pool can no longer be used.
+
+    Attributes
+    ----------
+    reason : str
+        A human-readable description.
+    """
+
+    reason: str
+
+
+type PoolEvent = Token | PoolFailure
+
+
+class PoolPort(typ.Protocol):
+    """One outstanding demand, one event and one return per grant."""
+
+    @property
+    def wake_fd(self) -> int:
+        """Expose the readable end registered with the selector."""
+        ...
+
+    def request(self) -> None:
+        """Request one grant without blocking the loop."""
+        ...
+
+    def events(self) -> list[PoolEvent]:
+        """Collect outstanding grants or terminal errors."""
+        ...
+
+    def give_back(self, token: bytes) -> None:
+        """Return the unchanged identity or raise OSError."""
+        ...
+
+    def is_same_device(self) -> bool:
+        """Report whether the original budget remains valid."""
+        ...
+
+    def close(self) -> None:
+        """Finish ownership once accounting permits shutdown."""
+        ...
