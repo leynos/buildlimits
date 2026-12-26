@@ -61,11 +61,14 @@ def _leaks(graph: dict[str, set[str]], root: str, forbidden: set[str]) -> set[st
         if module in seen:
             continue
         seen.add(module)
-        for target in graph[module]:
-            if target in forbidden or target.partition(".")[0] in _HOST:
-                leaks.add(target)
-            elif target in graph:
-                pending.append(target)
+        targets = graph[module]
+        boundaries = {
+            target
+            for target in targets
+            if target in forbidden or target.partition(".")[0] in _HOST
+        }
+        leaks.update(boundaries)
+        pending.extend((targets - boundaries) & graph.keys())
     return leaks
 
 
