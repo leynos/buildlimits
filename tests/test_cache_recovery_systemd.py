@@ -200,3 +200,30 @@ def _barrier_blocks_start(recovery_world: RecoveryWorld) -> None:
             sort_keys=True,
         )
     )
+
+
+def test_waiting_owner_cannot_absorb_an_orphan(recovery_world: RecoveryWorld) -> None:
+    """A second client owns no compiler while blocked on its jobserver."""
+    harness = recovery_world.harness
+    harness.start()
+    _blocking_build(recovery_world)
+    _release_slot(recovery_world)
+    _killed_while_running(recovery_world)
+    assert wait_for(lambda: harness.status()["admission"]["server_drain"] == 1), (
+        harness.journal()
+    )
+
+    second = recovery_world.start_waiting_build("sleep 300")
+    # The waiting marker proves acceptance before spawn. A synchronous status
+    # round trip lets the supervisor observe one running owner and one tree.
+    assert harness.server_children() == 1, harness.journal()
+    assert harness.status()["held"] == 2, harness.journal()
+    recovery_world.release_jobserver(1)
+    assert wait_for(lambda: harness.server_children() == 2), harness.journal()
+    recovery_world.cancelled.append(second)
+    kill_group(second)
+    assert second.wait(timeout=30) == -9, "the second client was cancelled"
+    assert wait_for(lambda: harness.status()["admission"]["server_drain"] == 2), (
+        harness.journal()
+    )
+    assert harness.free_tokens() == 0, "both visible orphans need cover"
