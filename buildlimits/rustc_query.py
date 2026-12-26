@@ -29,8 +29,12 @@ import typing as typ
 from pathlib import Path
 
 from buildlimits.compiler_argv import compiler_argv
-from buildlimits.rustc_query_grammar import is_query
-from buildlimits.rustc_query_workspace import is_workspace_query
+from buildlimits.rustc_query_workspace import (
+    WrapperIdentity,
+    is_normalized_query,
+    workspace_driver,
+)
+from buildlimits.toolchain_env import locate_executable
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -69,9 +73,45 @@ def is_toolchain_query(
     if not normalized:
         return False
 
-    if Path(normalized[0]).name == "rustc":
-        return is_query(normalized[1:], has_driver=False)
-    return is_workspace_query(normalized, env, cwd)
+    driver = workspace_driver(normalized)
+    identity = _observe_identity(driver, env, cwd)
+    return is_normalized_query(normalized, env, identity)
+
+
+def _observe_identity(
+    driver: str | None, env: cabc.Mapping[str, str], cwd: str
+) -> WrapperIdentity:
+    """Compare one candidate with Cargo's wrapper in this invocation only.
+
+    Returns
+    -------
+    WrapperIdentity
+        An empty or unresolvable setting counts as unverified.
+
+    Examples
+    --------
+    >>> _observe_identity("clippy-driver", {}, "/").name
+    'NOT_CONFIGURED'
+    """
+    if "RUSTC_WORKSPACE_WRAPPER" not in env:
+        return WrapperIdentity.NOT_CONFIGURED
+    if driver is None:
+        return WrapperIdentity.UNVERIFIED
+
+    configured = env["RUSTC_WORKSPACE_WRAPPER"]
+    if not isinstance(configured, str) or not configured:
+        return WrapperIdentity.UNVERIFIED
+    try:
+        actual_path = locate_executable(driver, env, cwd)
+        configured_path = locate_executable(configured, env, cwd)
+        matches = (
+            actual_path is not None
+            and configured_path is not None
+            and Path(actual_path).samefile(configured_path)
+        )
+    except OSError, TypeError, ValueError:
+        return WrapperIdentity.UNVERIFIED
+    return WrapperIdentity.VERIFIED if matches else WrapperIdentity.UNVERIFIED
 
 
 def _normalized_argv(argv: cabc.Sequence[str | bytes]) -> tuple[str, ...] | None:
