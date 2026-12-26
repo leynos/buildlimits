@@ -1,4 +1,4 @@
-"""Label kache requests from kache's own event log (ADR 014 D8).
+"""Label kache requests from kache's own event log (ADR 014 D9).
 
 Unlike sccache, kache runs the compiler in the client's own scope and makes no
 call at all on a hit, so a compiler shim proves nothing about it (and a shim
@@ -87,10 +87,15 @@ class KacheLabels:
         self.evidence: dict[str, int] = self._tail.counts
 
     def start(self) -> None:
-        """The event tail already starts at the end of the existing log."""
+        """Keep the tail initialized at the end of the existing log."""
 
     def compose_and_reserve(
-        self, argv: cabc.Sequence[str], env: cabc.Mapping[str,str], group_id: str | None, cwd: str, /
+        self,
+        argv: cabc.Sequence[str],
+        env: cabc.Mapping[str, str],
+        group_id: str | None,
+        cwd: str,
+        /,
     ) -> ComposedLaunch:
         """Remember one kache request and leave its composition untouched.
 

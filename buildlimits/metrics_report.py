@@ -31,13 +31,8 @@ def counts_by(records: cabc.Sequence[Record], field: str) -> dict[str, int]:
     dict[str, int]
         Sorted counts for present tokens.
     """
-    return dict(
-        sorted(
-            collections.Counter(
-                record.fields[field] for record in records if field in record.fields
-            ).items()
-        )
-    )
+    tokens = (record.fields[field] for record in records if field in record.fields)
+    return dict(sorted(collections.Counter(tokens).items()))
 
 
 def percentiles(values: cabc.Sequence[float]) -> dict[str, float | int | None]:

@@ -11,13 +11,26 @@ import typing as typ
 
 import pytest
 from harness_units import manager_env
-from systemd_harness import Harness, HarnessOptions, KacheSettings, kill_group, wait_for
+from systemd_harness import (
+    Harness,
+    HarnessOptions,
+    KacheSettings,
+    kill_group,
+    systemd_user_marks,
+    wait_for,
+)
 
 from buildlimits.outcome_record_format import OutcomeRecord, StoreRecord, WindowSummary
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
+
+
+LABEL_SYSTEMD_MARKS = (
+    *systemd_user_marks("needs a systemd user manager and busctl"),
+    pytest.mark.timeout(180),
+)
 
 
 def replay_report(

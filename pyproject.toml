@@ -2429,8 +2429,9 @@ members = [
     "buildlimits/cache_backend.py::CacheBackend",
     "buildlimits/cache_backend.py::DetachedCacheBackend",
     "buildlimits/outcome_ports.py::OutcomeStorePort",
+    "buildlimits/request_labels.py::LabelSource",
 ]
-reason = "Three independent ports whose method shapes coincide: CacheBackend serves composition of an admitted group, DetachedCacheBackend adds the managed cache's lifecycle, and OutcomeStorePort serves the asynchronous outcome writer. Each names its own operations, and merging them would couple admission-side ports to a diagnostic store."
+reason = "Four independent ports whose method shapes coincide: CacheBackend serves composition of an admitted group, DetachedCacheBackend adds the managed cache's lifecycle, LabelSource gathers per-request evidence, and OutcomeStorePort serves the asynchronous outcome writer. Each names its own operations, and merging them would couple admission-side ports to a diagnostic store."
 
 [[tool.duplication_gate.allow]]
 members = [
@@ -2980,6 +2981,9 @@ reason = "Both clock suites draw the same fixtures from the shared outcome_clock
 [[tool.duplication_gate.allow]]
 members = ["tests/test_cache_recovery_abandon.py", "tests/test_recovery_stale_hold_priority.py"]
 reason = "Matching import lists: each module names the recovery test helpers it uses, and sharing them through a re-export module would hide each module's real dependencies."
+[[tool.duplication_gate.allow]]
+members = ["buildlimits/metrics_schema.py", "buildlimits/outcome_record_format.py"]
+reason = "ADR 014 adds three kache reasons to the frozen metrics vocabulary and the domain Literal mirrored through outcome_record_format. The record codec already imports the shared validation set. The data-only metrics catalogue cannot import domain types."
 [[tool.duplication_gate.unit]]
 unit = "buildlimits/outcome_archive_verify.py"
 reason = "Both spans are the same min/max update: one counts a source as it scans, the other writes a trimmed archive. They live in one module because they are the read and write halves of the same verification contract, and collecting the update behind a helper would add a call per row to the bounded-memory loop."

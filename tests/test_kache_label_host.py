@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 from kache_host import _private_daemon, kache_host_marks
-from request_helpers import launch_pending
+from request_helpers import compose_spec, launch_pending
 from supervisor_helpers import _empty_runner
 from test_kache_real_binary import _argv, _compile, _installation
 
@@ -63,7 +63,7 @@ class _Deployment:
         out.mkdir()
         entry = launch_pending(_argv(self.source, out, name), self.environment)
         entry.group_id = group
-        return self.supervisor.groups.launch_spec(entry, cached=True)
+        return compose_spec(self.supervisor.groups, entry, cached=True)
 
     def run(self, spec: LaunchSpec) -> subprocess.CompletedProcess[str]:
         """Run one composed request to completion."""

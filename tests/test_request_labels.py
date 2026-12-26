@@ -304,3 +304,17 @@ def test_a_label_sources_fallbacks_cannot_be_written_through(tmp_path: Path) -> 
     assert dict(view) == {"compiler_unsupported": 1}, "the view stays live"
     with pytest.raises(TypeError):
         view["compiler_unsupported"] = 0
+
+
+def test_no_labels_preserves_the_request_without_creating_evidence() -> None:
+    """A disabled recorder leaves every compiler and its environment alone."""
+    argv = ("rustc", "--crate-name", "fixture")
+    env = {"KACHE_RUNTIME_DIR": "/custom"}
+    NO_LABELS.start()
+
+    plan = NO_LABELS.compose_and_reserve(argv, env, "g1", "/")
+
+    assert (plan.argv, plan.env) == (argv, env), "keep the launch intact"
+    assert not plan.is_labelled, "no source will provide evidence"
+    assert NO_LABELS.take("g1", Exit(code=0)) is None, "no synthetic evidence"
+    assert not NO_LABELS.evidence, "disabled recording has no event counts"

@@ -1,4 +1,4 @@
-"""Tail kache's ``events.jsonl`` within fixed bounds (ADR 014 D8).
+"""Tail kache's ``events.jsonl`` within fixed bounds (ADR 014 D9).
 
 kache appends one JSON object per request to ``<runtime dir>/events.jsonl``.
 This module reads that log incrementally and keeps a bounded buffer of what it

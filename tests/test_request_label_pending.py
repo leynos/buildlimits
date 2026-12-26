@@ -31,6 +31,7 @@ class _SpySource:
     """A label source that records each composition and answers a fixed launch."""
 
     fallbacks: typ.ClassVar[dict[str, int]] = {}
+    evidence: typ.ClassVar[dict[str, int]] = {}
 
     def __init__(self, answer: ComposedLaunch) -> None:
         """Answer every composition with ``answer`` and start with no calls."""

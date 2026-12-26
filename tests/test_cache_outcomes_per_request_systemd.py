@@ -1,21 +1,17 @@
 """Real-user-manager evidence for per-request cache-outcome labels (ADR 014)."""
 
-import pytest
-from cache_outcome_systemd_support import (  # ruff: ignore[typing-only-third-party-import] - pytest-bdd resolves step annotations at run time.
+from cache_outcome_systemd_support import (
+    LABEL_SYSTEMD_MARKS,
     OutcomeWorld,
 )
 from pytest_bdd import parsers, scenarios, then, when
-from systemd_harness import systemd_user_marks
 
 pytest_plugins = [
     "cache_outcome_systemd_support",
     "steps.cache_outcome_common_systemd_steps",
 ]
 
-pytestmark = [
-    *systemd_user_marks("needs a systemd user manager and busctl"),
-    pytest.mark.timeout(180),
-]
+pytestmark = list(LABEL_SYSTEMD_MARKS)
 
 scenarios("features/cache_outcomes_per_request_on_systemd.feature")
 

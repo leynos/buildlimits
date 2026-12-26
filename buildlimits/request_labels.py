@@ -31,7 +31,7 @@ class LabelSource(typ.Protocol):
     @property
     def evidence(self) -> cabc.Mapping[str, int]:
         """Evidence channel counts, empty for shim sources."""
-        return types.MappingProxyType({})
+        ...
 
     @property
     def fallbacks(self) -> cabc.Mapping[str, int]:
@@ -46,7 +46,7 @@ class LabelSource(typ.Protocol):
         cwd: str,
         /,
     ) -> ComposedLaunch:
-        """Compose one cached request, installing its shim and reserving its marker.
+        """Compose one cached request and reserve the source's evidence.
 
         The result says whether the request is labelled; the caller records
         that on its own state.
@@ -62,9 +62,9 @@ class LabelSource(typ.Protocol):
         ...
 
     def take(self, group_id: str, exit_: Exit | None, /) -> AnyEvidence | None:
-        """Read one group's evidence and remove its marker, or ``None``.
+        """Take the group's evidence once, or return ``None``.
 
-        The marker is deleted, so the evidence can be taken once.
+        Shim sources delete the marker. Event sources consume the match.
         """
         ...
 

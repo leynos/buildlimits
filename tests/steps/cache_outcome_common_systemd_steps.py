@@ -26,6 +26,9 @@ class OutcomeWorldPort(typ.Protocol):
 
 
 @given(
+    'an isolated supervisor with cache_outcomes "record" composing builds with kache'
+)
+@given(
     'an isolated supervisor with cache_outcomes "record" and a scripted fake sccache'
 )
 def recording_supervisor(outcome_world: OutcomeWorldPort) -> None:

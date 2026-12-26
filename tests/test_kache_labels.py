@@ -51,13 +51,16 @@ class _World:
         self.now = _BASE
         self.log = tmp_path / "events.jsonl"
         self.labels = KacheLabels(self.log, clock=lambda: self.now, slack=1.0)
+        self.labels.start()
 
     def admit(
         self, group: str, out: str, *, name: str = "fixture", cwd: str = "/work"
     ) -> Pending:
         """Plan one request and return its entry."""
         entry = _entry(group, out, name, cwd)
-        self.labels.compose_and_reserve(entry.request.argv,entry.request.env,entry.group_id,entry.request.cwd)
+        self.labels.compose_and_reserve(
+            entry.request.argv, entry.request.env, entry.group_id, entry.request.cwd
+        )
         return entry
 
     def write(
@@ -97,7 +100,9 @@ def test_a_kache_request_is_composed_unchanged_and_marked_labelled(
     """No shim: kache's compiler key and argv are the operator's own."""
     world = _World(tmp_path)
     entry = _entry("g1", "/out/1", "fixture", "/work")
-    plan: ComposedLaunch = world.labels.compose_and_reserve(entry.request.argv,entry.request.env,entry.group_id,entry.request.cwd)
+    plan: ComposedLaunch = world.labels.compose_and_reserve(
+        entry.request.argv, entry.request.env, entry.group_id, entry.request.cwd
+    )
     assert plan.argv == tuple(entry.request.argv), "the argv is not rewritten"
     assert plan.env == dict(entry.request.env), "the environment is not rewritten"
     assert plan.is_labelled, "the plan is labelled"
@@ -208,7 +213,9 @@ def test_a_request_that_cannot_be_joined_is_left_to_the_window(
     world = _World(tmp_path)
     entry = launch_pending(argv, env=env)
     entry.group_id = "g1"
-    plan = world.labels.compose_and_reserve(argv,entry.request.env,entry.group_id,entry.request.cwd)
+    plan = world.labels.compose_and_reserve(
+        argv, entry.request.env, entry.group_id, entry.request.cwd
+    )
     assert (plan.is_labelled, entry.is_request_labelled) == (False, False), (
         "the request is left to the counter window"
     )

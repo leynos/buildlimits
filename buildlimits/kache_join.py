@@ -1,4 +1,4 @@
-"""Join admitted kache requests to kache's own event log (ADR 014 D8).
+"""Join admitted kache requests to kache's own event log (ADR 014 D9).
 
 kache publishes one event per request in ``events.jsonl`` but gives a hit no
 identity of its own: the event names a crate and a time, nothing that ties it

@@ -136,7 +136,7 @@ class OutcomeShell:
         )
         self._counters = outcome_shell_stats.OutcomeCounters(
             label_fallbacks=dependencies.labels.fallbacks,
-            label_evidence=dependencies.labels.evidence
+            label_evidence=dependencies.labels.evidence,
         )
         self._next_gate_at = 0.0
         self._disabled = False
@@ -267,7 +267,7 @@ class OutcomeShell:
                 self._recorder.state.progress, now, self._next_gate_at
             ):
                 self._open_gate(now)
-        self._telemetry.evidence(self._supervisor.groups.labels.evidence)
+        self._telemetry.evidence(self._counters.label_evidence)
         self._telemetry.flush(now)
 
     def _advance_helper(self, now: float) -> None:
@@ -388,7 +388,7 @@ class OutcomeShell:
     def _close_resources(self, timeout: float) -> None:
         """Publish the last reading summary, then release owned resources."""
         with contextlib.suppress(Exception):
-            self._telemetry.evidence(self._supervisor.groups.labels.evidence)
+            self._telemetry.evidence(self._counters.label_evidence)
             self._telemetry.flush(self._supervisor.clock(), force=True)
         self._resources.close(timeout)
         self._closed = True

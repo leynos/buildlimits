@@ -1,16 +1,12 @@
-"""Real-user-manager evidence for kache per-request outcome labels (ADR 014 D8)."""
+"""Real-user-manager evidence for kache per-request outcome labels (ADR 014 D9)."""
 
 import collections.abc as cabc
 
 import pytest
-from cache_outcome_systemd_support import OutcomeWorld
-from pytest_bdd import given, parsers, scenarios, then, when
-from systemd_harness import systemd_user_marks
+from cache_outcome_systemd_support import LABEL_SYSTEMD_MARKS, OutcomeWorld
+from pytest_bdd import parsers, scenarios, then, when
 
-pytestmark = [
-    *systemd_user_marks("needs a systemd user manager and busctl"),
-    pytest.mark.timeout(180),
-]
+pytestmark = list(LABEL_SYSTEMD_MARKS)
 
 pytest_plugins = ["steps.cache_outcome_common_systemd_steps"]
 
@@ -25,14 +21,6 @@ def outcome_world() -> cabc.Iterator[OutcomeWorld]:
         yield world
     finally:
         world.close()
-
-
-@given(
-    'an isolated supervisor with cache_outcomes "record" composing builds with kache'
-)
-def _supervisor(outcome_world: OutcomeWorld) -> None:
-    """Start recording for this scenario's isolated kache supervisor."""
-    outcome_world.start()
 
 
 def _run(outcome_world: OutcomeWorld, result: str, count: int) -> None:
@@ -100,5 +88,5 @@ def _withheld(outcome_world: OutcomeWorld, reason: str) -> None:
 @then(parsers.parse("build-limits-status counts {count:d} kache log events"))
 def _status_evidence(outcome_world: OutcomeWorld, count: int) -> None:
     """Check the status exposes how many events the tail read."""
-    section = outcome_world.harness.status()["cache_outcomes"]
-    assert section["label_evidence"]["events"] == count, section
+    evidence = outcome_world.harness.status()["cache_outcomes"]["label_evidence"]
+    assert evidence["events"] == count, evidence
