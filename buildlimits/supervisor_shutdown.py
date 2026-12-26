@@ -79,7 +79,8 @@ def graceful_stop(supervisor: Supervisor) -> None:
         return
     supervisor._stopping = True
     supervisor_stop_report.begin(supervisor)
-    log(_GRACEFUL_STOP)
+    with contextlib.suppress(OSError):
+        log(_GRACEFUL_STOP)
     notify_status(_STATUS)
     supervisor._metric("health_changed", health="restarting")
     supervisor._apply(supervisor.admission.begin_closing())
