@@ -1,0 +1,17 @@
+[Unit]
+Description=Buildlimits managed sccache server
+After=buildlimits-supervisor.service
+ConditionPathExists=!%t/buildlimits/cache-recovery
+
+[Service]
+Slice=buildlimits.slice
+Environment=SCCACHE_SERVER_UDS=%t/buildlimits/sccache.sock
+Environment=SCCACHE_NO_DAEMON=1
+Environment=SCCACHE_START_SERVER=1
+Environment=SCCACHE_IDLE_TIMEOUT=0
+ExecStartPre=/usr/bin/mkdir -p -m 0700 %t/buildlimits
+ExecStartPre=/usr/bin/rm -f %t/buildlimits/sccache.sock
+ExecStart=$server
+Restart=always
+RestartSec=2
+UMask=0077

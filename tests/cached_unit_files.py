@@ -10,6 +10,9 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed fixture 
 import sys
 import typing as typ
 from pathlib import Path
+from string import Template
+
+from buildlimits import setup_cli
 
 if typ.TYPE_CHECKING:
     from systemd_harness import Harness
@@ -71,14 +74,20 @@ def supervisor_unit_text(
     str
         The unit file text.
     """
-    return (
-        f"[Unit]\nDescription=Isolated admission supervisor\n"
-        f"Wants={sccache_unit}\nBefore={sccache_unit}\n"
-        f"[Service]\nKillMode=mixed\nType=notify\nNotifyAccess=main\nSlice={parent_slice}\n"
-        f"Restart=always\nRestartPreventExitStatus=2\nRestartSec=1\n"
-        f"TimeoutStartSec=30\nTimeoutStopSec=infinity\n"
-        f"ExecStart={exec_start}\n{limits}"
+    asset = (
+        Path(setup_cli.__file__).with_name("units") / "buildlimits-supervisor.service"
     )
+    text = asset.read_text(encoding="utf-8")
+    # The fixture wrapper supplies its own config and owns the test slice.
+    return Template(
+        text
+        .replace("buildlimits-compilers.slice ", "")
+        .replace("After=buildlimits-compilers.slice", "")
+        .replace("buildlimits.slice", parent_slice)
+        .replace("TimeoutStartSec=180", "TimeoutStartSec=30")
+        .replace(" --config $config", "")
+        .replace("[Install]", limits + "[Install]")
+    ).substitute(cache_unit=sccache_unit, supervisor=exec_start)
 
 
 def cache_unit_text(
@@ -100,18 +109,16 @@ def cache_unit_text(
     str
         The unit file text.
     """
-    socket_path = _exec_path(runtime / "sccache.sock")
-    return (
-        f"[Unit]\nDescription=Isolated managed cache\nAfter={supervisor_unit}\n"
-        # Mirrors the role template's restart barrier, so the fixture unit
-        # refuses to start while a recovery transaction is in flight.
-        f"ConditionPathExists=!{runtime / 'cache-recovery'}\n"
-        f"[Service]\nSlice={parent_slice}\nRestart=no\n"
-        # Mirrors the role template's own pre-start, so a restart under a
-        # recovery transaction can rebind rather than fail on a stale socket.
-        f"ExecStartPre=/usr/bin/rm -f {socket_path}\n"
-        f"ExecStart={exec_start}\n"
-    )
+    asset = Path(setup_cli.__file__).with_name("units") / "buildlimits-sccache.service"
+    text = asset.read_text(encoding="utf-8")
+    # The fake server must remain stopped after an intentional failure.
+    return Template(
+        text
+        .replace("buildlimits-supervisor.service", supervisor_unit)
+        .replace("buildlimits.slice", parent_slice)
+        .replace("%t/buildlimits", str(runtime))
+        .replace("Restart=always", "Restart=no")
+    ).substitute(server=exec_start)
 
 
 class CachedUnits:

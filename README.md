@@ -30,16 +30,23 @@ ______________________________________________________________________
 
 ### Installation
 
-buildlimits needs Python 3.14 and a systemd user manager. Select
-`pool_backend = "local"` in new configuration files. See the
+For a standalone installation use Linux with cgroup v2, a systemd user manager,
+and Python 3.14. Start with two local slots and direct compilation. Check the
+preview and existing Cargo hooks before switching wrappers. See the
 [pool migration guide](docs/users-guide.md#choosing-a-token-pool) before
-upgrading existing installations. A cache backend is optional: `sccache` is the
-default and needs its user unit; `kache` needs a daemon the operator runs
-separately; `direct` needs neither.
+upgrading existing installations.
 
 ```bash
 uv tool install --python 3.14 git+https://github.com/leynos/buildlimits
+build-limits-setup --render
+build-limits-setup --apply
+systemctl --user daemon-reload
+systemctl --user enable --now buildlimits-supervisor.service
+build-limits-status
 ```
+
+See the [standalone instructions](docs/users-guide.md#quick-start) for optional
+caches, Guildmaster, migration, and safe removal.
 
 On managed hosts, the `devhost.buildlimits` collection in
 [dev-env-rocky](https://github.com/leynos/dev-env-rocky) provisions the pool,
@@ -57,11 +64,9 @@ rustc-wrapper = "build-limits-rustc"
 rustdoc = "build-limits-rustdoc"
 ```
 
-Then start the supervisor and build as usual:
+With the supervisor ready, build as usual:
 
 ```bash
-systemctl --user start buildlimits-supervisor.service
-build-limits-status   # capacity 2, held 0, healthy, caching through sccache
 cargo build
 ```
 
