@@ -103,17 +103,16 @@ systemctl --user enable --now buildlimits-supervisor.service
 build-limits-status --json
 ```
 
-Check readiness before changing Cargo. For this configuration, expect
-`healthy` set to true, `pool_backend` set to `local`, a null `device` and
-capacity 2. Inspect the effective units for
-unexpected overrides and use `journalctl --user -u buildlimits-supervisor` if
-startup fails. Check the manager and shell agree on home, runtime,
-configuration, and state directories. Setup writes below `XDG_CONFIG_HOME`
-(default `~/.config`). To install manually, copy each preview section without
-its path heading to the named file with mode 0600, then follow the same reload,
-inspection, and activation steps. The service uses an absolute configuration
-path. For manual archive commands outside the default layout, supply `--config`
-after the subcommand.
+Check readiness before changing Cargo. For this configuration, expect `healthy`
+set to true, `pool_backend` set to `local`, a null `device` and capacity 2.
+Inspect the effective units for unexpected overrides and use
+`journalctl --user -u buildlimits-supervisor` if startup fails. Check the
+manager and shell agree on home, runtime, configuration, and state directories.
+Setup writes below `XDG_CONFIG_HOME` (default `~/.config`). To install
+manually, copy each preview section without its path heading to the named file
+with mode 0600, then follow the same reload, inspection, and activation steps.
+The service uses an absolute configuration path. For manual archive commands
+outside the default layout, supply `--config` after the subcommand.
 
 Inspect workspace and user Cargo settings and wrapper environment variables.
 Keep backups of any existing wrappers and agree on a handover before editing
