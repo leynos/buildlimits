@@ -5,9 +5,8 @@ The production command takes its selection from
 directly use :func:`release_for` to make the same selection before applying
 it, so the capability rule lives in one place and the command only carries it
 out. :func:`release_after_settle` drives a real watch through the settle period
-a live release needs. The remaining helpers read the drain status predicates
-through a real watch's explicit state, which is the same composition production
-uses.
+a live release needs. The guidance helpers read the drain status through a real
+watch's explicit state, which is the same composition production uses.
 """
 
 import typing as typ
@@ -126,35 +125,3 @@ def watch_recovery_action_is_fallback(watch: ServerWatch) -> bool:
         Whether automatic recovery is pending for a live-work fault.
     """
     return watch_recovery_action(watch) == PENDING_LIVE_WORK_ACTION
-
-
-def watch_zero_visible_roots(watch: ServerWatch) -> bool:
-    """Whether a watch's drain state proved zero visible compiler roots.
-
-    Parameters
-    ----------
-    watch : ServerWatch
-        The watch whose root proof is read.
-
-    Returns
-    -------
-    bool
-        True only for a live-work fault with an established zero count.
-    """
-    return drain_status.zero_visible_roots(watch.drain)
-
-
-def watch_roots_are_visible(watch: ServerWatch) -> bool:
-    """Whether a watch's drain state established a visible compiler root.
-
-    Parameters
-    ----------
-    watch : ServerWatch
-        The watch whose root proof is read.
-
-    Returns
-    -------
-    bool
-        True only for a live-work fault with an established positive count.
-    """
-    return drain_status.roots_are_visible(watch.drain)

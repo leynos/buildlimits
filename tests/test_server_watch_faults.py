@@ -15,13 +15,11 @@ from admission_drain_helpers import (
     release_after_settle,
     watch_recovery_action,
     watch_recovery_action_is_fallback,
-    watch_roots_are_visible,
-    watch_zero_visible_roots,
 )
 from test_ports import FakeRunner
 from test_server_watch import FakeServer, _draining, _watch
 
-from buildlimits import sccache_cgroup
+from buildlimits import drain_status, sccache_cgroup
 from buildlimits.proc_trees import count_children
 from buildlimits.sccache import LiveCacheWorkError, ManagedSccache, SccacheError
 from buildlimits.server_watch import ServerWatch
@@ -117,7 +115,7 @@ def test_only_a_proven_zero_root_count_answers_the_trigger() -> None:
     ]:
         watch = _watch(FakeServer(load=error), _draining(b"a"))
         watch.release_drained_tokens()
-        assert watch_zero_visible_roots(watch) is expected, (
+        assert drain_status.zero_visible_roots(watch.drain) is expected, (
             f"{error!r} must answer {expected}"
         )
 
@@ -136,7 +134,7 @@ def test_only_an_established_positive_count_shows_visible_roots() -> None:
     ]:
         watch = _watch(FakeServer(load=error), _draining(b"a"))
         watch.release_drained_tokens()
-        assert watch_roots_are_visible(watch) is expected, (
+        assert drain_status.roots_are_visible(watch.drain) is expected, (
             f"{error!r} must answer {expected}"
         )
 
@@ -146,12 +144,14 @@ def test_a_cleared_fault_clears_the_root_proof() -> None:
     server = FakeServer(load=_ZERO_ROOTS, stopped=True)
     watch = _watch(server, _draining(b"a"))
     watch.release_drained_tokens()
-    assert watch_zero_visible_roots(watch) is True, "the fault established the proof"
+    assert drain_status.zero_visible_roots(watch.drain) is True, (
+        "the fault established the proof"
+    )
 
     server.load = 0
     watch.release_drained_tokens()
     assert watch_recovery_action(watch) is None, "the success cleared the fault"
-    assert watch_zero_visible_roots(watch) is False, (
+    assert drain_status.zero_visible_roots(watch.drain) is False, (
         "a cleared fault leaves no root proof behind"
     )
 
@@ -266,10 +266,10 @@ def test_the_real_reader_retains_for_a_visible_child(
     watch.release_drained_tokens()
 
     assert watch.drain_fault_kind == "live_work", "the fault kind is still live work"
-    assert watch_zero_visible_roots(watch) is False, (
+    assert drain_status.zero_visible_roots(watch.drain) is False, (
         "a visible compiler child withdraws the zero-root proof"
     )
-    assert watch_roots_are_visible(watch) is True, (
+    assert drain_status.roots_are_visible(watch.drain) is True, (
         "the real reader's count reaches the trigger's positive proof"
     )
     assert watch.admission.tokens_held() == 1, "the visible work keeps the token"
