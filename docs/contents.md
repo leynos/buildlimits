@@ -5,6 +5,8 @@
 
 ## Guides
 
+- [Release procedure](releasing.md) covers publisher setup and safe retries.
+
 - [User's guide](users-guide.md) explains how to install, configure and
   operate compile admission: status, cache recovery, outcome recording, metrics
   and capacity changes.

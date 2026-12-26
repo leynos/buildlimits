@@ -31,6 +31,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "crosshair-tool" },
+    { name = "cuprum" },
     { name = "cyclopts" },
     { name = "hypothesis" },
     { name = "interrogate" },
@@ -46,6 +47,10 @@ dev = [
     { name = "ty" },
     { name = "types-pyyaml" },
 ]
+release = [
+    { name = "cuprum" },
+    { name = "cyclopts" },
+]
 
 [package.metadata]
 requires-dist = [{ name = "opentelemetry-sdk", specifier = ">=1.45.1,<2" }]
@@ -53,6 +58,7 @@ requires-dist = [{ name = "opentelemetry-sdk", specifier = ">=1.45.1,<2" }]
 [package.metadata.requires-dev]
 dev = [
     { name = "crosshair-tool", specifier = ">=0.0.80" },
+    { name = "cuprum", specifier = "==0.1.0" },
     { name = "cyclopts", specifier = "==4.25.2" },
     { name = "hypothesis", specifier = ">=6.0,<7" },
     { name = "interrogate" },
@@ -67,6 +73,10 @@ dev = [
     { name = "syrupy", specifier = ">=6.0,<7" },
     { name = "ty", specifier = "==0.0.89" },
     { name = "types-pyyaml" },
+]
+release = [
+    { name = "cuprum", specifier = "==0.1.0" },
+    { name = "cyclopts", specifier = "==4.25.2" },
 ]
 
 [[package]]
@@ -250,6 +260,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/5a/3d/c1f670a3e62e5fa5578f1ad07fe9e39924944f35791e61595d0a817fc1a8/crosshair_tool-0.0.111-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:bd739fb1a8020b6dc2127686eedcc318691bf2601c8d48957cd571be9f06ee0f", size = 759932, upload-time = "2026-09-28T22:15:45.482Z" },
     { url = "https://files.pythonhosted.org/packages/53/9d/5240b14094eb02b8d9abdaa81cba26a3b13f16fcc80d0ef92ef5ac6cc57b/crosshair_tool-0.0.111-cp315-cp315-win32.whl", hash = "sha256:d265ef762314485f5e46da7729a16fc01750a180b4e645c80f8ddf9b48f9bb27", size = 658527, upload-time = "2026-09-28T22:15:46.62Z" },
     { url = "https://files.pythonhosted.org/packages/8c/4a/cccfbc051dc5bd2aae0eba02b01b693fe65e1be3a26d2c1dac7fd3ce6afb/crosshair_tool-0.0.111-cp315-cp315-win_amd64.whl", hash = "sha256:e50ae7e9b51531f51d026a87f0e72dffde180efb2a222f68e39107dea2681cf6", size = 659915, upload-time = "2026-09-28T22:15:47.867Z" },
+]
+
+[[package]]
+name = "cuprum"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/41/2a/75534f4578a7437fab7d0075ea5955a1553bf4cf016ab0d9a6e5a24f6f7f/cuprum-0.1.0.tar.gz", hash = "sha256:bdc6ab92b1895613f7bfc35c762376f4830928add3d39061f7b3806d7aa422b4", size = 47214, upload-time = "2025-12-25T23:15:10.091Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2f/2b/a5ada0f42e8e27c0ce8102256344db5adc339334293431319da06e33a80c/cuprum-0.1.0-py3-none-any.whl", hash = "sha256:b03e813bb56afe75f6cc38ec742091a0b1dc183480630abbaf8f205c984c3e72", size = 60578, upload-time = "2025-12-25T23:15:08.336Z" },
 ]
 
 [[package]]
