@@ -10,18 +10,20 @@ The 600-second grace is written as a literal so a change to the production
 constant is a disagreement rather than a tidy update.
 """
 
+import tempfile
 import typing as typ
+from pathlib import Path
 
 import pytest
 from cache_recovery_machines import scripted_machine, tick_phase
 from cache_recovery_scenarios import busy_supervisor, retained_counts
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from buildlimits.admission_state import Counts
 from buildlimits.recovery_roots import VisibleRootsGrace, roots_verdict
 
 if typ.TYPE_CHECKING:
-    from pathlib import Path
-
     from cache_recovery_machines import ScriptedCache
     from conftest import RecordingSink
 
@@ -279,25 +281,28 @@ def test_the_supervisor_stops_on_the_roots_deadline(
 
 
 @pytest.mark.parametrize("interruption", ["unknown", "movement"])
+@settings(max_examples=20, deadline=None)
+@given(offset=st.integers(min_value=541, max_value=659))
 def test_a_transient_interruption_during_backoff_resets_grace(
-    tmp_path: Path, interruption: str
+    interruption: str, offset: int
 ) -> None:
     """A broken premise matters even if it recovers before the next retry."""
-    cache = scripted_machine(tmp_path, [BUSY], roots=2)
-    first = _stopping_with_a_hung_root(cache)
-    _tick_each_second(cache, first, LAST_ATTEMPT_BEFORE_GRACE)
-    previous = cache.machine.state
-    if interruption == "movement":
-        cache.snapshot[0] = BUSY
-    else:
-        cache.roots[0] = None
-    cache.machine.tick(first + 550)
-    assert cache.machine.state.roots_since is None, "continuous proof was lost"
-    assert cache.machine.state.attempts == previous.attempts, "no early retry"
-    cache.snapshot[0] = QUIET
-    cache.roots[0] = 2
-    cache.machine.tick(first + FIRST_ATTEMPT_AT_GRACE)
-    assert not cache.cache.verbs, "the old deadline cannot authorize a stop"
+    with tempfile.TemporaryDirectory() as directory:
+        cache = scripted_machine(Path(directory), [BUSY], roots=2)
+        first = _stopping_with_a_hung_root(cache)
+        _tick_each_second(cache, first, LAST_ATTEMPT_BEFORE_GRACE)
+        previous = cache.machine.state
+        if interruption == "movement":
+            cache.snapshot[0] = BUSY
+        else:
+            cache.roots[0] = None
+        cache.machine.tick(first + offset)
+        assert cache.machine.state.roots_since is None, "continuous proof was lost"
+        assert cache.machine.state.attempts == previous.attempts, "no early retry"
+        cache.snapshot[0] = QUIET
+        cache.roots[0] = 2
+        cache.machine.tick(first + FIRST_ATTEMPT_AT_GRACE)
+        assert not cache.cache.verbs, "the old deadline cannot authorize a stop"
 
 
 def test_failed_retirement_breaks_the_visible_root_grace(tmp_path: Path) -> None:
