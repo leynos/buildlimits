@@ -15,10 +15,14 @@ open transaction holds new compiles off the cache.
 """
 
 import dataclasses as dc
+import typing as typ
 
 from buildlimits import recovery_starvation
 from buildlimits.cache_modes import is_detached_mode
 from buildlimits.recovery_starvation import RECOVERY_STALE_DRAIN_SECONDS
+
+if typ.TYPE_CHECKING:
+    from buildlimits.recovery_policy import State
 
 
 def opens_in(reading: recovery_starvation.StarvationReading) -> float | None:
@@ -116,3 +120,32 @@ def outlook(
         opens_in=wait,
         pending=wait is not None if is_idle else has_attempts_left,
     )
+
+
+@dc.dataclass(frozen=True, slots=True)
+class RecoverySnapshot:
+    """An authoritative transaction state and outlook at one monotonic instant."""
+
+    now: float
+    state: State
+    outlook: Outlook
+
+    def document(self) -> dict[str, object]:
+        """Render the same transaction fields for status and operator replies.
+
+        Returns
+        -------
+        dict[str, object]
+            Recovery details. An elapsed retry deadline yields zero seconds.
+        """
+        return {
+            "phase": self.state.phase,
+            "attempts": self.state.attempts,
+            "last_fault": self.state.last_fault,
+            "retry_in": round(max(0.0, self.state.next_action - self.now), 3),
+            "cooling_for": round(max(0.0, self.state.cooling - self.now), 3),
+            "roots_waited": round(self.state.roots_waited(self.now), 3),
+            "automatic": self.outlook.automatic,
+            "opens_in": self.outlook.rounded_opens_in(),
+            "pending": self.outlook.pending,
+        }
