@@ -7,9 +7,18 @@ the one late-resolved probe that keeps the cycle lazy.
 """
 
 import dataclasses as dc
+import functools as ft
 import typing as typ
 
-from buildlimits import cache_recovery, drain_status, recovery_starvation
+from buildlimits import (
+    cache_recovery,
+    drain_status,
+    group_control,
+    kache_guard,
+    recovery_starvation,
+    supervisor_placement,
+)
+from buildlimits.effects import Launch
 from buildlimits.groups import Groups
 from buildlimits.server_watch import ServerWatch
 
@@ -21,6 +30,7 @@ if typ.TYPE_CHECKING:
     from buildlimits.admission import Admission
     from buildlimits.cache_backend import CacheBackend, DetachedCacheBackend
     from buildlimits.metrics import MetricsPort
+    from buildlimits.supervisor import Supervisor
     from buildlimits.systemd import UserManager
 
 
@@ -139,4 +149,34 @@ def compiler_groups(wiring: Wiring, selector: selectors.BaseSelector) -> Groups:
     """
     return Groups(
         wiring.settings, wiring.manager, selector, wiring.clock, wiring.backend
+    )
+
+
+def placement_inputs(groups: Groups) -> group_control.PlacementInputs:
+    """Bind only observations the placement workflow requires from its owner.
+
+    This is the composition edge for guard, clock and reply metadata. It adds
+    no resource lifetime or admission state to the workflow.
+
+    Returns
+    -------
+    PlacementInputs
+        The callbacks borrowed from the resource owner for this launch.
+    """
+    return group_control.PlacementInputs(
+        groups.wall_clock,
+        ft.partial(kache_guard.refresh_guard, groups),
+        groups.cache_notice,
+    )
+
+
+def launch_group(
+    supervisor: Supervisor, request_id: int, group_id: str, *, cached: bool
+) -> None:
+    """Compose the resource owner's observations with the placement workflow."""
+    supervisor_placement.launch(
+        supervisor,
+        Launch(request_id, group_id, cached),
+        supervisor.groups,
+        placement_inputs(supervisor.groups),
     )

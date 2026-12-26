@@ -172,13 +172,24 @@ def is_populated(group_dir: Path) -> bool:
         If the group's state cannot be read for any other reason. An
         unreadable group is not known to be empty, and treating it as empty
         would return its token while its processes may still run.
-    """  # ruff: ignore[extraneous-docstring-exception] - re-raised by _raise_unless_gone.
+    """
     try:
         events = (group_dir / "cgroup.events").read_text(encoding="ascii")
-    except OSError as error:
-        _raise_unless_gone(error)
-        return False
-    return any(line.strip() == "populated 1" for line in events.splitlines())
+    except FileNotFoundError:
+        # A missing events file inside an existing scope is no emptiness proof.
+        try:
+            group_dir.stat()
+        except FileNotFoundError:
+            return False
+        raise
+    observations = [
+        line.split()
+        for line in events.splitlines()
+        if line.split() and line.split()[0] == "populated"
+    ]
+    if observations not in ([["populated", "0"]], [["populated", "1"]]):
+        raise OSError(errno.EIO, "invalid cgroup population observation")
+    return observations == [["populated", "1"]]
 
 
 def member_pids(group_dir: Path) -> list[int]:

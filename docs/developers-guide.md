@@ -641,12 +641,14 @@ there, not to `config.py`.
 
 `supervisor_wiring.compiler_groups` binds one Linux resource owner to the
 selector. Use the small protocols in `group_control` only for compiler groups.
-Placement returns an opaque held receipt. Notify the requester before release.
-A failed reply abandons the child, while failed release performs its own
-cleanup. The adapter owns descriptors, scope membership verification, compiler
-ranking, labels and shutdown cleanup throughout. Descriptor inheritance follows
-ADR 019. A lease is a separate lifetime contract and cannot be inferred from an
-admission token.
+Placement returns an opaque held receipt. Composition also binds
+`PlacementInputs`, whose callbacks supply the guard observation, UTC sample and
+cache notice without exposing the group registry to the placement workflow.
+Notify the requester before release. A failed reply abandons the child, while
+failed release performs its own cleanup. The adapter owns descriptors, scope
+membership verification, compiler ranking, labels and shutdown cleanup
+throughout. Descriptor inheritance follows ADR 019. A lease is a separate
+lifetime contract and cannot be inferred from an admission token.
 
 `group_drain` reads one explicit timestamp per tick. The original group record
 holds the deadline. Repeated cancellation preserves it, and failed escalation
@@ -655,10 +657,12 @@ Linux probes propagate read errors to the existing retry loop. Neither an
 unknown observation nor successful signalling establishes emptiness.
 
 The lifecycle port reports leader exits separately from empty draining scopes.
-Only after a verified empty observation does the supervisor remove the group
-and report it to admission. Admission alone decides whether to return the token
-or retain it for detached work. Shutdown closes remaining child handles without
-making an empty observation.
+Evidence collection is supplied separately to the recovery workflow, so it does
+not reach through the resource owner into its label collector. Only after a
+verified empty observation does the supervisor remove the group and report it
+to admission. Admission alone decides whether to return the token or retain it
+for detached work. Shutdown closes remaining child handles without making an
+empty observation.
 
 ## 5. Admission core
 
