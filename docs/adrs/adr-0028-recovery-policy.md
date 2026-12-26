@@ -79,3 +79,17 @@ separate backend contract at the driver boundary with
 with zero retained tokens must stay in accounting with its barrier intact. Only
 an integer zero from the stopped-and-empty probe authorizes restart. Missing,
 malformed and non-zero responses incur backoff.
+
+The direct policy boundary in `tests/test_domain_imports.py` uses the shared
+package import resolver, including dotted imports, aliases and relative
+imports. Its negative controls must reject manager imports even when named
+alongside a permitted policy module.
+
+The coarse state machine advances beyond backoff to exercise every phase.
+Complement it with generated polling instants strictly between the last two
+grace attempts in `tests/test_recovery_roots_deadline.py`. In
+`tests/test_recovery_interruptions.py`, generate histories of refused barrier
+writes, invalid accounting, failed clearance and repeated supervisor startup
+with an unavailable manager. Each example checks the injected calls, retry
+state and durable marker before allowing a fresh supervisor with a verified
+empty cache to reach the pool boundary. The test stops before opening a pool.
