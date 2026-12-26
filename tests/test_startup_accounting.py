@@ -17,9 +17,10 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
 
+@pytest.mark.parametrize("backend", ["local", "guildmaster"])
 @pytest.mark.parametrize("state", ["active", "activating", "deactivating"])
 def test_a_cache_that_will_not_stop_refuses_before_pool_or_listener(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, backend: str
 ) -> None:
     """A live cache that start-up cannot prove stopped keeps admission closed.
 
@@ -43,8 +44,9 @@ def test_a_cache_that_will_not_stop_refuses_before_pool_or_listener(
     clock = FakeClock()
     monkeypatch.setattr(startup, "drain_slice", lambda *_args: 0)
     monkeypatch.setattr(supervisor_module, "TokenPool", pool)
+    monkeypatch.setattr(supervisor_module, "LocalPool", pool)
     settings = SupervisorConfig(
-        pool_backend="guildmaster",
+        pool_backend=backend,
         socket_path=tmp_path / "run" / "supervisor.sock",
         recovery_marker=unit.barrier,
     )
@@ -96,3 +98,38 @@ def test_service_distinguishes_operator_accounting_from_retryable_startup(
     assert service._supervise(settings) == (2 if sticky else 1), (
         "only the unsafe accounting case disables automatic restart"
     )
+
+
+@pytest.mark.parametrize("backend", ["local", "guildmaster"])
+def test_surviving_scope_prevents_fresh_capacity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    """Restart cannot replenish either pool while a surviving scope stays populated."""
+    from buildlimits import cgroups
+
+    scope = tmp_path / "surviving.scope"
+    clock = FakeClock()
+    drain = startup.drain_slice
+    monkeypatch.setattr(cgroups, "child_scopes", lambda _path: [scope])
+    monkeypatch.setattr(cgroups, "terminate", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(cgroups, "is_populated", lambda _path: True)
+    monkeypatch.setattr(
+        startup,
+        "drain_slice",
+        lambda path, timeout: drain(path, timeout, clock.timing()),
+    )
+    instance = Supervisor(
+        SupervisorConfig(pool_backend=backend, drain_timeout_seconds=0.1),
+        clock=clock.timing(),
+    )
+    try:
+        with pytest.raises(startup.StartupError, match="did not drain"):
+            instance.start(
+                PurePosixPath(
+                    "/user.slice/user-1000.slice/user@1000.service/app.slice/s.service"
+                )
+            )
+        assert instance.pool is None, "no new capacity exists before verified emptiness"
+        assert instance.listener is None, "no request enters a replacement supervisor"
+    finally:
+        instance.selector.close()

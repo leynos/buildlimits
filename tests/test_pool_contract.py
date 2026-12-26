@@ -1,0 +1,82 @@
+"""One lifecycle contract for local grants and the device adapter."""
+
+import contextlib
+import os
+import typing as typ
+from pathlib import Path
+
+import pytest
+from test_local_pool import _grant
+
+from buildlimits.admission import Admission
+from buildlimits.effects import Launch, ReturnToken
+from buildlimits.local_pool import LocalPool
+from buildlimits.pool import TokenPool
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from buildlimits.pool_port import PoolPort
+
+
+@pytest.fixture(params=["local", "guildmaster"])
+def pool(request: pytest.FixtureRequest, tmp_path: Path) -> cabc.Iterator[PoolPort]:
+    """Provide one slot without accessing a host device.
+
+    Yields
+    ------
+    PoolPort
+        A local pool or a single-reader FIFO-backed device adapter.
+    """
+    if request.param == "local":
+        selected = LocalPool(1)
+    else:
+        device = tmp_path / "pool"
+        os.mkfifo(device)
+        selected = TokenPool(device)
+        selected.give_back(b"+")
+    with contextlib.closing(selected):
+        yield selected
+
+
+@pytest.mark.parametrize("ending", ["failed_launch", "cancelled_before_delivery"])
+def test_grant_reuse_after_unlaunched_request(pool: PoolPort, ending: str) -> None:
+    """Every unlaunched grant becomes available to the next independent request."""
+    admission = Admission()
+    admission.submit(1)
+    pool.request()
+    if ending == "cancelled_before_delivery":
+        admission.cancel(1)
+    grant = _grant(pool)
+    effects = admission.token_arrived(grant)
+    if ending == "failed_launch":
+        assert effects == [Launch(1, "g1", cached=False)], (
+            "the grant permits a single launch"
+        )
+        effects = admission.launch_failed("g1")
+    assert [effect for effect in effects if isinstance(effect, ReturnToken)] == [
+        ReturnToken(grant)
+    ], "return the same grant exactly once"
+    pool.give_back(grant)
+    pool.request()
+    next_grant = _grant(pool)
+    assert not admission.groups, "no compiler owns the returned grant"
+    pool.give_back(next_grant)
+    assert pool.is_same_device(), "ordinary lifecycle preserves backend readiness"
+
+
+def test_local_pool_fails_closed_after_close() -> None:
+    """Closing a local pool invalidates readiness and prevents fresh grants."""
+    selected = LocalPool(1)
+    selected.close()
+    assert not selected.is_same_device(), "a closed pool cannot report readiness"
+    with pytest.raises(OSError, match="closed"):
+        selected.request()
+    assert not selected.events(), "closed demand cannot mint capacity"
+
+
+@pytest.mark.parametrize("slots", [0, -1])
+def test_local_pool_refuses_empty_capacity(slots: int) -> None:
+    """Invalid capacity fails at construction before any pool is ready."""
+    with pytest.raises(ValueError, match="positive"):
+        LocalPool(slots)
