@@ -117,30 +117,41 @@ def package_closure(package: Path, roots: list[str] | tuple[str, ...]) -> set[st
     return seen
 
 
-def _typing_guards(tree: ast.Module) -> set[str]:
-    """Recognize only typing names established by module-level imports.
+def _bindings(tree: ast.Module, module: str, member: str) -> set[str]:
+    """Resolve a standard-library member through module-level import aliases.
 
     Returns
     -------
     set[str]
-        Guard expressions such as `TC` or `typ.TYPE_CHECKING`.
+        Names for the member, for example TC and t.TYPE_CHECKING.
     """
-    guards: set[str] = set()
+    names: set[str] = set()
     for statement in tree.body:
         match statement:
             case ast.Import(names=aliases):
-                guards.update(
-                    f"{alias.asname or 'typing'}.TYPE_CHECKING"
+                names.update(
+                    f"{alias.asname or module}.{member}"
                     for alias in aliases
-                    if alias.name == "typing"
+                    if alias.name == module
                 )
-            case ast.ImportFrom(module="typing", level=0, names=aliases):
-                guards.update(
-                    alias.asname or alias.name
-                    for alias in aliases
-                    if alias.name == "TYPE_CHECKING"
+            case ast.ImportFrom(module=source, level=0, names=aliases) if (
+                source == module
+            ):
+                names.update(
+                    alias.asname or member for alias in aliases if alias.name == member
                 )
-    return guards
+    return names
+
+
+def _executable(tree: ast.Module) -> cabc.Iterator[ast.AST]:
+    """Traverse the tree using its own imported guard bindings.
+
+    Returns
+    -------
+    Iterator[ast.AST]
+        Nodes on potentially executable paths.
+    """
+    return _runtime_nodes(tree, _bindings(tree, "typing", "TYPE_CHECKING"))
 
 
 def _runtime_nodes(node: ast.AST, guards: set[str]) -> cabc.Iterator[ast.AST]:
@@ -151,6 +162,8 @@ def _runtime_nodes(node: ast.AST, guards: set[str]) -> cabc.Iterator[ast.AST]:
     ast.AST
         Each node except those under a type-only guard.
     """
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        guards = _unshadowed(node, guards)
     yield node
     children = (
         node.orelse
@@ -174,15 +187,22 @@ def runtime_imports(path: Path, package: str, modules: set[str]) -> set[str]:
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     names: set[str] = set()
-    for node in _runtime_nodes(tree, _typing_guards(tree)):
+    constructors = _bindings(tree, "pathlib", "Path")
+    for node in _executable(tree):
         match node:
-            case ast.Call(func=ast.Attribute(attr=method)) if method in {
-                "read_text",
-                "read_bytes",
-                "write_text",
-                "write_bytes",
-                "iterdir",
-            }:
+            case ast.Call(
+                func=ast.Attribute(value=ast.Call(func=constructor), attr=method)
+            ) if (
+                method
+                in {
+                    "read_text",
+                    "read_bytes",
+                    "write_text",
+                    "write_bytes",
+                    "iterdir",
+                }
+                and ast.unparse(constructor) in constructors
+            ):
                 names.add(f"filesystem.{method}")
             case ast.Import():
                 names.update(alias.name for alias in node.names)
@@ -211,3 +231,89 @@ def _parents(names: set[str]) -> set[str]:
         parts = name.split(".")
         parents.update(".".join(parts[:end]) for end in range(2, len(parts)))
     return parents
+
+
+def _unshadowed(node: ast.AST, guards: set[str]) -> set[str]:
+    """Conservatively retain only unshadowed typing names within this scope.
+
+    Returns
+    -------
+    set[str]
+        Guards whose root is neither a local parameter nor a stored name.
+    """
+    bindings = set()
+    for child in ast.walk(node):
+        match child:
+            case ast.arg(arg=name) | ast.Name(id=name, ctx=ast.Store()):
+                bindings.add(name)
+            case ast.alias(name=name, asname=alias):
+                bindings.add(alias or name.partition(".")[0])
+    return {guard for guard in guards if guard.partition(".")[0] not in bindings}
+
+
+def _from_access(node: ast.ImportFrom, module: str) -> set[str]:
+    """Report each import on the exempt edge, rejecting untracked aliases.
+
+    Returns
+    -------
+    set[str]
+        Named imports and whole-module access markers.
+    """
+    source = importlib.util.resolve_name(
+        "." * node.level + (node.module or ""), PACKAGE
+    )
+    if source == f"{PACKAGE}.{module}":
+        return {ast.unparse(alias) for alias in node.names}
+    if source == PACKAGE:
+        return {
+            ast.unparse(alias) if alias.asname else "<module>"
+            for alias in node.names
+            if alias.name == module
+        }
+    return set()
+
+
+def _module_access(nodes: list[ast.AST], module: str) -> set[str]:
+    """Distinguish direct attributes from module references that can escape.
+
+    Returns
+    -------
+    set[str]
+        Qualified members and a marker for any indirect use.
+    """
+    references = {
+        node for node in nodes if isinstance(node, ast.Name) and node.id == module
+    }
+    attributes = {
+        node.value: f".{node.attr}"
+        for node in nodes
+        if isinstance(node, ast.Attribute) and node.value in references
+    }
+    uses = set(attributes.values())
+    if references - attributes.keys():
+        uses.add("<bare module>")
+    return uses
+
+
+def exception_uses(path: Path, module: str) -> set[str]:
+    """Separate whole-module imports, named imports and uses on exempt edges.
+
+    Returns
+    -------
+    set[str]
+        Imported names, module access markers and referenced attributes.
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    nodes = list(_executable(tree))
+    target = f"{PACKAGE}.{module}"
+    uses = _module_access(nodes, module)
+    for node in nodes:
+        match node:
+            case ast.Import(names=aliases):
+                if any(alias.name == target for alias in aliases):
+                    uses.add(f"import {target}")
+            case ast.ImportFrom():
+                uses.update(_from_access(node, module))
+            case ast.Name(id="build_shell" | "start_labels", ctx=ast.Load()):
+                uses.add("<used re-export>")
+    return uses

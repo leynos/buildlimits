@@ -6,7 +6,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from import_graph_test_helpers import runtime_imports
+from import_graph_test_helpers import exception_uses, runtime_imports
 
 from buildlimits.admission_state import Counts
 from buildlimits.recovery_starvation import (
@@ -106,15 +106,31 @@ def test_runtime_dependencies_point_inward() -> None:
     assert not failures, f"outward dependencies by policy or contract: {failures}"
 
     # These four callers share the outcome shell's setup values and wiring.
+    permitted = {
+        "group_recovery": {"<module>", ".GroupEnding"},
+        "outcome_resources": {"OUTCOME_CLOSE_SECONDS"},
+        "outcome_shell_status": {"<module>", ".retention_document"},
+        "supervisor_outcomes": {
+            "<module>",
+            "OUTCOME_CLOSE_SECONDS",
+            "GroupEnding",
+            "NullOutcomeShell",
+            "build_shell",
+            "start_labels",
+            ".mint_generation",
+            ".disabled_description",
+            ".launch_payload",
+            ".is_gate_due",
+            ".quiet_inputs",
+        },
+    }
     expected = {
         (f"buildlimits.{name}", "buildlimits.supervisor_outcome_setup")
-        for name in (
-            "group_recovery",
-            "outcome_resources",
-            "outcome_shell_status",
-            "supervisor_outcomes",
-        )
+        for name in permitted
     }
+    for caller, allowed in permitted.items():
+        uses = exception_uses(_PACKAGE / f"{caller}.py", "supervisor_outcome_setup")
+        assert uses == allowed, f"review outcome setup access in {caller}"
     assert _selection_edges(graph, set(layers["composition"])) == expected, (
         "review every new selector dependency and remove stale setup edges"
     )
@@ -128,16 +144,10 @@ def test_runtime_dependencies_point_inward() -> None:
         imports = graph[module].copy()
         if module == "buildlimits.server_watch":
             # #141 moves this startup error to the capability boundary.
-            assert "buildlimits.sccache.StartupAccountingError" in imports, (
-                "remove the obsolete #141 exception"
-            )
-            imports -= {
-                "buildlimits.sccache",
-                "buildlimits.sccache.StartupAccountingError",
-            }
-            assert not any(
-                name.startswith("buildlimits.sccache.") for name in imports
-            ), "only the startup error is permitted"
+            assert exception_uses(_PACKAGE / "server_watch.py", "sccache") == {
+                "StartupAccountingError"
+            }, "only the named startup error import is permitted"
+            imports.discard("buildlimits.sccache")
         assert not imports & concrete, f"{module} imports a concrete implementation"
 
 
@@ -149,6 +159,15 @@ def test_runtime_dependencies_point_inward() -> None:
         ("from .helper import read", {"buildlimits.device"}),
         ("from . import read", {"buildlimits.device"}),
         ("from pathlib import PurePath", set()),
+        (
+            "class Decoder:\n    def read_text(self): return 'a'\nDecoder().read_text()",
+            set(),
+        ),
+        (
+            "from typing import TYPE_CHECKING as TC\ndef run(TC):\n    if TC: import os",
+            {"os"},
+        ),
+        ("import typing as t\ndef run(t):\n    if t.TYPE_CHECKING: import os", {"os"}),
         ("from pathlib import Path\nPath('a').with_suffix('.py')", set()),
         ("from pathlib import Path\nPath('a').read_text()", {"filesystem.read_text"}),
         ("from typing import TYPE_CHECKING as TC\nif TC:\n    import os", set()),
@@ -246,4 +265,48 @@ def test_nested_initializer_runs_before_helper(tmp_path: Path) -> None:
     )
     assert _leaks(_graph(package), "buildlimits.policy", set()) == {"os"}, (
         "nested initializer must run without replaying top-level initialization"
+    )
+
+
+def test_startup_error_does_not_authorize_module_access(tmp_path: Path) -> None:
+    """A second import must remain visible alongside the allowed symbol."""
+    source = tmp_path / "server_watch.py"
+    source.write_text(
+        "from buildlimits.sccache import StartupAccountingError\n"
+        "import buildlimits.sccache\n",
+        encoding="utf-8",
+    )
+    assert exception_uses(source, "sccache") == {
+        "StartupAccountingError",
+        "import buildlimits.sccache",
+    }, "the module import grants access beyond the named exception"
+
+
+def test_existing_setup_edge_does_not_authorize_construction(tmp_path: Path) -> None:
+    """The same module import can gain an unauthorized use without a new edge."""
+    source = tmp_path / "group_recovery.py"
+    source.write_text(
+        "from buildlimits import supervisor_outcome_setup\n"
+        "supervisor_outcome_setup.GroupEnding()\n"
+        "supervisor_outcome_setup.build_shell()\n",
+        encoding="utf-8",
+    )
+    assert exception_uses(source, "supervisor_outcome_setup") == {
+        "<module>",
+        ".GroupEnding",
+        ".build_shell",
+    }, "detect new selection through the existing import"
+
+
+def test_assigning_the_setup_module_is_not_an_authorized_use(tmp_path: Path) -> None:
+    """Copying the module must not bypass the qualified attribute check."""
+    source = tmp_path / "group_recovery.py"
+    source.write_text(
+        "from buildlimits import supervisor_outcome_setup\n"
+        "setup = supervisor_outcome_setup\n"
+        "setup.build_shell()\n",
+        encoding="utf-8",
+    )
+    assert "<bare module>" in exception_uses(source, "supervisor_outcome_setup"), (
+        "a bare module reference can expose construction through an alias"
     )

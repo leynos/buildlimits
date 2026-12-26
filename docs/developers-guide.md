@@ -3044,15 +3044,20 @@ Run `uv run pytest tests/test_architecture.py` for focused checks. Normal
 checks. The runtime graph follows static imports, re-exports and nested package
 initializers. It excludes the already loaded package root from implicit edges.
 Module-level typing imports identify `TYPE_CHECKING` guards, including aliases.
-The graph also flags calls named `read_text`, `read_bytes`, `write_text`,
-`write_bytes` and `iterdir`. This name-based check allows lexical path
-transformations but cannot infer receiver types, prove purity or see dynamic
-imports. Keep these graph helpers confined to architectural tests.
+When a parameter or local binding shadows a guard, the scanner retains that
+scope's imports. The graph flags direct calls to `read_text`, `read_bytes`,
+`write_text`, `write_bytes` and `iterdir` on an imported `pathlib.Path`
+constructor result. Lexical transformations and like-named decoder methods
+remain valid. This representative check cannot follow arbitrary values, prove
+purity or see dynamic imports. Keep these graph helpers confined to
+architectural tests.
 
 Check each import into composition, including the first crossing on a path
-through a re-export. Four existing edges to `supervisor_outcome_setup` share
-outcome values and shell wiring. Remove their inventory entries as callers move
-to contracts. No other composition dependency is permitted from outside.
+through a re-export. Four existing callers of `supervisor_outcome_setup` share
+outcome values and shell wiring. Each caller has a fixed set of imports and
+permitted attributes. Passing the module itself or calling the shell's
+re-exported builders locally falls outside that set. Remove entries as callers
+move to contracts. No other composition dependency is permitted from outside.
 
 Pair every new policy with a replay test using fixed observations and varying
 host conditions. Check the resulting decisions and effects.
