@@ -9,7 +9,6 @@ ExecStart=$archive run --config $config
 StateDirectory=buildlimits
 StateDirectoryMode=0700
 UMask=0077
-PrivateTmp=yes
 NoNewPrivileges=yes
 Nice=19
 IOSchedulingClass=idle

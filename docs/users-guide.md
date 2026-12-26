@@ -94,18 +94,19 @@ direct execution, two local slots, and inherited out-of-memory ranking.
 <!-- tested-example: buildlimits-local-activate -->
 ```bash
 test -f /sys/fs/cgroup/cgroup.controllers
-systemctl --user show -p DefaultLimitNOFILE
+systemctl --user show -p UnitPath
 build-limits-setup --render --slots 2
 build-limits-setup --apply --slots 2
 systemctl --user daemon-reload
 systemctl --user cat buildlimits-supervisor.service
 systemctl --user enable --now buildlimits-supervisor.service
+build-limits-status --ready
 build-limits-status --json
 ```
 
-Check readiness before changing Cargo. For this configuration, expect `healthy`
-set to true, `pool_backend` set to `local`, a null `device` and capacity 2.
-Inspect the effective units for unexpected overrides and use
+Wait for `--ready` to succeed before changing Cargo. Expect `admission.ready`
+and `healthy` set to true, `pool_backend` set to `local`, a null `device` and
+capacity 2. Inspect the effective units for unexpected overrides and use
 `journalctl --user -u buildlimits-supervisor` if startup fails. Check the
 manager and shell agree on home, runtime, configuration, and state directories.
 Setup writes below `XDG_CONFIG_HOME` (default `~/.config`). To install
@@ -141,16 +142,21 @@ and daily locked archive maintenance, with a 30-day and 1 GiB logical bound.
 After checking retention settings and available space, run
 `systemctl --user enable --now buildlimits-outcome-archive.timer`. The
 low-priority job limits CPU, memory, and runtime. A busy store can defer work
-until the next run.
+until the next run. Archive `run` and `retain` with an explicit `--config` fail
+before touching history if the file disappears or becomes unreadable. Restore
+the selected policy before retrying.
 
 ### Migration, rollback, and removal
 
 Repeating an identical setup fills missing files without restarting anything.
 After an interruption rerun before activation. A changed file, symlink, or unit
-drop-in needs manual review. Keep role-managed hosts under the existing role
-until its owner hands over. Compare the preview against installed files and
-back up the old files and executable environment. Stage the new tool in a
-separate directory. Never upgrade the active environment in place.
+drop-in needs manual review. Setup checks the user manager's hard descriptor
+limit and unit search path through the user bus. Align `XDG_CONFIG_HOME` with
+the manager and reconcile conflicting units and drop-ins across its search path
+before retrying. Keep role-managed hosts under the existing role until its
+owner hands over. Compare the preview against installed files and back up the
+old files and executable environment. Stage the new tool in a separate
+directory. Never upgrade the active environment in place.
 
 Pause new Cargo invocations. Wait for status to show an empty queue, no held
 groups, and no pending recovery. Stop the optional timer and wait for any
