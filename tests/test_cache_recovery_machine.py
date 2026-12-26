@@ -392,7 +392,7 @@ def test_a_manual_request_is_refused_while_the_manager_transport_is_faulted(
         reading=DrainReading(kind="manager"),
     )
     document = machine.request("manual", 0.0)
-    assert "user manager transport is faulted" in str(document["blocked"]), (
+    assert "cache state is unreadable" in str(document["blocked"]), (
         "the operator is told why recovery cannot open"
     )
     assert document["phase"] == "idle", "no transaction opens on a faulted transport"

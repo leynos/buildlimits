@@ -25,7 +25,22 @@ still validates configuration and names the service in operator output.
 Keep the service unit and transport exceptions inside the sccache adapter. A
 refused command raises `CacheError` with the adapter diagnostic. Failure to
 read detached work retains its tokens. Start-up still requires strict
-accounting before opening the pool.
+accounting before opening the pool. Use `cache_backend.require_empty` at every
+strict accounting boundary. Only integer zero proves that the service is
+stopped and empty. A non-zero result, malformed answer or fault cannot advance
+recovery or release the restart barrier.
+
+Detached control declares the marker honoured by its restart authority. The
+supervisor rejects a different marker before opening any descriptors. Every
+start path, including an independent restart, must check it while starting. The
+sccache deployment supplies this guarantee through its unit condition. An
+alternate service must provide equivalent exclusion. Declaring a path alone
+cannot verify an external watchdog, so qualify each deployment by attempting a
+restart while accounting is pending.
+
+Keep the existing `manager` status category for unreadable service state. The
+control port supplies the diagnostic. Common guidance requires restored
+visibility without attributing the fault to a particular transport.
 
 Select the kache observer only for kache. It reports uncovered processes at
 placement, polling and status sampling. An observer cannot return a token or

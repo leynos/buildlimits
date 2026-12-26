@@ -28,6 +28,7 @@ from buildlimits.cache_backend import (
     CacheError,
     DirectCache,
     StartupAccountingError,
+    require_empty,
 )
 from buildlimits.cache_modes import (
     mode_name,
@@ -238,13 +239,12 @@ class ServerWatch:
         if self.server is None:
             return
         try:
-            self.server.accounted_drain()
+            require_empty(self.server)
         except CacheError as error:
-            name = mode_name(self.cache_mode)
             msg = (
                 f"startup cannot account for managed cache work: {error}; "
-                f"operator action: coordinate a quiet {name} stop, verify its "
-                "empty cgroup, then restart admission; "
+                "operator action: coordinate a quiet cache stop, verify no "
+                "work remains, then restart admission; "
                 "do not interrupt active builds"
             )
             raise StartupAccountingError(msg) from error

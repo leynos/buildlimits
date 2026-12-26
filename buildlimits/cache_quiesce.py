@@ -26,6 +26,7 @@ from buildlimits.cache_backend import (
     CacheError,
     LiveCacheWorkError,
     StartupAccountingError,
+    require_empty,
 )
 from buildlimits.journal import log
 
@@ -130,7 +131,7 @@ def quiesce_live_cache(
         not verified stopped and empty within the timeout.
     """  # ruff: ignore[extraneous-docstring-exception] - its helpers raise it.
     try:
-        cache.accounted_drain()
+        require_empty(cache)
     except LiveCacheWorkError:
         pass
     except CacheError:
@@ -172,7 +173,7 @@ def _await_stopped(cache: DetachedCacheBackend, clock: Clock, timeout: float) ->
     deadline = clock.now() + timeout
     while True:
         try:
-            cache.accounted_drain()
+            require_empty(cache)
         except CacheError as error:
             last = error
         else:
@@ -181,7 +182,7 @@ def _await_stopped(cache: DetachedCacheBackend, clock: Clock, timeout: float) ->
             msg = (
                 f"startup stopped the live managed cache but could not verify it "
                 f"stopped and empty within {timeout:g}s: {last}; operator action: "
-                "inspect the cache's control group, wait for it to empty, then "
+                "inspect the cache, wait for its work to finish, then "
                 "start the supervisor"
             )
             raise QuiesceTimeoutError(msg) from last

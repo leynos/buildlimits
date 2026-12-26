@@ -110,6 +110,7 @@ class Supervisor:
         built = cache_backends.select(settings, self.manager)
         self.admission = supervisor_wiring.admission_for(settings, built.composition)
         self.backend: CacheBackend = built.composition
+        wiring = self._cache_wiring(built)
         self.selector = selectors.DefaultSelector()
         self.requests = Requests(
             self.selector,
@@ -126,7 +127,6 @@ class Supervisor:
             self.backend,
             guard=built.guard,
         )
-        wiring = self._cache_wiring(built)
         self.server, self.recovery = supervisor_wiring.watch_and_recovery(wiring)
         self.pool: TokenPool | None = None
         self.listener: socket.socket | None = None
@@ -162,7 +162,18 @@ class Supervisor:
         -------
         supervisor_wiring.Wiring
             The selected ports. For example, direct mode has no server.
+
+        Raises
+        ------
+        ValueError
+            If the service and supervisor use different restart barriers.
         """
+        if (
+            built.managed is not None
+            and built.managed.restart_barrier != self.settings.recovery_marker
+        ):
+            msg = "detached cache must honour the supervisor restart barrier"
+            raise ValueError(msg)
         return supervisor_wiring.Wiring(
             self.settings,
             self.clock,
