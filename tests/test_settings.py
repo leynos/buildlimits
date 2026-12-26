@@ -65,3 +65,42 @@ def test_settings_import_no_discovery_adapters() -> None:
     forbidden = {"os", "tomllib", "config", "oom_rank"}
     modules = {name.removeprefix("buildlimits.").split(".")[0] for name in imports}
     assert not modules & forbidden, "settings must not depend on host discovery"
+
+
+def test_explicit_kache_defaults_control_written_backend_keys() -> None:
+    """Written keys use the caller's selected backend without default leakage."""
+    defaults = config.SupervisorConfig(cache_mode="kache", kache_socket=Path("/kache"))
+    with pytest.raises(settings.ConfigError, match="sccache_unit"):
+        settings.from_mapping({"sccache_unit": "ignored.service"}, defaults)
+    selected = settings.from_mapping({"kache_socket": "/other"}, defaults)
+    assert settings.validate(selected).kache_socket == Path("/other"), (
+        "prefer the written socket"
+    )
+
+
+def test_explicit_recording_defaults_allow_written_retention() -> None:
+    """Retention requires the effective recording choice supplied by the caller."""
+    defaults = config.SupervisorConfig(cache_outcomes="record")
+    selected = settings.from_mapping({"cache_outcomes_max_age_days": 2}, defaults)
+    assert settings.validate(selected).cache_outcomes_max_age_days == 2, (
+        "honour the effective recording mode"
+    )
+    with pytest.raises(settings.ConfigError, match="cache_outcomes"):
+        settings.from_mapping(
+            {"cache_outcomes": "off", "cache_outcomes_max_age_days": 2}, defaults
+        )
+
+
+@pytest.mark.parametrize("payload", ["slots = 0", "unknown = 1", 'slots = "wrong"'])
+def test_loaded_validation_errors_identify_the_file(
+    tmp_path: Path, payload: str
+) -> None:
+    """Policy errors gain source context only at the loader boundary."""
+    path = tmp_path / "settings.toml"
+    path.write_text(payload, encoding="utf-8")
+    with pytest.raises(config.ConfigError) as caught:
+        config.load(path)
+    assert str(path) in str(caught.value), "report the configuration path"
+    assert isinstance(caught.value.__cause__, settings.ConfigError), (
+        "retain the policy error"
+    )

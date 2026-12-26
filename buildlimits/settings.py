@@ -178,7 +178,13 @@ def from_mapping[T: Settings](raw: cabc.Mapping[str, object], defaults: T) -> T:
         If a key is unknown or has the wrong type.
     """
     values = _typed_settings(raw)
-    mode_error = config_mode_keys.foreign_key_error(values)
+    # Supply effective selectors without treating defaulted backend or retention
+    # fields as written keys. Only explicit fields can conflict with the mode.
+    mode_error = config_mode_keys.foreign_key_error({
+        "cache_mode": defaults.cache_mode,
+        "cache_outcomes": defaults.cache_outcomes,
+        **values,
+    })
     if mode_error is not None:
         raise ConfigError(mode_error)
     # Each supplied value has been converted to its field's declared type.

@@ -105,7 +105,11 @@ def load(path: Path | None, *, header_floor: int | None = None) -> SupervisorCon
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         msg = f"cannot read {path}: {error}"
         raise ConfigError(msg) from error
-    return validate(from_mapping(raw), header_floor=header_floor)
+    try:
+        return validate(from_mapping(raw), header_floor=header_floor)
+    except ConfigError as error:
+        msg = f"invalid configuration {path}: {error}"
+        raise ConfigError(msg) from error
 
 
 def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:

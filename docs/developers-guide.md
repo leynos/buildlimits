@@ -635,18 +635,25 @@ range validation and turns a message into a `ConfigError`. Add backend-specific
 settings to `_MODE_KEYS` in `config_mode_keys`.
 
 `config.load` reads the optional TOML file. A missing file selects defaults.
-Read and decoding errors name the file. The compatibility constructor
-`config.SupervisorConfig` supplies the four host paths required by the frozen
-`settings.Settings` value. The socket override takes precedence over the
-runtime directory, which comes from `XDG_RUNTIME_DIR` or the user ID. Explicit
-file values take precedence over both.
+Read, decoding and settings-validation errors name the file. The compatibility
+constructor `config.SupervisorConfig` supplies the four host paths required by
+the frozen `settings.Settings` value. The socket override takes precedence over
+the runtime directory, which comes from `XDG_RUNTIME_DIR` or the user ID.
+Explicit file values take precedence over both.
 
 Pass the discovered defaults and parsed mapping to `settings.from_mapping`. It
-replaces only the written fields, keeping relative paths lexical.
+replaces only the written fields, keeping relative paths lexical. Written
+backend and retention keys are checked against the effective cache mode and
+recording state, including selectors supplied by the defaults.
 `settings.validate` checks the resulting value against the range and mode
 rules, including the caller's optional record header floor. Neither step reads
 the environment or opens files. Keep process control outside this policy by
 sharing only the score bounds and default in `oom_scores` with `oom_rank`.
+
+The pool selection in #169 and standalone provisioning in #173 must land before
+this settings extraction is integrated. Preserve the distinction between a
+missing file and an existing legacy file when combining those changes, and
+verify generated standalone configuration alongside both pool modes.
 
 ## 5. Admission core
 
