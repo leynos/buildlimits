@@ -112,8 +112,6 @@ class CacheRecovery:
     release_cache: cabc.Callable[[], None] = dc.field(
         default=lambda: None, kw_only=True
     )
-    # The transaction's own state is never a constructor argument, so no
-    # caller can pass a phase where the managed server belongs.
     _phase: Phase = dc.field(default="idle", init=False)
     _attempts: int = dc.field(default=0, init=False)
     _next_action: float = dc.field(default=0.0, init=False)
@@ -206,6 +204,8 @@ class CacheRecovery:
         # Renewed on every tick, backoff included, so the window stays shut.
         self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
         if now < self._next_action:
+            if not self.roots_are_visible():
+                self._roots_grace.reset()
             return
         if self.premise_lapsed():
             # Attribution returned every retained token before the stop.

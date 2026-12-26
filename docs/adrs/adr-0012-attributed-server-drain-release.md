@@ -387,7 +387,9 @@ live-work fault with a root count that may be zero, which is the starvation
 trigger's prompt proof and would stop a cache that attribution is about to
 release from. Clearing one would break the continuous live-work run that the
 staleness trigger measures, so a count oscillating around the owners could
-postpone that fallback for ever. Keeping the last classification preserves
+postpone that fallback for ever. A settling reading invalidates the previous
+root count, including during stop retry backoff. It cannot establish zero roots
+or extend the visible-root grace. Keeping the last classification preserves
 liveness: a surplus that holds returns its token after the settle period, and a
 surplus that keeps breaking leaves the live-work fault standing until the
 staleness trigger opens the transaction, whose verified stop releases
