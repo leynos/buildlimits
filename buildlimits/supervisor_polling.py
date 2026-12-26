@@ -77,8 +77,15 @@ def deliver(supervisor: Supervisor, token: bytes) -> None:
     try:
         permitted = ServerWatch.cache_allowed(supervisor.server)
     except Exception:  # ruff: ignore[catch-exception-or-base-exception] - any observer failure closes admission.
-        supervisor._unhealthy("cache permission observation failed")
-        permitted = False
+        # No request owns this grant yet. Health effects may fail while
+        # refusing a requester or terminating another group, so return this
+        # unassigned grant even when that failure propagates to the drain loop.
+        try:
+            supervisor._unhealthy("cache permission observation failed")
+        finally:
+            effects = supervisor.admission.token_arrived(token, cache_permitted=None)
+            supervisor._apply(effects)
+        return
     supervisor._apply(
         supervisor.admission.token_arrived(token, cache_permitted=permitted)
     )
