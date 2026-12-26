@@ -1,9 +1,11 @@
 """Resolve the package's own import graph for static boundary tests."""
 
 import ast
+import importlib.util
 import typing as typ
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
 PACKAGE = "buildlimits"
@@ -113,3 +115,53 @@ def package_closure(package: Path, roots: list[str] | tuple[str, ...]) -> set[st
         seen.add(name)
         pending.extend(imported_modules(path) - seen)
     return seen
+
+
+def _runtime_nodes(node: ast.AST) -> cabc.Iterator[ast.AST]:
+    """Visit executable branches, including the else of a typing guard.
+
+    Yields
+    ------
+    ast.AST
+        Each node except those under a type-only guard.
+    """
+    yield node
+    if isinstance(node, ast.If) and ast.unparse(node.test) in {
+        "TYPE_CHECKING",
+        "typ.TYPE_CHECKING",
+        "typing.TYPE_CHECKING",
+    }:
+        for child in node.orelse:
+            yield from _runtime_nodes(child)
+        return
+    for child in ast.iter_child_nodes(node):
+        yield from _runtime_nodes(child)
+
+
+def runtime_imports(path: Path, package: str, modules: set[str]) -> set[str]:
+    """Resolve imports to full names, including possible re-export edges.
+
+    For example, `from . import wire` in buildlimits names buildlimits.wire.
+    Consumers intersect the result with known modules to discard attributes.
+
+    Returns
+    -------
+    set[str]
+        Dotted names for modules and potential imported symbols.
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in _runtime_nodes(tree):
+        match node:
+            case ast.Import():
+                names.update(alias.name for alias in node.names)
+            case ast.ImportFrom():
+                target = importlib.util.resolve_name(
+                    "." * node.level + (node.module or ""), package
+                )
+                candidates = {f"{target}.{alias.name}" for alias in node.names}
+                # A package attribute can be a re-export from its initializer.
+                if not candidates <= modules:
+                    names.add(target)
+                names.update(candidates)
+    return names

@@ -3024,3 +3024,32 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
+
+## Checking architectural boundaries
+
+Classify every runtime module once in
+[the architecture inventory](../tests/architecture.toml), using its dotted
+import name. Use the package name for its initializer. Choose by responsibility.
+
+- **Policy** computes decisions or values from explicit inputs. Lexical path
+  operations and pure codecs belong here. Sampling a filesystem does not.
+- **Contract** defines shared values, effects or ports. Policy and contracts
+  may depend on one another, never on an outer layer.
+- **Application** sequences decisions and dispatches effects through ports.
+- **Adapter** reads or writes host state, implements a port or presents results.
+- **Composition** chooses implementations and connects them to the application.
+
+Run `uv run pytest tests/test_architecture.py` for focused checks. Normal
+`make test` runs them alongside the stricter admission, outcome and prediction
+checks. The runtime graph follows static imports and re-exports, omitting
+standard `TYPE_CHECKING` bodies. It cannot prove purity or see dynamic imports.
+Pair every new policy with a replay test using fixed observations and varying
+host conditions. Check the resulting decisions and effects.
+
+The cache capability work (#141) owns the sole concrete import exception.
+Remove it when `server_watch` gets `StartupAccountingError` from the common
+contract. The statistics decoder remains pure but backend-specific until #142.
+Keep mixed host modules in the outer layer until their policy extractions land
+with compiler identity (#145), attributes (#146) and settings (#147). Each
+change owns its inventory updates and replay tests. Apply the same rule to
+recovery (#143), group lifecycle (#144) and status (#149).
