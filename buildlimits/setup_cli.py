@@ -12,6 +12,7 @@ from pathlib import Path
 from string import Template
 
 from buildlimits.config import runtime_dir
+from buildlimits.setup_manager import SetupError, check_units, manager_limits
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -20,10 +21,6 @@ _ASSETS = Path(__file__).with_name("units")
 _CACHE = "buildlimits-sccache.service"
 _ARCHIVE = "buildlimits-outcome-archive"
 _NOFILE = 65536
-
-
-class SetupError(Exception):
-    """The host cannot safely use this configuration."""
 
 
 def _arguments(argv: cabc.Sequence[str] | None) -> argparse.Namespace:
@@ -238,7 +235,7 @@ def _is_executable(path: Path) -> bool:
     return path.is_file() and os.access(path, os.X_OK)
 
 
-def _check_host(options: argparse.Namespace) -> None:
+def _check_host(options: argparse.Namespace, files: dict[Path, str]) -> None:
     """Check prerequisites before writing, including e.g. Guildmaster access.
 
     Raises
@@ -247,7 +244,8 @@ def _check_host(options: argparse.Namespace) -> None:
         If a required host resource is unavailable.
     """
     runtime = runtime_dir().parent
-    hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    hard, paths = manager_limits()
+    check_units(paths, files, _ASSETS)
     _check_scripts(options)
     problem = _host_problem(options, runtime, hard)
     if problem:
@@ -388,7 +386,7 @@ def main(argv: cabc.Sequence[str] | None = None) -> int:
     try:
         files = _render(options)
         if options.apply:
-            _check_host(options)
+            _check_host(options, files)
             _install(files)
             print("Run systemctl --user daemon-reload and verify units before enabling")
         else:

@@ -42,8 +42,10 @@ build-limits-setup --render
 build-limits-setup --apply
 systemctl --user daemon-reload
 systemctl --user enable --now buildlimits-supervisor.service
-build-limits-status
+build-limits-status --ready
 ```
+
+Wait for the readiness check to succeed before changing Cargo hooks.
 
 See the [standalone instructions](docs/users-guide.md#quick-start) for optional
 caches, Guildmaster, migration, and safe removal.

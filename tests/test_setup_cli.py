@@ -1,12 +1,14 @@
 """Standalone setup is explicit, repeatable and leaves unrelated files intact."""
 
+import resource
+import shlex
 import sys
 import tomllib
 from pathlib import Path
 
 import pytest
 
-from buildlimits import config, setup_cli
+from buildlimits import bus_properties, config, outcome_archive_cli, setup_cli
 
 
 @pytest.fixture
@@ -16,7 +18,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(root))
     monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.setattr(setup_cli, "_check_host", lambda _: None)
+    monkeypatch.setattr(setup_cli, "_check_host", lambda *_: None)
     return root
 
 
@@ -119,3 +121,62 @@ def test_invalid_options_are_rejected(home: Path, arguments: list[str]) -> None:
         setup_cli.main(["--apply", *arguments])
     assert error.value.code == 2, "return the command-line usage status"
     _assert_untouched(home)
+
+
+def test_timer_refuses_missing_configuration(home: Path) -> None:
+    """The rendered timer command cannot maintain history under defaults."""
+    (home.parent / "sccache").symlink_to(sys.executable)
+    _expect_setup("--apply", "--sccache", "--history")
+    unit = home / "systemd/user/buildlimits-outcome-archive.service"
+    command = unit.read_text().split("ExecStart=")[1].splitlines()[0]
+    arguments = shlex.split(command.replace("%%", "%"))[1:]
+    (home / "buildlimits/supervisor.toml").unlink()
+    assert outcome_archive_cli.main(arguments) == 2, "reject a missing policy"
+
+
+@pytest.mark.parametrize(
+    "problem", ["limit", "location", "shadow", "drop-in", "type-wide", "usable"]
+)
+def test_manager_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str
+) -> None:
+    """Reject manager-specific conflicts even when the shell looks usable."""
+    root = tmp_path / "config"
+    units = root / "systemd/user"
+    other = tmp_path / "override"
+    other.mkdir()
+    (other / "slice.d").mkdir()
+    if problem == "type-wide":
+        (other / "slice.d/override.conf").touch()
+    if problem == "shadow":
+        (other / "buildlimits-supervisor.service").touch()
+    if problem == "drop-in":
+        (other / "buildlimits-.service.d").mkdir()
+    paths = [other] if problem == "location" else [other, units]
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(root))
+    monkeypatch.setattr(setup_cli, "_check_scripts", lambda _: None)
+    monkeypatch.setattr(setup_cli, "_manager_problem", lambda _: None)
+    monkeypatch.setattr(
+        bus_properties, "manager_identity", lambda _: (777, list(map(str, paths)))
+    )
+
+    def limits(pid: int, kind: int) -> tuple[int, int]:
+        """Simulate a manager ceiling independent of the shell.
+
+        Returns
+        -------
+        tuple[int, int]
+            Soft and hard limits.
+        """
+        assert (pid, kind) == (777, resource.RLIMIT_NOFILE), (
+            "read the descriptor limit of the process owning the manager bus name"
+        )
+        return 1024, 1024 if problem == "limit" else 65536
+
+    monkeypatch.setattr(resource, "prlimit", limits)
+    if problem == "usable":
+        _expect_setup("--apply")
+        assert units.is_dir(), "install where the user manager loads units"
+    else:
+        _expect_setup("--apply", expected=2)
+        _assert_untouched(root)
