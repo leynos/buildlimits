@@ -72,19 +72,29 @@ def sample(supervisor: Supervisor, now: float) -> Snapshot:
         Status data without live resource handles.
     """
     admission = supervisor.admission
+    counts = admission.counts()
     server = supervisor.server
     recovery = recovery_outlook.RecoverySnapshot(
-        now, supervisor.recovery.state, supervisor.recovery.outlook(now)
+        now, supervisor.recovery.state, supervisor.recovery.outlook(now, counts=counts)
     )
     drain_action = drain_status.recovery_action(
         server.drain, is_pending=lambda: recovery.outlook.pending
     )
     return Snapshot(
-        pool=Pool(counts=admission.counts(), device=str(supervisor.settings.device)),
+        pool=Pool(counts=counts, device=str(supervisor.settings.device)),
         cache=Cache(
             mode=supervisor.settings.cache_mode,
             enabled=admission.cached,
             strays=tuple(_stray_kache_processes(supervisor)),
+            stray_source=(
+                (
+                    "last_guard_poll"
+                    if supervisor.groups.guard.observed
+                    else "unavailable"
+                )
+                if kache_guard.guarded(supervisor.groups)
+                else None
+            ),
             fault=server.drain_fault,
             kind=server.drain_fault_kind,
             attempts=server.drain_attempts,
@@ -153,8 +163,9 @@ def _stray_kache_processes(supervisor: Supervisor) -> list[int]:
 
     Only an in-scope cache runs inside an admitted group, so only it can leave
     a process behind there; every other mode reports an empty list without
-    touching ``/proc`` or the slice. The read is taken here rather than reused
-    from the last poll because status is an operator asking *now*.
+    touching ``/proc`` or the slice. Reusing the last guard poll keeps
+    diagnostic queries from scanning the slice.
+    That sample can be incomplete or stale and is explicitly labelled as such.
 
     Returns
     -------
@@ -165,8 +176,7 @@ def _stray_kache_processes(supervisor: Supervisor) -> list[int]:
     groups = supervisor.groups
     if not kache_guard.guarded(groups):
         return []
-    groups.guard.observe(groups.slice_dir, kache_guard.admitted_scopes(groups))
-    return groups.guard.describe()
+    return list(groups.guard.pids[:512])
 
 
 def _descriptor_metrics(supervisor: Supervisor) -> dict[str, int | None]:
