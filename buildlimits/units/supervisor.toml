@@ -1,0 +1,6 @@
+pool_backend = "$pool"
+slots = $slots
+cache_mode = "$cache"
+compiler_oom_score_adj = 0
+drain_timeout_seconds = 120
+$options
