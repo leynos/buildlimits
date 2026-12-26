@@ -1,41 +1,49 @@
-name: Build Pure Python Wheel
-description: Builds a pure Python wheel using UV and uploads it as an artefact.
+name: Build Pure Python Wheel and Sdist
+description: >-
+  Builds the source distribution and, from it, the pure Python wheel in dist
+  using uv, then uploads both as one artefact.
 inputs:
   python-version:
     description: Python version to set up
     required: true
-  out-dir:
-    description: Directory to place built wheel
-    required: false
-    default: dist
   artifact-name:
     description: Name of the uploaded artefact
     required: true
-  upload-artefact:
-    description: Whether to upload the wheel (disable for local smoke tests)
-    required: false
-    default: 'true'
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       with:
         fetch-depth: 0
         persist-credentials: false
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
       with:
         python-version: ${{ inputs.python-version }}
     - name: Install uv
-      uses: astral-sh/setup-uv@f0ec1fc3b38f5e7cd731bb6ce540c5af426746bb
-    - name: Build wheel
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+    - name: Build sdist and wheel
       shell: bash
       env:
-        OUT_DIR: ${{ inputs.out-dir }}
-      run: uv build --wheel --out-dir "$OUT_DIR"
-    - name: Upload wheel artefact
-      if: inputs.upload-artefact == 'true'
-      uses: actions/upload-artifact@v4
+        OUT_DIR: dist
+      run: |
+        set -euo pipefail
+        uv build --no-create-gitignore --out-dir "$OUT_DIR"
+        python -m scripts.release_inventory
+        for archive in dist/*.whl dist/*.tar.gz; do
+          prefix="$(mktemp -d)"
+          uv venv --python 3.14 "$prefix/env"
+          uv pip install --python "$prefix/env/bin/python" "$archive"
+          (
+            cd "$prefix"
+            env/bin/build-limits-setup --render
+          )
+        done
+    - name: Upload sdist and wheel artefact
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: ${{ inputs.artifact-name }}
-        path: ${{ inputs.out-dir }}/*.whl
+        path: |
+          dist/*.whl
+          dist/*.tar.gz
+        if-no-files-found: error
