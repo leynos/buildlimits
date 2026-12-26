@@ -3,6 +3,7 @@
 import dataclasses as dc
 import types
 import typing as typ
+from unittest import mock
 
 import pytest
 from graceful_stop_helpers import RecordingGroups, build_running
@@ -170,3 +171,54 @@ def test_the_status_text_names_a_slow_or_blocked_stop() -> None:
     assert text.splitlines()[0].startswith("stop blocked:"), "the stage leads"
     quiet = render({"capacity": 1, "held": 1, "healthy": True, "stop_stage": "none"})
     assert "stop " not in quiet, "no stop, no line"
+
+
+def test_diagnostic_write_failure_preserves_graceful_ownership(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A broken journal cannot cancel the work retained by a graceful stop."""
+    failed_log = mock.Mock(side_effect=OSError("diagnostic unavailable"))
+    monkeypatch.setattr(supervisor_stop_report, "log", failed_log)
+    _begin_stop(world)
+    world.tick_at(DRAIN)
+    failed_log.assert_called()
+    assert not world.groups.terminated, "graceful stop preserves live work"
+    assert world.supervisor.exit_status is None, "the supervisor remains active"
+
+
+def test_queued_adapter_receives_stop_progress(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An adapter queued before a stop learns each stage while retaining patience."""
+    from buildlimits.replies import Queued
+
+    received = []
+    world.supervisor.admission.queue.append(999)
+    monkeypatch.setattr(
+        world.supervisor.requests,
+        "notify",
+        lambda request, reply: received.append((request, reply)),
+    )
+    _begin_stop(world)
+    world.tick_at(DRAIN)
+    world.tick_at(5 * DRAIN)
+    assert received == [
+        (999, Queued(0, stage)) for stage in ("draining", "slow", "blocked")
+    ], "each stage reaches the queued adapter in order"
+
+
+def test_unaccounted_detached_work_remains_owned_while_stop_is_blocked(
+    world: World,
+) -> None:
+    """A blocked stop reports retained detached work without returning its slot."""
+    from buildlimits.admission_state import GroupState
+
+    _begin_stop(world)
+    group = next(iter(world.supervisor.admission.groups.values()))
+    group.state = GroupState.SERVER_DRAIN
+    supervisor_stop_report.report_due(world.supervisor, 5 * DRAIN)
+    assert world.supervisor.admission.counts().held == 1, "keep the unaccounted slot"
+    assert "1 server-drain" in world.lines_at(Priority.ERR)[0], (
+        "report the retained drain"
+    )
+    assert not world.groups.terminated, "blocked stop must preserve ownership"

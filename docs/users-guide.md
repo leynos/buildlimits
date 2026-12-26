@@ -1916,7 +1916,12 @@ configured drain timeout (120 seconds by default):
 
 While the stop is slow or blocked the report repeats every 60 seconds, or every
 half drain timeout when that is shorter. Each line counts running, draining and
-server-drain groups and the tokens they hold; it never names a request.
+server-drain groups and the tokens they hold; it never names a request. During
+a slow or blocked supervisor stop, queued adapters name the stop and its stage
+in their heartbeat lines. They keep waiting while the supervisor accounts for
+retained compiler work. The status command describes the accounting wait for
+graceful and immediate stops.
+
 `build-limits-status` shows the same stage as `stop_stage` (`none` outside a
 stop) and leads with a `stop blocked` or `stop slow` line. Nothing is killed
 because a stop is blocked: wait for the groups to finish, or send `SIGINT` as

@@ -45,7 +45,8 @@ def effect_handlers(
             effect.request_id, effect.group_id, cached=effect.cached
         ),
         NotifyQueued: lambda effect: supervisor.requests.notify(
-            effect.request_id, Queued(effect.position)
+            effect.request_id,
+            Queued(effect.position, "draining" if supervisor.admission.closing else ""),
         ),
         NotifyFinished: lambda effect: supervisor.requests.finish(
             effect.request_id, effect.exit
