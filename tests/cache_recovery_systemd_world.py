@@ -21,12 +21,12 @@ class RecoveryWorld:
     automatic progress once demand arrives.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, pool_backend: str = "guildmaster") -> None:
         """Create only fixture ownership; units start in the scenario."""
         self.harness = Harness(
             2,
             cached=True,
-            options=HarnessOptions(cache_recovery="manual"),
+            options=HarnessOptions(cache_recovery="manual", pool_backend=pool_backend),
         )
         self.fifos: list[Path] = []
         self.holders: list[int] = []

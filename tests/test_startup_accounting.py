@@ -44,6 +44,7 @@ def test_a_cache_that_will_not_stop_refuses_before_pool_or_listener(
     monkeypatch.setattr(startup, "drain_slice", lambda *_args: 0)
     monkeypatch.setattr(supervisor_module, "TokenPool", pool)
     settings = SupervisorConfig(
+        pool_backend="guildmaster",
         socket_path=tmp_path / "run" / "supervisor.sock",
         recovery_marker=unit.barrier,
     )

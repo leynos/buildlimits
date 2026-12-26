@@ -122,6 +122,7 @@ def _started(mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Sta
 
     monkeypatch.setattr(supervisor_module, "TokenPool", fake_pool)
     settings = SupervisorConfig(
+        pool_backend="guildmaster",
         cache_mode=mode,
         # Keep the socket shallow: xdist's per-worker temporary directories
         # leave little of the 108-byte ``AF_UNIX`` path budget.

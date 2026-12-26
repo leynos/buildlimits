@@ -288,7 +288,7 @@ def test_an_idle_supervisor_describes_itself(
     with supervisor.selector:
         document = status.describe(supervisor)
         assert json.loads(json.dumps(document)) == document, "the document is JSON"
-        assert document["device"] == str(supervisor.settings.device), "device reported"
+        assert document["device"] is None, "local admission needs no device"
         assert (document["capacity"], document["held"]) == (3, 0), "nothing is held"
         admission = document["admission"]
         assert isinstance(admission, dict), "admission readiness is structured"
@@ -321,8 +321,7 @@ def test_an_idle_supervisor_describes_itself(
         assert descriptors["budget"] == 30, (
             "control and launch reserves remain available"
         )
-        # The device path depends on configuration defaults, not on this contract.
-        assert {**document, "device": "<device>"} == snapshot, "the document changed"
+        assert document == snapshot, "the document changed"
 
 
 def test_readiness_uses_the_admission_queue_not_request_metadata() -> None:

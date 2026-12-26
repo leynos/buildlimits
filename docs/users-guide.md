@@ -8,13 +8,12 @@ workflows live in the [developer's guide](developers-guide.md).
 
 ## What buildlimits does
 
-buildlimits limits how many Cargo compiler groups run at once across a whole
-machine — for every agent, repository and worktree — without changing any build
-command. A [guildmaster](https://codeberg.org/amonakov/guildmaster) token pool
-at `/dev/guild` holds the machine-wide budget. Each user runs one admission
-supervisor, which takes one token per compiler group and returns it only when
-every process of that group has exited. Compilations still go through sccache
-when it is available.
+Each supervisor limits participating Cargo builds across worktrees. By default
+a fresh installation shares its slots within that supervisor. Independent
+supervisors can share one machine-wide pool through Guildmaster. Each
+supervisor takes one token per compiler group and returns it only when every
+process of that group has exited. Compilations still go through sccache when it
+is available.
 
 Cargo reaches the supervisor through two small adapters that it already knows
 how to call: one stands in as `RUSTC_WRAPPER`, the other as `RUSTDOC`. Nested
@@ -55,8 +54,8 @@ _Table 1: Installed commands._
 - Linux with cgroup v2 and a systemd user manager reachable through `busctl`.
   Each admitted compiler group runs in its own transient scope under
   `buildlimits-compilers.slice`.
-- A guildmaster token pool at `/dev/guild`, readable and writable by the user's
-  `guild` group membership.
+- For shared admission only, a Guildmaster token pool at `/dev/guild`, readable
+  and writable by the user's `guild` group membership.
 - Python 3.14 or newer. Admission uses the standard library; the OpenTelemetry
   SDK is the runtime dependency for tracing.
 - Optionally, sccache, run as the managed `buildlimits-sccache.service` user
@@ -99,13 +98,46 @@ build-limits-status
 ```
 
 ```plaintext
-capacity 2, held 0, healthy, caching through sccache
+capacity 2, held 0, healthy, caching through sccache, pool local (supervisor, enforced capacity)
 ```
 
 Any `cargo build`, `cargo test` or `cargo doc` now waits for a slot when the
 machine is busy, and runs as soon as one is free.
 
 ## Configuration
+
+### Choosing a token pool
+
+For two concurrent compiler groups on a standalone host, use this file.
+
+```toml
+pool_backend = "local"
+slots = 2
+cache_mode = "direct"
+```
+
+With no file, local admission also applies. A file without `pool_backend` keeps
+the legacy Guildmaster behaviour, even if the file is empty. Set
+`pool_backend = "guildmaster"` explicitly for deployments sharing `/dev/guild`.
+Only this backend accepts `device`. An inaccessible device prevents start-up.
+Neither mode counts unwrapped compilers.
+
+Before upgrading, check the deployed configuration on every supervisor,
+including the templates in df12-ansible and dev-env-rocky. For installations
+without a file that rely on the shared device, create an empty file first.
+Drain all participating builds and detached cache work and stop all affected
+supervisors. Install the new version and set the backend explicitly before
+restarting. Old versions reject the new key. Check `build-limits-status --json`
+on each supervisor before resuming work. Repeat the drain and stop before
+changing capacity or backend. To roll back, restore the shared device, old
+configuration and old package together.
+
+Local status reports `pool_backend` as `local`, `pool_scope` as `supervisor`,
+`capacity_source` as `enforced` and `device` as null. Guildmaster reports
+`guildmaster`, `shared`, `configured` and the selected device respectively. Its
+`capacity` is the configured slot count. The device enforces its own budget and
+cannot report free slots. Readiness describes this supervisor alone and cannot
+guarantee that another supervisor has left a slot free.
 
 ### Supervisor settings
 
@@ -116,6 +148,7 @@ with exit status 2, and nothing is half-applied.
 
 | Key                                     | Default                                        | Meaning                                                                                                                                                                                                                                                                                               |
 | --------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pool_backend`                          | See migration above                            | Select `local` or `guildmaster`                                                                                                                                                                                                                                                                       |
 | `device`                                | `/dev/guild`                                   | The guildmaster token device                                                                                                                                                                                                                                                                          |
 | `slots`                                 | `2`                                            | The pool's configured capacity, reported by status                                                                                                                                                                                                                                                    |
 | `socket_path`                           | `$XDG_RUNTIME_DIR/buildlimits/supervisor.sock` | Where the supervisor listens                                                                                                                                                                                                                                                                          |

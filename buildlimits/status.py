@@ -78,7 +78,16 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
                 is_pending=supervisor.server.automatic_recovery_pending,
             )
         ),
-        "device": str(supervisor.settings.device),
+        "device": str(supervisor.settings.device)
+        if supervisor.settings.pool_backend == "guildmaster"
+        else None,
+        "pool_backend": supervisor.settings.pool_backend,
+        "pool_scope": "supervisor"
+        if supervisor.settings.pool_backend == "local"
+        else "shared",
+        "capacity_source": "enforced"
+        if supervisor.settings.pool_backend == "local"
+        else "configured",
         "cache_mode": supervisor.settings.cache_mode,
         "caching": admission.cached,
         # A fault, not a token holder: a stray cache process outside every

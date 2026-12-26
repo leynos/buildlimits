@@ -55,6 +55,11 @@ def render(state: cabc.Mapping[str, object]) -> str:
         f"capacity {state.get('capacity')}, held {state.get('held')}, {health}, "
         f"{_cache_description(state)}"
     )
+    if "pool_backend" in state:
+        summary += (
+            f", pool {state['pool_backend']} ({state['pool_scope']}, "
+            f"{state['capacity_source']} capacity)"
+        )
     queued = _entries(state, "queued")
     groups = _entries(state, "groups")
     return "\n".join([

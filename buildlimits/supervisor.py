@@ -32,8 +32,9 @@ from buildlimits.groups import Groups
 from buildlimits.journal import log
 from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
+from buildlimits.local_pool import LocalPool
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
-from buildlimits.pool import PoolFailure, Token, TokenPool
+from buildlimits.pool import TokenPool
 from buildlimits.requesters import RequestObservation, Requests, listen
 from buildlimits.service_readiness import notify_ready
 from buildlimits.systemd import UserManager
@@ -46,6 +47,7 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.admission import Effect
     from buildlimits.cache_backend import CacheBackend
+    from buildlimits.pool_port import PoolPort
     from buildlimits.tracing import JournalTracer
 TICK_SECONDS = 0.1
 
@@ -133,7 +135,7 @@ class Supervisor:
         )
         wiring = self._cache_wiring(built)
         self.server, self.recovery = supervisor_wiring.watch_and_recovery(wiring)
-        self.pool: TokenPool | None = None
+        self.pool: PoolPort | None = None
         self.listener: socket.socket | None = None
         self.exit_status: int | None = None
         self._stopping = False
@@ -201,8 +203,13 @@ class Supervisor:
         self.server.quiesce_live_cache(self.recovery.barrier, self.timing)
         self.server.drain_orphans()
         self.recovery.reclaim_after_accounting()
-        self.pool = TokenPool(self.settings.device)
-        self.selector.register(self.pool.wake_fd, selectors.EVENT_READ, "pool")
+        pool: PoolPort = (
+            LocalPool(self.settings.slots)
+            if self.settings.pool_backend == "local"
+            else TokenPool(self.settings.device)
+        )
+        self.pool = pool
+        self.selector.register(pool.wake_fd, selectors.EVENT_READ, "pool")
         self.listener = listen(self.settings.socket_path)
         self.selector.register(self.listener, selectors.EVENT_READ, "listener")
         self._watch_signals()
@@ -217,7 +224,7 @@ class Supervisor:
         self.requests.descriptors.configure(slots=self.settings.slots)
         log(
             f"admitting up to {self.settings.slots} compiler group(s) from "
-            f"{self.settings.device}; cache mode {self.settings.cache_mode}"
+            f"{self.settings.pool_backend}; cache mode {self.settings.cache_mode}"
         )
         notify_ready()
         self._metric("supervisor_started", health="healthy")
@@ -297,16 +304,10 @@ class Supervisor:
             self.requests.cancel_queued(request_id)
 
     def _pool_events(self) -> None:
-        """Feed tokens and pool failures into admission."""
+        """Cancel failed requesters before dispatching newly available grants."""
         self._failed_replies()
-        events = () if self.pool is None else self.pool.events()
-        for event in events:
-            match event:
-                case Token(value=value):
-                    self._apply(self.admission.token_arrived(value))
-                case PoolFailure(reason=reason):
-                    self._metric("pool_failure", operation="read")
-                    self._unhealthy(reason)
+        if self.pool is not None:
+            supervisor_polling.pool_events(self, self.pool.events())
 
     def _watch_signals(self) -> None:
         """Wake the event loop on SIGCHLD through a self-pipe."""

@@ -68,6 +68,7 @@ def _supervisor(
 
     monkeypatch.setattr(supervisor_module, "TokenPool", pool)
     settings = SupervisorConfig(
+        pool_backend="guildmaster",
         cache_mode="sccache",
         socket_path=tmp_path / "s.sock",
         recovery_marker=unit.barrier,

@@ -53,7 +53,7 @@ def write_config(harness: Harness) -> None:
         Fixture owner whose runtime, compiler pool and unique units are used.
     """
     settings: dict[str, object] = {
-        "device": str(harness.pool),
+        "pool_backend": harness.pool_backend,
         "slots": harness.slots,
         "socket_path": str(harness.runtime / "supervisor.sock"),
         "lock_path": str(harness.runtime / "supervisor.lock"),
@@ -69,6 +69,8 @@ def write_config(harness: Harness) -> None:
         "recovery_marker": str(harness.runtime / "cache-recovery"),
         "cache_outcomes": harness.cache_outcomes,
     }
+    if harness.pool_backend == "guildmaster":
+        settings["device"] = str(harness.pool)
     if harness.compiler_oom_score_adj is not None:
         settings["compiler_oom_score_adj"] = harness.compiler_oom_score_adj
     settings |= _cache_settings(harness)

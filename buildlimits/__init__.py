@@ -2,7 +2,7 @@
 
 The package provides the compiler adapters that Cargo runs through
 ``RUSTC_WRAPPER`` and ``RUSTDOC``, the per-owner admission supervisor that
-holds guildmaster tokens for admitted compiler groups, and the operator
+holds pool grants for admitted compiler groups, and the operator
 status, recovery and metrics commands. ``docs/users-guide.md`` describes
 their use and ``docs/developers-guide.md`` the internal interfaces.
 

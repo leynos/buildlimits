@@ -26,6 +26,7 @@
     }),
     'caching': False,
     'capacity': 3,
+    'capacity_source': 'enforced',
     'descriptors': dict({
       'budget': 30,
       'hard': 128,
@@ -37,7 +38,7 @@
       'soft': 64,
       'soft_limit': 64,
     }),
-    'device': '<device>',
+    'device': None,
     'drain_attempts': 0,
     'drain_fault': None,
     'drain_fault_kind': None,
@@ -46,6 +47,8 @@
     'health_reason': None,
     'healthy': True,
     'held': 0,
+    'pool_backend': 'local',
+    'pool_scope': 'supervisor',
     'queued': list([
     ]),
     'recovery_action': None,

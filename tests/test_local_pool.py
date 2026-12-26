@@ -1,0 +1,116 @@
+"""Conservation and migration at the supervisor's token boundary."""
+
+import contextlib
+import os
+import select
+import typing as typ
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from buildlimits import config
+from buildlimits.admission import Admission
+from buildlimits.effects import Launch, ReturnToken
+from buildlimits.local_pool import LocalPool
+from buildlimits.pool import Token, TokenPool
+
+if typ.TYPE_CHECKING:
+    from buildlimits.pool_port import PoolPort
+
+
+@given(st.integers(1, 16), st.lists(st.booleans(), max_size=100))
+def test_local_pool_conserves_capacity(slots: int, choices: list[bool]) -> None:
+    """Every return restores one slot, including when demand is pending."""
+    with contextlib.closing(LocalPool(slots)) as pool:
+        held: set[bytes] = set()
+        pending = False
+        for request in choices:
+            if request and not pending:
+                pool.request()
+                pending = True
+            elif held:
+                token = held.pop()
+                pool.give_back(token)
+                with pytest.raises(OSError, match="unknown"):
+                    pool.give_back(token)
+            ready = select.select([pool.wake_fd], [], [], 0)[0]
+            assert bool(ready) == (pending and len(held) < slots), (
+                "wake reflects remaining demand and capacity"
+            )
+            if ready:
+                (grant,) = pool.events()
+                assert isinstance(grant, Token), "healthy pool grants a token"
+                assert grant.value not in held, "grant identities are unique"
+                held.add(grant.value)
+                pending = False
+
+
+def test_backend_migration() -> None:
+    """Old configuration files keep their shared budget."""
+    assert config.load(None).pool_backend == "local", "no file starts locally"
+    assert config.from_mapping({"slots": 4}).pool_backend == "guildmaster", (
+        "legacy files keep shared admission"
+    )
+    with pytest.raises(config.ConfigError, match="pool_backend"):
+        config.validate(config.from_mapping({"pool_backend": "other"}))
+
+
+@pytest.mark.parametrize("permitted", [True, False])
+def test_replay_grant(permitted: bool) -> None:
+    """The same explicit observation always yields the same composition."""
+    for _ in range(2):
+        admission = Admission(cached=True)
+        admission.submit(1)
+        effects = admission.token_arrived(b"opaque", cache_permitted=permitted)
+        assert effects == [Launch(1, "g1", cached=permitted)], (
+            "permission alone controls composition"
+        )
+        assert ReturnToken(b"opaque") in admission.launch_failed("g1"), (
+            "failed launch returns its grant"
+        )
+
+
+@pytest.mark.parametrize("backend", ["local", "guildmaster"])
+def test_pending_grant_survives_cancellation(backend: str, tmp_path: Path) -> None:
+    """The pending grant is returned even if the request has disappeared."""
+    device = tmp_path / "pool"
+    pool: PoolPort
+    if backend == "local":
+        pool = LocalPool(1)
+    else:
+        os.mkfifo(device)
+        pool = TokenPool(device)
+        pool.give_back(b"+")
+    with contextlib.closing(pool):
+        admission = Admission()
+        admission.submit(1)
+        pool.request()
+        first = _grant(pool)
+        admission.token_arrived(first)
+        admission.submit(2)
+        pool.request()
+        assert not select.select([pool.wake_fd], [], [], 0)[0], (
+            "a second grant waits at capacity"
+        )
+        admission.cancel(2)
+        assert ReturnToken(first) in admission.launch_failed("g1"), (
+            "the first grant is conserved"
+        )
+        pool.give_back(first)
+        late = _grant(pool)
+        assert admission.token_arrived(late) == [ReturnToken(late)], (
+            "late delivery returns exactly once"
+        )
+        pool.give_back(late)
+        assert pool.is_same_device(), "pool identity is stable"
+    pool.close()
+
+
+def _grant(pool: PoolPort) -> bytes:
+    """Wait for a grant on either backend, failing on a read fault."""
+    assert select.select([pool.wake_fd], [], [], 5)[0], "the selector wakes on delivery"
+    (event,) = pool.events()
+    assert isinstance(event, Token), "delivery succeeded"
+    return event.value
