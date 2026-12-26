@@ -201,16 +201,16 @@ stale proof instead of inheriting the released set's age.
 Attribution can also empty the ledger after an automatic transaction has opened
 but before its stop is issued. The release clears the live-work fault whose
 root count the stop waits on, so the transaction would otherwise wait for
-evidence that can no longer be produced. `CacheRecovery.premise_lapsed` detects
-the empty set in `quiescing` or `stopping`, and `recovery_abandon.retire`
-clears the barrier, queues a start (a no-op while the unit still runs),
-releases the recovery hold and finishes the transaction without stopping a
-cache that no longer owes a token. The strict proof is not taken for that
-episode because no token remains for it to cover, and the journal records the
-retirement. A barrier that cannot be cleared or a start the manager refuses is
-retried with the transaction's bounded backoff; at the same failure limit the
-transaction ends with one `recovery_failures` record and the fault visible in
-status, rather than renewing its hold for ever.
+evidence that can no longer be produced. `recovery_policy.plan_tick` detects
+the empty set in `quiescing` or `stopping`, and the retirement operation clears
+the barrier, queues a start (a no-op while the unit still runs), releases the
+recovery hold and finishes the transaction without stopping a cache that no
+longer owes a token. The strict proof is not taken for that episode because no
+token remains for it to cover, and the journal records the retirement. A
+barrier that cannot be cleared or a start the manager refuses is retried with
+the transaction's bounded backoff; at the same failure limit the transaction
+ends with one `recovery_failures` record and the fault visible in status,
+rather than renewing its hold for ever.
 
 The recovery transaction's accounting phase no longer treats a zero token count
 as sufficient. It calls `ManagedSccache.accounted_drain` itself and advances
@@ -331,7 +331,7 @@ key on `drain_fault_kind`, `server_drain` and the recovery outlook.
 The change keeps the hexagonal boundary the rest of the supervisor uses. The
 detached adapter owns the only reading of the outside world; the pure
 `server_release` module owns the attribution rule; `server_drain` owns the
-policy that journals and calls admission; and `recovery_account` owns the
+policy that journals and calls admission; and the recovery driver owns the
 transaction's strict proof. Admission receives a count and returns effects, as
 it does for every other event, so the property test can search the new release
 rule without processes or a manager.

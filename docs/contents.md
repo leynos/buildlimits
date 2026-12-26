@@ -102,6 +102,8 @@
   records why the adapters mark rust-cleanup lease descriptors close-on-exec,
   why they keep their own copies, and why they then remove
   `RUST_CLEANUP_LEASE_FDS`.
+- [ADR 028: recovery decisions](adrs/adr-0028-recovery-policy.md)
+  defines transaction ownership, feedback and restart reconciliation.
 
 ## Conventions
 

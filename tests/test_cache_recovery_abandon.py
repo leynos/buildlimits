@@ -8,6 +8,7 @@ ever. The 300-second limit is a literal so a change to the constant is a
 disagreement.
 """
 
+import dataclasses as dc
 import typing as typ
 from pathlib import Path
 
@@ -47,7 +48,10 @@ def _retire_scene(tmp_path: Path, *, barrier_written: bool) -> ScriptedCache:
         now += 1.0
     cache.snapshot[0] = RETURNED
     # Script a prior fault and a running age so the retirement must clear both.
-    cache.machine.record_fault("an earlier stop fault")
+    transaction = cache.machine.transaction
+    transaction.state = dc.replace(
+        transaction.state, last_fault="an earlier stop fault"
+    )
     cache.machine.drain_age.record(1, now=0.0)
     assert tick_phase(cache, now) == "idle", "returned work opens no stop"
     return cache

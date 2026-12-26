@@ -1056,14 +1056,20 @@ drain and recovery fields for maintenance decisions.
 
 `cache_recovery.CacheRecovery` is a four-phase machine — `quiescing`,
 `stopping`, `accounting`, `restarting` — advancing at most one step per tick.
-Its calls are bounded and its retries delayed. An automatic transaction whose
-retained tokens attribution returned before the stop has lost its premise:
-`CacheRecovery.premise_lapsed` detects it in `quiescing` or `stopping`, and
-`recovery_abandon.retire` clears the barrier, queues a start (a no-op while the
-unit still runs), releases the recovery hold and finishes the transaction, so
-the cache is never stopped for work admission no longer holds. The accounting
-phase verifies the strict stopped-and-empty proof itself through
-`recovery_account.account`, because the drain probe can return every token by
+[ADR 028](adrs/adr-0028-recovery-policy.md) describes how the supervisor
+serializes operations. Keep manager and barrier access in the driver. Use
+`recovery_policy.plan_tick` to select a plan from an immutable state and
+reading. Pass the observed result to `recovery_policy.complete` before
+dispatching another operation. The watch reads `recovery_outlook.project` and
+the outcome quiet gate reads the typed phase directly. Its calls are bounded
+and its retries delayed. An automatic transaction whose retained tokens
+attribution returned before the stop has lost its premise:
+`recovery_policy.plan_tick` detects it in `quiescing` or `stopping`, and the
+retirement operation clears the barrier, queues a start (a no-op while the unit
+still runs), releases the recovery hold and finishes the transaction, so the
+cache is never stopped for work admission no longer holds. The accounting phase
+verifies the strict stopped-and-empty proof itself through
+`cache.accounted_drain`, because the drain probe can return every token by
 attribution while the service is still live; a zero token count is not the
 transaction's proof. Both the automatic trigger and the stop guard in
 `recovery_starvation` read `Counts.cached_moving`, the running and draining
@@ -1096,14 +1102,14 @@ policies share that arithmetic but keep separate `since` state, so resetting
 one clock does not reset the other's start. The accounting observation retires
 the age when a transaction releases the drain, so a drain that returns before
 the next idle tick starts its own clock. A retirement that gives up because the
-restart keeps failing (`recovery_abandon.retire`) retires the age too. A
-partial release also restarts the age for the groups that remain: the trigger
-cannot identify which token the reading returned, so a newer drain never
-inherits an older one's staleness proof. The age is sound for the remaining
-token: attribution has already returned everything below the cached groups'
-capacity, so a token still held after the stale limit is covering work no owner
-can explain. `recovery_starvation.refusal` decides whether a transaction may
-open at all, and refuses only on a faulted manager transport. `blocked` decides
+restart keeps failing (the retirement operation) retires the age too. A partial
+release also restarts the age for the groups that remain: the trigger cannot
+identify which token the reading returned, so a newer drain never inherits an
+older one's staleness proof. The age is sound for the remaining token:
+attribution has already returned everything below the cached groups' capacity,
+so a token still held after the stale limit is covering work no owner can
+explain. `recovery_starvation.refusal` decides whether a transaction may open
+at all, and refuses only on a faulted manager transport. `blocked` decides
 whether the stop must wait, and adds the cached-moving clause. Opening early is
 safe because the open transaction holds new compiles off the cache.
 `recovery_starvation.proof` names which proof acted (`detached` or `stale`):
@@ -1148,15 +1154,15 @@ count that cannot be read, and for the stopped-populated and manager faults.
 stands between a transaction and a stop: it raises `SystemdError` without
 stopping the cache when the last drain fault was a `manager` transport fault,
 because a cache whose state cannot be read must not be stopped, and otherwise
-queues the stop. `CacheRecovery.request_stop` delegates to it and `_try_stop`
+queues the stop. `CacheRecovery.request_stop` delegates to it and the driver
 calls that method. The `DrainLoop` internal-error action involves no cache
 recovery and stays mandatory. Deferred: shortening
 `RECOVERY_STALE_DRAIN_SECONDS` when retention covers most of the pool.
 
-The automatic stop has a second, longer deadline. `_try_stop` first applies
-`blocked`, then asks `recovery_roots.stop_verdict` whether the roots evidence
-suffices. The pure `roots_verdict` answers `exempt` for a manual transaction,
-`proven` when the probe saw zero roots, `deadline` once
+The automatic stop has a second, longer deadline. `recovery_policy._stop` first
+applies `blocked`, then asks `recovery_roots.stop_verdict` whether the roots
+evidence suffices. The pure `roots_verdict` answers `exempt` for a manual
+transaction, `proven` when the probe saw zero roots, `deadline` once
 `RECOVERY_ROOTS_GRACE_SECONDS` (600 s, twice the stale limit, defined in
 `recovery_starvation`) have passed, and otherwise `waiting`, which fails the
 attempt and backs off as before. The clock is
