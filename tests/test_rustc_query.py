@@ -315,7 +315,7 @@ def test_configured_query_policy(
 
 
 def test_unconfigured_driver_needs_no_path_evidence() -> None:
-    """Without a configured wrapper, the recognised driver grammar suffices."""
+    """Without a configured wrapper, the recognized driver grammar suffices."""
     argv = ("clippy-driver", "rustc", "-vV")
     assert is_normalized_query(argv, {}, WrapperIdentity.NOT_CONFIGURED), (
         "an unconfigured driver has no configured path to verify"
