@@ -47,8 +47,8 @@ def request_stop(
         raise CacheError(msg) from error
     if fault_kind == "manager":
         msg = (
-            f"cannot stop {cache.name}: the user manager transport is "
-            "faulted; restore it and the cache's state is readable again"
+            f"cannot stop {cache.name}: the cache state is "
+            "unreadable; restore access before stopping the cache"
         )
         raise CacheError(msg)
     return cache.stop()

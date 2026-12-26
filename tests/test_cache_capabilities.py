@@ -3,19 +3,37 @@
 import ast
 import contextlib
 import dataclasses as dc
+import typing as typ
 from pathlib import Path
 
 import pytest
+from cache_unit_fake import FakeClock
 
-from buildlimits import cache_backends
-from buildlimits.cache_backend import CacheError, DirectCache, DrainObservation
+from buildlimits import (
+    cache_backends,
+    cache_quiesce,
+    drain_guidance,
+    recovery_starvation,
+)
+from buildlimits.cache_backend import (
+    CacheError,
+    DirectCache,
+    DrainObservation,
+    LiveCacheWorkError,
+    StartupAccountingError,
+)
 from buildlimits.config import SupervisorConfig
+from buildlimits.effects import Launch, ReturnToken
+from buildlimits.recovery_barrier import RecoveryBarrier
 from buildlimits.supervisor import Supervisor
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 
 @dc.dataclass
 class RemoteCache(DirectCache):
-    """An always reachable test service with no unit or manager."""
+    """A detached test service with independent restart and accounting."""
 
     enabled: bool = True
     in_scope_work: bool = False
@@ -23,39 +41,71 @@ class RemoteCache(DirectCache):
     stopped: bool = False
     accounted: bool = False
     restarts: int = 0
+    restart_barrier: Path | None = None
+    load: int = 0
+    reachable: bool = True
+    broken: bool = False
+    refuse_stop: bool = False
+
+    def compose(
+        self, argv: tuple[str, ...], env: cabc.Mapping[str, str]
+    ) -> tuple[tuple[str, ...], dict[str, str]]:
+        """Route the compiler through the alternate client."""
+        return (self.name, *argv), dict(env)
+
+    def is_reachable(self) -> bool:
+        """Check the test endpoint."""
+        return self.reachable and not self.stopped
+
+    def independent_restart(self) -> None:
+        """Model a watchdog obeying the same marker as explicit starts."""
+        if self.restart_barrier is not None and not self.restart_barrier.exists():
+            self.stopped = False
 
     def start(self) -> None:
         """Accept work again."""
+        assert self.restart_barrier and not self.restart_barrier.exists(), (
+            "barrier must retire"
+        )
         assert self.accounted, "a restart must follow strict accounting"
         self.stopped = False
         self.restarts += 1
 
     def stop(self) -> None:
         """Close the service to new work."""
+        if self.refuse_stop:
+            msg = "remote refused stop"
+            raise CacheError(msg)
         self.stopped = True
 
     def accounted_drain(self) -> int:
         """Report an empty service only after the stop."""
         if not self.stopped:
             msg = "still accepting work"
+            raise LiveCacheWorkError(msg)
+        self.independent_restart()
+        if self.broken:
+            msg = "accounting unavailable"
             raise CacheError(msg)
-        self.accounted = True
-        return 0
+        self.accounted = self.load == 0
+        return self.load
 
     def drain_observation(self) -> DrainObservation:
-        """Report no visible work."""
-        return DrainObservation(0, is_verified_empty=self.stopped)
+        """Report observed load or fail without claiming an empty service."""
+        if self.broken:
+            msg = "remote unreadable"
+            raise CacheError(msg)
+        return DrainObservation(
+            self.load, is_verified_empty=self.stopped and not self.load
+        )
 
 
 def test_control_follows_selection_even_with_a_direct_display_mode(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """No product name or unit is required to stop, account and resume."""
-    remote = RemoteCache()
-    selected = cache_backends.Backends(remote, remote)
-    monkeypatch.setattr(cache_backends, "select", lambda *_args: selected)
-    settings = SupervisorConfig(cache_mode="direct", recovery_marker=tmp_path / "hold")
-    with contextlib.closing(Supervisor(settings)) as supervisor:
+    remote = RemoteCache(restart_barrier=tmp_path / "hold")
+    with _selected(monkeypatch, tmp_path, remote) as supervisor:
         supervisor.server.refresh_cache_mode()
         assert supervisor.admission.cache_detached, (
             "the remote service outlives its group"
@@ -72,7 +122,7 @@ def test_control_follows_selection_even_with_a_direct_display_mode(
         assert remote.restarts == 1 and not remote.stopped, (
             "restart requires strict accounting"
         )
-        assert not settings.recovery_marker.exists(), (
+        assert not (tmp_path / "hold").exists(), (
             "successful recovery must retire the barrier"
         )
 
@@ -112,3 +162,100 @@ def test_cache_policies_do_not_import_concrete_adapters(module: str) -> None:
             assert not forbidden.intersection(
                 alias.name.split(".")[-1] for alias in node.names
             ), "policy imports a concrete adapter"
+
+
+@contextlib.contextmanager
+def _selected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, remote: RemoteCache
+) -> cabc.Generator[Supervisor]:
+    """Select the remote service without contacting a user manager."""
+    selected = cache_backends.Backends(remote, remote)
+    monkeypatch.setattr(cache_backends, "select", lambda *_args: selected)
+    settings = SupervisorConfig(cache_mode="direct", recovery_marker=tmp_path / "hold")
+    with contextlib.closing(Supervisor(settings)) as supervisor:
+        yield supervisor
+
+
+def test_reject_different_restart_barrier(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A watchdog watching the wrong marker cannot exclude a restart."""
+    remote = RemoteCache(restart_barrier=tmp_path / "other")
+    with (
+        pytest.raises(ValueError, match="restart barrier"),
+        _selected(monkeypatch, tmp_path, remote),
+    ):
+        pass  # Entering the context alone must reject the barrier.
+
+
+@pytest.mark.parametrize("fault", ["nonzero", "unreadable", "stop"])
+def test_accounting_fault_keeps_barrier(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fault: str
+) -> None:
+    """Neither an unverified count nor a failed step authorizes restart."""
+    marker = tmp_path / "hold"
+    remote = RemoteCache(
+        restart_barrier=marker,
+        load=int(fault == "nonzero"),
+        broken=fault == "unreadable",
+        refuse_stop=fault == "stop",
+    )
+    with _selected(monkeypatch, tmp_path, remote) as supervisor:
+        recovery = supervisor.recovery
+        recovery.request("manual", 0.0)
+        for instant in range(5):
+            recovery.tick(float(instant))
+        assert marker.exists() and not remote.restarts, (
+            "failed recovery keeps exclusion"
+        )
+        if not remote.refuse_stop:
+            assert remote.stopped, "the watchdog must not reopen during accounting"
+        with pytest.raises(StartupAccountingError):
+            supervisor.server.drain_orphans()
+
+
+def test_nonzero_quiescence_cannot_succeed(tmp_path: Path) -> None:
+    """A live service must prove an empty stop before quiescence succeeds."""
+    marker = tmp_path / "hold"
+    remote = RemoteCache(restart_barrier=marker, load=1)
+    with pytest.raises(StartupAccountingError):
+        cache_quiesce.quiesce_live_cache(
+            remote, RecoveryBarrier(marker), FakeClock().timing(), timeout=0.1
+        )
+    assert marker.exists(), "unaccounted work requires the barrier"
+
+
+def test_alternate_admission_and_drain(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Fallback and a retained detached grant both use the selected service."""
+    remote = RemoteCache(restart_barrier=tmp_path / "hold", reachable=False)
+    with _selected(monkeypatch, tmp_path, remote) as supervisor:
+        watch = supervisor.server
+        ledger = supervisor.admission
+        watch.refresh_cache_mode()
+        assert not ledger.cached, "unreachable service cannot compose"
+        remote.reachable = True
+        watch.refresh_cache_mode()
+        ledger.submit(1, cacheable=True)
+        assert ledger.token_arrived(b"x") == [Launch(1, "g1", cached=True)], (
+            "cached launch"
+        )
+        assert supervisor.backend.compose(("rustc",), {})[0] == ("remote", "rustc"), (
+            "alternate client"
+        )
+        ledger.group_emptied("g1")
+        remote.broken = True
+        assert not watch.release_drained_tokens(), "unknown load retains the grant"
+        kind = watch.drain_fault_kind
+        assert kind is not None, "control fault is visible"
+        refusal = recovery_starvation.refusal(kind)
+        assert refusal and "manager transport" not in refusal, "avoid transport guesses"
+        assert "sccache" not in drain_guidance.MANDATORY_ACTIONS[kind], (
+            "avoid product guesses"
+        )
+        remote.broken = False
+        remote.stopped = True
+        assert watch.release_drained_tokens() == [ReturnToken(b"x")], (
+            "verified empty releases once"
+        )

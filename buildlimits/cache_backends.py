@@ -97,5 +97,6 @@ def select(settings: SupervisorConfig, manager: UserManager) -> Backends:
         settings.sccache_socket,
         manager,
         executable=settings.sccache_executable,
+        restart_barrier=settings.recovery_marker,
     )
     return Backends(managed, managed)

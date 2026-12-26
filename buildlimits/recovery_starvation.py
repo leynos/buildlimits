@@ -264,7 +264,7 @@ def refusal(fault_kind: str | None) -> str:
     """
     if fault_kind == "manager":
         return (
-            "the user manager transport is faulted; restore it before "
+            "the cache state is unreadable; restore access before "
             "stopping the managed cache"
         )
     return ""

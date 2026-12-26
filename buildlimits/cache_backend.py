@@ -39,6 +39,7 @@ import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    from pathlib import Path
 
 
 class CacheError(Exception):
@@ -217,8 +218,16 @@ class DetachedCacheBackend(CacheBackend, typ.Protocol):
     stopped, empty cache accounts for zero work, which is what
     :meth:`accounted_drain` reports.
 
+    Every restart path, including an independent watchdog, must honour the
+    selected restart barrier until accounting retires it. An adapter that
+    cannot enforce this exclusion cannot implement detached control.
     Lifecycle failures are reported as CacheError with adapter diagnostics.
     """
+
+    @property
+    def restart_barrier(self) -> Path | None:
+        """Marker enforced by the deployed restart authority, required at selection."""
+        ...
 
     def accounted_drain(self) -> int:
         """Report how much accepted work can no longer start outside a scope.
@@ -261,6 +270,24 @@ class DetachedCacheBackend(CacheBackend, typ.Protocol):
     def start(self) -> None:
         """Ask the backend to start accepting work again."""
         ...
+
+
+def require_empty(cache: DetachedCacheBackend) -> None:
+    """Require the strict accounting proof before releasing a restart barrier.
+
+    Raises
+    ------
+    CacheError
+        If the backend cannot prove a stopped service without detached work.
+
+    Examples
+    --------
+    A positive count blocks both start-up and restart even after a stop.
+    """
+    remaining = cache.accounted_drain()
+    if type(remaining) is not int or remaining != 0:
+        msg = "detached cache did not prove a stopped and empty service"
+        raise CacheError(msg)
 
 
 class DirectCache:
