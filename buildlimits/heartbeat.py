@@ -128,6 +128,7 @@ class Heartbeat:
         clock: cabc.Callable[[], float] = time.monotonic,
     ) -> None:
         """Start the waiting phase at the current time."""
+        self.waiting_for = "a compile slot"
         self.label = label
         self.interval = interval
         self.clock = clock
@@ -135,6 +136,19 @@ class Heartbeat:
         self.next_due = self.phase_started + interval
         self.running = False
         self.ahead = 0
+
+    def queued(self, position: int, stage: str) -> None:
+        """Refresh queue progress without echoing arbitrary wire data.
+
+        For example, an ordinary queue update after a restart clears the
+        previous supervisor's stop reason.
+        """
+        self.ahead = position
+        self.waiting_for = (
+            f"the supervisor stop ({stage})"
+            if stage in {"draining", "slow", "blocked"}
+            else "a compile slot"
+        )
 
     def admitted(self) -> None:
         """Switch from waiting lines to compiling lines."""
@@ -152,7 +166,7 @@ class Heartbeat:
         """
         return max(0.0, self.next_due - self.clock())
 
-    def tick(self, waiting_for: str = "a compile slot") -> str | None:
+    def tick(self, waiting_for: str | None = None) -> str | None:
         """Produce a line if one is due.
 
         Parameters
@@ -165,6 +179,7 @@ class Heartbeat:
         str | None
             The line to write, or ``None``.
         """
+        waiting_for = self.waiting_for if waiting_for is None else waiting_for
         now = self.clock()
         if now < self.next_due:
             return None

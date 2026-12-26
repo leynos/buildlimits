@@ -250,10 +250,10 @@ def _await_result(
         match reply:
             case None:
                 continue
-            case Queued(position=position):
+            case Queued():
                 deadline = None
                 progress.recorded = True
-                heartbeat.ahead = position
+                heartbeat.queued(reply.position, reply.stop_stage)
             case Admitted(notice=notice):
                 deadline = None
                 progress.recorded = progress.admitted = True

@@ -94,7 +94,7 @@ def _stop_lines(state: cabc.Mapping[str, object]) -> list[str]:
     stage = state.get("stop_stage")
     if stage not in {"slow", "blocked"}:
         return []
-    wait = "waiting for running compiler groups; nothing is cancelled"
+    wait = "waiting for compiler groups to finish accounting"
     return [f"stop {stage}: {wait}, and the journal names the counts"]
 
 

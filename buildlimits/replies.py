@@ -20,9 +20,12 @@ class Queued:
     ----------
     position : int
         Requests ahead of this one, counted from zero.
+    stop_stage : str
+        Optional stop progress for a queued adapter; empty during normal admission.
     """
 
     position: int
+    stop_stage: str = ""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -121,11 +124,13 @@ def encode_reply(reply: Reply) -> bytes:
     Examples
     --------
     >>> decode_reply(encode_reply(Queued(position=2))[4:])
-    Queued(position=2)
+    Queued(position=2, stop_stage='')
     """
     match reply:
-        case Queued(position=position):
+        case Queued(position=position, stop_stage=stage):
             payload: dict[str, object] = {"type": "queued", "position": position}
+            if stage:
+                payload["stop_stage"] = stage
         case Admitted(group=group, cached=cached, notice=notice):
             payload = {
                 "type": "admitted",
@@ -166,7 +171,10 @@ def decode_reply(body: bytes) -> Reply:
     try:
         match message.get("type"):
             case "queued":
-                return Queued(position=wire.as_int(message["position"]))
+                return Queued(
+                    position=wire.as_int(message["position"]),
+                    stop_stage=wire.as_str(message.get("stop_stage", "")),
+                )
             case "admitted":
                 return Admitted(
                     group=wire.as_str(message["group"]),
