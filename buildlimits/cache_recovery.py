@@ -10,17 +10,26 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits import (
-    recovery_abandon,
-    recovery_account,
     recovery_guidance,
     recovery_outlook,
-    recovery_roots,
     recovery_starvation,
+)
+from buildlimits import recovery_policy as policy_core
+from buildlimits.cache_backend import (
+    CacheError,
+    LiveCacheWorkError,
+    StoppedPopulatedCacheError,
 )
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
 from buildlimits.recovery_guidance import report_deadline_stop, report_exhaustion
+from buildlimits.recovery_policy import (
+    RECOVERY_FAILURE_LIMIT,
+    RECOVERY_MAX_RETRY_SECONDS,
+)
+from buildlimits.recovery_policy import RECOVERY_RETRY_SECONDS as RECOVERY_RETRY_SECONDS
+from buildlimits.recovery_policy import Phase as Phase
 from buildlimits.recovery_reclaim import (
     new_barrier,
     reclaim_after_accounting,
@@ -38,12 +47,6 @@ if typ.TYPE_CHECKING:
     from buildlimits.recovery_barrier import RecoveryBarrier
     from buildlimits.recovery_starvation import StarvationReading
 
-RECOVERY_RETRY_SECONDS = 30.0
-RECOVERY_MAX_RETRY_SECONDS = 120.0
-RECOVERY_FAILURE_LIMIT = 8
-
-type Phase = typ.Literal["idle", "quiescing", "stopping", "accounting", "restarting"]
-
 
 @dc.dataclass(slots=True)
 class CacheRecovery:
@@ -51,7 +54,7 @@ class CacheRecovery:
 
     Parameters
     ----------
-    policy : str
+    transaction : Transaction
         ``manual`` acts only on operator request; ``starved`` also opens on
         starved cache work.
     cache : DetachedCacheBackend
@@ -85,7 +88,7 @@ class CacheRecovery:
         release restarts the clock the trigger reads.
     """
 
-    policy: str
+    transaction: recovery_outlook.Transaction
     cache: DetachedCacheBackend
     marker: Path
     counts: cabc.Callable[[], Counts] = dc.field(kw_only=True)
@@ -104,19 +107,8 @@ class CacheRecovery:
     release_cache: cabc.Callable[[], None] = dc.field(
         default=lambda: None, kw_only=True
     )
-    # The transaction's own state is never a constructor argument, so no
-    # caller can pass a phase where the managed server belongs.
-    _phase: Phase = dc.field(default="idle", init=False)
-    _attempts: int = dc.field(default=0, init=False)
-    _next_action: float = dc.field(default=0.0, init=False)
-    _last_fault: str | None = dc.field(default=None, init=False)
-    _cooling: float = dc.field(default=0.0, init=False)
-    _trigger: str = dc.field(default="manual", init=False)
     drain_age: recovery_starvation.RetainedDrainAge = dc.field(
         default_factory=recovery_starvation.RetainedDrainAge, kw_only=True
-    )
-    _roots_grace: recovery_roots.VisibleRootsGrace = dc.field(
-        default_factory=recovery_roots.VisibleRootsGrace, init=False
     )
     # Derived from ``marker``: the one fact the unit's own condition reads.
     barrier: RecoveryBarrier = dc.field(init=False)
@@ -124,6 +116,23 @@ class CacheRecovery:
     def __post_init__(self) -> None:
         """Derive the barrier handle from the marker path."""
         self.barrier = new_barrier(self.marker)
+
+    @property
+    def state(self) -> policy_core.State:
+        """Read the current immutable transaction snapshot."""
+        return self.transaction.state
+
+    def outlook(self, now: float) -> recovery_outlook.Outlook:
+        """Observe automatic recovery eligibility without advancing the machine.
+
+        Returns
+        -------
+        recovery_outlook.Outlook
+            Eligibility and pending work at this instant.
+        """
+        return recovery_outlook.project(
+            self.transaction, self._reading(now, self.drain_age.elapsed(now))
+        )
 
     def describe(self, now: float) -> dict[str, object]:
         """Describe the transaction for the status document at ``now``.
@@ -133,18 +142,14 @@ class CacheRecovery:
         dict[str, object]
             The phase, failures, faults, retry, cooldown, roots delay and outlook.
         """
-        outlook = recovery_outlook.outlook(
-            self._reading(now, self.drain_age.elapsed(now)),
-            is_idle=self._phase == "idle",
-            has_attempts_left=self._attempts < RECOVERY_FAILURE_LIMIT,
-        )
+        outlook = self.outlook(now)
         return {
-            "phase": self._phase,
-            "attempts": self._attempts,
-            "last_fault": self._last_fault,
-            "retry_in": round(max(0.0, self._next_action - now), 3),
-            "cooling_for": round(max(0.0, self._cooling - now), 3),
-            "roots_waited": round(self._roots_grace.elapsed(now), 3),
+            "phase": self.state.phase,
+            "attempts": self.state.attempts,
+            "last_fault": self.state.last_fault,
+            "retry_in": round(max(0.0, self.state.next_action - now), 3),
+            "cooling_for": round(max(0.0, self.state.cooling - now), 3),
+            "roots_waited": round(self.state.roots_waited(now), 3),
             "automatic": outlook.automatic,
             "opens_in": outlook.rounded_opens_in(),
             "pending": outlook.pending,
@@ -166,7 +171,7 @@ class CacheRecovery:
             The transaction's description plus ``blocked``: empty when it is
             running, otherwise why it must not start.
         """
-        if self._phase != "idle":
+        if self.state.phase != "idle":
             return self.describe(now) | {"blocked": ""}
         reason = recovery_starvation.refusal(self.fault_kind())
         if not reason:
@@ -176,50 +181,22 @@ class CacheRecovery:
             self._begin(trigger, now)
         return self.describe(now) | {"blocked": reason}
 
-    def premise_lapsed(self) -> bool:
-        """Check the automatic trigger before stopping.
-
-        Returns
-        -------
-        bool
-            True if attribution emptied the retained set before the stop.
-        """
-        return (
-            self._trigger == "starved"
-            and self._phase in {"quiescing", "stopping"}
-            and self.counts().server_drain == 0
-        )
-
     def tick(self, now: float) -> None:
-        """Advance at most one step at ``now``; the machine holds no clock."""
-        if self._phase == "idle":
+        """Drive one synchronous operation, committing only its returned result."""
+        if self.state.phase == "idle":
             self._starved(now)
             return
-        self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)  # Renew even in backoff.
-        if self.premise_lapsed():
-            # Attribution can clear the drain between scheduled retries.
-            self._roots_grace.reset()
-            if now >= self._next_action:
-                recovery_abandon.retire(self, now)
-            return
-        if now >= self._next_action:
-            self._step(now)
-        elif self._roots_grace.since is not None:
-            self._observe_backoff()
-
-    def _observe_backoff(self) -> None:
-        """Delay stop attempts without preserving interrupted root evidence."""
-        blocked = recovery_starvation.blocked(self.counts(), self.fault_kind())
-        if blocked or not self.roots_are_visible():
-            self._roots_grace.reset()
-
-    def expedite(self, now: float) -> None:
-        """Make the next phase step due at ``now`` without spending an attempt."""
-        self._next_action = now
-
-    def record_fault(self, fault: str | None) -> None:
-        """Carry the last fault to status without spending an attempt."""
-        self._last_fault = fault
+        self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
+        reading = self._reading(now, self.drain_age.elapsed(now))
+        plan = policy_core.plan_tick(
+            self.state, reading, visible=self.roots_are_visible()
+        )
+        if self.state.phase == "accounting" and now >= self.state.next_action:
+            self.drain_age.record(reading.counts.server_drain, now=now)
+        if plan.refusal:
+            self._apply(plan, policy_core.Failed(plan.refusal), now)
+        elif plan.operation is not None:
+            self._apply(plan, self._execute(plan.operation), now)
 
     def request_stop(self) -> None:
         """Ask the manager to stop the cache behind a written barrier."""
@@ -241,8 +218,8 @@ class CacheRecovery:
         """
         return recovery_starvation.StarvationReading(
             cache_mode=self.cache_mode,
-            policy=self.policy,
-            cooling=self._cooling,
+            policy=self.transaction.policy,
+            cooling=self.state.cooling,
             now=now,
             counts=self.counts(),
             fault_kind=self.fault_kind(),
@@ -257,17 +234,19 @@ class CacheRecovery:
         recovery_guidance.warn_if_stale(self.drain_age, reading)
         reason = recovery_starvation.starvation(reading)
         if reason is not None:
+            self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
             self._begin("starved", now, reason)
             if recovery_starvation.proof(reading) == "stale":
                 self.metrics.emit(
-                    "cache_recovery", phase=self._phase, recovery_stale_openings=1
+                    "cache_recovery", phase=self.state.phase, recovery_stale_openings=1
                 )
 
     def _begin(self, trigger: str, now: float, reason: str = "") -> None:
         """Open one transaction and announce it once, with the reason if known."""
-        self._trigger = trigger
-        self._roots_grace.reset()
-        self.advance("quiescing", now)
+        self.transaction.state = policy_core.opening(self.state, trigger, now)
+        self.metrics.emit(
+            "cache_recovery", **gauge_fields(self.counts()), phase=self.state.phase
+        )
         with contextlib.suppress(OSError):
             why = f" ({reason})" if reason else ""
             log(
@@ -276,125 +255,113 @@ class CacheRecovery:
                 priority=Priority.WARNING,
             )
 
-    def _step(self, now: float) -> None:
-        """Carry out the current phase's due action by phase name."""
-        match self._phase:
-            case "quiescing":
-                self._write_barrier(now)
-            case "stopping":
-                self._try_stop(now)
-            case "accounting":
-                recovery_account.account(self, now)
-            case "restarting":
-                self._try_start(now)
+    def _execute(self, operation: policy_core.Operation) -> policy_core.Result:
+        """Interpret a single ordered operation, e.g. clear before queuing start.
 
-    def _write_barrier(self, now: float) -> None:
-        """Write the barrier before asking the cache to stop."""
+        Returns
+        -------
+        policy_core.Result
+            Observed success, accounting wait or failed attempt.
+        """
         try:
-            self.barrier.write()
-        except OSError as error:
-            self.fail(now, f"cannot write {self.barrier.path}: {error}")
-            return
-        self.advance("stopping", now)
+            match operation:
+                case "write":
+                    self.barrier.write()
+                case "stop":
+                    self.request_stop()
+                case "account":
+                    self.cache.accounted_drain()
+                case "restart" | "retire":
+                    return self._restart()
+        except (LiveCacheWorkError, StoppedPopulatedCacheError) as error:
+            return policy_core.Pending(str(error))
+        except (CacheError, SystemdError, OSError) as error:
+            if operation == "write":
+                return policy_core.Failed(f"cannot write {self.barrier.path}: {error}")
+            return policy_core.Failed(str(error))
+        return policy_core.Accepted()
 
-    def _try_stop(self, now: float) -> None:
-        """Queue the stop, retrying without bound: abandoning strands the barrier."""
-        # Spares cached compiles; groups composed without the cache don't count.
-        if reason := recovery_starvation.blocked(self.counts(), self.fault_kind()):
-            self._roots_grace.reset()
-            self.fail(now, reason)
-            return
-        # A manual stop is exempt: its evidence is the operator's own.
-        evidence = recovery_roots.RootsEvidence(
-            self._trigger == "starved",
-            self.zero_visible_roots(),
-            self.roots_are_visible(),
-        )
-        verdict = recovery_roots.stop_verdict(self._roots_grace, evidence, now)
-        if verdict == "waiting":
-            self.fail(now, "the visible compiler roots proof lapsed before stopping")
-            return
-        try:
-            self.request_stop()
-        except SystemdError as error:
-            self.fail(now, str(error))
-            return
-        if verdict == "deadline":
-            waited = self._roots_grace.elapsed(now)
-            report_deadline_stop(waited, self._phase, self.metrics)
-        self.advance("accounting", now)
+    def _restart(self) -> policy_core.Result:
+        """Clear first so the manager sees an unblocked unit condition.
 
-    def _try_start(self, now: float) -> None:
-        """Clear the barrier, restart the cache, and give up after the limit."""
-        # Released only once the start is accepted: a refused start leaves the
-        # server stopped, and a compiler composed then would start an
-        # unaccountable server of its own.
+        Returns
+        -------
+        policy_core.Result
+            Whether the manager accepted the start.
+        """
         try:
             self.barrier.clear()
             self.cache.start()
         except (OSError, SystemdError) as error:
-            self.fail(now, restart_fault(error, self.barrier))
-            if self.exhausted():
-                self.finish(now)
+            return policy_core.Failed(restart_fault(error, self.barrier))
+        return policy_core.Accepted()
+
+    def _apply(
+        self, plan: policy_core.Plan, result: policy_core.Result, now: float
+    ) -> None:
+        """Feed the result back before publishing the next phase."""
+        previous = plan.state
+        updated = policy_core.complete(plan, result, now)
+        self.transaction.state = updated
+        if isinstance(result, policy_core.Failed):
+            self._report_failure(
+                previous, policy_core.failure(previous, now, result.reason)
+            )
+            if plan.operation == "retire" and updated.phase != "idle":
+                self._restore(now)
+        if updated.phase == previous.phase:
             return
-        self.release_cache()
-        # Retire earlier attempts' faults: an idle fault means the end failed.
-        self._last_fault = None
-        self.finish(now)
+        if plan.is_deadline:
+            report_deadline_stop(
+                previous.roots_waited(now), previous.phase, self.metrics
+            )
+        if updated.phase == "idle":
+            self._finished(plan, now)
+        else:
+            self.metrics.emit(
+                "cache_recovery", **gauge_fields(self.counts()), phase=updated.phase
+            )
 
-    def advance(self, phase: Phase, now: float) -> None:
-        """Record one successful action and move to the next phase."""
-        self._phase = phase
-        self._attempts = 0
-        self._last_fault = None
-        self._next_action = now
-        self.metrics.emit("cache_recovery", **gauge_fields(self.counts()), phase=phase)
+    def _restore(self, now: float) -> None:
+        """Restore the barrier after failed retirement in case new work arrives."""
+        try:
+            self.barrier.write()
+        except OSError as error:
+            reason = f"cannot restore {self.barrier.path}: {error}"
+            previous = self.state
+            self.transaction.state = policy_core.failure(previous, now, reason)
+            self._report_failure(previous, self.state)
 
-    def exhausted(self) -> bool:
-        """Whether the failed attempts have reached the give-up limit.
-
-        Returns
-        -------
-        bool
-            Whether to end the transaction instead of retrying.
-        """
-        return self._attempts >= RECOVERY_FAILURE_LIMIT
-
-    def finish(self, now: float) -> None:
-        """End the transaction, leaving the cooldown before another may start.
-
-        A restart that could not be issued still ends it, and a faulted ending
-        counts one ``recovery_failures`` record beside its completion.
-        """
-        faulted = self._last_fault is not None
-        if faulted:
-            self.metrics.emit("cache_recovery", phase=self._phase, recovery_failures=1)
-        self._phase = "idle"
-        self._attempts = 0
-        self._next_action = 0.0
-        self._roots_grace.reset()
-        self._cooling = now + recovery_starvation.cooldown_after(faulted=faulted)
+    def _finished(self, plan: policy_core.Plan, now: float) -> None:
+        """Release permission only after a successful restart acknowledgement."""
+        if plan.operation == "retire":
+            self.drain_age.record(0, now=now)
+        if self.state.last_fault is None:
+            self.release_cache()
+            if plan.operation == "retire":
+                with contextlib.suppress(OSError):
+                    log(
+                        "cache recovery: attribution returned every retained "
+                        "token; the cache was not stopped"
+                    )
+        else:
+            self.metrics.emit(
+                "cache_recovery", phase=plan.state.phase, recovery_failures=1
+            )
         self.metrics.emit(
             "cache_recovery",
             **gauge_fields(self.counts()),
-            phase=self._phase,
+            phase="idle",
             recovery_completions=1,
         )
 
-    def fail(self, now: float, fault: str) -> None:
-        """Record one failed action, back off, and keep the fault visible."""
-        self._attempts += 1
-        detail = ascii(fault[:400])[1:-1]
-        changed = detail != self._last_fault
-        self._last_fault = detail
-        self._next_action = now + min(
-            RECOVERY_RETRY_SECONDS * self._attempts, RECOVERY_MAX_RETRY_SECONDS
-        )
-        # Counted per failure, not per distinct message; only the journal line
-        # is deduplicated.
-        self.metrics.emit("cache_recovery", phase=self._phase, recovery_attempts=1)
-        if changed:
+    def _report_failure(
+        self, previous: policy_core.State, failed: policy_core.State
+    ) -> None:
+        """Count every attempt but deduplicate journal lines."""
+        self.metrics.emit("cache_recovery", phase=failed.phase, recovery_attempts=1)
+        if previous.last_fault != failed.last_fault:
             with contextlib.suppress(OSError):
-                log(f"cache recovery: {detail}", priority=Priority.WARNING)
-        if self._attempts == RECOVERY_FAILURE_LIMIT:
-            report_exhaustion(self._phase, self.metrics)
+                log(f"cache recovery: {failed.last_fault}", priority=Priority.WARNING)
+        if failed.attempts == RECOVERY_FAILURE_LIMIT:
+            report_exhaustion(failed.phase, self.metrics)

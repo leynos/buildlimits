@@ -361,7 +361,7 @@ def make_outcome_world(
         clock=lambda: 0.0,
         admission=admission,
         server=SimpleNamespace(cache_allowed=lambda: True),
-        recovery=SimpleNamespace(describe=lambda _now: {"phase": "idle"}),
+        recovery=SimpleNamespace(state=SimpleNamespace(phase="idle")),
         # Production stamps an entry from this clock, so tests read the same
         # source the shell would; labels stay off unless a test installs them.
         groups=SimpleNamespace(

@@ -40,6 +40,7 @@ from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Exit, Launch, ReturnToken
 from buildlimits.metrics import Metrics
 from buildlimits.recovery_barrier import RecoveryBarrier
+from buildlimits.recovery_outlook import Transaction
 from buildlimits.sccache import ManagedSccache
 from buildlimits.server_watch import UNREACHABLE_POLLS_BEFORE_DIRECT, ServerWatch
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
@@ -201,7 +202,7 @@ def _machine(
         The transaction, idle and ready to be ticked.
     """
     return CacheRecovery(
-        "starved",
+        Transaction("starved"),
         ManagedSccache("cache.service", root / "sccache.sock", manager_for(state)),
         root / "cache-recovery",
         counts=lambda: gauges(queued=1, server_drain=1),
