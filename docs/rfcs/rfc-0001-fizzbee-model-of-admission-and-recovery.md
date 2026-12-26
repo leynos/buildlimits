@@ -433,6 +433,11 @@ one event-loop callback or one ordered tick sub-step.
 
 _Table 5: Model actions and the code they transcribe._
 
+The `ScopeEmpties` action corresponds to `group_drain.advance` reporting
+`Population.EMPTY` for a draining group. An unsuccessful probe, a pending
+deadline or a signal alone cannot enable that action. The Linux adapter stores
+the deadline on the scope record. It introduces no additional model token.
+
 **Mechanical drift check.** Each supervisor action carries a
 `# maps: <dotted path>` comment. A pytest parses the model and fails if any
 public event method of `Admission`, any `Effect` subclass, any `Phase` literal
