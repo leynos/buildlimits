@@ -169,7 +169,7 @@ def _write_output(name: str, value: str) -> None:
 
 
 def _collect() -> None:
-    """Validate and stage the build artifact for attestation."""
+    """Validate and stage the build artefact for attestation."""
     source = Path(_required("SOURCE_DIR"))
     destination = Path(_required("DIST_DIR"))
     _copy_distributions(source, destination)
