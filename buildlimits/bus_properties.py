@@ -347,3 +347,42 @@ def _single_typed[T](
     if not isinstance(entry, kind):
         raise BusQueryError(message)
     return entry
+
+
+def manager_identity(runner: Runner) -> tuple[int, list[str]]:
+    """Read the manager PID and unit search path for standalone setup.
+
+    Returns
+    -------
+    tuple[int, list[str]]
+        The bus owner's process ID and ordered directories, e.g. user units.
+
+    Raises
+    ------
+    BusQueryError
+        If either property is unavailable or malformed.
+    """
+    bus = "org.freedesktop.DBus"
+    owner = _value(
+        runner,
+        "call",
+        bus,
+        "/org/freedesktop/DBus",
+        bus,
+        "GetConnectionUnixProcessID",
+        "s",
+        SERVICE,
+    )
+    paths = _value(
+        runner, "get-property", SERVICE, ROOT, f"{SERVICE}.Manager", "UnitPath"
+    )
+    match owner, paths:
+        case {"type": "u", "data": [value]}, {"type": "as", "data": list() as roots}:
+            pid = nonnegative_integer(value)
+            absolute_paths = all(
+                isinstance(path, str) and path.startswith("/") for path in roots
+            )
+            if pid and absolute_paths:
+                return pid, roots
+    message = "Check user manager PID and UnitPath on the user bus"
+    raise BusQueryError(message)
