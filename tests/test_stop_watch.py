@@ -3,6 +3,8 @@
 import pytest
 
 from buildlimits.admission_state import Counts
+from buildlimits.heartbeat import Heartbeat
+from buildlimits.replies import Queued, decode_reply, encode_reply
 from buildlimits.stop_watch import StopBounds, StopStage, StopWatch, waiting_line
 
 BOUNDS = StopBounds.from_drain_timeout(120.0)
@@ -78,3 +80,35 @@ def test_the_line_names_counts_and_never_an_identifier() -> None:
         "stop blocked: waiting 650s for 0 running, 1 draining and 2 server-drain "
         "group(s) holding 3 token(s); see build-limits-status"
     ), "counts only, and a pointer at the status command"
+
+
+def test_blocked_transition_interrupts_the_periodic_schedule() -> None:
+    """A stage boundary reports immediately even between periodic reports."""
+    watch = StopWatch(StopBounds.from_drain_timeout(130))
+    watch.begin(0)
+    for second in range(650):
+        watch.report_due(second)
+    assert watch.report_due(650) is StopStage.BLOCKED, "the blocked report repeats"
+
+
+def test_stop_progress_survives_the_reply_frame() -> None:
+    """Stop progress reaches an adapter without changing ordinary queue frames."""
+    for stage in ("", "draining", "slow", "blocked"):
+        reply = Queued(2, stage)
+        assert decode_reply(encode_reply(reply)[4:]) == reply, (
+            "preserve stop stage across the wire"
+        )
+
+
+def test_heartbeat_names_a_stop_while_the_adapter_keeps_waiting() -> None:
+    """Repeated heartbeats explain the stop while retaining the queued request."""
+    now = [0.0]
+    heartbeat = Heartbeat("crate", 1, clock=lambda: now[0])
+    heartbeat.queued(2, "blocked")
+    now[0] = 2
+    assert "supervisor stop (blocked)" in str(heartbeat.tick()), (
+        "name the blocked supervisor"
+    )
+    heartbeat.queued(1, "")
+    now[0] = 4
+    assert "a compile slot" in str(heartbeat.tick()), "restart clears the stop reason"

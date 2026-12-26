@@ -8,6 +8,8 @@ short: slow arrives at two seconds and blocked at ten. Releasing the build must
 then let the stop finish cleanly, with the build's own exit status.
 """
 
+import subprocess
+
 import pytest
 from harness_processes import journal_records
 from restart_world import (
@@ -65,6 +67,8 @@ def test_a_stop_held_open_is_reported_slow_then_blocked_then_completes(
     )
     assert wait_for(marker.exists), harness.journal()
 
+    waiter = world.build(harness, "exit 7", env={"BUILD_LIMITS_HEARTBEAT_SECS": "0.1"})
+    assert wait_for(lambda: bool(harness.status()["queued"])), harness.journal()
     command = world.restart(harness)
     assert wait_for(lambda: stopping(harness), timeout=15), harness.journal()
     stages: list[str] = []
@@ -88,9 +92,26 @@ def test_a_stop_held_open_is_reported_slow_then_blocked_then_completes(
         "the lines carry counts, not request identifiers"
     )
 
+    rendered = subprocess.run(
+        [str(harness.status_command)],
+        env=harness.env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert "stop blocked:" in rendered.stdout, (
+        "the journal must expose the blocked stage"
+    )
+    assert waiter.poll() is None, (
+        "the queued adapter still waits through a blocked stop"
+    )
     release.write_text("go")
     status, err = finish(build)
     assert status == 5, f"the build ended with its own exit status: {err}"
+    queued_status, queued_err = finish(waiter)
+    assert queued_status == 7, queued_err
+    assert "supervisor stop (blocked)" in queued_err, queued_err
     assert command.wait(timeout=90) == 0, command.stderr
     assert_whole_again(harness)
     assert _stage(harness) == "none", "the new supervisor is not stopping"

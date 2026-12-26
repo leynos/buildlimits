@@ -90,6 +90,7 @@ class StopWatch:
     bounds: StopBounds
     started_at: float | None = None
     _next_report_at: float = 0.0
+    _reported_stage: StopStage | None = None
 
     def begin(self, now: float) -> None:
         """Start the clock; a second stop request keeps the first start."""
@@ -129,8 +130,9 @@ class StopWatch:
         stage = self.stage(now)
         if stage is None or stage is StopStage.DRAINING:
             return None
-        if now < self._next_report_at:
+        if stage is self._reported_stage and now < self._next_report_at:
             return None
+        self._reported_stage = stage
         self._next_report_at = now + self.bounds.interval
         return stage
 

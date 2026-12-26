@@ -7,10 +7,12 @@ that silently hangs is to be loud about it. The schedule lives in
 honoured and writes the line it says is due.
 """
 
+import contextlib
 import typing as typ
 
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
+from buildlimits.replies import Queued
 from buildlimits.stop_watch import StopBounds, StopStage, StopWatch, waiting_line
 
 if typ.TYPE_CHECKING:
@@ -34,6 +36,7 @@ def new_watch(settings: SupervisorConfig) -> StopWatch:
 def begin(supervisor: Supervisor) -> None:
     """Start the stop clock; a second stop request keeps the first start."""
     supervisor.stop_watch.begin(supervisor.clock())
+    notify_waiters(supervisor, StopStage.DRAINING)
 
 
 def report_due(supervisor: Supervisor, now: float) -> None:
@@ -45,7 +48,17 @@ def report_due(supervisor: Supervisor, now: float) -> None:
     stage = watch.report_due(now)
     if stage is None:
         return
+    notify_waiters(supervisor, stage)
     seconds = typ.cast("float", watch.elapsed(now))
     line = waiting_line(stage, seconds, supervisor.admission.counts())
-    log(line, priority=_PRIORITY[stage])
+    # Losing a diagnostic destination must never change ownership or admission.
+    with contextlib.suppress(OSError):
+        log(line, priority=_PRIORITY[stage])
     supervisor._metric("stop_progress", stop_stage=stage.value, stop_seconds=seconds)
+
+
+def notify_waiters(supervisor: Supervisor, stage: StopStage) -> None:
+    """Keep queued adapters informed while the supervisor retains ownership."""
+    for position, request_id in enumerate(supervisor.admission.queue):
+        with contextlib.suppress(OSError):
+            supervisor.requests.notify(request_id, Queued(position, stage.value))

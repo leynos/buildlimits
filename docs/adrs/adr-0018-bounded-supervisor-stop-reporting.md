@@ -76,3 +76,18 @@ The numbers that tie the stop to start-up and to the adapters live in
   the unhealthy state is already reported at warning priority.
 - A new stage or interval is one change to `stop_bounds` and its contract test,
   not a change to the supervisor.
+
+A stage transition reports immediately, even between scheduled reminders.
+Journal write failures cannot change admission or cancel a graceful stop.
+Queued replies carry an optional `stop_stage` field so adapters can name the
+stop in subsequent heartbeats while continuing to wait. Ordinary queue frames
+omit that field.
+
+The managed template at df12-ansible commit
+`4aa8c3d17f819fdd0f0fc1ff7fe9a5ad1f388b7f` uses an infinite stop timeout. The
+local bounds tests cover the defaults and documented contract. They do not
+qualify a managed host or its configured adapter patience. Before deployment,
+verify the selected template revision, rendered stop and start timeouts, and
+`BUILD_LIMITS_UNAVAILABLE_SECS` together. The adapter window must cover the
+configured start budget plus its margin. This remains a deployment
+qualification step until the downstream package pin includes this change.
