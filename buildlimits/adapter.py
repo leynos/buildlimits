@@ -40,7 +40,7 @@ from buildlimits.heartbeat import (
     heartbeat_seconds,
     positive_seconds,
 )
-from buildlimits.heartbeat import write_line as _stderr
+from buildlimits.heartbeat import diagnostic as _stderr
 from buildlimits.lease_fds import release_and_warn as _release_leases
 from buildlimits.protocol import (
     Admitted,

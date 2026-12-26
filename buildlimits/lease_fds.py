@@ -19,7 +19,7 @@ import fcntl
 import os
 import typing as typ
 
-from buildlimits.heartbeat import write_line as _stderr
+from buildlimits.heartbeat import diagnostic as _stderr
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

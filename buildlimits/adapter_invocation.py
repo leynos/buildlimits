@@ -138,7 +138,6 @@ class AdmissionAttempt:
 
     deadline: float
     summary: AdapterMetrics
-    restart_announced: bool = False
     tracer: JournalTracer | None = None
     restart_span: _OtelSpan | None = None
     restart_attempts: int = 0

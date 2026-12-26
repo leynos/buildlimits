@@ -82,6 +82,7 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
             monkeypatch,
             [
                 [encode_reply(Queued(1)), encode_reply(RESTARTING)],
+                [encode_reply(Queued(0)), encode_reply(RESTARTING)],
                 [
                     encode_reply(Queued(0)),
                     encode_reply(Admitted("g1", True)),
@@ -91,6 +92,8 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
         )
         status = _run()
     assert [event.stage for event in progress_events] == [
+        "queued",
+        "restarting",
         "queued",
         "restarting",
         "queued",

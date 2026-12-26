@@ -10,6 +10,7 @@ from buildlimits.adapter_invocation import (
     BusyError,
     RestartingError,
 )
+from buildlimits.heartbeat import report
 from buildlimits.tracing import JournalTracer
 
 if typ.TYPE_CHECKING:
@@ -32,7 +33,6 @@ class _RetryState:
     retry: RetryWait
     window: float = dataclasses.field(init=False)
     busy_delay: float = 0.05
-    busy_announced: bool = False
     last_busy_refusal: BusyError | None = None
 
     def __post_init__(self) -> None:
@@ -108,9 +108,7 @@ class _RetryState:
             Whether the deadline permits another physical request.
         """
         self.heartbeat.ahead = None
-        if not self.attempt.restart_announced:
-            self.attempt.restart_announced = True
-            self.heartbeat.observe("restarting")
+        self.heartbeat.observe("restarting")
         now = self.heartbeat.clock()
         if error.recorded:
             self.attempt.deadline = max(self.attempt.deadline, now + self.window)
@@ -119,24 +117,32 @@ class _RetryState:
             self.attempt.summary.outcome = "refused"
             return False
         nap = RESTART_RETRY_SECONDS * self.retry.jitter(0.5, 1.0)
-        self.retry.clock.sleep(min(remaining, nap))
+        self._pause(min(remaining, nap))
         return True
 
     def after_busy(self, error: BusyError) -> None:
         """Wait once after descriptor pressure and increase capped backoff."""
         self.heartbeat.ahead = None
+        self.heartbeat.observe("busy")
         self.last_busy_refusal = error
         remaining = self.attempt.deadline - self.heartbeat.clock()
         if remaining <= 0:
             return
-        if not self.busy_announced:
-            self.busy_announced = True
-            self.heartbeat.observe("busy")
         with self._finish_restart_after_wait_failure():
-            self.retry.clock.sleep(
-                min(remaining, self.busy_delay * self.retry.jitter(0.5, 1.0))
-            )
+            self._pause(min(remaining, self.busy_delay * self.retry.jitter(0.5, 1.0)))
         self.busy_delay = min(5.0, self.busy_delay * 2)
+
+    def _pause(self, delay: float) -> None:
+        """Split backoff at pulse deadlines without starting another request."""
+        beat = self.heartbeat
+        end = beat.clock() + delay
+        while delay > 0:
+            report(beat.tick())
+            chunk = min(delay, beat.timeout())
+            if chunk > 0:
+                self.retry.clock.sleep(chunk)
+            delay = min(delay - chunk, end - beat.clock())
+        report(beat.tick())
 
     @contextlib.contextmanager
     def _finish_restart_after_wait_failure(

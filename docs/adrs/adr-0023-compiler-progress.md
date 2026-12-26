@@ -64,3 +64,17 @@ ordinary compiler streams on their original paths.
 Use `adapter_signals.observe_progress` only around an admitted adapter's retry
 loop. It couples cancellation and failure reporting to signal handler
 restoration and metric finalization. Nested tools bypass this scope.
+
+Record each physical busy or restart refusal. Limit its human notice to one per
+kind per invocation. Backoff wakes at pulse deadlines without making early
+requests. A ready reply also checks whether a pulse is due. Terminal adapter
+diagnostics share the bounded writer and allow it up to 50 ms to finish before
+exit.
+
+For a matched checkout set `BUILDLIMITS_PROGRESS_WRAPPER` to the absolute path
+of the companion `notdeadyet` and run
+`python -m pytest tests/test_progress_transport.py` in the project environment.
+This opt-in fixture checks standalone pulses and external ownership. The latter
+also runs the adapter through the wrapper with a full stderr pipe, an inherited
+lease and a scripted supervisor using the real admission ledger. The supervisor
+fixture runs a test compiler without contacting a deployed service.

@@ -3,6 +3,7 @@
 import os
 import threading
 import typing as typ
+from unittest import mock
 
 import pytest
 from pytest_bdd import given, scenarios, then, when
@@ -113,3 +114,31 @@ def shared_active_contract(reference: str, pulse: str | None) -> None:
         assert line and line.startswith("[rustc-heartbeat] "), "active prefix"
         assert "shared_probe" in line and "still compiling" in line, "active crate"
         assert "[build-limits]" not in line and "ahead" not in line, "no queue facts"
+
+
+@pytest.mark.parametrize("reason", ["busy", "restarting"])
+def test_immediate_refusals_keep_waiting_pulses(
+    reason: str, monkeypatch: pytest.MonkeyPatch, progress_events, capsys
+) -> None:
+    """Backoff alone spans several pulse deadlines despite instantly ready replies."""
+    from buildlimits import adapter
+    from buildlimits.timing import Clock, RetryWait
+
+    delays: list[float] = []
+    refusal = adapter.BusyError if reason == "busy" else adapter.RestartingError
+    monkeypatch.setattr(
+        adapter, "_request_once", mock.Mock(side_effect=refusal(reason))
+    )
+    env = {"BUILD_LIMITS_UNAVAILABLE_SECS": "1.1", "BUILD_LIMITS_HEARTBEAT_SECS": "0.1"}
+    retry = RetryWait(
+        Clock(lambda: sum(delays, 0.0), delays.append), lambda _lo, hi: hi
+    )
+    with pytest.raises(adapter.AdapterError):
+        adapter.run(
+            adapter.Invocation(["rustc"], cacheable=False, env=env), retry=retry
+        )
+    assert max(delays) <= 0.101, "backoff wakes at the next pulse"
+    stages = [event.stage for event in progress_events]
+    assert stages.count("waiting") >= 9, "pulse through backoff"
+    assert stages.count(reason) >= 2, "record every repeated refusal"
+    assert capsys.readouterr().err.count("retrying admission") == 1, "one notice"

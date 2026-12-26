@@ -48,8 +48,8 @@ def next_reply(
             raise AdapterError(msg)
         timeout = min(timeout, remaining)
     ready, _writable, _errored = select.select([conn], [], [], timeout)
+    report(heartbeat.tick())
     if not ready:
-        report(heartbeat.tick())
         return None
     return receive_reply(conn, heartbeat, deadline)
 

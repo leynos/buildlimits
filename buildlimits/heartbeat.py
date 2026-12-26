@@ -147,13 +147,19 @@ class Heartbeat:
         self.phase_started = clock()
         self.next_due = self.phase_started + interval
         self.running = False
+        self._announced: set[Stage] = set()
         self.ahead: int | None = None
 
     def observe(self, stage: Stage, detail: str | None = None) -> None:
         """Report a transition, for example observe("queued") after a position."""
         elapsed = int(self.clock() - self.phase_started)
         event = ProgressEvent(stage, self.label, elapsed, self.ahead, detail)
-        report(render(event))
+        line = render(event)
+        if stage in {"busy", "restarting"}:
+            if stage in self._announced:
+                return
+            self._announced.add(stage)
+        report(line)
 
     def admitted(self) -> None:
         """Switch from waiting lines to compiling lines."""
@@ -231,6 +237,15 @@ def report(line: str | None) -> None:
         return
     with contextlib.suppress(OSError, ValueError, RuntimeError, AttributeError):
         _WRITER.offer(sys.stderr, (line + "\n").encode("utf-8", "replace"))
+
+
+def diagnostic(line: str | None) -> None:
+    """Give a final diagnostic a bounded delivery opportunity before exit."""
+    report(line)
+    worker = _WRITER.thread
+    if worker is not None:
+        with contextlib.suppress(RuntimeError):
+            worker.join(timeout=0.05)
 
 
 def write_line(line: str | None) -> None:
