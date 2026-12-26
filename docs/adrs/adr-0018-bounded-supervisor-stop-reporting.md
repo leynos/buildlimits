@@ -91,3 +91,12 @@ verify the selected template revision, rendered stop and start timeouts, and
 `BUILD_LIMITS_UNAVAILABLE_SECS` together. The adapter window must cover the
 configured start budget plus its margin. This remains a deployment
 qualification step until the downstream package pin includes this change.
+
+The initial stop announcement and the periodic journal write both tolerate an
+unavailable diagnostic stream. Queue updates use the watch's current stage,
+including position updates after arrivals or cancellations. Journal reports
+precede waiter notifications. Queue progress uses non-blocking socket writes. A
+stalled connection is disconnected through the existing failed-reply path,
+allowing the adapter to retry without holding up other requests or reports.
+Partial writes also disconnect, so a subsequent frame cannot follow a truncated
+frame. Running compiler ownership remains subject to ordinary accounting.

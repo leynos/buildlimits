@@ -46,7 +46,7 @@ def effect_handlers(
         ),
         NotifyQueued: lambda effect: supervisor.requests.notify(
             effect.request_id,
-            Queued(effect.position, "draining" if supervisor.admission.closing else ""),
+            _queue_reply(supervisor, effect.position),
         ),
         NotifyFinished: lambda effect: supervisor.requests.finish(
             effect.request_id, effect.exit
@@ -108,3 +108,15 @@ def mark_health_cancellations(supervisor: Supervisor) -> None:
         group = supervisor.admission.groups.get(entry.group_id)
         if group is not None and group.state is GroupState.RUNNING:
             entry.cancellation = "health"
+
+
+def _queue_reply(supervisor: Supervisor, position: int) -> Queued:
+    """Attach the current stop stage to a queue-position update.
+
+    Returns
+    -------
+    Queued
+        Position and the stop stage sampled in the same event-loop turn.
+    """
+    stage = supervisor.stop_watch.stage(supervisor.clock())
+    return Queued(position, "" if stage is None else stage.value)

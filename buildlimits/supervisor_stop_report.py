@@ -36,7 +36,9 @@ def new_watch(settings: SupervisorConfig) -> StopWatch:
 def begin(supervisor: Supervisor) -> None:
     """Start the stop clock; a second stop request keeps the first start."""
     supervisor.stop_watch.begin(supervisor.clock())
-    notify_waiters(supervisor, StopStage.DRAINING)
+    stage = supervisor.stop_watch.stage(supervisor.clock())
+    if stage is not None:
+        notify_waiters(supervisor, stage)
 
 
 def report_due(supervisor: Supervisor, now: float) -> None:
@@ -48,13 +50,13 @@ def report_due(supervisor: Supervisor, now: float) -> None:
     stage = watch.report_due(now)
     if stage is None:
         return
-    notify_waiters(supervisor, stage)
     seconds = typ.cast("float", watch.elapsed(now))
     line = waiting_line(stage, seconds, supervisor.admission.counts())
     # Losing a diagnostic destination must never change ownership or admission.
     with contextlib.suppress(OSError):
         log(line, priority=_PRIORITY[stage])
     supervisor._metric("stop_progress", stop_stage=stage.value, stop_seconds=seconds)
+    notify_waiters(supervisor, stage)
 
 
 def notify_waiters(supervisor: Supervisor, stage: StopStage) -> None:

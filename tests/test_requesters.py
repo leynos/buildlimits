@@ -193,3 +193,41 @@ def test_finish_routes_the_line_through_the_routine_setting(
     if is_written:
         assert "finished request 1" in written, "the failure's line reaches stderr"
         assert "code=1" in written, "the line reports the failing exit status"
+
+
+def test_multiple_stalled_waiters_cannot_block_queue_progress() -> None:
+    """Full client socket buffers use immediate failure and normal disconnection."""
+    import time
+
+    from buildlimits.protocol import Queued
+
+    with selectors.DefaultSelector() as selector:
+        requests = Requests(selector, clock=lambda: 0.0)
+        clients = []
+        servers = []
+        try:
+            for request_id in range(3):
+                server, client = socket.socketpair()
+                servers.append(server)
+                clients.append(client)
+                server.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024)
+                server.setblocking(False)
+                while True:
+                    try:
+                        server.send(b"x" * 1024)
+                    except BlockingIOError:
+                        break
+                requests.pending[request_id] = _secret_pending(
+                    request_id, server, arrived=0.0
+                )
+            started = time.monotonic()
+            for request_id in range(3):
+                requests.notify(request_id, Queued(0, "blocked"))
+            assert time.monotonic() - started < 1.0, "no per-client send timeout"
+            assert requests.failed_replies == {0, 1, 2}, (
+                "every stalled waiter enters normal failed-reply cleanup"
+            )
+        finally:
+            requests.close_all()
+            for connection in (*clients, *servers):
+                connection.close()
