@@ -1,5 +1,9 @@
 # Buildlimits roadmap
 
+Standalone provisioning (#137) depends on the local pool (#136). Before
+release, qualify the installed wheel and schedule downstream role migration
+under [ADR 026](adrs/adr-0026-standalone-provisioning.md).
+
 This roadmap sequences work accepted in
 [RFC 0001](rfcs/rfc-0001-fizzbee-model-of-admission-and-recovery.md) on
 2026-10-18 and [RFC 0002](rfcs/rfc-0002-cache-hit-prediction.md) on 2026-10-23.

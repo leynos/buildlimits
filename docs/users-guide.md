@@ -64,7 +64,7 @@ _Table 1: Installed commands._
 
 ## Installation
 
-The package installs as an ordinary Python distribution with ten console
+The package installs as an ordinary Python distribution with eleven console
 scripts. The [uv](https://docs.astral.sh/uv/) tool installer keeps it isolated
 from project environments:
 
@@ -82,8 +82,37 @@ the maintenance procedures that need privileged access.
 
 ## Quick start
 
-With the pool present and the supervisor's user unit installed, point Cargo at
-the adapters in `~/.cargo/config.toml`:
+On a fresh Linux account, check that cgroup v2 is mounted, the systemd user
+manager is running, and the tool bin directory and Rust tools are on
+`PATH`. Check the manager's hard descriptor limit permits 65,536. Ask the
+host administrator about `loginctl enable-linger USER` if builds need the
+manager to outlive login sessions. The default preview uses direct execution,
+two local slots, and inherited out-of-memory ranking.
+
+```bash
+test -f /sys/fs/cgroup/cgroup.controllers
+systemctl --user show -p DefaultLimitNOFILE
+build-limits-setup --render --slots 2
+build-limits-setup --apply --slots 2
+systemctl --user daemon-reload
+systemctl --user cat buildlimits-supervisor.service
+systemctl --user enable --now buildlimits-supervisor.service
+build-limits-status --json
+```
+
+Check readiness before changing Cargo. Inspect the effective units for
+unexpected overrides and use `journalctl --user -u buildlimits-supervisor`
+if startup fails. Check the manager and shell agree on home, runtime,
+configuration, and state directories. Setup writes below `XDG_CONFIG_HOME`
+(default `~/.config`). To install manually, copy each preview section without
+its path heading to the named file with mode 0600, then follow the same reload,
+inspection, and activation steps. The service uses an absolute configuration
+path. For manual archive commands outside the default layout, supply
+`--config` after the subcommand.
+
+Inspect workspace and user Cargo settings and wrapper environment variables.
+Keep backups of any existing wrappers and agree on a handover before editing
+the existing `[build]` section of `~/.cargo/config.toml`. Setup never edits it.
 
 ```toml
 [build]
@@ -91,19 +120,47 @@ rustc-wrapper = "build-limits-rustc"
 rustdoc = "build-limits-rustdoc"
 ```
 
-Start the supervisor and confirm that it is healthy:
+Run `cargo build` and `cargo doc`. Concurrent builds under this supervisor
+share the selected capacity. Use absolute adapter paths if the launcher
+cannot resolve the command names.
 
-```bash
-systemctl --user start buildlimits-supervisor.service
-build-limits-status
-```
+### Optional setup flags
 
-```plaintext
-capacity 2, held 0, healthy, caching through sccache
-```
+Use identical flags for preview and installation. Select
+`--guildmaster /dev/guild` only with an accessible device and matching slot
+count. For a cache select either `--kache /absolute/daemon.sock` with an
+externally running daemon or `--sccache` with the executable on `PATH`.
+The supervisor pulls in the managed server after readiness. Never remove its
+recovery marker to force startup. Add `--history` to `--sccache` for recording
+and daily locked archive maintenance, with a 30-day and 1 GiB logical bound.
+After checking retention settings and available space, run
+`systemctl --user enable --now buildlimits-outcome-archive.timer`.
+The low-priority job limits CPU, memory, and runtime. A busy store can defer
+work until the next run.
 
-Any `cargo build`, `cargo test` or `cargo doc` now waits for a slot when the
-machine is busy, and runs as soon as one is free.
+### Migration, rollback, and removal
+
+Repeating an identical setup fills missing files without restarting anything.
+After an interruption rerun before activation. A changed file, symlink, or
+unit drop-in needs manual review. Keep role-managed hosts under the existing
+role until its owner hands over. Compare the preview against installed files
+and back up the old files and executable environment. Stage the new tool in
+a separate directory. Never upgrade the active environment in place.
+
+Pause new Cargo invocations. Wait for status to show an empty queue, no held
+groups, and no pending recovery. Stop the optional timer and wait for any
+running archive job. Stop the supervisor gracefully, then stop the dedicated
+managed cache if present. Leave the external daemon, device, and recovery
+marker alone. If drain or recovery cannot finish, retain the environment and
+follow the recovery procedure before continuing.
+
+For a migration, move only the reviewed old files aside, apply the new
+preview, reload, and repeat the activation checks. To roll back, quiesce in
+the same order and restore the saved files and environment before reloading
+and starting. For removal, disable the supervisor and any enabled archive
+timer, restore the previous Cargo hooks, remove only the installed files
+listed in the preview, and reload the user manager before uninstalling the
+tool. Preserve cache and outcome data.
 
 ## Configuration
 

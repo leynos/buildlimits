@@ -11,6 +11,7 @@ dependencies = [
 ]
 
 [project.scripts]
+build-limits-setup = "buildlimits.setup_cli:main"
 build-limits-rustc = "buildlimits.adapter:rustc_main"
 build-limits-rustdoc = "buildlimits.adapter:rustdoc_main"
 build-limits-supervisor = "buildlimits.service:main"
