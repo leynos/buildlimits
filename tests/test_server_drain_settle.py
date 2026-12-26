@@ -155,6 +155,20 @@ def test_a_failed_reading_restarts_the_settle_period() -> None:
     )
 
 
+def _sole_orphan() -> _Scene:
+    """Finish the running neighbour before observing the orphan.
+
+    Returns
+    -------
+    _Scene
+        Only the killed group's drain token remains held.
+    """
+    scene = _killed_beside_a_runner()
+    scene.admission.leader_exited("g2", Exit(code=0))
+    scene.admission.group_emptied("g2")
+    return scene
+
+
 def test_a_settling_surplus_keeps_the_last_classification() -> None:
     """A settling token neither proves zero roots nor clears the live-work fault.
 
@@ -163,9 +177,7 @@ def test_a_settling_surplus_keeps_the_last_classification() -> None:
     install one; clearing the standing fault would break the trigger's
     continuous live-work run.
     """
-    scene = _killed_beside_a_runner()
-    scene.admission.leader_exited("g2", Exit(code=0))
-    scene.admission.group_emptied("g2")
+    scene = _sole_orphan()
     assert not _poll(scene, at=0.0, load=1), "g1's orphan is visible work"
     assert scene.watch.drain.kind == "live_work", "the visible orphan is live work"
 
@@ -175,5 +187,16 @@ def test_a_settling_surplus_keeps_the_last_classification() -> None:
         "a settling reading never proves zero roots"
     )
 
+    assert not drain_status.roots_are_visible(scene.watch.drain), (
+        "the old visible count cannot justify a deadline stop"
+    )
     assert ReturnToken(b"a") in _poll(scene, at=6.0, load=0), "the fall settled"
     assert scene.watch.drain.fault is None, "the release clears the fault"
+
+
+def test_one_zero_reading_before_an_orphan_appears_keeps_its_token() -> None:
+    """A transient undercount cannot release a compiler that is still running."""
+    scene = _sole_orphan()
+    assert not _poll(scene, at=0.0, load=0), "the first zero needs confirmation"
+    assert not _poll(scene, at=1.0, load=1), "the orphan still needs its token"
+    assert scene.admission.tokens_held() == 1, "the sole drain remains covered"
