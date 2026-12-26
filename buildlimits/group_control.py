@@ -4,14 +4,19 @@ Each consumer sees only the part of the Linux resource owner it needs.
 No protocol owns tokens or requires a child handle or a filesystem path.
 """
 
+import dataclasses as dc
 import enum
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
     from buildlimits.effects import Exit
     from buildlimits.pending_request import Pending
+
+
+type WallClock = cabc.Callable[[], dt.datetime]
 
 
 class Population(enum.Enum):
@@ -26,6 +31,23 @@ class Held(typ.Protocol):
     """Opaque placement receipt with a bounded abandonment diagnostic."""
 
     exec_error: str | None
+
+
+class CacheNotice(typ.Protocol):
+    """The bounded cache notice attached to an admission reply."""
+
+    def __call__(self, entry: Pending, *, cached: bool) -> str:
+        """Describe fallback without changing the admission decision."""
+        ...
+
+
+@dc.dataclass(frozen=True, slots=True)
+class PlacementInputs:
+    """Observations bound by composition before the placement workflow runs."""
+
+    wall_clock: WallClock
+    refresh_guard: cabc.Callable[[], None]
+    cache_notice: CacheNotice
 
 
 class Placement[Receipt: Held](typ.Protocol):

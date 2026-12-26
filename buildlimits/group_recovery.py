@@ -13,7 +13,9 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.admission import Admission, Effect
+    from buildlimits.effects import Exit
     from buildlimits.group_control import DrainControl, LeaderControl
+    from buildlimits.outcome_request_label import RequestEvidence
     from buildlimits.supervisor import Supervisor
 
 
@@ -77,7 +79,10 @@ def retry_termination(groups: LeaderControl, admission: Admission) -> None:
             groups.retry_termination(group.group_id)
 
 
-def empty_groups(supervisor: Supervisor) -> None:
+def empty_groups(
+    supervisor: Supervisor,
+    take_evidence: cabc.Callable[[str, Exit | None], RequestEvidence | None],
+) -> None:
     """Remove verified empty scopes, then report their captured outcome facts.
 
     The frozen ending is read before ``group_emptied`` can delete its
@@ -96,7 +101,7 @@ def empty_groups(supervisor: Supervisor) -> None:
             group_id,
             is_cached=group.cached,
             is_clean=not group.may_orphan_server_work,
-            evidence=supervisor.groups.labels.take(group_id, group.exit),
+            evidence=take_evidence(group_id, group.exit),
         )
         control.remove(group_id)
         supervisor._apply(supervisor.admission.group_emptied(group_id))
