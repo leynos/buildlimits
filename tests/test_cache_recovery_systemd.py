@@ -2,6 +2,7 @@
 
 import collections.abc as cabc
 import json
+from pathlib import Path
 
 import pytest
 import test_cache_recovery_systemd_readiness_steps as readiness_steps
@@ -202,9 +203,26 @@ def _barrier_blocks_start(recovery_world: RecoveryWorld) -> None:
     )
 
 
-def test_waiting_owner_cannot_absorb_an_orphan(recovery_world: RecoveryWorld) -> None:
+def test_waiting_owner_cannot_absorb_an_orphan(
+    recovery_world: RecoveryWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A second client owns no compiler while blocked on its jobserver."""
     harness = recovery_world.harness
+    observed = harness.runtime / "owner-poll"
+    start_cached = harness._start_cached
+
+    def observe_poll(argv: list[str]) -> None:
+        """Install the observer in this fixture supervisor alone."""
+        probe = Path(__file__).with_name("fixtures") / "observe_owner_poll.py"
+        waiting = harness.work / "jobserver-1.waiting"
+        argv[-1] = (
+            f"import runpy; runpy.run_path({str(probe)!r})['observe']("
+            f"{str(waiting)!r}, {str(observed)!r}, "
+            f"{str(harness.runtime / 'supervisor.toml')!r})"
+        )
+        start_cached(argv)
+
+    monkeypatch.setattr(harness, "_start_cached", observe_poll)
     harness.start()
     _blocking_build(recovery_world)
     _release_slot(recovery_world)
@@ -214,8 +232,8 @@ def test_waiting_owner_cannot_absorb_an_orphan(recovery_world: RecoveryWorld) ->
     )
 
     second = recovery_world.start_waiting_build("sleep 300")
-    # The waiting marker proves acceptance before spawn. A synchronous status
-    # round trip lets the supervisor observe one running owner and one tree.
+    # The observer takes its reading after acceptance and before spawn.
+    assert wait_for(observed.exists), harness.journal()
     assert harness.server_children() == 1, harness.journal()
     assert harness.status()["held"] == 2, harness.journal()
     recovery_world.release_jobserver(1)

@@ -294,7 +294,11 @@ def _apply_decision(
             journal=ports.journal,
             cache_name=ports.cache_name,
         )
-    elif not decision.settling:
+    elif decision.settling:
+        # Keep the retained age, but an unsettled fall proves neither a
+        # continuous visible-root run nor permission to stop immediately.
+        state.fault_roots = None
+    else:
         _clear_drain_fault(state)
     return effects
 
