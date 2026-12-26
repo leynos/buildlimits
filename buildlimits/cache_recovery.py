@@ -196,7 +196,9 @@ class CacheRecovery:
         dict[str, object]
             The phase, failures, faults, retry, cooldown, roots delay and outlook.
         """
-        return recovery_outlook.describe(self.state, self.outlook(now), now)
+        return recovery_outlook.RecoverySnapshot(
+            now, self.state, self.outlook(now)
+        ).document()
 
     def request(self, trigger: str, now: float) -> dict[str, object]:
         """Open one transaction, or report the running one.
