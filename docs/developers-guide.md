@@ -1000,8 +1000,12 @@ already returned every token below that capacity. The automatic recovery
 trigger requires the fault and then accepts either the prompt zero-root proof
 or the retained-drain staleness proof described below; under sccache the stale
 proof is the normal path while a token survives attribution.
-`status_render.render` is a pure function of that document, pinned by Syrupy
-snapshots.
+
+`status._pool_configuration` formats the pool and cache settings for this
+document. Keep it local to the status adapter because configuration validation
+and admission policy own different decisions and do not share this presentation
+shape. `status_render.render` is a pure function of that document, pinned by
+Syrupy snapshots.
 
 The status and recovery document commands share `document_cli.document_parser`
 for their program name and raw `--json` option. Each command adds its own

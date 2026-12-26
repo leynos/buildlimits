@@ -78,18 +78,7 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
                 is_pending=supervisor.server.automatic_recovery_pending,
             )
         ),
-        "device": str(supervisor.settings.device)
-        if supervisor.settings.pool_backend == "guildmaster"
-        else None,
-        "pool_backend": supervisor.settings.pool_backend,
-        "pool_scope": "supervisor"
-        if supervisor.settings.pool_backend == "local"
-        else "shared",
-        "capacity_source": "enforced"
-        if supervisor.settings.pool_backend == "local"
-        else "configured",
-        "cache_mode": supervisor.settings.cache_mode,
-        "caching": admission.cached,
+        **_pool_configuration(supervisor),
         # A fault, not a token holder: a stray cache process outside every
         # admitted scope is reported and nothing else. Always present, so a
         # reader can distinguish "no strays" from "not guarded".
@@ -109,6 +98,38 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
     if retention_status is not None:
         document["retention"] = retention_status
     return document
+
+
+def _pool_configuration(supervisor: Supervisor) -> dict[str, object]:
+    """Describe the pool and cache settings reported by status.
+
+    Parameters
+    ----------
+    supervisor : Supervisor
+        The supervisor whose configured pool is being reported.
+
+    Returns
+    -------
+    dict[str, object]
+        The pool backend, scope, capacity source, device and cache state.
+
+    Examples
+    --------
+    >>> from types import SimpleNamespace as Namespace
+    >>> settings = Namespace(pool_backend="local", device=None, cache_mode="direct")
+    >>> supervisor = Namespace(settings=settings, admission=Namespace(cached=False))
+    >>> _pool_configuration(supervisor)["capacity_source"]
+    'enforced'
+    """
+    backend = supervisor.settings.pool_backend
+    return {
+        "device": str(supervisor.settings.device) if backend == "guildmaster" else None,
+        "pool_backend": backend,
+        "pool_scope": "supervisor" if backend == "local" else "shared",
+        "capacity_source": "enforced" if backend == "local" else "configured",
+        "cache_mode": supervisor.settings.cache_mode,
+        "caching": supervisor.admission.cached,
+    }
 
 
 def _admission_document(
