@@ -226,3 +226,26 @@ def test_the_singleton_lock_excludes_a_second_supervisor(tmp_path: Path) -> None
         )
     finally:
         os.close(held)
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        None,
+        "",
+        "frozen 0\n",
+        "populated 2\n",
+        "populated x\n",
+        "populated 0\npopulated 1\n",
+    ],
+)
+def test_unknown_population_never_proves_emptiness(
+    tmp_path: Path, events: str | None
+) -> None:
+    """Only a removed scope or one explicit population value proves state."""
+    group = tmp_path / "scope"
+    group.mkdir()
+    if events is not None:
+        (group / "cgroup.events").write_text(events)
+    with pytest.raises(OSError, match=r"No such file|population"):
+        cgroups.is_populated(group)

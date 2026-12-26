@@ -17,6 +17,7 @@ from pathlib import Path
 
 from buildlimits import kache_guard
 from buildlimits.config import SupervisorConfig
+from buildlimits.request_labels import NO_LABELS
 from buildlimits.sccache import ManagedSccache
 from buildlimits.utc_text import utc_now
 
@@ -26,6 +27,7 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.cache_backend import CacheBackend
     from buildlimits.groups import Running
+    from buildlimits.request_labels import LabelSource
     from buildlimits.requesters import Pending
 
 
@@ -71,6 +73,8 @@ class FakeGroups:
         The reading the guard keeps, so a test can assert what a launch saw.
     running : dict[str, object]
         The groups whose scopes admission holds, as the guard's coverage.
+    labels : LabelSource
+        No shim diagnostics are pending unless the test installs a source.
     on_place : Callable[[], None]
         Run at the point the real registry blocks on the systemd scope call,
         so a test can model time passing while placement is in progress.
@@ -88,6 +92,7 @@ class FakeGroups:
     guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
     running: dict[str, object] = dc.field(default_factory=dict)
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
+    labels: LabelSource = NO_LABELS
 
     def close_children(self) -> None:
         """Leave the scripted groups untouched because they own no handles."""

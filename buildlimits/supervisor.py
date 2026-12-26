@@ -28,7 +28,6 @@ from buildlimits import (
 from buildlimits.admission import Admission
 from buildlimits.drain_loop import MAX_INTERNAL_FAILURES as MAX_INTERNAL_FAILURES
 from buildlimits.drain_loop import DrainLoop, LoopEffects
-from buildlimits.effects import Launch
 from buildlimits.journal import log
 from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
@@ -313,11 +312,7 @@ class Supervisor:
     _reap_leaders = supervisor_signals.reap_leaders
     _exec_outcome = supervisor_placement.exec_outcome
 
-    def _launch(self, request_id: int, group_id: str, *, cached: bool) -> None:
-        """Delegate scope placement to its focused workflow module."""
-        supervisor_placement.launch(
-            self, Launch(request_id, group_id, cached), self.groups
-        )
+    _launch = supervisor_wiring.launch_group
 
     # The stop API is bound rather than defined, so the policy it shares lives
     # in ``supervisor_shutdown`` beside its sibling ``supervisor_polling``.
@@ -337,7 +332,7 @@ class Supervisor:
             self._reap_leaders()
         self.requests.prune_completed(self.admission.groups)
         group_recovery.retry_termination(self.groups, self.admission)
-        group_recovery.empty_groups(self)
+        group_recovery.empty_groups(self, self.groups.labels.take)
         now = self.clock()
         supervisor_polling.poll_services(self, now)
         supervisor_observability.sample(self, now)
