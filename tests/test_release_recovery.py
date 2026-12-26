@@ -110,7 +110,9 @@ class Hosts:
                 {"name": name, "digest": "sha256:" + digest(data)}
                 for name, data in self.assets.items()
             ]
-            return Result(0, json.dumps({"assets": assets}), "")
+            return Result(
+                0, json.dumps({"assets": assets, "isDraft": not self.published}), ""
+            )
         match op:
             case "create":
                 assert "--draft" in args, "release must begin private"
@@ -267,6 +269,10 @@ def test_workflow_privilege_boundaries() -> None:
     workflow = yaml.safe_load(
         Path(".github/workflows/release.yml").read_text(encoding="utf-8")
     )
+    assert workflow["concurrency"] == {
+        "group": "release-${{ github.ref }}",
+        "cancel-in-progress": False,
+    }, "keep the active publication running and queue a same-tag retry"
     assert workflow["permissions"] == {}, "default token must have no grants"
     jobs = workflow["jobs"]
     assert {
@@ -283,3 +289,39 @@ def test_workflow_privilege_boundaries() -> None:
     assert "publish-pypi" in jobs["publish-release"]["needs"], (
         "confirm index upload before publishing"
     )
+
+
+@pytest.mark.parametrize("public", [True, False])
+def test_existing_release_guard(
+    hosts: Hosts, public: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Never repair a public release or mutate a draft with foreign assets."""
+    hosts.draft = True
+    hosts.published = public
+    if not public:
+        hosts.assets["buildlimits-2.0.0.tar.gz"] = b"unexpected"
+    original = hosts.assets.copy()
+    with pytest.raises(ReleaseAssetError, match=r"draft|unexpected"):
+        drive("ensure-draft")
+    assert hosts.assets == original, "refusal must precede all uploads"
+    assert "phase=ensure-draft outcome=failed" in capsys.readouterr().out, (
+        "record refusal"
+    )
+
+
+@pytest.mark.parametrize(
+    "extra", ["buildlimits-1.0.0-py3-none-linux_x86_64.whl", "buildlimits-2.0.0.tar.gz"]
+)
+def test_extra_asset_before_publication(
+    hosts: Hosts, extra: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Check the final inventory even after successful staging."""
+    drive("ensure-draft")
+    hosts.pypi.update(PAIR)
+    hosts.assets[extra] = b"foreign"
+    with pytest.raises(ReleaseAssetError, match="unexpected"):
+        drive("publish-release")
+    assert not hosts.published, "a foreign distribution must block publication"
+    output = capsys.readouterr().out
+    assert "phase=ensure-draft outcome=success" in output, "record completion"
+    assert "phase=publish-release outcome=failed" in output, "record refusal"
