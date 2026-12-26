@@ -9,14 +9,19 @@ the one late-resolved probe that keeps the cycle lazy.
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import cache_recovery, drain_status, recovery_starvation
+from buildlimits import (
+    cache_recovery,
+    config_priority,
+    drain_status,
+    recovery_starvation,
+)
+from buildlimits.admission import Admission
 from buildlimits.server_watch import ServerWatch
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits import config
-    from buildlimits.admission import Admission
     from buildlimits.cache_backend import CacheBackend, DetachedCacheBackend
     from buildlimits.metrics import MetricsPort
 
@@ -120,3 +125,25 @@ def watch_and_recovery(
     )
     holder.append(recovery)
     return watch, recovery
+
+
+def admission_for(
+    settings: config.SupervisorConfig, backend: CacheBackend
+) -> Admission:
+    """Build the admission policy from the selected cache capabilities.
+
+    Returns
+    -------
+    Admission
+        The policy that accounts for the selected backend's work.
+
+    Examples
+    --------
+    Direct mode keeps all work in scope, so admission need not hold a
+    detached cache grant.
+    """
+    return Admission(
+        cache_detached=not backend.in_scope_work,
+        capacity=settings.slots,
+        priority=config_priority.priority_for(settings),
+    )
