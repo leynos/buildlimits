@@ -50,7 +50,7 @@ def _reading(scene: Scene) -> StarvationReading:
     """
     moving = scene.cached_moving
     return StarvationReading(
-        cache_mode=scene.cache_mode,
+        has_detached_work=scene.cache_mode == "sccache",
         policy=scene.policy,
         cooling=scene.cooling,
         now=NOW,

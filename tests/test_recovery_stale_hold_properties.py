@@ -49,7 +49,7 @@ class Tick:
     def reading(self) -> StarvationReading:
         """Build the reading: live work, a retained token and a waiter."""
         return StarvationReading(
-            cache_mode=self.mode,
+            has_detached_work=self.mode == "sccache",
             policy="manual" if self.is_manual else "starved",
             cooling=2.0 if self.is_cooling else 0.0,
             now=1.0,

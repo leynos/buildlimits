@@ -1,10 +1,7 @@
 """What a configured cache mode says without a backend object in hand.
 
-Some readers hold a mode string but no backend: the frozen readings the
-recovery trigger judges, the status document and renderer, and the drain
-wording. Those values cross a boundary, so the facts they need are projected
-into :class:`ModeFacts` here rather than each reader re-deriving them from the
-string.
+Status rendering and journal wording use mode facts for display. Admission
+and recovery take their safety decisions from the selected backend ports.
 
 This module is deliberately free of imports from the rest of the package. The
 mode table is configuration vocabulary, not a port, so it must not depend on

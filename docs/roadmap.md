@@ -19,9 +19,12 @@ history, its remaining acceptance evidence, and gated W2. The observation-port
 extraction and kache trials are separate proposed workstreams under ADR 007;
 neither releases G1 or authorizes prediction, hit-first admission, shadow mode
 or direct composition. Cache execution support for kache remains independent of
-its future outcome observer, and is recorded as ADR 006 on draft PR #43 rather
-than on `main`. The developer's guide remains the source of truth for the code
-the model transcribes.
+its future outcome observer, and follows
+[ADR 006](adrs/adr-0006-kache-cache-backend.md). Issue #141 refines execution
+capabilities under [ADR 025](adrs/adr-0025-selected-cache-capabilities.md). The
+separate observation work in #142 preserves the attribution limits tracked in
+[issue 122](https://github.com/leynos/buildlimits/issues/122). The developer's
+guide remains the source of truth for the code the model transcribes.
 
 ## 1. Model admission and recovery under explicit fairness
 

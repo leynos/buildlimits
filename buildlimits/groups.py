@@ -12,9 +12,8 @@ import os
 import selectors
 import typing as typ
 
-from buildlimits import cgroups, group_drain, group_exec, kache_guard, launch
+from buildlimits import cache_guard, cgroups, group_drain, group_exec, launch
 from buildlimits.cache_backend import CacheBackend, DirectCache
-from buildlimits.cache_modes import is_cache
 from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
@@ -100,10 +99,8 @@ class Groups:
         The compilers' slice, known once the supervisor passes its barrier.
     oom_ranker : OomRanker
         Raises each launch child's ``oom_score_adj``; see :mod:`buildlimits.oom_rank`.
-    guard : kache_guard.Strays
-        The last reading of kache processes no admitted scope covers. It is
-        only refreshed when the configured backend is in-scope, because only
-        such a backend can start a kache process from inside a group.
+    guard : cache_guard.ContainmentObserver | None
+        Optional stray-work observer selected with the backend.
     labels : LabelSource
         Per-request shim and marker state, or a source that never labels.
     process_id : int
@@ -118,7 +115,7 @@ class Groups:
     drain_metrics: DrainMetrics = dc.field(default_factory=DrainMetrics)
     running: dict[str, Running] = dc.field(default_factory=dict)
     slice_dir: Path | None = None
-    guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
+    guard: cache_guard.ContainmentObserver | None = None
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
     oom_ranker: OomRanker = dc.field(default_factory=warning_ranker)
     labels: LabelSource = NO_LABELS
@@ -371,7 +368,7 @@ class Groups:
         # cached group is serving the request as asked. Only the remaining case
         # -- a request that wanted a cache and did not get one -- has anything
         # to tell the build.
-        wanted = entry.request.cacheable and is_cache(self.settings.cache_mode)
+        wanted = entry.request.cacheable and self.backend.enabled
         if cached or not wanted:
             return ""
         return self.backend.fallback_notice()

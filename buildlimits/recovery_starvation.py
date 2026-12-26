@@ -59,7 +59,6 @@ nor the policy.
 import dataclasses
 import typing as typ
 
-from buildlimits.cache_modes import is_detached_mode
 from buildlimits.recovery_clock import RunSince
 
 if typ.TYPE_CHECKING:
@@ -119,8 +118,8 @@ class StarvationReading:
 
     Attributes
     ----------
-    cache_mode : str
-        Only ``sccache`` owns the barrier and the managed server.
+    has_detached_work : bool
+        Whether the selected backend owns a detached service.
     policy : str
         ``manual`` never triggers automatically; ``starved`` may.
     cooling : float
@@ -137,7 +136,7 @@ class StarvationReading:
         Seconds for which server-drain tokens have been held without a break.
     """
 
-    cache_mode: str
+    has_detached_work: bool
     policy: str
     cooling: float
     now: float
@@ -322,7 +321,7 @@ def permits_but_for_time(reading: StarvationReading) -> bool:
         Whether the cache mode, the policy, the fault, the retained token, the
         waiting request and the manager transport all permit an opening.
     """
-    if not is_detached_mode(reading.cache_mode) or reading.policy != "starved":
+    if not reading.has_detached_work or reading.policy != "starved":
         return False
     if reading.fault_kind != "live_work" or refusal(reading.fault_kind):
         return False

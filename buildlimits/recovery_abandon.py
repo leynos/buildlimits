@@ -18,9 +18,9 @@ owns what to do about it.
 import contextlib
 import typing as typ
 
+from buildlimits.cache_backend import CacheError
 from buildlimits.journal import log
 from buildlimits.recovery_reclaim import restart_fault
-from buildlimits.systemd import SystemdError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -36,7 +36,12 @@ class RetirementPort(typ.Protocol):
 
     counts: cabc.Callable[[], Counts]
     drain_age: RetainedDrainAge
-    cache: DetachedCacheBackend
+
+    @property
+    def control(self) -> DetachedCacheBackend:
+        """Control for the active transaction."""
+        ...
+
     barrier: RecoveryBarrier
 
     def release_cache(self) -> None:
@@ -72,8 +77,8 @@ def retire(machine: RetirementPort, now: float) -> None:
     """
     try:
         machine.barrier.clear()
-        machine.cache.start()
-    except (OSError, SystemdError) as error:
+        machine.control.start()
+    except (OSError, CacheError) as error:
         machine.fail(now, restart_fault(error, machine.barrier))
         if machine.exhausted():
             # The drain ended even though the restart did not: retire its age,

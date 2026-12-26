@@ -17,6 +17,7 @@ from buildlimits import (
     recovery_roots,
     recovery_starvation,
 )
+from buildlimits.cache_backend import CacheError
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
@@ -27,7 +28,6 @@ from buildlimits.recovery_reclaim import (
     restart_fault,
 )
 from buildlimits.recovery_stop import request_stop as stop_cache
-from buildlimits.systemd import SystemdError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -54,7 +54,7 @@ class CacheRecovery:
     policy : str
         ``manual`` acts only on operator request; ``starved`` also opens on
         starved cache work.
-    cache : DetachedCacheBackend
+    cache : DetachedCacheBackend | None
         The managed server, whose control verbs queue jobs.
     marker : Path
         The restart barrier; the unit refuses to start while the file exists,
@@ -69,8 +69,6 @@ class CacheRecovery:
     roots_are_visible : Callable[[], bool]
         Whether the probe established a visible root; unknown answers False,
         so it never starts the stop's grace.
-    cache_mode : str
-        Only ``sccache`` owns the barrier and server.
     metrics : MetricsPort
         Failure-isolated port for recovery transitions.
     hold_cache : Callable[[float], None]
@@ -86,7 +84,7 @@ class CacheRecovery:
     """
 
     policy: str
-    cache: DetachedCacheBackend
+    cache: DetachedCacheBackend | None
     marker: Path
     counts: cabc.Callable[[], Counts] = dc.field(kw_only=True)
     fault_kind: cabc.Callable[[], str | None] = dc.field(kw_only=True)
@@ -96,7 +94,6 @@ class CacheRecovery:
     roots_are_visible: cabc.Callable[[], bool] = dc.field(
         default=lambda: False, kw_only=True
     )
-    cache_mode: str = dc.field(default="sccache", kw_only=True)
     metrics: MetricsPort = dc.field(default_factory=Metrics, kw_only=True)
     hold_cache: cabc.Callable[[float], None] = dc.field(
         default=lambda _seconds: None, kw_only=True
@@ -153,19 +150,14 @@ class CacheRecovery:
     def request(self, trigger: str, now: float) -> dict[str, object]:
         """Open one transaction, or report the running one.
 
-        Parameters
-        ----------
-        trigger : str
-            ``starved`` for the automatic policy, ``manual`` for an operator.
-        now : float
-            Current monotonic time.
-
         Returns
         -------
         dict[str, object]
             The transaction's description plus ``blocked``: empty when it is
             running, otherwise why it must not start.
         """
+        if self.cache is None:
+            return self.describe(now) | {"blocked": "no detached cache"}
         if self._phase != "idle":
             return self.describe(now) | {"blocked": ""}
         reason = recovery_starvation.refusal(self.fault_kind())
@@ -221,15 +213,27 @@ class CacheRecovery:
         """Carry the last fault to status without spending an attempt."""
         self._last_fault = fault
 
+    @property
+    def control(self) -> DetachedCacheBackend:
+        """The active transaction's required control capability.
+
+        Raises
+        ------
+        CacheError
+            If an in-scope deployment attempts a detached operation.
+        """
+        if self.cache is None:
+            msg = "no detached cache"
+            raise CacheError(msg)
+        return self.cache
+
     def request_stop(self) -> None:
         """Ask the manager to stop the cache behind a written barrier."""
-        stop_cache(self.cache, self.fault_kind(), self.barrier)
+        stop_cache(self.control, self.fault_kind(), self.barrier)
 
     def reclaim_after_accounting(self) -> None:
         """Retire a barrier an interrupted transaction left behind."""
-        reclaim_after_accounting(
-            cache_mode=self.cache_mode, barrier=self.barrier, cache=self.cache
-        )
+        reclaim_after_accounting(barrier=self.barrier, cache=self.cache)
 
     def _reading(self, now: float, drain_age: float) -> StarvationReading:
         """Read every input of the automatic trigger at one instant.
@@ -240,7 +244,7 @@ class CacheRecovery:
             The reading the trigger acts on and status describes.
         """
         return recovery_starvation.StarvationReading(
-            cache_mode=self.cache_mode,
+            has_detached_work=self.cache is not None,
             policy=self.policy,
             cooling=self._cooling,
             now=now,
@@ -316,7 +320,7 @@ class CacheRecovery:
             return
         try:
             self.request_stop()
-        except SystemdError as error:
+        except CacheError as error:
             self.fail(now, str(error))
             return
         if verdict == "deadline":
@@ -331,8 +335,8 @@ class CacheRecovery:
         # unaccountable server of its own.
         try:
             self.barrier.clear()
-            self.cache.start()
-        except (OSError, SystemdError) as error:
+            self.control.start()
+        except (OSError, CacheError) as error:
             self.fail(now, restart_fault(error, self.barrier))
             if self.exhausted():
                 self.finish(now)

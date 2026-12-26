@@ -84,6 +84,7 @@ class ManagedSccache:
     executable: str = "sccache"
     root_counter: RootCounter | None = dc.field(default=None, kw_only=True)
     name: str = dc.field(init=False, default="sccache")
+    enabled: bool = dc.field(init=False, default=True)
     in_scope_work: bool = dc.field(init=False, default=False)
 
     def compose(
@@ -346,7 +347,7 @@ class ManagedSccache:
 
         Raises
         ------
-        SystemdError
+        CacheError
             If the manager refuses the job or cannot be reached. The unit may
             still be live afterwards: only :meth:`accounted_drain` proves that
             it stopped and emptied.
@@ -358,7 +359,7 @@ class ManagedSccache:
 
         Raises
         ------
-        SystemdError
+        CacheError
             If the manager refuses the job or cannot be reached.
         """  # ruff: ignore[extraneous-docstring-exception] - _control raises it.
         self._control("start")
@@ -368,7 +369,7 @@ class ManagedSccache:
 
         Raises
         ------
-        SystemdError
+        CacheError
             If neither transport can queue the job. Both faults are reported
             together so the operator sees the whole reason.
         """
@@ -383,4 +384,4 @@ class ManagedSccache:
                     f"{ascii(str(private_error)[:300])[1:-1]}; "
                     f"{ascii(str(public_error)[:300])[1:-1]}"
                 )
-                raise SystemdError(msg) from public_error
+                raise CacheError(msg) from public_error

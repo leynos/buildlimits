@@ -37,6 +37,7 @@ class FakeServer:
     unit: str = "s.service"
     stopped: bool = False
     drain_queries: int = 0
+    enabled: bool = True
     in_scope_work: bool = False
 
     def drain_observation(self) -> DrainObservation:
@@ -96,16 +97,14 @@ def _watch(
     mode: str = "sccache",
     backend: FakeServer | None = None,
 ) -> ServerWatch:
-    """Watch a fake server for an admission state.
-
-    ``server`` is the detached adapter the drain paths query; ``backend`` is the
-    health port :meth:`ServerWatch.refresh_cache_mode` probes, defaulting to it.
-    """
+    """Wire fake control only when the scenario includes detached work."""
+    selected = backend if backend is not None else server
+    selected.enabled = mode != "direct"
     return ServerWatch(
-        typ.cast("DetachedCacheBackend", server),
+        typ.cast("DetachedCacheBackend", server) if mode == "sccache" else None,
         admission or Admission(cached=False),
         mode,
-        typ.cast("CacheBackend", backend if backend is not None else server),
+        typ.cast("CacheBackend", selected),
     )
 
 

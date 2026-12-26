@@ -12,7 +12,7 @@ fetches it, :mod:`buildlimits.status_render` presents it, and
 import resource
 import typing as typ
 
-from buildlimits import admission_readiness, descriptors, drain_status, kache_guard
+from buildlimits import admission_readiness, cache_guard, descriptors, drain_status
 from buildlimits.priority_policy import PriorityClass
 
 if typ.TYPE_CHECKING:
@@ -245,10 +245,11 @@ def _stray_kache_processes(supervisor: Supervisor) -> list[int]:
         guarded or the guard found none.
     """
     groups = supervisor.groups
-    if not kache_guard.guarded(groups):
+    if groups.guard is None:
         return []
-    groups.guard.observe(groups.slice_dir, kache_guard.admitted_scopes(groups))
-    return groups.guard.describe()
+    return list(
+        groups.guard.observe(groups.slice_dir, cache_guard.admitted_scopes(groups))
+    )
 
 
 def _descriptor_metrics(supervisor: Supervisor) -> dict[str, int | None]:

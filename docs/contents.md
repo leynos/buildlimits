@@ -98,6 +98,8 @@
   records why the adapters mark rust-cleanup lease descriptors close-on-exec,
   why they keep their own copies, and why they then remove
   `RUST_CLEANUP_LEASE_FDS`.
+- [ADR 025: select cache capabilities once](adrs/adr-0025-selected-cache-capabilities.md)
+  records ownership of detached control and containment observation.
 
 ## Conventions
 

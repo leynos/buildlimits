@@ -6,7 +6,7 @@ then cache order. A failed check propagates through the existing drain loop.
 
 import typing as typ
 
-from buildlimits import kache_guard
+from buildlimits import cache_guard
 
 if typ.TYPE_CHECKING:
     from buildlimits.pool import TokenPool
@@ -67,4 +67,4 @@ def _poll_cache(supervisor: Supervisor, now: float) -> None:
     if now >= supervisor._next_cache_poll:
         supervisor._next_cache_poll = now + CACHE_POLL_SECONDS
         supervisor.server.refresh_cache_mode()
-        kache_guard.refresh_guard(supervisor.groups)
+        cache_guard.refresh_guard(supervisor.groups)
