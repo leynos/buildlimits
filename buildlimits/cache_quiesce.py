@@ -28,7 +28,6 @@ from buildlimits.cache_backend import (
     StartupAccountingError,
 )
 from buildlimits.journal import log
-from buildlimits.systemd import SystemdError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -155,7 +154,7 @@ def _stop_under_barrier(cache: DetachedCacheBackend, barrier: RecoveryBarrier) -
     for step in (barrier.write, cache.stop):
         try:
             step()
-        except (OSError, SystemdError) as error:
+        except (OSError, CacheError) as error:
             msg = f"cannot stop the live managed cache at start-up: {error}"
             raise StartupAccountingError(msg) from error
 

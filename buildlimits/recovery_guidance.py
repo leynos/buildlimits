@@ -14,7 +14,6 @@ so its guidance is about the cache alone.
 import contextlib
 import typing as typ
 
-from buildlimits.cache_modes import is_detached_mode
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 from buildlimits.recovery_starvation import RECOVERY_STALE_DRAIN_SECONDS, starvation
@@ -115,7 +114,7 @@ def warn_if_stale(clock: RetainedDrainAge, reading: StarvationReading) -> None:
     if reading.drain_age < RECOVERY_STALE_DRAIN_SECONDS:
         clock.is_announced = False
         return
-    is_silent = is_detached_mode(reading.cache_mode) and starvation(reading) is None
+    is_silent = reading.has_detached_work and starvation(reading) is None
     if is_silent and not clock.is_announced:
         clock.is_announced = True
         with contextlib.suppress(OSError):

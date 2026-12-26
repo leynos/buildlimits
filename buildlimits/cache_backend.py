@@ -140,6 +140,11 @@ class CacheBackend(typ.Protocol):
         ...
 
     @property
+    def enabled(self) -> bool:
+        """Whether to probe and compose a cache when healthy."""
+        ...
+
+    @property
     def in_scope_work(self) -> bool:
         """Whether every compilation the backend accepts runs in the scope."""
         ...
@@ -212,15 +217,8 @@ class DetachedCacheBackend(CacheBackend, typ.Protocol):
     stopped, empty cache accounts for zero work, which is what
     :meth:`accounted_drain` reports.
 
-    ``unit`` is part of the protocol because a refusal to queue a control verb
-    has to name the service the operator must repair, and because a detached
-    backend is by definition one the supervisor manages as a unit.
+    Lifecycle failures are reported as CacheError with adapter diagnostics.
     """
-
-    @property
-    def unit(self) -> str:
-        """The systemd user unit this backend's lifecycle controls."""
-        ...
 
     def accounted_drain(self) -> int:
         """Report how much accepted work can no longer start outside a scope.
@@ -285,6 +283,7 @@ class DirectCache:
     """
 
     name = "direct"
+    enabled = False
     in_scope_work = True
 
     def is_reachable(self) -> bool:  # ruff: ignore[unused-self] - protocol member.

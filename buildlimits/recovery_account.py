@@ -41,7 +41,11 @@ class AccountingPort(typ.Protocol):
 
     counts: cabc.Callable[[], Counts]
     drain_age: RetainedDrainAge
-    cache: DetachedCacheBackend
+
+    @property
+    def control(self) -> DetachedCacheBackend:
+        """The active transaction's accounting port."""
+        ...
 
     def expedite(self, now: float) -> None:
         """Make the next phase step due at ``now``."""
@@ -82,7 +86,7 @@ def account(machine: AccountingPort, now: float) -> None:
     if server_drain != 0:
         return
     try:
-        machine.cache.accounted_drain()
+        machine.control.accounted_drain()
     except (LiveCacheWorkError, StoppedPopulatedCacheError) as error:
         # The service is live or still emptying: an ordinary wait, not a
         # failed read, so it neither spends an attempt nor delays the poll.
