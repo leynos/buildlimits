@@ -193,3 +193,31 @@ def test_finish_routes_the_line_through_the_routine_setting(
     if is_written:
         assert "finished request 1" in written, "the failure's line reaches stderr"
         assert "code=1" in written, "the line reports the failing exit status"
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_accepted_attribute_omissions_are_explicit(
+    listener: socket.socket, capsys: pytest.CaptureFixture[str], *, complete: bool
+) -> None:
+    """Legacy requests remain accepted while complete capture needs no warning."""
+    from buildlimits.attributes import capture
+
+    caller = capture()
+    supplied = caller if complete else ProcessAttributes(caller.umask, caller.nice, {})
+    request = CompileRequest(("rustc",), "/", {}, supplied, (0,), "test")
+    client = _send(listener, encode_request(request))
+    with selectors.DefaultSelector() as selector:
+        requests = Requests(selector, clock=lambda: 0.0)
+        try:
+            entry = requests.accept(listener, status=lambda: {"healthy": True})
+            assert entry is not None, "legacy partial and full captures stay valid"
+            assert entry.plan.rlimits == supplied.rlimits, (
+                "preserve all supplied limits"
+            )
+            diagnostic = capsys.readouterr().err
+            assert ("caller attributes incomplete:" in diagnostic) is not complete, (
+                "warn only on incomplete capture"
+            )
+        finally:
+            requests.close_all()
+            client.close()

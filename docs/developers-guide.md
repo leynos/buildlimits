@@ -833,8 +833,14 @@ original planning API for compatibility. Request validation uses
 `attribute_policy.plan_attributes` directly with the supplied supervisor
 sample. This pure module owns the portable values and refuses unknown
 resources, higher priority or a soft limit beyond the supervisor's hard limit.
-Only the launch child applies the plan. It never silently falls back to the
-supervisor's own attributes.
+Only the launch child applies the plan. The production adapter captures every
+resource supported by its platform. Legacy callers may supply a partial limit
+map. To preserve their existing planning results, the request boundary accepts
+that map and emits a bounded diagnostic with the number of omitted limits.
+Those omitted limits inherit the supervisor values. The diagnostic carries no
+caller-supplied names, arguments or environment values. Portable policy imports
+also work without Unix resource and descriptor modules. Package-level public
+exports retain their existing names and resolve their implementations lazily.
 
 ### 7.1. The cache backend seam
 

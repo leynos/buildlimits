@@ -195,19 +195,26 @@ class Requests:
             The recorded request, or ``None`` after refusal.
         """
         self.descriptors.recheck_if_idle(self.retained, receiving=1 + len(fds))
+        current_limits = attributes.current_limits()
         plan = prepare_compile(
             request,
             len(fds),
             DescriptorHeadroom(
                 self.descriptors.budget - self.retained, self.descriptors.budget
             ),
-            context=CompileContext(
-                os.getpriority(os.PRIO_PROCESS, 0), attributes.current_limits()
-            ),
+            context=CompileContext(os.getpriority(os.PRIO_PROCESS, 0), current_limits),
         )
         if isinstance(plan, CompileRefusal):
             self._rejected(plan.reason)
             return refuse_unrecorded(conn, fds, Refused(plan.reason, plan.message))
+        omitted = len(current_limits.keys() - request.attributes.rlimits.keys())
+        if omitted:
+            # Legacy clients may omit limits. Warn with a count, never their names.
+            with contextlib.suppress(OSError):
+                log(
+                    f"caller attributes incomplete: {omitted} resource limit(s) "
+                    "inherit supervisor values"
+                )
         request_id = self._next_request
         entry = Pending(request_id, conn, request, fds, plan, arrived=self.clock())
         try:

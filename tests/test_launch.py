@@ -238,3 +238,35 @@ def test_the_two_child_waits_stay_inside_the_test_timeout(
     assert clock[0] < _PYTEST_TIMEOUT_SECONDS, (
         "both waits together fit inside the per-test timeout"
     )
+
+
+def test_exec_reproduces_the_complete_captured_attributes(tmp_path: Path) -> None:
+    """The real launch path applies every sampled caller attribute before exec."""
+    import dataclasses
+    import json
+
+    from buildlimits.attributes import capture, plan_attributes
+
+    current = capture()
+    caller = dataclasses.replace(current, umask=0o027)
+    expected = dataclasses.asdict(caller)
+    report = tmp_path / "attributes.json"
+    script = (
+        "import dataclasses, json; from pathlib import Path; "
+        "from buildlimits.attributes import capture; "
+        f"Path({str(report)!r}).write_text(json.dumps(dataclasses.asdict(capture())))"
+    )
+    spec = dataclasses.replace(
+        _spec((sys.executable, "-c", script), tmp_path),
+        plan=plan_attributes(caller, current.nice, current.rlimits),
+    )
+    child = launch.spawn_held(spec)
+    try:
+        child.release()
+        code, signal_number = launch.exit_of(_await_exec(child))
+        assert (code, signal_number) == (0, None), "child applied its launch plan"
+        assert json.loads(report.read_text()) == json.loads(json.dumps(expected)), (
+            "child attributes match the plan"
+        )
+    finally:
+        child.close()
