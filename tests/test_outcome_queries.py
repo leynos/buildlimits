@@ -165,6 +165,69 @@ def test_fake_sccache_client_returns_validated_statistics(tmp_path: Path) -> Non
     statistics.close(ticket)
 
 
+def _pending_statistics(
+    tmp_path: Path,
+) -> tuple[SccacheStatistics, ports_api.Ticket, mock.Mock, mock.Mock]:
+    """Start an owned query whose child has yet to supply a reading.
+
+    Returns
+    -------
+    tuple[SccacheStatistics, Ticket, Mock, Mock]
+        The adapter, active ticket, reaper and child for ownership checks.
+    """
+    child = mock.Mock(spec=child_api.NonBlockingChild)
+    child.result = None
+    reaper = mock.Mock(spec=child_api.ChildReaper)
+    reaper.start.return_value = child
+    statistics = SccacheStatistics(
+        sys.executable,
+        {"PATH": "/usr/bin"},
+        tmp_path / "sccache.sock",
+        reaper=reaper,
+    )
+    ticket = statistics.start(10.0)
+    assert isinstance(ticket, ports_api.Ticket), "the current query has a ticket"
+    return statistics, ticket, reaper, child
+
+
+@pytest.mark.parametrize("mismatch", ["serial", "deadline"])
+def test_statistics_rejects_mismatched_ticket_without_touching_query(
+    tmp_path: Path, mismatch: str
+) -> None:
+    """An unrelated ticket cannot poll or cancel the current query."""
+    statistics, ticket, reaper, child = _pending_statistics(tmp_path)
+    if mismatch == "serial":
+        unrelated = ports_api.Ticket(ticket.serial + 1, ticket.deadline)
+    else:
+        unrelated = ports_api.Ticket(ticket.serial, ticket.deadline + 1.0)
+
+    assert statistics.poll(unrelated, 10.5) == ports_api.QueryFailure("read_error"), (
+        "a mismatched ticket cannot return the current query result"
+    )
+    statistics.close(unrelated)
+    reaper.poll.assert_not_called()
+    reaper.cancel.assert_not_called()
+
+    assert statistics.poll(ticket, 10.5) == ports_api.Pending(), (
+        "the original ticket still reads its pending query"
+    )
+    reaper.poll.assert_called_once_with(10.5)
+    statistics.close(ticket)
+    reaper.cancel.assert_called_once_with(child)
+
+
+def test_closed_statistics_ticket_cannot_read_or_cancel_again(tmp_path: Path) -> None:
+    """Closing a ticket removes its query from the adapter's ownership map."""
+    statistics, ticket, reaper, child = _pending_statistics(tmp_path)
+    statistics.close(ticket)
+    assert statistics.poll(ticket, 10.5) == ports_api.QueryFailure("read_error"), (
+        "a closed ticket cannot read its former query"
+    )
+    statistics.close(ticket)
+    reaper.poll.assert_not_called()
+    reaper.cancel.assert_called_once_with(child)
+
+
 @pytest.mark.parametrize(
     ("environment", "expected_invocation", "starttime"),
     [
