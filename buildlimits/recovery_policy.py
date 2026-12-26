@@ -92,9 +92,7 @@ def plan_tick(state: State, reading: StarvationReading, *, visible: bool) -> Pla
     """
     if state.phase == "idle" or reading.now < state.next_action:
         return Plan(state)
-    before_stop = state.phase in {"quiescing", "stopping"}
-    automatic = state.trigger == "starved" and before_stop
-    if automatic and not reading.counts.server_drain:
+    if _can_retire(state, reading):
         return Plan(state, "retire")
     if state.phase == "quiescing":
         return Plan(state, "write")
@@ -103,6 +101,25 @@ def plan_tick(state: State, reading: StarvationReading, *, visible: bool) -> Pla
     if state.phase == "accounting":
         return Plan(state, None if reading.counts.server_drain else "account")
     return Plan(state, "restart")
+
+
+def _can_retire(state: State, reading: StarvationReading) -> bool:
+    """Retire an automatic attempt if the drain cleared before service stop.
+
+    Returns
+    -------
+    bool
+        Whether recovery can finish without interrupting the cache service.
+
+    Examples
+    --------
+    A manual stop continues even when the last drain token has returned.
+    """
+    return (
+        state.trigger == "starved"
+        and state.phase in {"quiescing", "stopping"}
+        and not reading.counts.server_drain
+    )
 
 
 def _stop(state: State, reading: StarvationReading, *, visible: bool) -> Plan:
