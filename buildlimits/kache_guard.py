@@ -57,6 +57,7 @@ class Strays:
 
     pids: tuple[int, ...] = ()
     _journaled: tuple[int, ...] = ()
+    observed: bool = False
 
     def describe(self) -> list[int]:
         """Return the last reading as a JSON-compatible list.
@@ -100,6 +101,7 @@ class Strays:
         """
         found = () if slice_dir is None else find(slice_dir, admitted)
         self.pids = found
+        self.observed = slice_dir is not None
         return found
 
     def refresh(self, slice_dir: Path | None, admitted: cabc.Iterable[Path]) -> None:

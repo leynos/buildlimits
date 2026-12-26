@@ -1086,15 +1086,25 @@ and the connection always closes.
 The supervisor takes one monotonic reading for `status.sample` per request. The
 resulting `status_snapshot.Snapshot` holds admission counts, the pool
 configuration, cache health, waiting requests and groups in ledger order.
-Recovery contributes its immutable state and typed outlook for that instant.
-Only `status_snapshot.project` needs these read models. Admission and recovery
+Recovery contributes its immutable state and typed outlook for that instant,
+using the same frozen admission-count sample as the projection. Only
+`status_snapshot.project` needs these read models. Admission and recovery
 remain authoritative and never consume the rendered document.
 
-The event loop samples the ledger in one turn. Descriptor enumeration, a
-guarded cache process scan and optional outcome diagnostics can finish later.
-These observations do not constitute an atomic host snapshot. The sampler
-performs no pool read, manager query, retry or history scan. It retains only
-the existing bounded diagnostic sections and the current queue and groups.
+The event loop samples the ledger in one turn. Descriptor enumeration and
+optional outcome diagnostics can finish later. These observations do not
+constitute an atomic host snapshot. The sampler performs no pool read, manager
+query, retry or history scan. It retains only the existing bounded diagnostic
+sections and the current queue and groups. Status reuses the latest cache-guard
+reading and copies at most 512 process identifiers. It never initiates a slice
+scan. Guarded configurations expose `stray_kache_observation_complete=false`
+because the existing guard may skip unreadable paths and has no proof of
+completeness or freshness. The source is `unavailable` before a guard reading
+and `last_guard_poll` afterwards. Empty and partial readings therefore never
+promise the slice is clear. Unguarded configurations retain their existing
+fields. The guard remains diagnostic and does not participate in readiness or
+accounting.
+
 Missing requester metadata leaves the ledger count intact. Unknown start times
 and descriptor usage stay null, and failed descriptor enumeration retains its
 error number. Disabled outcome sections stay absent. Projection allocates fresh
