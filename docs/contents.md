@@ -100,7 +100,8 @@
   `RUST_CLEANUP_LEASE_FDS`.
 
 - [ADR 020: bounded cross-process tracing](adrs/adr-0020-bounded-cross-process-tracing.md)
-  proposes linking admission waits to pool reads and cache recovery for #129.
+  links admission waits to pool reads and describes how to observe cache
+  bypasses and recovery during group release for #129.
 
 ## Conventions
 
