@@ -132,7 +132,7 @@ class Admission(Gauges):
         return effects + self._demand()
 
     def token_arrived(
-        self, token: bytes, *, cache_permitted: bool = True
+        self, token: bytes, *, cache_permitted: bool | None = True
     ) -> list[Effect]:
         """Admit the next waiting request with a token read from the pool.
 
@@ -143,8 +143,8 @@ class Admission(Gauges):
         ----------
         token : bytes
             Opaque grant supplied by the pool.
-        cache_permitted : bool
-            Fresh composition permission at delivery.
+        cache_permitted : bool or None
+            False selects direct work. None returns the grant on a probe fault.
 
         Returns
         -------
@@ -153,7 +153,8 @@ class Admission(Gauges):
             when nothing is waiting or the supervisor is unhealthy or closing.
         """
         self.token_requested = False
-        if not self.admitting or not self.queue:
+        has_candidate = self.admitting and bool(self.queue)
+        if cache_permitted is None or not has_candidate:
             return [ReturnToken(token)]
         request_id = self.priority.take(self.queue)
         cached = self.cacheable.pop(request_id) and self.cached
