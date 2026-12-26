@@ -26,10 +26,11 @@ METADATA = b"Name: buildlimits\nVersion: 1.0.0\n"
 def _build_pair(directory: Path, fault: str) -> None:
     """Vary one archive property while preserving a readable pair."""
     units = sorted(Path("buildlimits/units").glob("*.*"))
+    wheel_units = _units_for_archive(units, fault, "wheel unit", "supervisor.toml")
+    source_units = _units_for_archive(units, fault, "source unit", "buildlimits.slice")
     with zipfile.ZipFile(directory / f"{STEM}-py3-none-any.whl", "w") as wheel:
-        for unit in units:
-            if fault != "wheel unit" or unit.name != "supervisor.toml":
-                wheel.write(unit)
+        for unit in wheel_units:
+            wheel.write(unit)
         wheel.writestr(
             f"{STEM}.dist-info/METADATA",
             METADATA.replace(b"1.0.0", b"1.0.1")
@@ -42,13 +43,25 @@ def _build_pair(directory: Path, fault: str) -> None:
             f"[console_scripts]\n{command}=buildlimits.setup_cli:main\n",
         )
     with tarfile.open(directory / f"{STEM}.tar.gz", "w:gz") as source:
-        for unit in units:
-            if fault != "source unit" or unit.name != "buildlimits.slice":
-                source.add(unit, arcname=f"{STEM}/{unit}")
+        for unit in source_units:
+            source.add(unit, arcname=f"{STEM}/{unit}")
         metadata = b"Name: other\n" if fault == "source name" else METADATA
         info = tarfile.TarInfo(f"{STEM}/PKG-INFO")
         info.size = len(metadata)
         source.addfile(info, io.BytesIO(metadata))
+
+
+def _units_for_archive(
+    units: list[Path], fault: str, fault_name: str, missing_unit: str
+) -> list[Path]:
+    """Return archive units after applying one requested missing-file fault.
+
+    For example, the wheel-unit fault omits “supervisor.toml” only from the
+    wheel while the source archive retains its copy.
+    """
+    if fault != fault_name:
+        return units
+    return [unit for unit in units if unit.name != missing_unit]
 
 
 @pytest.mark.parametrize(

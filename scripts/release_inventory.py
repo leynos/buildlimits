@@ -50,6 +50,50 @@ def _units(entries: list[str], prefix: str) -> None:
             raise ReleaseAssetError(msg)
 
 
+def _qualify_wheel(
+    wheel: Path, stem: str, version: str, scripts: dict[str, str]
+) -> None:
+    """Check wheel assets, metadata and installed command declarations.
+
+    For example, a wheel missing a declared provisioning unit is rejected
+    before its metadata can be used to authorize publication.
+
+    Raises
+    ------
+    ReleaseAssetError
+        If the input violates the release contract.
+    """
+    with zipfile.ZipFile(wheel) as archive:
+        _units(archive.namelist(), "")
+        _metadata(archive.read(f"{stem}.dist-info/METADATA"), version)
+        config = configparser.ConfigParser(interpolation=None)
+        config.read_string(archive.read(f"{stem}.dist-info/entry_points.txt").decode())
+        installed = dict(config["console_scripts"])
+        if installed != scripts or "build-limits-setup" not in installed:
+            msg = "wheel console scripts disagree with expected installation"
+            raise ReleaseAssetError(msg)
+
+
+def _qualify_source(source: Path, stem: str, version: str) -> None:
+    """Check source archive assets and package metadata.
+
+    For example, an sdist with metadata for another project is refused even
+    when its filename has the expected release version.
+
+    Raises
+    ------
+    ReleaseAssetError
+        If the input violates the release contract.
+    """
+    with tarfile.open(source, "r:gz") as archive:
+        _units([member.name for member in archive if member.isfile()], f"{stem}/")
+        metadata = archive.extractfile(f"{stem}/PKG-INFO")
+        if metadata is None:
+            msg = "missing sdist metadata"
+            raise ReleaseAssetError(msg)
+        _metadata(metadata.read(), version)
+
+
 def qualify(directory: Path, manifest: Path) -> None:
     """Validate a release, for example qualify(Path('dist'), Path('pyproject.toml')).
 
@@ -62,26 +106,13 @@ def qualify(directory: Path, manifest: Path) -> None:
     version = project["version"]
     stem = f"buildlimits-{version}"
     files = collect_distributions(directory)
-    if [file.name for file in files] != [f"{stem}-py3-none-any.whl", f"{stem}.tar.gz"]:
+    expected_names = [f"{stem}-py3-none-any.whl", f"{stem}.tar.gz"]
+    if [file.name for file in files] != expected_names:
         msg = "unexpected buildlimits distribution inventory"
         raise ReleaseAssetError(msg)
     wheel, source = files
-    with zipfile.ZipFile(wheel) as archive:
-        _units(archive.namelist(), "")
-        _metadata(archive.read(f"{stem}.dist-info/METADATA"), version)
-        config = configparser.ConfigParser(interpolation=None)
-        config.read_string(archive.read(f"{stem}.dist-info/entry_points.txt").decode())
-        installed = dict(config["console_scripts"])
-        if installed != project["scripts"] or "build-limits-setup" not in installed:
-            msg = "wheel console scripts disagree with expected installation"
-            raise ReleaseAssetError(msg)
-    with tarfile.open(source, "r:gz") as sdist:
-        _units([member.name for member in sdist if member.isfile()], f"{stem}/")
-        metadata = sdist.extractfile(f"{stem}/PKG-INFO")
-        if metadata is None:
-            msg = "missing sdist metadata"
-            raise ReleaseAssetError(msg)
-        _metadata(metadata.read(), version)
+    _qualify_wheel(wheel, stem, version, project["scripts"])
+    _qualify_source(source, stem, version)
 
 
 if __name__ == "__main__":
