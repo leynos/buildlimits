@@ -5,6 +5,9 @@
 Accepted on 2026-10-20. Use OpenTelemetry spans for scope placement and
 supervisor-restart retries, exported as bounded native journal records.
 
+[ADR 020](adr-0020-bounded-cross-process-tracing.md) proposes an additional
+diagnostic schema for cross-process correlation.
+
 ## Date
 
 2026-10-20.

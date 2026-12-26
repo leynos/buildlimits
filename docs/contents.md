@@ -99,6 +99,9 @@
   why they keep their own copies, and why they then remove
   `RUST_CLEANUP_LEASE_FDS`.
 
+- [ADR 020: bounded cross-process tracing](adrs/adr-0020-bounded-cross-process-tracing.md)
+  proposes linking admission waits to pool reads and cache recovery for #129.
+
 ## Conventions
 
 - [Documentation style guide](documentation-style-guide.md) defines the
