@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 from cached_unit_files import cache_unit_text, supervisor_unit_text
 
+from buildlimits import attributes
+
 GUIDE = Path(__file__).parents[1] / "docs" / "users-guide.md"
 RUNTIME = Path("/run/user/1000")
 type Unit = dict[str, dict[str, list[str]]]
@@ -139,3 +141,15 @@ def test_restarting_the_supervisor_never_restarts_the_cache_implicitly(
     assert key not in cache["Unit"], f"the cache must not carry {key}"
     assert key not in supervisor["Unit"], f"the supervisor must not carry {key}"
     assert supervisor["Unit"]["Wants"] == ["c.service"], "the supervisor only wants it"
+
+
+def test_high_soft_limit_caller_can_launch(supervisor: Unit) -> None:
+    """Preserve the caller's limit on Rocky with a 524288-file user manager."""
+    (value,) = supervisor["Service"]["LimitNOFILE"]
+    soft, hard = value.split(":")
+    manager = 524288
+    reachable = manager if hard == "infinity" else min(manager, int(hard))
+    caller = (manager, manager)
+    assert attributes.plan_limit(caller, (int(soft), reachable)) == caller, (
+        "the supervisor must retain access to the manager's hard limit"
+    )

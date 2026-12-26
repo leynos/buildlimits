@@ -83,10 +83,13 @@ the maintenance procedures that need privileged access.
 
 On a fresh Linux account, check that cgroup v2 is mounted, the systemd user
 manager is running, and the tool bin directory and Rust tools are on `PATH`.
-Check the manager's hard descriptor limit permits 65,536. Ask the host
-administrator about `loginctl enable-linger USER` if builds need the manager to
-outlive login sessions. The default preview uses direct execution, two local
-slots, and inherited out-of-memory ranking.
+Check the manager's hard descriptor limit permits at least 65,536 and covers
+the largest caller soft limit. The unit requests `LimitNOFILE=65536:infinity`
+so a user manager can retain its reachable hard limit. A fixed lower hard limit
+would prevent the supervisor from restoring a high-limit caller's descriptor
+settings. Ask the host administrator about `loginctl enable-linger USER` if
+builds need the manager to outlive login sessions. The default preview uses
+direct execution, two local slots, and inherited out-of-memory ranking.
 
 ```bash
 test -f /sys/fs/cgroup/cgroup.controllers
