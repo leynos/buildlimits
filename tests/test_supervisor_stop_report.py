@@ -222,3 +222,41 @@ def test_unaccounted_detached_work_remains_owned_while_stop_is_blocked(
         "report the retained drain"
     )
     assert not world.groups.terminated, "blocked stop must preserve ownership"
+
+
+def test_failed_initial_diagnostic_preserves_ownership(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first graceful-stop line has the same isolation as periodic lines."""
+    from unittest import mock
+
+    from buildlimits import supervisor_shutdown
+
+    monkeypatch.setattr(supervisor_shutdown, "log", mock.Mock(side_effect=OSError))
+    _begin_stop(world)
+    assert world.groups.terminated == [], "a broken initial diagnostic cancels no group"
+    assert world.supervisor.admission.closing, "the graceful stop still begins"
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "expected"), [(DRAIN, "slow"), (5 * DRAIN, "blocked")]
+)
+def test_queue_updates_preserve_the_current_stop_stage(
+    world: World, monkeypatch: pytest.MonkeyPatch, elapsed: float, expected: str
+) -> None:
+    """New arrivals and position changes retain the current stop stage."""
+    from unittest import mock
+
+    from buildlimits.effects import NotifyQueued
+    from buildlimits.replies import Queued
+
+    _begin_stop(world)
+    world.tick_at(elapsed)
+    notify = mock.Mock()
+    monkeypatch.setattr(world.supervisor.requests, "notify", notify)
+    world.supervisor._apply([NotifyQueued(10, 1), NotifyQueued(10, 0)])
+    assert notify.call_count == 2, "both arrival and position updates are delivered"
+    for position, invocation in zip((1, 0), notify.call_args_list, strict=True):
+        assert invocation == mock.call(10, Queued(position, expected)), (
+            "queue updates preserve the watch's current stage"
+        )
