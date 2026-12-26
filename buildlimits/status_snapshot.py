@@ -57,6 +57,25 @@ class Cache:
     attempts: int
     action: str | None
     fallback: bool
+    stray_source: typ.Literal["last_guard_poll", "unavailable"] | None = None
+
+    def stray_fields(self) -> dict[str, object]:
+        """Project bounded guard observations without implying a complete scan.
+
+        Returns
+        -------
+        dict[str, object]
+            Observed processes and, for guarded caches, their provenance.
+
+        Examples
+        --------
+        An unpolled guard reports an unavailable source and incomplete data.
+        """
+        fields: dict[str, object] = {"stray_kache_processes": list(self.strays)}
+        if self.stray_source is not None:
+            fields["stray_kache_observation_complete"] = False
+            fields["stray_kache_observation_source"] = self.stray_source
+        return fields
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
@@ -155,7 +174,7 @@ def project(snapshot: Snapshot) -> dict[str, object]:
         "device": pool.device,
         "cache_mode": cache.mode,
         "caching": cache.enabled,
-        "stray_kache_processes": list(cache.strays),
+        **cache.stray_fields(),
         "cache_recovery": snapshot.recovery.document(),
         "admission": _admission(snapshot),
         "queued": [
@@ -184,15 +203,31 @@ def project(snapshot: Snapshot) -> dict[str, object]:
         ],
         "descriptors": snapshot.diagnostics.descriptors.copy(),
     }
-    if pool.backend is not None:
-        local = pool.backend == "local"
-        document.update(
-            pool_backend=pool.backend,
-            pool_scope="supervisor" if local else "shared",
-            capacity_source="enforced" if local else "configured",
-        )
+    document.update(_pool_metadata(pool))
     if snapshot.diagnostics.outcomes is not None:
         document["cache_outcomes"] = copy.deepcopy(snapshot.diagnostics.outcomes)
     if snapshot.diagnostics.retention is not None:
         document["retention"] = copy.deepcopy(snapshot.diagnostics.retention)
     return document
+
+
+def _pool_metadata(pool: Pool) -> dict[str, str]:
+    """Describe the capacity contract only for pools with a known backend.
+
+    Returns
+    -------
+    dict[str, str]
+        Backend, scope and capacity provenance, or no fields for legacy pools.
+
+    Examples
+    --------
+    A local pool reports supervisor scope and enforced capacity.
+    """
+    if pool.backend is None:
+        return {}
+    local = pool.backend == "local"
+    return {
+        "pool_backend": pool.backend,
+        "pool_scope": "supervisor" if local else "shared",
+        "capacity_source": "enforced" if local else "configured",
+    }
