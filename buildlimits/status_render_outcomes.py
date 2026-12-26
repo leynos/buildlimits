@@ -76,27 +76,76 @@ def _label_clause(section: cabc.Mapping[str, object]) -> str:
         The clause, or the empty string when nothing was labelled and nothing
         fell back.
     """
+    return (
+        _labelled_clause(section)
+        + _fallback_clause(section)
+        + _evidence_clause(section)
+    )
+
+
+def _labelled_clause(section: cabc.Mapping[str, object]) -> str:
+    """Return the labelled request count when it is positive.
+
+    Returns
+    -------
+    str
+        The count clause, or an empty string when no requests were labelled.
+
+    Examples
+    --------
+    >>> _labelled_clause({"labelled": 2, "outcomes": 5})
+    ', 2 labelled of 5 outcomes'
+    """
     labelled = section.get("labelled", 0)
-    outcomes = section.get("outcomes", 0)
-    clause = ""
-    if isinstance(labelled, int) and labelled > 0:
-        clause = f", {labelled} labelled of {outcomes} outcomes"
+    if not isinstance(labelled, int) or labelled <= 0:
+        return ""
+    return f", {labelled} labelled of {section.get('outcomes', 0)} outcomes"
+
+
+def _fallback_clause(section: cabc.Mapping[str, object]) -> str:
+    """Return sorted fallback counts when any launches used a window.
+
+    Returns
+    -------
+    str
+        The fallback clause, or an empty string when no fallback was recorded.
+
+    Examples
+    --------
+    >>> _fallback_clause({"label_fallbacks": {"late": 1}})
+    ', window fallbacks: late 1'
+    """
     fallbacks = section.get("label_fallbacks")
-    if isinstance(fallbacks, dict) and fallbacks:
-        shown = ", ".join(
-            f"{name} {count}" for name, count in sorted(fallbacks.items())
-        )
-        clause += f", window fallbacks: {shown}"
+    if not isinstance(fallbacks, dict) or not fallbacks:
+        return ""
+    shown = ", ".join(f"{name} {count}" for name, count in sorted(fallbacks.items()))
+    return f", window fallbacks: {shown}"
+
+
+def _evidence_clause(section: cabc.Mapping[str, object]) -> str:
+    """Return non-zero kache log evidence, excluding its event total.
+
+    Returns
+    -------
+    str
+        The evidence clause, or an empty string when no evidence was recorded.
+
+    Examples
+    --------
+    >>> _evidence_clause({"label_evidence": {"events": 3, "matched": 2}})
+    ', kache log: matched 2'
+    """
     evidence = section.get("label_evidence")
-    if isinstance(evidence, dict):
-        seen = ", ".join(
-            f"{name} {count}"
-            for name, count in sorted(evidence.items())
-            if isinstance(count, int) and count and name != "events"
-        )
-        if seen:
-            clause += f", kache log: {seen}"
-    return clause
+    if not isinstance(evidence, dict):
+        return ""
+    seen = ", ".join(
+        f"{name} {count}"
+        for name, count in sorted(evidence.items())
+        if isinstance(count, int) and count and name != "events"
+    )
+    if not seen:
+        return ""
+    return f", kache log: {seen}"
 
 
 def _omission_clause(section: cabc.Mapping[str, object]) -> str:

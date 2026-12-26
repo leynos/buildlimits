@@ -51,6 +51,34 @@ def _events(outcome_world: OutcomeWorld) -> list[dict[str, str]]:
     return outcome_world.harness.read_metric_events("cache_outcome")
 
 
+def _event_values(
+    events: list[dict[str, str]], attribute: str
+) -> list[tuple[str, str]]:
+    """Select the result and one named attribute from each event row.
+
+    Parameters
+    ----------
+    events : list[dict[str, str]]
+        Cache-outcome journal rows in the order they were recorded.
+    attribute : str
+        The journal field to pair with each cache result.
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        Ordered result and selected-field pairs.
+
+    Examples
+    --------
+    >>> _event_values(
+    ...     [{"BUILD_LIMITS_CACHE_RESULT": "hit", "reason": "matched"}],
+    ...     "reason",
+    ... )
+    [('hit', 'matched')]
+    """
+    return [(event["BUILD_LIMITS_CACHE_RESULT"], event[attribute]) for event in events]
+
+
 @then(
     parsers.parse(
         'the journal has kache cache_outcome results "{first}" then "{second}"'
@@ -58,13 +86,7 @@ def _events(outcome_world: OutcomeWorld) -> list[dict[str, str]]:
 )
 def _labels(outcome_world: OutcomeWorld, first: str, second: str) -> None:
     """Check each request carries its own label and the request attribution."""
-    found = [
-        (
-            event["BUILD_LIMITS_CACHE_RESULT"],
-            event["BUILD_LIMITS_OUTCOME_ATTRIBUTION"],
-        )
-        for event in _events(outcome_world)
-    ]
+    found = _event_values(_events(outcome_world), "BUILD_LIMITS_OUTCOME_ATTRIBUTION")
     assert found == [(first, "request"), (second, "request")], found
 
 
@@ -75,13 +97,7 @@ def _labels(outcome_world: OutcomeWorld, first: str, second: str) -> None:
 )
 def _withheld(outcome_world: OutcomeWorld, reason: str) -> None:
     """Check the request was withheld under the closed reason."""
-    found = [
-        (
-            event["BUILD_LIMITS_CACHE_RESULT"],
-            event["BUILD_LIMITS_OUTCOME_REASON"],
-        )
-        for event in _events(outcome_world)
-    ]
+    found = _event_values(_events(outcome_world), "BUILD_LIMITS_OUTCOME_REASON")
     assert found == [("unattributed", reason)], found
 
 
