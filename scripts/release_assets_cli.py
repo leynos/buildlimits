@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -231,16 +232,29 @@ def _ensure_draft() -> None:
     print(f"Created a draft release for {tag}.")
 
 
-def _release_assets(tag: str) -> dict[str, str | None]:
+def _release_assets(tag: str, expected: cabc.Collection[str]) -> dict[str, str | None]:
     """Read release asset names and digests with the GitHub CLI.
 
     Returns
     -------
     dict[str, str | None]
+
+    Raises
+    ------
+    ReleaseAssetError
+        If public or carrying assets outside the release contract.
     """
-    result = run_command(["gh", "release", "view", tag, "--json", "assets"])
+    result = run_command(["gh", "release", "view", tag, "--json", "assets,isDraft"])
     require_success(result, "gh release view")
-    return parse_github_asset_digests(result.stdout)
+    assets = parse_github_asset_digests(result.stdout)
+    if json.loads(result.stdout).get("isDraft") is not True:
+        msg = "release must be a draft before reconciliation"
+        raise ReleaseAssetError(msg)
+    for name in assets.keys() - set(expected):
+        if not re.fullmatch(r"[0-9]+-[0-9]+\.sigstore\.json", name):
+            msg = "unexpected asset on GitHub release"
+            raise ReleaseAssetError(msg)
+    return assets
 
 
 def _prerelease_flag() -> str:
@@ -273,10 +287,14 @@ def _draft() -> None:
     _ensure_draft()
     tag = _required("RELEASE_TAG")
     files = collect_distributions(Path(_required("DIST_DIR")))
+    names = [path.name for path in files]
     selected = prepare(
-        tag, files, _read_index(_required("SIMPLE_INDEX_URL")), _release_assets(tag)
+        tag,
+        files,
+        _read_index(_required("SIMPLE_INDEX_URL")),
+        _release_assets(tag, names),
     )
-    assets = _release_assets(tag)
+    assets = _release_assets(tag, names)
     require_bundles(selected, assets)
     if any(assets.get(path.name) != sha256_file(path) for path in files):
         msg = "GitHub draft differs from verified release"
@@ -291,7 +309,7 @@ def _publish_release() -> None:
     names = [path.name for path in distributions]
     index = _read_index(_required("SIMPLE_INDEX_URL"), names)
     require_local_distribution_digests(distributions, index)
-    assets = _release_assets(tag)
+    assets = _release_assets(tag, names)
     selected = json.loads(Path("dist/proofs.json").read_text(encoding="utf-8"))
     require_bundles(selected, assets)
     require_github_release_digests(names, index, assets, next(iter(selected)))
@@ -310,11 +328,32 @@ def _publish_release() -> None:
     print(f"Published release {tag} with PyPI's distribution bytes.")
 
 
+def _phase(name: str, action: cabc.Callable[[], None]) -> cabc.Callable[[], None]:
+    """Record a fixed-size outcome for a CLI action such as staging.
+
+    Returns
+    -------
+    Callable
+        Instrumented action with no user-controlled diagnostic fields.
+    """
+
+    def execute() -> None:
+        """Report even interrupted phases without consuming exceptions."""
+        outcome = "failed"
+        try:
+            action()
+            outcome = "success"
+        finally:
+            print(f"release phase={name} outcome={outcome}", flush=True)
+
+    return execute
+
+
 app = App()
-app.command(_collect, name="collect")
-app.command(_stage_pypi, name="stage-pypi")
-app.command(_draft, name="ensure-draft")
-app.command(_publish_release, name="publish-release")
+app.command(_phase("collect", _collect), name="collect")
+app.command(_phase("stage-pypi", _stage_pypi), name="stage-pypi")
+app.command(_phase("ensure-draft", _draft), name="ensure-draft")
+app.command(_phase("publish-release", _publish_release), name="publish-release")
 
 if __name__ == "__main__":
     try:

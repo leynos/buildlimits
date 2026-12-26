@@ -25,14 +25,29 @@ publication.
 
 ## Recover an interrupted attempt
 
-Rerun the same tag without moving it. Each attempt signs only the wheel and
-source archive. The draft job verifies the exact file subject, workflow, tag
-and commit with GitHub CLI 2.102.0 or later. It retains each required bundle
-under its run and attempt number before adding distribution bytes. PyPI bytes
-take precedence, followed by verified GitHub bytes, then this build. A retry
-may use two different bundles for the pair. Preserve the draft and all earlier
-bundles. A missing proof, unexpected digest or conflict requires investigation.
-Never replace an asset to force agreement.
+Rerun the same tag without moving it. Each tag has one active run and one
+pending retry. A newer retry can replace a pending retry. It cannot interrupt
+an active upload. Wait for the active run to finish before submitting another
+retry if each attempt needs its own result. The pinned workflow validators
+reject the extended queue option, so this follows the same concurrency policy
+as Cuprum.
+
+The CLI reports one bounded outcome per invoked phase, for example
+`release phase=ensure-draft outcome=failed`. Phase names are fixed and outcomes
+exclude external diagnostics. Inspect the separate error message to identify
+the failed check. A public release requires manual inspection. The workflow
+refuses to modify it, even on a retry. Only the expected distribution pair and
+run-specific Sigstore bundles are allowed on a draft. The workflow checks this
+inventory before uploads and again before publication.
+
+Each attempt signs only the wheel and source archive. The draft job verifies
+the exact file subject, workflow, tag and commit with GitHub CLI 2.102.0 or
+later. It retains each required bundle under its run and attempt number before
+adding distribution bytes. PyPI bytes take precedence, followed by verified
+GitHub bytes, then this build. A retry may use two different bundles for the
+pair. Preserve the draft and all earlier bundles. A missing proof, unexpected
+digest or conflict requires investigation. Never replace an asset to force
+agreement.
 
 The protected job stages only missing files and uses OpenID Connect (OIDC) with
 PyPI attestations. The final job polls the Simple index for up to twelve reads,
