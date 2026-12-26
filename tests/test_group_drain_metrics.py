@@ -233,3 +233,30 @@ def test_retry_and_cleanup_share_the_original_owner(
     assert signals == [running.scope_dir], "one retry arms the deadline"
     groups.close_children()
     assert closed == ["g1"], "one close per outstanding child"
+
+
+def test_shutdown_attempts_every_close_on_failure(supervisor: Supervisor) -> None:
+    """One broken child must not strand its siblings' descriptors."""
+    closed: list[str] = []
+
+    class Child:
+        """Fail the middle close in either traversal direction."""
+
+        def __init__(self, name: str) -> None:
+            """Remember the owner observed at shutdown."""
+            self.name = name
+
+        def close(self) -> None:
+            """Record even the attempt that raises."""
+            closed.append(self.name)
+            if self.name == "g2":
+                raise OSError("close failed")
+
+    groups = supervisor.groups
+    for number, name in enumerate(("g1", "g2", "g3"), start=1):
+        groups.running[name] = Running(
+            name, number, Path("/scope") / name, typ.cast("HeldChild", Child(name))
+        )
+    with pytest.raises(OSError, match="close failed"):
+        groups.close_children()
+    assert sorted(closed) == ["g1", "g2", "g3"], "each child must close once"
