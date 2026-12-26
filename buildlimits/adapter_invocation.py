@@ -7,7 +7,7 @@ from pathlib import Path
 
 from buildlimits import attributes
 from buildlimits.adapter_connection import AdapterError
-from buildlimits.compiler_resolution import PROXY_MS_VARIABLE
+from buildlimits.compiler_resolution import PROXY_ID_VARIABLE, PROXY_MS_VARIABLE
 from buildlimits.protocol import CompileRequest, ProtocolError, Refused, encode_request
 
 if typ.TYPE_CHECKING:
@@ -247,6 +247,7 @@ def encode_compile_request(request: CompileRequest) -> bytes:
         return encode_request(request)
     except ProtocolError:
         # Optional telemetry must never push a valid request over the frame cap.
-        if request.env.pop(PROXY_MS_VARIABLE, None) is None:
+        identity = request.env.pop(PROXY_ID_VARIABLE, None)
+        if request.env.pop(PROXY_MS_VARIABLE, None) is None and identity is None:
             raise
         return encode_request(request)

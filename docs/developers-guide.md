@@ -1457,6 +1457,17 @@ may run) returns `Resolved` or an `Unresolved` carrying a closed reason, and
 changes no row shape; it only admits the `request` attribution, and
 `encode_line` refuses it beneath an older header.
 
+The adapter creates one random `BUILD_LIMITS_PROXY_ID` per timed lookup or
+resolution failure and reuses it on retries. `proxy_observation` validates
+notes and tracks the last 4,096 identifiers in recency order for this
+supervisor only. `Requests.accept` counts observations on decode, before
+descriptor pressure or queuing can prevent placement. The admission metric uses
+the same validation without updating totals. Keep identifiers out of status,
+metrics and the launched environment. They serve only to recognize
+retransmissions and confer no authority. Use `without_resolution_notes` for
+observation removal only. Each caller separately decides whether to preserve
+the compiler and marker variables.
+
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a
 changed `outcome_reason` or `gate_reason` label, while the counters `readings`,

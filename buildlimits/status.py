@@ -61,7 +61,7 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
     )
     queued = queued_requests(supervisor.requests.pending, admission.queue, now)
     document: dict[str, object] = {
-        "proxy_lookup": dc.asdict(supervisor.requests.proxy),
+        "proxy_lookup": dc.asdict(supervisor.requests.proxy.summary),
         "capacity": supervisor.settings.slots,
         "held": admission.tokens_held(),
         "healthy": admission.healthy,

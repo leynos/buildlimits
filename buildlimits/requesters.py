@@ -24,7 +24,7 @@ from buildlimits.protocol import (
     decode_request,
     recv_frame,
 )
-from buildlimits.proxy_observation import ProxySummary
+from buildlimits.proxy_observation import ProxyObservations
 from buildlimits.request_connections import (
     answer_recover,
     answer_status,
@@ -88,7 +88,7 @@ class Requests:
         # supervisor binds the operator trigger and its clock, so a supervisor
         # without a cache answers the request with a refusal instead.
         self.recovery: cabc.Callable[[], dict[str, object]] | None = None
-        self.proxy = ProxySummary()
+        self.proxy = ProxyObservations()
         self.pending: dict[int, Pending] = {}
         self._next_request = 1
         self.failed_replies: set[int] = set()
@@ -184,6 +184,7 @@ class Requests:
                     answer_recover(conn, fds, self.recovery)
                     return None
                 case CompileRequest():
+                    self.proxy.receive(request.env)
                     return self._admit(conn, request, fds)
 
     def _admit(

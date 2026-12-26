@@ -122,17 +122,17 @@ def test_the_adapters_resolution_note_never_reaches_the_launch_environment(
     *, cached: bool
 ) -> None:
     """The note is for the label source to count, not for the compiler to see."""
-    source = _SpySource(
-        Unlabelled(
-            ("rustc", "-vV"), {"BUILD_LIMITS_COMPILER_UNRESOLVED": "x", "K": "v"}
-        )
-    )
-    entry = launch_pending(
-        ("rustc", "-vV"), {"BUILD_LIMITS_COMPILER_UNRESOLVED": "x", "K": "v"}
-    )
+    env = {
+        "BUILD_LIMITS_COMPILER_UNRESOLVED": "x",
+        "BUILD_LIMITS_PROXY_MS": "42",
+        "BUILD_LIMITS_PROXY_ID": "a" * 32,
+        "K": "v",
+    }
+    source = _SpySource(Unlabelled(("rustc", "-vV"), env.copy()))
+    entry = launch_pending(("rustc", "-vV"), env)
     entry.group_id = "g7"
 
     command = compose_launch(source, DirectCache(), entry, cached=cached)
 
     assert command.env.get("K") == "v", "the rest of the environment is kept"
-    assert "BUILD_LIMITS_COMPILER_UNRESOLVED" not in command.env, command.env
+    assert command.env == {"K": "v"}, "all resolution observations stay private"

@@ -17,6 +17,7 @@ def test_direct_host_counts_only_timings_but_reports_all_failures() -> None:
             {PROXY_MS_VARIABLE: "10000", UNRESOLVED_VARIABLE: "proxy_unanswered"},
             {UNRESOLVED_VARIABLE: "toolchain_argument"},
         ):
+            host.supervisor.requests.proxy.receive(env)
             record_admitted(
                 host.supervisor, launch_pending(("rustc",), env), cached=False
             )
@@ -56,6 +57,7 @@ def test_invalid_note_is_discarded_without_refusing_admission(
     )
     with one_slot_supervisor() as host:
         before = host.supervisor.status()["proxy_lookup"]
+        host.supervisor.requests.proxy.receive(env)
         record_admitted(host.supervisor, entry, cached=False)
         assert host.supervisor.status()["proxy_lookup"] == before, "no sample"
         [event] = host.sink.of_event("request_admitted")

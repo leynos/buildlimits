@@ -1,10 +1,12 @@
 """Validate adapter notes and retain constant-space resolution totals."""
 
+import collections
 import dataclasses as dc
 import typing as typ
 
 from buildlimits.compiler_resolution import (
     MAX_PROXY_MS,
+    PROXY_ID_VARIABLE,
     PROXY_MS_VARIABLE,
     RESOLUTION_FAILURES,
     UNRESOLVED_VARIABLE,
@@ -13,6 +15,10 @@ from buildlimits.metrics_schema import MAX_COUNTER
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+
+RETRY_WINDOW = 4096
+IDENTITY_LENGTH = 32
 
 
 def _proxy_elapsed_ms(raw: str) -> int | None:
@@ -46,29 +52,88 @@ class ProxySummary:
     max_ms: int = 0
     failures: dict[str, int] = dc.field(default_factory=dict)
 
-    def observe(self, env: cabc.Mapping[str, str]) -> dict[str, object]:
-        """Count a placement and return only its validated metric fields.
+
+@dc.dataclass(frozen=True, slots=True)
+class _Sample:
+    """One validated observation, with no free-form labels."""
+
+    elapsed: int | None
+    reason: str | None
+
+
+def _sample(env: cabc.Mapping[str, str]) -> _Sample | None:
+    """Return a validated note, ignoring absent and malformed observations.
+
+    Returns
+    -------
+    _Sample | None
+        A validated elapsed time or failure, or neither when absent.
+    """
+    reason = env.get(UNRESOLVED_VARIABLE)
+    raw = env.get(PROXY_MS_VARIABLE)
+    if reason is not None and reason not in RESOLUTION_FAILURES:
+        return None
+    if raw is None:
+        return _Sample(None, reason) if reason is not None else None
+    elapsed = _proxy_elapsed_ms(raw)
+    return _Sample(elapsed, reason) if elapsed is not None else None
+
+
+def proxy_fields(env: cabc.Mapping[str, str]) -> dict[str, object]:
+    """Project admission fields without counting the lookup again.
+
+    Returns
+    -------
+    dict[str, object]
+        For example, a 31 ms lookup contributes ``proxy_seconds=0.031``.
+    """
+    fields: dict[str, object] = {}
+    if note := _sample(env):
+        if note.elapsed is not None:
+            fields["proxy_seconds"] = note.elapsed / 1000
+        if note.reason is not None:
+            fields["resolution_failure"] = note.reason
+    return fields
+
+
+class ProxyObservations:
+    """Separate the bounded retry window from the public status summary."""
+
+    def __init__(self) -> None:
+        """Start a new supervisor lifetime."""
+        self.summary = ProxySummary()
+        self._recent: collections.OrderedDict[str, None] = collections.OrderedDict()
+
+    def receive(self, env: cabc.Mapping[str, str]) -> None:
+        """Count a decoded lookup once, before queueing or refusal."""
+        note = _sample(env)
+        if note is None or self._repeated(env.get(PROXY_ID_VARIABLE, "")):
+            return
+        summary = self.summary
+        if note.elapsed is not None:
+            summary.count = min(MAX_COUNTER, summary.count + 1)
+            summary.total_ms = min(MAX_COUNTER, summary.total_ms + note.elapsed)
+            summary.max_ms = max(summary.max_ms, note.elapsed)
+        if note.reason is not None:
+            failures = summary.failures
+            failures[note.reason] = min(MAX_COUNTER, failures.get(note.reason, 0) + 1)
+
+    def _repeated(self, identity: str) -> bool:
+        """Refresh recent identifiers without retaining arbitrary request data.
 
         Returns
         -------
-        dict[str, object]
-            For example, a 31 ms lookup contributes ``proxy_seconds=0.031``.
-            Resolution can fail before the adapter starts a proxy.
+        bool
+            Whether this identifier was already in the retry window.
         """
-        reason = env.get(UNRESOLVED_VARIABLE)
-        raw = env.get(PROXY_MS_VARIABLE)
-        if reason is not None and reason not in RESOLUTION_FAILURES:
-            return {}
-        fields: dict[str, object] = {}
-        if raw is not None:
-            elapsed = _proxy_elapsed_ms(raw)
-            if elapsed is None:
-                return {}
-            self.count = min(MAX_COUNTER, self.count + 1)
-            self.total_ms = min(MAX_COUNTER, self.total_ms + elapsed)
-            self.max_ms = max(self.max_ms, elapsed)
-            fields["proxy_seconds"] = elapsed / 1000
-        if reason is not None:
-            self.failures[reason] = min(MAX_COUNTER, self.failures.get(reason, 0) + 1)
-            fields["resolution_failure"] = reason
-        return fields
+        if len(identity) != IDENTITY_LENGTH or not set(identity) <= set(
+            "0123456789abcdef"
+        ):
+            return False
+        if identity in self._recent:
+            self._recent.move_to_end(identity)
+            return True
+        self._recent[identity] = None
+        if len(self._recent) > RETRY_WINDOW:
+            self._recent.popitem(last=False)
+        return False

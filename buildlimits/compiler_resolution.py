@@ -16,6 +16,7 @@ import shutil
 # ruff: ignore[suspicious-subprocess-import] - fixed argv, no shell.
 import subprocess
 import typing as typ
+import uuid
 from pathlib import Path
 from time import monotonic_ns
 
@@ -50,6 +51,7 @@ type ResolutionFailure = typ.Literal[
 ``+toolchain``, a proxy that did not answer, an answer that is not a usable
 non-proxy compiler, or a compiler the file system could not be asked about."""
 
+PROXY_ID_VARIABLE = "BUILD_LIMITS_PROXY_ID"
 PROXY_MS_VARIABLE = "BUILD_LIMITS_PROXY_MS"
 MAX_PROXY_MS = 60_000
 """Allow for scheduler delay beyond the ten-second subprocess timeout."""
@@ -224,6 +226,21 @@ def _is_executable(path: Path) -> bool:
     return os.access(path, os.X_OK)
 
 
+def without_resolution_notes(env: cabc.Mapping[str, str]) -> dict[str, str]:
+    """Strip adapter observations before another lookup or compiler launch.
+
+    Returns
+    -------
+    dict[str, str]
+        A fresh environment retaining compiler and marker choices for the
+        caller to handle. For example, a proxy duration is never forwarded.
+    """
+    clean = dict(env)
+    for name in (PROXY_ID_VARIABLE, PROXY_MS_VARIABLE, UNRESOLVED_VARIABLE):
+        clean.pop(name, None)
+    return clean
+
+
 def prepare_request_environment(
     argv: cabc.Sequence[str],
     env: cabc.Mapping[str, str],
@@ -258,12 +275,12 @@ def prepare_request_environment(
         ``BUILD_LIMITS_COMPILER_UNRESOLVED`` set to the closed reason when no
         compiler could be named.
     """
-    sent = {
-        name: value
-        for name, value in env.items()
-        if name not in {COMPILER_VARIABLE, UNRESOLVED_VARIABLE, PROXY_MS_VARIABLE}
-    }
+    sent = without_resolution_notes(env)
+    sent.pop(COMPILER_VARIABLE, None)
     found = resolve_compiler_may_start_proxy(argv, sent, cwd, run=run)
+    if found.proxy_ms is not None or isinstance(found, Unresolved):
+        # Admission retries reuse this environment, even across a reconnect.
+        sent[PROXY_ID_VARIABLE] = uuid.uuid4().hex
     if found.proxy_ms is not None:
         sent[PROXY_MS_VARIABLE] = str(found.proxy_ms)
     if isinstance(found, Unresolved):
