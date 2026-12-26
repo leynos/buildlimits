@@ -2,7 +2,7 @@
 
 import typing as typ
 
-from buildlimits import effect_dispatch, group_control, kache_guard, supervisor_shutdown
+from buildlimits import effect_dispatch, group_control, supervisor_shutdown
 from buildlimits.journal import admitted_line
 from buildlimits.protocol import Admitted
 
@@ -16,6 +16,7 @@ def launch[Receipt: group_control.Held](
     supervisor: Supervisor,
     effect: Launch,
     control: group_control.Placement[Receipt],
+    inputs: group_control.PlacementInputs,
 ) -> None:
     """Start an admitted compiler inside its transient systemd scope."""
     request_id, group_id, cached = effect.request_id, effect.group_id, effect.cached
@@ -33,13 +34,13 @@ def launch[Receipt: group_control.Held](
         # grant the token and launch the group. Read both clocks here, before
         # any placement work, so the recorded decision boundary is the moment
         # the decision was applied rather than a later execution timestamp.
-        mark_admission(supervisor, entry)
+        mark_admission(supervisor, entry, inputs.wall_clock)
         # Read the slice before placing this group, so the reading describes
         # the state the group is admitted into rather than one that already
         # includes it. The poll alone would leave up to a poll interval in
         # which a stray from an earlier group is invisible; admission is when
         # the supervisor is about to make the same promise again.
-        kache_guard.refresh_guard(supervisor.groups)
+        inputs.refresh_guard()
         running = control.place(entry, group_id, cached=cached)
         if running is None:
             stop_mode = placement_stop_mode(supervisor)
@@ -49,7 +50,7 @@ def launch[Receipt: group_control.Held](
             failure_category = "scope_placement"
             return
         # The requester learns of admission before the compiler can write.
-        notice = supervisor.groups.cache_notice(entry, cached=cached)
+        notice = inputs.cache_notice(entry, cached=cached)
         effect_dispatch.record_admitted(supervisor, entry, cached=cached)
         supervisor.requests.notify(request_id, Admitted(group_id, cached, notice))
         if entry.conn is None:
@@ -79,7 +80,11 @@ def launch[Receipt: group_control.Held](
             )
 
 
-def mark_admission(supervisor: Supervisor, entry: Pending) -> None:
+def mark_admission(
+    supervisor: Supervisor,
+    entry: Pending,
+    wall_clock: group_control.WallClock,
+) -> None:
     """Capture the one moment the admission decision is applied.
 
     The monotonic and UTC readings are taken together, before any placement
@@ -92,12 +97,14 @@ def mark_admission(supervisor: Supervisor, entry: Pending) -> None:
     Parameters
     ----------
     supervisor : Supervisor
-        Owner of the monotonic clock and the placement wall clock.
+        Owner of the monotonic clock.
+    wall_clock : WallClock
+        UTC clock supplied by the placement owner.
     entry : Pending
         The admitted request whose decision moment is being recorded.
     """
     entry.admitted = supervisor.clock()
-    entry.admitted_at = supervisor.groups.wall_clock()
+    entry.admitted_at = wall_clock()
 
 
 def placement_stop_mode(supervisor: Supervisor, previous: str = "none") -> str:
