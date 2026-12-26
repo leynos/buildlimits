@@ -91,7 +91,7 @@ def plan_tick(state: State, reading: StarvationReading, *, visible: bool) -> Pla
         Due operation, wait or refusal.
     """
     if state.phase == "idle" or reading.now < state.next_action:
-        return Plan(state)
+        return _backoff(state, reading, visible=visible)
     if _can_retire(state, reading):
         return Plan(state, "retire")
     if state.phase == "quiescing":
@@ -101,6 +101,19 @@ def plan_tick(state: State, reading: StarvationReading, *, visible: bool) -> Pla
     if state.phase == "accounting":
         return Plan(state, None if reading.counts.server_drain else "account")
     return Plan(state, "restart")
+
+
+def _backoff(state: State, reading: StarvationReading, *, visible: bool) -> Plan:
+    """Break interrupted grace without starting a new clock or spending a retry.
+
+    Returns
+    -------
+    Plan
+        Observation only, even when the stop would otherwise be authorized.
+    """
+    if state.phase == "stopping" and state.roots_since is not None:
+        return Plan(_stop(state, reading, visible=visible).state)
+    return Plan(state)
 
 
 def _can_retire(state: State, reading: StarvationReading) -> bool:
@@ -230,3 +243,18 @@ def _finish(state: State, now: float) -> State:
     return State(
         last_fault=state.last_fault, cooling=now + delay, trigger=state.trigger
     )
+
+
+def accounting_result(remaining: object) -> Result:
+    """Require the backend's integer zero evidence, rejecting false or absent data.
+
+    Returns
+    -------
+    Result
+        Acceptance only for a proven empty service, otherwise a retryable fault.
+    """
+    if isinstance(remaining, bool) or not isinstance(remaining, int):
+        return Failed("invalid cache accounting observation")
+    if remaining:
+        return Failed("cache accounting did not prove emptiness")
+    return Accepted()
