@@ -153,6 +153,11 @@ suits model checking.
 
 ## Proposed design
 
+The proposed [ADR 028](../adrs/adr-0028-recovery-policy.md) refines the
+recovery step into a pure plan and synchronous feedback. Historical references
+to `_try_stop` correspond to `recovery_policy._stop` and the driver that
+interprets its decision.
+
 ### 1. Model scope
 
 The model has two parts: the supervisor, whose actions transcribe code, and an
@@ -421,7 +426,7 @@ one event-loop callback or one ordered tick sub-step.
 | LeaderExits     | `Groups.reap`, `Admission.leader_exited`    | `SIGCHLD` callback            |
 | ScopeEmpties    | `Groups.advance`, `Admission.group_emptied` | Tick, before the server poll  |
 | DrainProbe      | `ServerWatch.release_drained_tokens`        | Server poll, first            |
-| RecoveryStep    | `CacheRecovery.tick`, one `_step`           | Server poll, after DrainProbe |
+| RecoveryStep    | `CacheRecovery.tick`, one plan              | Server poll, after DrainProbe |
 | OperatorRequest | `CacheRecovery.request`                     | Connection callback           |
 | CacheRefresh    | `ServerWatch.refresh_cache_mode`            | Cache poll                    |
 | HealthFails     | `Admission.health_failed`                   | Pool failure or device poll   |

@@ -16,7 +16,7 @@ open transaction holds new compiles off the cache.
 
 import dataclasses as dc
 
-from buildlimits import recovery_starvation
+from buildlimits import recovery_policy, recovery_starvation
 from buildlimits.cache_modes import is_detached_mode
 from buildlimits.recovery_starvation import RECOVERY_STALE_DRAIN_SECONDS
 
@@ -115,4 +115,30 @@ def outlook(
         ),
         opens_in=wait,
         pending=wait is not None if is_idle else has_attempts_left,
+    )
+
+
+@dc.dataclass(slots=True)
+class Transaction:
+    """Single state cell shared with the drain guidance reader."""
+
+    policy: str
+    state: recovery_policy.State = dc.field(default_factory=recovery_policy.State)
+
+
+def project(
+    transaction: Transaction, reading: recovery_starvation.StarvationReading
+) -> Outlook:
+    """Project the current state without rendering status or polling the host.
+
+    Returns
+    -------
+    Outlook
+        Eligibility and pending work at this instant.
+    """
+    return outlook(
+        reading,
+        is_idle=transaction.state.phase == "idle",
+        has_attempts_left=transaction.state.attempts
+        < recovery_policy.RECOVERY_FAILURE_LIMIT,
     )

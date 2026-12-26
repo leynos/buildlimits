@@ -25,6 +25,7 @@ from buildlimits.journal_priority import Priority
 from buildlimits.journal_stream import JOURNAL_STREAM_VARIABLE, line_prefix
 from buildlimits.metrics import Metrics
 from buildlimits.recovery_barrier import RecoveryBarrier
+from buildlimits.recovery_policy import State
 from buildlimits.sccache import SccacheError
 from buildlimits.supervisor import Supervisor
 
@@ -135,7 +136,10 @@ def _opened_recovery(tmp: Path, _patch: pytest.MonkeyPatch) -> None:
 
 def _failed_recovery_step(tmp: Path, _patch: pytest.MonkeyPatch) -> None:
     """Fail one recovery step, which will be retried."""
-    machine_for(tmp)[0].fail(0.0, "cannot stop the cache")
+    machine, cache = machine_for(tmp)
+    machine.transaction.state = State("stopping")
+    cache.manager_down = True
+    machine.tick(0.0)
 
 
 def _unreadable_reclaim(tmp: Path, patch: pytest.MonkeyPatch) -> None:

@@ -44,7 +44,7 @@ def _busy(harness: Harness) -> None:
 @given("the recovery policy is manual")
 def _manual(harness: Harness) -> None:
     """Switch the policy so no recovery happens by itself."""
-    harness.supervisor.recovery.policy = "manual"
+    harness.supervisor.recovery.transaction.policy = "manual"
 
 
 @when(parsers.parse("{seconds:d} seconds pass"))

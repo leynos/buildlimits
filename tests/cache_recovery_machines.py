@@ -28,6 +28,7 @@ from cache_recovery_helpers import (
 
 from buildlimits import cache_recovery
 from buildlimits import sccache as sccache_module
+from buildlimits.recovery_outlook import Transaction
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -66,7 +67,7 @@ def machine_for(
     state.record(tmp_path / CACHE_UNIT)
     state.marker = tmp_path / "cache-recovery"
     machine = cache_recovery.CacheRecovery(
-        mode,
+        Transaction(mode),
         sccache_module.ManagedSccache(
             CACHE_UNIT, tmp_path / "sccache.sock", manager_for(state)
         ),
@@ -174,7 +175,7 @@ def scripted_machine(
     released: list[bool] = []
     held: list[float] = []
     machine = cache_recovery.CacheRecovery(
-        "starved",
+        Transaction("starved"),
         sccache_module.ManagedSccache(
             CACHE_UNIT, tmp_path / "sccache.sock", manager_for(state)
         ),

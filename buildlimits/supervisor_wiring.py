@@ -1,15 +1,11 @@
-"""Construct the cache watch and the recovery machine wired to it.
-
-The two objects answer each other: recovery asks the watch for its live
-holdings, while the watch asks recovery whether automatic recovery is already
-pending. Neither can be built first in full, so this module owns the wiring and
-the one late-resolved probe that keeps the cycle lazy.
-"""
+"""Construct independent readers of the same drain and transaction state."""
 
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import cache_recovery, drain_status, recovery_starvation
+from buildlimits import drain_status, recovery_starvation, server_drain
+from buildlimits.cache_recovery import CacheRecovery
+from buildlimits.recovery_outlook import Transaction, project
 from buildlimits.server_watch import ServerWatch
 
 if typ.TYPE_CHECKING:
@@ -58,16 +54,15 @@ class Wiring:
 
 def watch_and_recovery(
     wiring: Wiring,
-) -> tuple[ServerWatch, cache_recovery.CacheRecovery]:
+) -> tuple[ServerWatch, CacheRecovery]:
     """Build the cache watch, then the recovery machine wired to it.
 
-    The watch is built first because recovery reads its live holdings, so the
-    pending probe reached through ``holder`` is resolved late, per call, and
-    sees the finished recovery machine.
+    The pending probe reads the same transaction cell and drain observations
+    as the driver. It needs neither a reference to the driver nor status output.
 
     Returns
     -------
-    tuple[ServerWatch, cache_recovery.CacheRecovery]
+    tuple[ServerWatch, CacheRecovery]
         The cache watch, then the recovery machine.
 
     Examples
@@ -78,7 +73,8 @@ def watch_and_recovery(
     """
     settings = wiring.settings
     server = wiring.server
-    holder: list[cache_recovery.CacheRecovery] = []
+    transaction = Transaction(settings.cache_recovery)
+    drain = server_drain.DrainState()
 
     drain_age = recovery_starvation.RetainedDrainAge()
 
@@ -90,13 +86,25 @@ def watch_and_recovery(
         bool
             Whether the recovery machine reports a pending automatic step.
         """
-        return bool(holder[0].describe(wiring.clock())["pending"])
+        now = wiring.clock()
+        reading = recovery_starvation.StarvationReading(
+            cache_mode=settings.cache_mode,
+            policy=transaction.policy,
+            cooling=transaction.state.cooling,
+            now=now,
+            counts=wiring.admission.counts(),
+            fault_kind=drain.kind,
+            zero_visible_roots=drain_status.zero_visible_roots(drain),
+            drain_age=drain_age.elapsed(now),
+        )
+        return project(transaction, reading).pending
 
     watch = ServerWatch(
         server,
         wiring.admission,
         settings.cache_mode,
         wiring.backend,
+        drain=drain,
         clock=wiring.clock,
         metrics=wiring.metrics,
         automatic_recovery_pending=automatic_recovery_pending,
@@ -108,20 +116,19 @@ def watch_and_recovery(
     # later decisions are the ones that count, with no wrapper for DF12's
     # ``trivial-attribute-wrapper`` to reject.
     wiring.admission.cache_allowed = watch.cache_allowed
-    recovery = cache_recovery.CacheRecovery(
-        settings.cache_recovery,
+    recovery = CacheRecovery(
+        transaction,
         server,
         settings.recovery_marker,
         counts=wiring.admission.counts,
         # Read live: recovery asks on every step, not once per fault.
-        fault_kind=lambda: watch.drain_fault_kind,
-        zero_visible_roots=lambda: drain_status.zero_visible_roots(watch.drain),
-        roots_are_visible=lambda: drain_status.roots_are_visible(watch.drain),
+        fault_kind=lambda: drain.kind,
+        zero_visible_roots=lambda: drain_status.zero_visible_roots(drain),
+        roots_are_visible=lambda: drain_status.roots_are_visible(drain),
         cache_mode=settings.cache_mode,
         metrics=wiring.metrics,
         hold_cache=watch.hold_cache,
         release_cache=watch.release_cache,
         drain_age=drain_age,
     )
-    holder.append(recovery)
     return watch, recovery
