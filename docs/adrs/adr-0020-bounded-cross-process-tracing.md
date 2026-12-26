@@ -90,41 +90,59 @@ Ignore ambient trace context and baggage.
 ### Join rules
 
 1. Start an `adapter_call` root per invocation. Give each send, including a
-   retry, an `adapter_attempt` child ending at response or disconnect. Start a
-   fresh `admission` root in the supervisor for each received attempt, ending
-   at refusal, admission or cancellation. Keep its pair of IDs with the
-   request. Never accept trace IDs from the request.
-2. On a mutually supported protocol revision, piggyback the supervisor
-   root pair as 48 hexadecimal digits on the existing response, including retry
-   refusals. Reserve room within the frame limit or omit the field. The adapter
-   links its attempt to that pair as `response` only on the corresponding
-   authenticated local connection. Ignore malformed extensions and omit
-   extensions for legacy peers. Never add a round trip. A disconnect leaves an
-   unlinked attempt. A later retry retains the adapter root.
-3. Give each pool read a `pool_read` root around the supervisor's call to
-   the pool port, ending on result or failure. Carry its pair alongside the
-   observation in memory. Emit an `admission_wait` child linked by `pool` when
-   that reading determines a wait. For immediate selection use a zero-duration
-   `admission_selection` child with the same link. A shared reading keeps one
-   identity for all consumers.
-4. Start a `cache_recovery` root per attempt at the transition that counts
-   it. End on completion, failure, exhaustion or interruption. Use children
-   `service_stop`, `accounting` and `service_start` around the corresponding
-   effects, ending on observed result or timeout. A successful dispatch alone
-   leaves the outcome unknown. These spans measure the supervisor's view of
+   retry, an `adapter_attempt` child. A `Queued` reply is an event within that
+   attempt, not its end. End the attempt at `Admitted`, a terminal refusal, or
+   disconnect. Start a fresh `admission` root in the supervisor for each
+   received attempt, ending at refusal, admission or cancellation. Keep its
+   pair of IDs with the request. Never accept trace IDs from the request.
+2. Keep wire version 1. During the diagnostic window, the adapter may offer
+   support with the optional top-level JSON field `"trace_schema": 2` on a
+   compile request. Existing decoders ignore additional fields. Only the
+   integer 2 enables a reply extension. A participating supervisor returns
+   `trace_link` as one JSON string containing the 32 digits of its admission
+   trace ID followed by the 16 digits of its span ID. This acknowledges the
+   offer without an extra round trip. Send the same pair on each `Queued` and on
+   `Admitted` or a pre-admission `Refused`. A later `Finished` closes
+   execution and carries no link. Omit either optional field if encoding it
+   would exceed the frame limit. Without an offer, send legacy replies. Accept
+   a link only on the corresponding local connection after an offer. Ignore
+   missing or malformed fields. On conflicting pairs or disconnect, leave the
+   attempt unlinked. A retry starts a new attempt.
+3. Start a `pool_read` root when the supervisor submits one asynchronous read
+   to the pool port, and end it when the reader thread's result or failure is
+   received by the supervisor. Carry the pair in the read result across that
+   thread boundary with the observation. Do not start spans inside the reader
+   thread. When the result lets admission select a request, emit a zero-duration
+   `admission_selection` child linked by `pool`; when it leaves a request
+   waiting, emit an `admission_wait` child linked by `pool`. A request that
+   remains queued across reads ends its current wait at each read result and
+   starts a new wait only if the next result still leaves it waiting. A shared
+   reading keeps one identity for all consumers of that result.
+4. Start a `cache_recovery` root when a recovery transaction opens, before its
+   first effect. End on completion, failure, exhaustion or interruption. Use
+   children `service_stop`, `accounting` and `service_start` around the
+   corresponding effects, ending on observed result or timeout. Dispatch alone
+   leaves the outcome unknown. These spans measure the supervisor view of
    managed sccache and pool operations. Never instrument third-party internals
    or forward context into a compiler or service environment.
-5. When the barrier actually prevents selection, start an `admission_wait`
-   child linked by `blocked` to that recovery. End at unblock, cancellation,
-   refusal or attempt change. Split at a change of cause. Record only the first
-   wait per cause and attempt. Never scan the queue just for tracing. A retry
-   following a linked refusal shows the sequence. Attribute blocking only
-   through an explicit barrier link.
+5. Cache recovery currently holds cache composition while admission can still
+   select a request when a token arrives. Therefore an active recovery alone
+   does not prove that a queued request waited for a recovery barrier. Emit a
+   `blocked` link only if the recovery core supplies an explicit state
+   transition proving that the barrier prevented that request's selection. This
+   ADR does not define such a transition, request-level attribution, or an
+   observable retained-token-to-request link. Until that evidence exists, omit
+   `blocked` links and describe the relationship as unobserved. Do not infer it
+   from overlapping spans or timestamps. If a future design adds the
+   transition, start an `admission_wait` child at that transition and end it at
+   unblock, cancellation, refusal or attempt change. Split at a change of
+   cause, record only the first wait per cause and attempt, and never scan the
+   queue just for tracing.
 
 For example, two attempts under one adapter root can link to separate admission
-roots. If only the first has a wait linked to recovery R, an operator can
-inspect R's stop and accounting children without attributing the second attempt
-to R. Never infer a missing edge from timestamps.
+roots. If only the first waited for a pool read, its wait links to that read. A
+concurrent recovery does not establish why the read took that long. Never infer
+a missing edge from timestamps.
 
 ### Cost, retention and failure
 
@@ -165,11 +183,14 @@ compiler results never consult trace state.
 ### Accounting
 
 The existing metric owners still count every qualifying transition.
-`recovery_attempts`, `recovery_failures`, `recovery_exhaustions` and
-`recovery_completions` describe the attempt lifecycle. Keep
-`recovery_stale_openings` and `recovery_roots_deadline_stops` independent as
-well. Traces can explain an example. Never derive totals from spans, add
-identifiers to metrics or feed traces to `build-limits-metrics`.
+`recovery_attempts` counts failed recovery actions, not transaction openings.
+`recovery_failures` counts failed attempts, `recovery_exhaustions` counts
+exhausted recovery, and `recovery_completions` counts completed recovery. These
+counters are not a span count and a clean transaction can open without
+incrementing `recovery_attempts`. Keep `recovery_stale_openings` and
+`recovery_roots_deadline_stops` independent as well. Traces can explain an
+example. Never derive totals from spans, add identifiers to metrics or feed
+traces to `build-limits-metrics`.
 
 ## Goals and non-goals
 
