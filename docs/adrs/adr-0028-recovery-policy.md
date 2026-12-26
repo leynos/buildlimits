@@ -2,8 +2,8 @@
 
 ## Status
 
-Proposed on 2026-12-26 for issue #143. Ratification under #151 and landing the
-independent #104 and #111 fixes remain prerequisites for adoption.
+Ratified on 2026-12-26 under #151 for issue #143, subject to review and landing
+the independent #104 and #111 fixes.
 
 ## Context
 
