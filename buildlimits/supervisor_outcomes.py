@@ -276,7 +276,7 @@ class OutcomeShell:
     def _open_gate(self, now: float) -> None:
         """Open a gate when quiet, else record the skipped opportunity."""
         inputs = supervisor_outcome_setup.quiet_inputs(
-            self._supervisor, self._recorder.state, now
+            self._supervisor, self._recorder.state
         )
         reason = quiet_point(inputs)
         self._telemetry.selection(is_quiet=reason is None)

@@ -195,6 +195,10 @@ informs, through F3, whether an operating assumption is acceptable. See RFC
 
 ### 1.4. Keep the model honest against the code
 
+For issue #143, check the transaction model against the poll and completion
+boundary in [ADR 028](adrs/adr-0028-recovery-policy.md). Keep a queued stop
+distinct from stopped-and-empty accounting in every replay.
+
 This step answers whether drift can be detected mechanically and whether the
 model permits everything the code does. Its outcome is the H3 verdict, which
 decides at G3 whether the check is required or advisory. See RFC 0001 §5 and H3.
