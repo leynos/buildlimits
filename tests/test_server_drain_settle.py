@@ -9,10 +9,9 @@ hand clock and a scripted server, one poll per simulated second.
 
 import typing as typ
 
-from admission_drain_helpers import watch_zero_visible_roots
 from test_server_watch import FakeServer, _watch
 
-from buildlimits import server_release
+from buildlimits import drain_status, server_release
 from buildlimits.admission import Admission, GroupState, ReturnToken
 from buildlimits.effects import Exit
 from buildlimits.sccache import SccacheError
@@ -172,7 +171,7 @@ def test_a_settling_surplus_keeps_the_last_classification() -> None:
 
     assert not _poll(scene, at=1.0, load=0), "the fall has not settled"
     assert scene.watch.drain.kind == "live_work", "the classification stands"
-    assert not watch_zero_visible_roots(scene.watch), (
+    assert not drain_status.zero_visible_roots(scene.watch.drain), (
         "a settling reading never proves zero roots"
     )
 
