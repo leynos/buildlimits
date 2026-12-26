@@ -3041,8 +3041,19 @@ import name. Use the package name for its initializer. Choose by responsibility.
 
 Run `uv run pytest tests/test_architecture.py` for focused checks. Normal
 `make test` runs them alongside the stricter admission, outcome and prediction
-checks. The runtime graph follows static imports and re-exports, omitting
-standard `TYPE_CHECKING` bodies. It cannot prove purity or see dynamic imports.
+checks. The runtime graph follows static imports, re-exports and nested package
+initializers. It excludes the already loaded package root from implicit edges.
+Module-level typing imports identify `TYPE_CHECKING` guards, including aliases.
+The graph also flags calls named `read_text`, `read_bytes`, `write_text`,
+`write_bytes` and `iterdir`. This name-based check allows lexical path
+transformations but cannot infer receiver types, prove purity or see dynamic
+imports. Keep these graph helpers confined to architectural tests.
+
+Check each import into composition, including the first crossing on a path
+through a re-export. Four existing edges to `supervisor_outcome_setup` share
+outcome values and shell wiring. Remove their inventory entries as callers move
+to contracts. No other composition dependency is permitted from outside.
+
 Pair every new policy with a replay test using fixed observations and varying
 host conditions. Check the resulting decisions and effects.
 

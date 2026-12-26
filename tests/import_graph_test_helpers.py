@@ -117,7 +117,33 @@ def package_closure(package: Path, roots: list[str] | tuple[str, ...]) -> set[st
     return seen
 
 
-def _runtime_nodes(node: ast.AST) -> cabc.Iterator[ast.AST]:
+def _typing_guards(tree: ast.Module) -> set[str]:
+    """Recognize only typing names established by module-level imports.
+
+    Returns
+    -------
+    set[str]
+        Guard expressions such as `TC` or `typ.TYPE_CHECKING`.
+    """
+    guards: set[str] = set()
+    for statement in tree.body:
+        match statement:
+            case ast.Import(names=aliases):
+                guards.update(
+                    f"{alias.asname or 'typing'}.TYPE_CHECKING"
+                    for alias in aliases
+                    if alias.name == "typing"
+                )
+            case ast.ImportFrom(module="typing", level=0, names=aliases):
+                guards.update(
+                    alias.asname or alias.name
+                    for alias in aliases
+                    if alias.name == "TYPE_CHECKING"
+                )
+    return guards
+
+
+def _runtime_nodes(node: ast.AST, guards: set[str]) -> cabc.Iterator[ast.AST]:
     """Visit executable branches, including the else of a typing guard.
 
     Yields
@@ -126,16 +152,13 @@ def _runtime_nodes(node: ast.AST) -> cabc.Iterator[ast.AST]:
         Each node except those under a type-only guard.
     """
     yield node
-    if isinstance(node, ast.If) and ast.unparse(node.test) in {
-        "TYPE_CHECKING",
-        "typ.TYPE_CHECKING",
-        "typing.TYPE_CHECKING",
-    }:
-        for child in node.orelse:
-            yield from _runtime_nodes(child)
-        return
-    for child in ast.iter_child_nodes(node):
-        yield from _runtime_nodes(child)
+    children = (
+        node.orelse
+        if isinstance(node, ast.If) and ast.unparse(node.test) in guards
+        else ast.iter_child_nodes(node)
+    )
+    for child in children:
+        yield from _runtime_nodes(child, guards)
 
 
 def runtime_imports(path: Path, package: str, modules: set[str]) -> set[str]:
@@ -147,12 +170,20 @@ def runtime_imports(path: Path, package: str, modules: set[str]) -> set[str]:
     Returns
     -------
     set[str]
-        Dotted names for modules and potential imported symbols.
+        Dotted names for modules, symbols and representative filesystem calls.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     names: set[str] = set()
-    for node in _runtime_nodes(tree):
+    for node in _runtime_nodes(tree, _typing_guards(tree)):
         match node:
+            case ast.Call(func=ast.Attribute(attr=method)) if method in {
+                "read_text",
+                "read_bytes",
+                "write_text",
+                "write_bytes",
+                "iterdir",
+            }:
+                names.add(f"filesystem.{method}")
             case ast.Import():
                 names.update(alias.name for alias in node.names)
             case ast.ImportFrom():
@@ -164,4 +195,19 @@ def runtime_imports(path: Path, package: str, modules: set[str]) -> set[str]:
                 if not candidates <= modules:
                     names.add(target)
                 names.update(candidates)
-    return names
+    return names | (_parents(names) & modules)
+
+
+def _parents(names: set[str]) -> set[str]:
+    """Collect nested imports' enclosing modules, excluding the package root.
+
+    Returns
+    -------
+    set[str]
+        Possible initializers, for example buildlimits.predict for its report.
+    """
+    parents: set[str] = set()
+    for name in names:
+        parts = name.split(".")
+        parents.update(".".join(parts[:end]) for end in range(2, len(parts)))
+    return parents

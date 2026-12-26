@@ -20,6 +20,7 @@ _HOST = frozenset({
     "asyncio",
     "ctypes",
     "fcntl",
+    "filesystem",
     "guildmaster",
     "logging",
     "opentelemetry",
@@ -72,6 +73,17 @@ def _leaks(graph: dict[str, set[str]], root: str, forbidden: set[str]) -> set[st
     return leaks
 
 
+def _selection_edges(
+    graph: dict[str, set[str]], composition: set[str]
+) -> set[tuple[str, str]]:
+    """Find every crossing into composition, including the first hop of a re-export."""
+    return {
+        (source, target)
+        for source in graph.keys() - composition
+        for target in graph[source] & composition
+    }
+
+
 def test_runtime_dependencies_point_inward() -> None:
     """Every module has one role and each policy or contract stays host-free."""
     graph = _graph(_PACKAGE)
@@ -93,6 +105,19 @@ def test_runtime_dependencies_point_inward() -> None:
     }
     assert not failures, f"outward dependencies by policy or contract: {failures}"
 
+    # These four callers share the outcome shell's setup values and wiring.
+    expected = {
+        (f"buildlimits.{name}", "buildlimits.supervisor_outcome_setup")
+        for name in (
+            "group_recovery",
+            "outcome_resources",
+            "outcome_shell_status",
+            "supervisor_outcomes",
+        )
+    }
+    assert _selection_edges(graph, set(layers["composition"])) == expected, (
+        "review every new selector dependency and remove stale setup edges"
+    )
     concrete = {
         "buildlimits.kache",
         "buildlimits.sccache",
@@ -124,6 +149,11 @@ def test_runtime_dependencies_point_inward() -> None:
         ("from .helper import read", {"buildlimits.device"}),
         ("from . import read", {"buildlimits.device"}),
         ("from pathlib import PurePath", set()),
+        ("from pathlib import Path\nPath('a').with_suffix('.py')", set()),
+        ("from pathlib import Path\nPath('a').read_text()", {"filesystem.read_text"}),
+        ("from typing import TYPE_CHECKING as TC\nif TC:\n    import os", set()),
+        ("import typing as t\nif t.TYPE_CHECKING:\n    import os", set()),
+        ("if TC:\n    import os", {"os"}),
         (
             "import typing as typ\nif typ.TYPE_CHECKING:\n    from .. import device",
             set(),
@@ -185,3 +215,35 @@ def test_recovery_replays_the_observed_deadline(
         assert starvation(reading) == trigger, (
             "replaying the observation changed the decision"
         )
+
+
+def test_selector_import_crosses_composition_boundary(tmp_path: Path) -> None:
+    """An application cannot select a backend through the assembly module."""
+    package = tmp_path / "buildlimits"
+    package.mkdir()
+    (package / "cache_backends.py").write_text(
+        "import buildlimits.kache", encoding="utf-8"
+    )
+    (package / "client.py").write_text(
+        "from buildlimits.cache_backends import select\nselect()", encoding="utf-8"
+    )
+    graph = _graph(package)
+    assert _selection_edges(graph, {"buildlimits.cache_backends"}) == {
+        ("buildlimits.client", "buildlimits.cache_backends")
+    }, "the application reaches a backend selector"
+
+
+def test_nested_initializer_runs_before_helper(tmp_path: Path) -> None:
+    """Importing a pure helper executes its enclosing package's adapter code."""
+    package = tmp_path / "buildlimits"
+    nested = package / "nested"
+    nested.mkdir(parents=True)
+    (package / "__init__.py").write_text("import time", encoding="utf-8")
+    (nested / "__init__.py").write_text("import os", encoding="utf-8")
+    (nested / "helper.py").touch()
+    (package / "policy.py").write_text(
+        "import buildlimits.nested.helper", encoding="utf-8"
+    )
+    assert _leaks(_graph(package), "buildlimits.policy", set()) == {"os"}, (
+        "nested initializer must run without replaying top-level initialization"
+    )
