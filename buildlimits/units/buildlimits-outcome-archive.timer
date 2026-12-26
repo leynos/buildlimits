@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Buildlimits history maintenance
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=15m
+AccuracySec=1h
+
+[Install]
+WantedBy=timers.target

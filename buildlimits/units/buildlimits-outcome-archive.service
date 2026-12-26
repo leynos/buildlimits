@@ -1,0 +1,20 @@
+[Unit]
+Description=Maintain Buildlimits outcome history
+After=buildlimits-supervisor.service
+
+[Service]
+Type=oneshot
+SuccessExitStatus=75
+ExecStart=$archive run --config $config
+StateDirectory=buildlimits
+StateDirectoryMode=0700
+UMask=0077
+PrivateTmp=yes
+NoNewPrivileges=yes
+Nice=19
+IOSchedulingClass=idle
+IOSchedulingPriority=7
+CPUQuota=25%
+IOWeight=10
+MemoryMax=512M
+TimeoutStartSec=1h

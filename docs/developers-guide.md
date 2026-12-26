@@ -3034,3 +3034,30 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
+
+## Standalone provisioning contract
+
+[ADR 026](adrs/adr-0026-standalone-provisioning.md) assigns unit ownership to
+the distribution. The setup adapter owns option checks, path resolution,
+template substitution, and exclusive file publication. It shares no service
+lifecycle state with the supervisor. Keep optional backends out of the default
+path. The slice names express the parent relationship through systemd's dash
+hierarchy. The 180-second start bound allows 60 seconds beyond the configured
+120-second drain. Preserve the unlimited graceful stop, notification and mixed
+kill mode. Managed cache ordering and the negative recovery-marker condition
+must survive a supervisor restart.
+
+Build an sdist and wheel with `uv build`. Install the wheel into a fresh
+environment, change out of the checkout, and exercise `build-limits-setup`. Run
+`systemd-analyze --user verify` on all generated units. The isolated cached
+manager harness uses the shipped templates, substituting private names,
+launchers, paths, and fixture timeouts. Run `make test-systemd-user` to
+exercise restart, blocked recovery, and readiness. Separately qualify the
+unmodified assets on a disposable account using the users' guide, including two
+concurrent Cargo builds with separate targets and one local slot. Verify one
+held slot and one waiter before restarting during compilation. Both builds must
+finish. Check that bad configuration leaves the service stopped with exit 2.
+Roll back, confirm readiness, and rehearse removal after drain. Repeat with a
+real managed cache and history timer, then with an independently provisioned
+Guildmaster device. Never qualify installation against a shared operator
+account.
