@@ -826,10 +826,15 @@ test that reports a made-up pid must use one above the kernel's largest
 mapping, places descriptors directly, and parks at most one cycle source in the
 lowest free non-target slot (`_park`). Setup failures travel through a
 close-on-exec error writer as a bounded ASCII message naming the stage, errno
-and descriptor counts, never argument or environment values.
-`attributes.plan_attributes` refuses a request that needs higher priority or a
-soft limit beyond the supervisor's hard limit; the child never falls back to
-the supervisor's own attributes.
+and descriptor counts, never argument or environment values. `attributes`
+samples the caller's umask from `/proc/self/status`, niceness and supported
+resource limits. It converts native infinity to `-1` and re-exports the
+original planning API for compatibility. Request validation uses
+`attribute_policy.plan_attributes` directly with the supplied supervisor
+sample. This pure module owns the portable values and refuses unknown
+resources, higher priority or a soft limit beyond the supervisor's hard limit.
+Only the launch child applies the plan. It never silently falls back to the
+supervisor's own attributes.
 
 ### 7.1. The cache backend seam
 

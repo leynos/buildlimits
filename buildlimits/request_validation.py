@@ -8,13 +8,13 @@ their existing owners.
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import attributes
-from buildlimits.attributes import AttributeRefusalError
+from buildlimits import attribute_policy
+from buildlimits.attribute_policy import AttributeRefusalError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.attributes import AttributePlan
+    from buildlimits.attribute_policy import AttributePlan
     from buildlimits.protocol import CompileRequest
 
 
@@ -131,7 +131,7 @@ def prepare_compile(
             "busy", "queued descriptor budget exhausted; retry admission"
         )
     try:
-        return attributes.plan_attributes(
+        return attribute_policy.plan_attributes(
             request.attributes,
             context.current_nice,
             context.current_limits,
