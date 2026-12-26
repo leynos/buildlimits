@@ -644,9 +644,10 @@ there, not to `config.py`.
 in the order the caller must carry them out:
 
 - `submit(request_id, *, cacheable=True)` queues a request.
-- `token_arrived(token)` admits the head of the queue, or returns the token if
-  nobody waits. `ServerWatch.cache_allowed` is read at that point, so a token
-  that waited through a recovery is never composed with a stopped cache.
+- `token_arrived(token, cache_permitted=permission)` admits the head of the
+  queue, or returns the token if nobody waits. `ServerWatch.cache_allowed` is
+  read at that point, so a token that waited through a recovery is never
+  composed with a stopped cache.
 - `launch_failed`, `cancel`, `leader_exited` and `group_emptied` move a group
   through `RUNNING`, `DRAINING` and, for a cached group that ended abnormally,
   `SERVER_DRAIN`.
@@ -737,16 +738,25 @@ emission path outside `OUT_DIR` remains ordinary.
 tag that `_dispatch` matches: `"listener"`, `"pool"`, `("conn", request_id)`,
 `("errors", group_id)` and `"signals"`. Each tick escalates overdue
 terminations, notices emptied scopes, polls the cache while any group is in
-`SERVER_DRAIN`, checks that `/dev/guild` is still the device it opened, and
-refreshes the cache's reachability.
+`SERVER_DRAIN`, checks the selected pool identity, and refreshes the cache's
+reachability.
 
 `Supervisor` delegates construction of the cache watch and recovery machine to
 `supervisor_wiring.watch_and_recovery`. The two answer each other: recovery
 reads the watch's live holdings, while the watch asks recovery whether
 automatic recovery is already pending. The watch is built first, its pending
 probe is a late-resolved closure over the recovery machine installed in the
-same call, and the watch's `cache_allowed` bound method is installed on
-admission there too.
+same call. The event loop samples the watch immediately before each grant.
+Admission sees only the resulting boolean. See
+[ADR 021](adrs/adr-0021-token-pools.md) for the application port and ownership
+rules. The coupling model still checks permission at grant time. Priority
+selection, token conservation and detached accounting keep their existing
+transitions.
+
+For shared-device qualification, set `BUILD_LIMITS_DEDICATED_GUILD` to an
+isolated one-slot Guildmaster character device before `make test-systemd-user`.
+The opt-in test verifies that a second supervisor waits until the first loses
+its handle. Never use a production pool for this test.
 
 Start-up takes a singleton lock and passes the restart barrier:
 `startup.drain_slice` terminates every scope under the compilers slice and

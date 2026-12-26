@@ -34,12 +34,12 @@ def _composed(permission: list[bool]) -> tuple[Admission, list[object]]:
     tuple[Admission, list[object]]
         The admission state and the effects of the launch it produced.
     """
-    admission = Admission(cached=True, cache_allowed=lambda: permission[0])
+    admission = Admission(cached=True)
     admission.submit(1, cacheable=True)
-    return admission, list(admission.token_arrived(b"+"))
+    return admission, list(admission.token_arrived(b"+", cache_permitted=permission[0]))
 
 
-def _launched(admission: Admission) -> Launch:
+def _launched(admission: Admission, *, permitted: bool = True) -> Launch:
     """Grant one token and return the launch the waiting request receives.
 
     Returns
@@ -52,7 +52,7 @@ def _launched(admission: Admission) -> Launch:
     TypeError
         If the token produced anything but a launch.
     """
-    launch = admission.token_arrived(b"+")[0]
+    launch = admission.token_arrived(b"+", cache_permitted=permitted)[0]
     if not isinstance(launch, Launch):
         msg = f"the waiting request must be admitted, got {launch!r}"
         raise TypeError(msg)
@@ -107,19 +107,19 @@ def test_a_withheld_request_that_ran_cached_still_awaits_accounting() -> None:
 def test_permission_is_read_at_the_launch_not_at_the_request() -> None:
     """A recovery that starts while a token is in flight is not raced by it."""
     permission = [True]
-    admission = Admission(cached=True, cache_allowed=lambda: permission[0])
+    admission = Admission(cached=True)
     admission.submit(1, cacheable=True)
 
     # The recovery opens after the request is queued and before the pool's
     # token is read, which is the ordering the supervisor cannot prevent.
     permission[0] = False
-    launch = _launched(admission)
+    launch = _launched(admission, permitted=permission[0])
     assert launch.cached is False, "the permission was read where the decision was"
 
 
 def test_a_request_that_may_not_be_cached_ignores_the_permission() -> None:
     """A rustdoc invocation compiles directly however the cache is doing."""
-    admission = Admission(cached=True, cache_allowed=lambda: True)
+    admission = Admission(cached=True)
     admission.submit(1, cacheable=False)
 
     launch = _launched(admission)
@@ -137,7 +137,7 @@ def test_an_unwired_admission_state_keeps_its_plain_cached_reading() -> None:
 
 def test_a_clean_exit_leaves_composition_decisions_to_server_accounting() -> None:
     """The permission changes composition only; a clean cached exit still returns."""
-    admission = Admission(cached=True, cache_allowed=lambda: True)
+    admission = Admission(cached=True)
     admission.submit(1, cacheable=True)
     admission.token_arrived(b"+")
     admission.leader_exited("g1", Exit(code=0))

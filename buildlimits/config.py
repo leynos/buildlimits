@@ -92,6 +92,8 @@ class SupervisorConfig:
 
     Attributes
     ----------
+    pool_backend : str
+        Local per-supervisor budget or shared Guildmaster device.
     device : Path
         The token device.
     slots : int
@@ -203,6 +205,7 @@ class SupervisorConfig:
     # moves the store between filesystems must name it here.
     kache_cache_dir: Path | None = None
     compiler_oom_score_adj: int = oom_rank.DEFAULT_SCORE
+    pool_backend: str = "local"
 
 
 def load(path: Path | None, *, header_floor: int | None = None) -> SupervisorConfig:
@@ -244,11 +247,6 @@ def load(path: Path | None, *, header_floor: int | None = None) -> SupervisorCon
 def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:
     """Build a configuration from parsed TOML.
 
-    Parameters
-    ----------
-    raw : Mapping[str, object]
-        The parsed document.
-
     Returns
     -------
     SupervisorConfig
@@ -260,6 +258,11 @@ def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:
         If a key is unknown or has the wrong type.
     """
     values = _typed_settings(raw)
+    # Legacy TOML installations share their budget across supervisors.
+    values.setdefault("pool_backend", "guildmaster")
+    if values["pool_backend"] == "local" and "device" in values:
+        msg = "device requires pool_backend guildmaster"
+        raise ConfigError(msg)
     mode_error = config_mode_keys.foreign_key_error(values)
     if mode_error is not None:
         raise ConfigError(mode_error)
@@ -273,12 +276,12 @@ def _typed_settings(raw: cabc.Mapping[str, object]) -> dict[str, object]:
     Returns
     -------
     dict[str, object]
-        Only supplied fields, so mode checks can distinguish omitted defaults.
+        Converted explicit settings.
 
     Raises
     ------
     ConfigError
-        If a key is unknown or has the wrong type.
+        A key is unknown or has the wrong type.
 
     Examples
     --------
@@ -303,13 +306,6 @@ def validate(
     config: SupervisorConfig, *, header_floor: int | None = None
 ) -> SupervisorConfig:
     """Check value ranges.
-
-    Parameters
-    ----------
-    config : SupervisorConfig
-        The configuration to check.
-    header_floor : int | None
-        The encoder's smallest replacement header, or None to omit its rule.
 
     Returns
     -------
@@ -351,6 +347,10 @@ def _range_rules(
         The ordered rules and the message each reports when it fails.
     """
     return (
+        (
+            lambda config: config.pool_backend in {"local", "guildmaster"},
+            "invalid pool_backend",
+        ),
         (lambda config: config.slots >= 1, "slots must be a positive integer"),
         (lambda config: config.cache_mode in CACHE_MODES, _CACHE_MODE_ERROR),
         (

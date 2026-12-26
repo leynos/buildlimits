@@ -309,3 +309,18 @@ def test_admitted_line_describes_the_admission_without_arguments(
     )
     assert "--crate-name" not in line, "compiler arguments must not be logged"
     assert "/home/build" not in line, "the requester's directory must not be logged"
+
+
+def test_fileless_upgrade_announces_budget(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An old fileless installation receives an explicit migration diagnostic."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(service, "_supervise", lambda _settings: 0)
+    status = service.main(["--config", str(tmp_path / "absent.toml")])
+    assert status == 0, "a standalone operator needs no device"
+    diagnostic = capsys.readouterr().err
+    assert "per supervisor" in diagnostic, diagnostic
+    assert "pool_backend to guildmaster" in diagnostic, diagnostic

@@ -9,6 +9,11 @@ review-sized unit of delivery. Tests, model runs and proofs are part of the
 task that needs them, and appear as a `Success:` criterion where the outcome is
 not obvious.
 
+Issue #136 tracks the v0.3.0 local and shared pool implementations under
+[ADR 021](adrs/adr-0021-token-pools.md). Both preserve the phase 1 grant and
+return transitions. Rollout requires shared-device qualification and migration
+of managed configurations.
+
 Section references of the form "RFC 0001 §n" or "RFC 0002 §n" name numbered
 subsections of the relevant RFC's proposed design. Hypothesis, workstream, gate
 and open-question references belong to the RFC named in the phase; use an

@@ -17,6 +17,7 @@ from systemd_harness import kill_group, systemd_user_marks, wait_for
 # The busy-host scenario waits out one stop retry (30 s of backoff) before the
 # cache can stop, so the default 30 s bound is too short for it.
 pytestmark = [
+    pytest.mark.usefixtures("recovery_world"),
     *systemd_user_marks("needs a systemd user manager and busctl"),
     pytest.mark.timeout(180),
 ]
@@ -30,10 +31,10 @@ admission_readiness_restored = then("admission readiness is restored")(
 scenarios("features/cache_recovery_on_systemd.feature")
 
 
-@pytest.fixture
-def recovery_world() -> cabc.Iterator[RecoveryWorld]:
+@pytest.fixture(params=["local", "guildmaster"])
+def recovery_world(request: pytest.FixtureRequest) -> cabc.Iterator[RecoveryWorld]:
     """Provide a scenario's world and release everything it owned."""
-    world = RecoveryWorld()
+    world = RecoveryWorld(request.param)
     try:
         yield world
     finally:

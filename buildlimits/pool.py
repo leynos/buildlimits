@@ -15,11 +15,14 @@ is empty.
 """
 
 import contextlib
-import dataclasses as dc
 import os
 import queue
 import threading
 import typing as typ
+
+from buildlimits.pool_port import PoolEvent as PoolEvent
+from buildlimits.pool_port import PoolFailure as PoolFailure
+from buildlimits.pool_port import Token as Token
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -28,35 +31,6 @@ if typ.TYPE_CHECKING:
 
 # How long :meth:`TokenPool.close` waits for an idle reader thread to end.
 _CLOSE_JOIN_SECONDS = 0.1
-
-
-@dc.dataclass(frozen=True, slots=True)
-class Token:
-    """A token read from the pool.
-
-    Attributes
-    ----------
-    value : bytes
-        The single byte read, returned unchanged.
-    """
-
-    value: bytes
-
-
-@dc.dataclass(frozen=True, slots=True)
-class PoolFailure:
-    """The pool can no longer be used.
-
-    Attributes
-    ----------
-    reason : str
-        A human-readable description.
-    """
-
-    reason: str
-
-
-type PoolEvent = Token | PoolFailure
 
 
 class TokenPool:
@@ -80,6 +54,8 @@ class TokenPool:
         If the device cannot be opened.
     """
 
+    request: cabc.Callable[[], None]
+
     def __init__(self, path: Path) -> None:
         """Open the device and start the reader thread.
 
@@ -96,7 +72,7 @@ class TokenPool:
             self._wake_read, self._wake_write = os.pipe2(os.O_CLOEXEC | os.O_NONBLOCK)
             self._demand = threading.Semaphore(0)
             # Each release asks the reader thread for one more token.
-            self.request: cabc.Callable[[], None] = self._demand.release
+            self.request = self._demand.release
             # Guards the close flag and the descriptors it releases, so the
             # reader thread and :meth:`close` can never close one descriptor
             # twice or write to a pipe whose number has been reused.

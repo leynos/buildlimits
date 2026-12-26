@@ -145,10 +145,7 @@ def test_status_counts_waiting_requests_by_class(supervisor: Supervisor) -> None
         supervisor.requests.pending[request_id] = pending
         admission.submit(request_id, preferred=pending.is_gating)
 
-    # The injected predicate belongs to the live cache watch.
-    before = copy.deepcopy(
-        admission, {id(admission.cache_allowed): admission.cache_allowed}
-    )
+    before = copy.deepcopy(admission)
     pending_before = copy.deepcopy(supervisor.requests.pending)
     document = status.describe(supervisor)
 

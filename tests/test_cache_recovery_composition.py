@@ -104,7 +104,9 @@ def _admitted(supervisor: Supervisor) -> tuple[Launch, bool]:
         The launch effect the admission decided, and ``cached`` as the group
         it just created recorded it.
     """
-    effects = supervisor.admission.token_arrived(b"+")
+    effects = supervisor.admission.token_arrived(
+        b"+", cache_permitted=supervisor.server.cache_allowed()
+    )
     launch = effects[0]
     assert isinstance(launch, Launch), "the waiting request is still admitted"
     group = supervisor.admission.groups[launch.group_id]

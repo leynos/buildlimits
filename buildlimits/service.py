@@ -57,6 +57,11 @@ def main(argv: cabc.Sequence[str] | None = None) -> int:
     options = parser.parse_args(argv)
     try:
         settings = config.load(options.config, header_floor=header_floor_bytes())
+        if settings.pool_backend == "local" and not options.config.exists():
+            log(
+                "no pool configuration: local capacity is per supervisor; "
+                "set pool_backend to guildmaster for a shared budget"
+            )
         lock = startup.acquire_lock(settings.lock_path)
     except (config.ConfigError, startup.StartupError) as error:
         log(str(error))

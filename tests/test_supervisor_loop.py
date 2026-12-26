@@ -80,6 +80,7 @@ def test_start_opens_the_pool_and_registers_the_listener(
 
     monkeypatch.setattr(supervisor_module, "TokenPool", _fake_pool)
     settings = SupervisorConfig(
+        pool_backend="guildmaster",
         socket_path=tmp_path / "run" / "supervisor.sock",
         sccache_socket=tmp_path / "run" / "sccache.sock",
         cache_mode="sccache",
@@ -171,9 +172,11 @@ def test_pool_events_feeds_a_token_to_admission(
     """A token read from the pool is handed to admission's token_arrived."""
     fed: list[bytes] = []
 
-    def _record(self: Admission, token: bytes) -> list[object]:
+    def _record(
+        self: Admission, token: bytes, *, cache_permitted: bool
+    ) -> list[object]:
         """Record the token handed to admission and report no effects."""
-        del self
+        del self, cache_permitted
         fed.append(token)
         return []
 
@@ -334,3 +337,20 @@ def test_tick_preserves_periodic_poll_order(
     supervisor.clock = _clock
     supervisor._tick()
     assert calls == ["clock", "server", "health", "cache"], "periodic poll order"
+
+
+def test_permission_failure_returns_grant(
+    monkeypatch: pytest.MonkeyPatch, supervisor: Supervisor
+) -> None:
+    """A failed observation cannot strand a delivered token."""
+
+    def unavailable(_watch: object) -> bool:
+        """Simulate an unavailable clock."""
+        raise OSError
+
+    monkeypatch.setattr(type(supervisor.server), "cache_allowed", unavailable)
+    pool = FakePool(wake_fd=-1, scripted=[Token(b"grant")], outstanding=1)
+    supervisor.pool = typ.cast("TokenPool", pool)
+    supervisor._pool_events()
+    assert not supervisor.admission.healthy, "permission faults close admission"
+    assert pool.returned == [b"grant"], "the delivered grant returns exactly once"
