@@ -937,6 +937,29 @@ To add a backend:
    capability rather than the mode for that reason.
 5. Record the decision in an ADR and link it from the design documents.
 
+### 7.2. Cache observation ports
+
+`supervisor_outcome_setup._observation_ports` selects the statistics child,
+generation probe and request labels together. Only sccache currently supplies
+the counter window. A recording request for an unsupported mode fails closed
+before opening the store. A future request-only observer must keep ambiguous or
+missing evidence separate from complete counter readings.
+
+`StatisticsPort.poll` returns `Pending`, a frozen `StatsReading`, a transport
+`QueryFailure` or a document `ReadFailure`. The sccache adapter validates the
+server version and every required counter through `outcome_stats`. It sums only
+the per-language counts. A missing field refuses the entire observation. The
+recorder retries malformed documents and disables recording on an unsupported
+version. Raw output stays in the adapter.
+
+The server version travels with the counters. The driver pairs each reading
+with the generation probes and the observation time. The recorder still checks
+generation continuity, deadlines and window balance before attributing any
+request. The stored row format and label provenance remain unchanged. This
+implements the acquisition boundary of
+[ADR 007](adrs/adr-0007-cache-outcome-observation-port.md) within the existing
+statistics port.
+
 ## 8. Wire protocol
 
 Frames are a four-byte big-endian length followed by UTF-8 JSON with `version`

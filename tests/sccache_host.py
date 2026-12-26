@@ -21,7 +21,7 @@ from host_check_marks import (
 )
 from sccache_stats import _stats_payload
 
-from buildlimits.outcome_recorder import SUPPORTED_SCCACHE_VERSIONS
+from buildlimits.outcome_queries import SUPPORTED_SCCACHE_VERSIONS
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

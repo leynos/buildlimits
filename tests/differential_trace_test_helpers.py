@@ -3,11 +3,11 @@
 import dataclasses as dc
 import typing as typ
 
-from outcome_recorder_test_helpers import stats_text
+from outcome_recorder_test_helpers import stats_reading
 from request_helpers import crate_pending
 
 from buildlimits.effects import ReturnToken
-from buildlimits.outcome_ports import StatisticsText, Ticket
+from buildlimits.outcome_ports import StatsReading, Ticket
 
 if typ.TYPE_CHECKING:
     from outcome_shell_test_support import OutcomeWorld
@@ -54,19 +54,19 @@ class CompletingStatistics:
         """
         return Ticket(self.polls + 1, now + 2.0)
 
-    def poll(self, ticket: Ticket, now: float) -> StatisticsText:
+    def poll(self, ticket: Ticket, now: float) -> StatsReading:
         """Complete the query with a baseline or one labelled footprint.
 
         Returns
         -------
-        StatisticsText
+        StatsReading
             Baseline text for the opening polls, then one labelled footprint.
         """
         del ticket, now
         self.polls += 1
         if self.polls <= BASELINE_POLLS:
-            return StatisticsText(stats_text())
-        return StatisticsText(stats_text(**self._footprint))
+            return stats_reading()
+        return stats_reading(**self._footprint)
 
     @staticmethod
     def close(ticket: Ticket) -> None:

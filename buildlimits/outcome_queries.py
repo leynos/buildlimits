@@ -12,6 +12,7 @@ from buildlimits import (
     nonblocking_child,
     outcome_attribution,
     outcome_ports,
+    outcome_stats,
     proc_trees,
 )
 from buildlimits.outcome_process_sampler import ProcessSampler
@@ -20,6 +21,7 @@ from buildlimits.outcome_recorder import OUTCOME_QUERY_SECONDS
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+SUPPORTED_SCCACHE_VERSIONS = frozenset({"0.14.0"})
 _STATISTICS_ARGUMENTS = ("--show-stats", "--stats-format", "json")
 _PROCESS_ENVIRONMENT_KEYS = ("PATH", "HOME", "XDG_RUNTIME_DIR")
 _MAX_PROC_ENVIRONMENT_BYTES = 64 * 1024
@@ -33,12 +35,17 @@ _CONNECT_IN_PROGRESS = frozenset({
 
 def _statistics_result(
     result: nonblocking_child.ChildResult | None,
-) -> outcome_ports.Pending | outcome_ports.StatisticsText | outcome_ports.QueryFailure:
+) -> (
+    outcome_ports.Pending
+    | outcome_ports.StatsReading
+    | outcome_ports.ReadFailure
+    | outcome_ports.QueryFailure
+):
     """Convert one reaped child result to the statistics-port vocabulary.
 
     Returns
     -------
-    Pending | StatisticsText | QueryFailure
+    Pending | StatsReading | ReadFailure | QueryFailure
         Pending while the process is live, decoded statistics on success, or a
         closed failure reason for exit, output or decoding errors.
     """
@@ -52,7 +59,7 @@ def _statistics_result(
         output = result.output.decode("utf-8")
     except UnicodeError:
         return outcome_ports.QueryFailure("read_error")
-    return outcome_ports.StatisticsText(output)
+    return outcome_stats.parse_statistics(output, supported=SUPPORTED_SCCACHE_VERSIONS)
 
 
 class SccacheStatistics:
@@ -133,7 +140,8 @@ class SccacheStatistics:
         self, ticket: outcome_ports.Ticket, now: float
     ) -> (
         outcome_ports.Pending
-        | outcome_ports.StatisticsText
+        | outcome_ports.StatsReading
+        | outcome_ports.ReadFailure
         | outcome_ports.QueryFailure
     ):
         """Poll the shared reaper and return one bounded terminal result.
@@ -147,7 +155,7 @@ class SccacheStatistics:
 
         Returns
         -------
-        Pending | StatisticsText | QueryFailure
+        Pending | StatsReading | ReadFailure | QueryFailure
             Pending work or one terminal, bounded reading result.
         """
         owned = self._children.get(ticket.serial)

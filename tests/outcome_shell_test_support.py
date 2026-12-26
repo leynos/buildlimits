@@ -10,7 +10,7 @@ from buildlimits.metrics import Metrics
 from buildlimits.outcome_archive_history import ActiveHistory
 from buildlimits.outcome_attribution import Generation
 from buildlimits.outcome_key import Salt
-from buildlimits.outcome_ports import Pending, StatisticsText, StoreResult, Ticket
+from buildlimits.outcome_ports import Pending, Ticket
 from buildlimits.outcome_retention import (
     DEFAULT_HEADROOM_BYTES,
     DEFAULT_MAX_AGE_DAYS,
@@ -18,25 +18,20 @@ from buildlimits.outcome_retention import (
 )
 from buildlimits.request_labels import NO_LABELS
 from buildlimits.supervisor_outcome_setup import NullOutcomeShell, OutcomeShellPort
-from buildlimits.supervisor_outcomes import (
-    OutcomeDependencies,
-    OutcomeShell,
-)
+from buildlimits.supervisor_outcomes import OutcomeDependencies, OutcomeShell
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
+    from buildlimits import outcome_ports as ports
     from buildlimits.config import SupervisorConfig
     from buildlimits.nonblocking_child import ChildReaper
-    from buildlimits.outcome_ports import (
-        OutcomeStorePort,
-        ServerProcessPort,
-        StatisticsPort,
-    )
     from buildlimits.outcome_record_format import StoreRecord
     from buildlimits.supervisor import Supervisor
     from buildlimits.tracing import JournalTracer
+
+    type PendingResult = Pending | ports.StatsReading | ports.ReadFailure
 
 
 class RecordingMetrics(Metrics):
@@ -60,9 +55,9 @@ class RecordingMetrics(Metrics):
 
 
 class PendingStatistics:
-    """Return a stable query ticket whose poll remains pending."""
+    """Return scripted observations without running a cache client."""
 
-    def __init__(self, poll_result: Pending | StatisticsText | None = None) -> None:
+    def __init__(self, poll_result: PendingResult | None = None) -> None:
         """Create call records for a pending or immediate query result."""
         self.starts: list[float] = []
         self.polls: list[float] = []
@@ -83,13 +78,13 @@ class PendingStatistics:
         self.issued.append(ticket)
         return ticket
 
-    def poll(self, ticket: Ticket, now: float) -> Pending | StatisticsText:
+    def poll(self, ticket: Ticket, now: float) -> PendingResult:
         """Keep the scripted ticket outstanding without waiting.
 
         Returns
         -------
-        Pending | StatisticsText
-            The configured pending state or immediate statistics document.
+        PendingResult
+            The scripted pending state, validated reading or failure.
         """
         del ticket
         self.polls.append(now)
@@ -155,12 +150,12 @@ class FakeWriter:
         return Salt(b"s" * 32, "test-salt")
 
     @staticmethod
-    def results() -> tuple[StoreResult, ...]:
+    def results() -> tuple[ports.StoreResult, ...]:
         """Return no asynchronous store work by default.
 
         Returns
         -------
-        tuple[StoreResult, ...]
+        tuple[ports.StoreResult, ...]
             An empty result collection.
         """
         return ()
@@ -230,12 +225,12 @@ class OutcomeWorldOptions:
 
     recovery_marker: Path | None = None
     recording: bool = True
-    statistics_port: StatisticsPort | None = None
-    server_port: ServerProcessPort | None = None
+    statistics_port: ports.StatisticsPort | None = None
+    server_port: ports.ServerProcessPort | None = None
     supervisor_generation: str | None = None
     real_writer: bool = False
     reaper: ChildReaper | None = None
-    writer: OutcomeStorePort | None = None
+    writer: ports.OutcomeStorePort | None = None
     clock: cabc.Callable[[], float] | None = None
     wall_clock: cabc.Callable[[], dt.datetime] | None = None
     tracer: JournalTracer | None = None

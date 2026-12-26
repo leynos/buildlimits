@@ -61,6 +61,8 @@ def _recording_supervisor(tmp_path: Path, cache_mode: str) -> SimpleNamespace:
         settings=SimpleNamespace(
             cache_outcomes="record",
             cache_mode=cache_mode,
+            sccache_executable="sccache",
+            sccache_socket=tmp_path / "sccache.sock",
             socket_path=tmp_path / "run" / "supervisor.sock",
         ),
         groups=SimpleNamespace(labels="untouched", process_id=4242),
@@ -68,14 +70,9 @@ def _recording_supervisor(tmp_path: Path, cache_mode: str) -> SimpleNamespace:
     )
 
 
-@pytest.mark.parametrize(
-    ("cache_mode", "is_labelled"), [("sccache", True), ("kache", False)]
-)
 def test_the_wiring_returns_the_unstarted_label_source_to_the_caller(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    cache_mode: str,
-    is_labelled: bool,
 ) -> None:
     """Only sccache recording labels requests; the caller installs and starts it."""
     seen: list[object] = []
@@ -90,13 +87,13 @@ def test_the_wiring_returns_the_unstarted_label_source_to_the_caller(
             seen.append(dependencies.labels)
 
     monkeypatch.setattr(supervisor_outcomes, "OutcomeShell", _Shell)
-    supervisor = _recording_supervisor(tmp_path, cache_mode)
+    supervisor = _recording_supervisor(tmp_path, "sccache")
 
     shell, labels = build_shell(typ.cast("Supervisor", supervisor))
 
     assert isinstance(shell, _Shell), "the active shell was built"
     assert seen == [labels], "the shell reports the same source the groups will use"
-    assert isinstance(labels, RequestLabels) is is_labelled, labels
+    assert isinstance(labels, RequestLabels), labels
     assert not (tmp_path / "run" / "markers").exists(), "a builder starts nothing"
     assert supervisor.groups.labels == "untouched", "build_shell assigns nothing"
 
@@ -154,3 +151,16 @@ def test_labels_that_cannot_start_leave_every_request_on_the_counter_window(
     supervisor = _start(RequestLabels(blocker, 4242))
 
     assert supervisor.groups.labels is NO_LABELS, "no request is labelled"
+
+
+@pytest.mark.parametrize("mode", ["kache", "direct"])
+def test_unsupported_recording_cannot_fall_back_to_sccache(
+    tmp_path: Path, mode: str
+) -> None:
+    """Even a caller bypassing config validation cannot borrow another cache."""
+    supervisor = _recording_supervisor(tmp_path, mode)
+    with mock.patch("buildlimits.supervisor_outcome_setup.SccacheStatistics") as child:
+        shell, labels = build_shell(typ.cast("Supervisor", supervisor))
+    child.assert_not_called()
+    assert isinstance(shell, FailedOutcomeShell), "unsupported recording fails closed"
+    assert labels is NO_LABELS, "there is no shim evidence for this backend"

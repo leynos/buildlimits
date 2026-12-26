@@ -19,7 +19,6 @@ from buildlimits.journal import log
 from buildlimits.nonblocking_child import ChildReaper
 from buildlimits.outcome_gate import quiet_point
 from buildlimits.outcome_ports import SampleFailure
-from buildlimits.outcome_queries import PeerServerProcess, SccacheStatistics
 from buildlimits.outcome_record_encode import header_floor_bytes
 from buildlimits.outcome_record_format import MAX_COMPACT_BYTES
 from buildlimits.outcome_recorder_driver import OutcomeRecorder
@@ -75,10 +74,9 @@ class OutcomeShell:
         self,
         supervisor: Supervisor,
         *,
-        dependencies: OutcomeDependencies | None = None,
+        dependencies: OutcomeDependencies,
     ) -> None:
         """Create bounded collaborators for the explicitly enabled mode."""
-        dependencies = OutcomeDependencies() if dependencies is None else dependencies
         env = (
             os.environ if dependencies.environment is None else dependencies.environment
         )
@@ -108,21 +106,10 @@ class OutcomeShell:
         self._resources = outcome_resources.OutcomeResources(
             reaper, writer, supervisor.clock
         )
-        self._server = dependencies.server
-        if self._server is None:
-            self._server = PeerServerProcess(supervisor.settings.sccache_socket)
-        self._statistics = dependencies.statistics
-        if self._statistics is None:
-            self._statistics = SccacheStatistics(
-                supervisor.settings.sccache_executable,
-                env,
-                supervisor.settings.sccache_socket,
-                reaper=reaper,
-            )
         self._salt: outcome_key.Salt | None = None
         self._recorder = OutcomeRecorder(
-            self._statistics,
-            self._server,
+            dependencies.statistics,
+            dependencies.server,
             wall_clock=self._wall_clock,
             # The salt arrives asynchronously, so the reader consults it at the
             # moment a reading completes rather than capturing it here.
@@ -130,7 +117,7 @@ class OutcomeShell:
                 generation, self._salt
             ),
         )
-        self._child_sampler = ChildSampler(self._server)
+        self._child_sampler = ChildSampler(dependencies.server)
         self._telemetry = outcome_telemetry.OutcomeTelemetry(
             supervisor.metrics, supervisor.tracer
         )

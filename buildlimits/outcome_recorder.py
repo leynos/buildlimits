@@ -3,7 +3,13 @@
 import dataclasses as dc
 
 from buildlimits.outcome_gate import quiet_point
-from buildlimits.outcome_ports import Pending, QueryFailure, StatisticsText, Ticket
+from buildlimits.outcome_ports import (
+    Pending,
+    QueryFailure,
+    ReadFailure,
+    StatsReading,
+    Ticket,
+)
 from buildlimits.outcome_recorder_effects import _join_outputs, _with_progress
 from buildlimits.outcome_recorder_outputs import (
     _EmissionMoment,
@@ -46,11 +52,9 @@ from buildlimits.outcome_recorder_types import (
 from buildlimits.outcome_recorder_types import (
     SampleFailed as SampleFailed,
 )
-from buildlimits.outcome_stats import ReadFailure, parse_statistics
 from buildlimits.outcome_window import OutcomeWindow
 
 OUTCOME_QUERY_SECONDS = 2.0
-SUPPORTED_SCCACHE_VERSIONS = frozenset({"0.14.0"})
 
 
 def advance(
@@ -307,22 +311,15 @@ def _complete_result(
             return _finish_failure(
                 state, _EmissionMoment(event.now, event.observed_at), reason
             )
-        case StatisticsText(text=text):
-            parsed = parse_statistics(text, supported=SUPPORTED_SCCACHE_VERSIONS)
-            if isinstance(parsed, ReadFailure):
-                if parsed.reason == "unsupported_version":
-                    return _finish_failure(
-                        state,
-                        _EmissionMoment(event.now, event.observed_at),
-                        parsed.reason,
-                        disable=True,
-                    )
-                return _finish_failure(
-                    state,
-                    _EmissionMoment(event.now, event.observed_at),
-                    parsed.reason,
-                )
-            return _finish_reading(state, event, parsed)
+        case ReadFailure(reason=reason):
+            return _finish_failure(
+                state,
+                _EmissionMoment(event.now, event.observed_at),
+                reason,
+                disable=reason == "unsupported_version",
+            )
+        case StatsReading() as reading:
+            return _finish_reading(state, event, reading)
         case _:
             return state, Outputs()
 

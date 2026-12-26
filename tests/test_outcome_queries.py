@@ -1,7 +1,6 @@
 """Bounded statistics queries and server-generation reads."""
 
 import errno
-import json
 import os
 import sys
 import time
@@ -14,7 +13,11 @@ from listener_helpers import open_unix_listener, unix_listener
 import buildlimits.nonblocking_child as child_api
 import buildlimits.outcome_attribution as attribution_api
 import buildlimits.outcome_ports as ports_api
-from buildlimits.outcome_queries import PeerServerProcess, SccacheStatistics
+from buildlimits.outcome_queries import (
+    PeerServerProcess,
+    SccacheStatistics,
+    _statistics_result,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -129,7 +132,7 @@ def test_query_spawn_failure_is_reported_as_read_error(tmp_path: Path) -> None:
     )
 
 
-def test_fake_sccache_client_returns_statistics_json(tmp_path: Path) -> None:
+def test_fake_sccache_client_returns_validated_statistics(tmp_path: Path) -> None:
     """The adapter captures the fixed fixture through its non-blocking child."""
     statistics = SccacheStatistics(
         str(_write_sccache_wrapper(tmp_path)),
@@ -142,17 +145,20 @@ def test_fake_sccache_client_returns_statistics_json(tmp_path: Path) -> None:
         "the executable starts a statistics query"
     )
 
-    result: ports_api.Pending | ports_api.StatisticsText | ports_api.QueryFailure = (
-        ports_api.Pending()
-    )
+    result: (
+        ports_api.Pending
+        | ports_api.StatsReading
+        | ports_api.ReadFailure
+        | ports_api.QueryFailure
+    ) = ports_api.Pending()
     while isinstance(result, ports_api.Pending):
         result = statistics.poll(ticket, time.monotonic())
         time.sleep(0.01)
 
-    assert isinstance(result, ports_api.StatisticsText), (
-        "the fake client returns JSON text"
+    assert isinstance(result, ports_api.StatsReading), (
+        "the adapter returns counters without raw client output"
     )
-    assert json.loads(result.text)["version"] == "0.14.0", (
+    assert result.version == "0.14.0", (
         "the fixture version reaches the parser unchanged"
     )
     statistics.close(ticket)
@@ -258,3 +264,23 @@ def test_stalled_generation_connect_returns_without_waiting(
         "an in-progress connect is unavailable without waiting"
     )
     selector.select.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("payload", "failure"),
+    [
+        (b"secret", ports_api.ReadFailure("parse_error")),
+        (b'{"version":"0.14.0","stats":{}}', ports_api.ReadFailure("parse_error")),
+        (
+            b'{"version":"other","stats":{}}',
+            ports_api.ReadFailure("unsupported_version"),
+        ),
+        (b"\xff", ports_api.QueryFailure("read_error")),
+    ],
+)
+def test_unusable_output_has_only_a_closed_failure(
+    payload: bytes, failure: ports_api.QueryFailure | ports_api.ReadFailure
+) -> None:
+    """No client output or invented counters escape an unusable observation."""
+    result = child_api.ChildResult(output=payload, returncode=0, failure=None)
+    assert _statistics_result(result) == failure, "preserve only the failure reason"

@@ -26,12 +26,12 @@ if typ.TYPE_CHECKING:
     import datetime as dt
 
     from buildlimits.outcome_attribution import Attribution
+    from buildlimits.outcome_ports import StatsReading
     from buildlimits.outcome_record_format import LabelTimeProvenance
     from buildlimits.outcome_recorder_types import (
         AttributionKind,
         _Launch,
     )
-    from buildlimits.outcome_stats import StatsReading
     from buildlimits.outcome_vocabulary import (
         CacheResult,
         OutcomeReason,

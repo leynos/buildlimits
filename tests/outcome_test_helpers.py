@@ -4,11 +4,11 @@ import datetime as dt
 import hashlib
 import hmac
 import importlib
-import json
 import typing as typ
 
 from hypothesis import event
 
+from buildlimits.outcome_ports import StatsReading
 from buildlimits.outcome_record_format import OutcomeRecord, WindowSummary
 
 if typ.TYPE_CHECKING:
@@ -109,12 +109,6 @@ _COUNTERS = (
 )
 
 
-class _StatsReading(typ.Protocol):
-    """The statistics counter inspected directly by recorder tests."""
-
-    cache_hits: int
-
-
 def _counter_values(changes: dict[str, int]) -> dict[str, int]:
     """Return the fixed counter shape with supplied non-negative values.
 
@@ -132,7 +126,7 @@ def _counter_values(changes: dict[str, int]) -> dict[str, int]:
     return values
 
 
-def stats_reading(**changes: int) -> _StatsReading:
+def stats_reading(**changes: int) -> StatsReading:
     """Build a supported reading with the requested cumulative counters.
 
     Returns
@@ -145,26 +139,7 @@ def stats_reading(**changes: int) -> _StatsReading:
     ``stats_reading(cache_hits=1).cache_hits`` is ``1``.
     """
     values = _counter_values(changes)
-    return outcome_module("outcome_stats").StatsReading(**values, version="0.14.0")
-
-
-def stats_text(**changes: int) -> str:
-    """Encode the pinned sccache JSON boundary around counter values.
-
-    Returns
-    -------
-    str
-        A JSON document using the captured 0.14.0 statistics shape.
-
-    Examples
-    --------
-    ``'"version":"0.14.0"' in stats_text()`` is ``True``.
-    """
-    raw: dict[str, object] = {}
-    raw.update(_counter_values(changes))
-    for field in ("cache_hits", "cache_misses", "cache_errors"):
-        raw[field] = {"counts": {"Rust": raw[field]}, "adv_counts": {}}
-    return json.dumps({"version": "0.14.0", "stats": raw})
+    return StatsReading(**values, version="0.14.0")
 
 
 def cache_key() -> CacheKey:

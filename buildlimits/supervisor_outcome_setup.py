@@ -2,12 +2,15 @@
 
 import contextlib
 import dataclasses as dc
+import os
 import secrets
 import typing as typ
 
 from buildlimits import outcome_key, outcome_parser, outcome_shell_keys
 from buildlimits.journal import log
+from buildlimits.nonblocking_child import ChildReaper
 from buildlimits.outcome_gate import QuietInputs
+from buildlimits.outcome_queries import PeerServerProcess, SccacheStatistics
 from buildlimits.outcome_record_encode import header_floor_bytes
 from buildlimits.outcome_record_format import MAX_COMPACT_BYTES
 from buildlimits.outcome_recorder_types import (
@@ -18,21 +21,15 @@ from buildlimits.outcome_recorder_types import (
 )
 from buildlimits.outcome_retention import policy_from_settings
 from buildlimits.outcome_retention_report import RetentionLimits
+from buildlimits.outcome_shell_dependencies import OutcomeDependencies
 from buildlimits.outcome_sightings import request_metadata
 from buildlimits.request_labels import NO_LABELS, RequestLabels
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-    import datetime as dt
     from pathlib import Path
 
-    from buildlimits.nonblocking_child import ChildReaper
     from buildlimits.outcome_key import Salt
-    from buildlimits.outcome_ports import (
-        OutcomeStorePort,
-        ServerProcessPort,
-        StatisticsPort,
-    )
+    from buildlimits.outcome_ports import OutcomeStorePort
     from buildlimits.outcome_request_label import RequestEvidence
     from buildlimits.pending_request import Pending
     from buildlimits.request_labels import LabelSource
@@ -43,18 +40,6 @@ _ORIGIN_PREFIXES: tuple[tuple[str, typ.Literal["registry", "git"]], ...] = (
     ("registry:", "registry"),
     ("git:", "git"),
 )
-
-
-@dc.dataclass(slots=True)
-class OutcomeDependencies:
-    """Optional collaborators used to test the shell's resource boundaries."""
-
-    environment: cabc.Mapping[str, str] | None = None
-    writer: OutcomeStorePort | None = None
-    statistics: StatisticsPort | None = None
-    server: ServerProcessPort | None = None
-    reaper: ChildReaper | None = None
-    wall_clock: cabc.Callable[[], dt.datetime] | None = None
 
 
 def retention_document(
@@ -270,12 +255,11 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
     if supervisor.settings.cache_outcomes != "record":
         return OutcomeWiring(NullOutcomeShell(), NO_LABELS)
     try:
-        from buildlimits.supervisor_outcomes import OutcomeDependencies as ShellPorts
         from buildlimits.supervisor_outcomes import OutcomeShell
 
-        labels = _request_labels(supervisor)
-        shell = OutcomeShell(supervisor, dependencies=ShellPorts(labels=labels))
-        return OutcomeWiring(shell, labels)
+        dependencies = _observation_ports(supervisor)
+        shell = OutcomeShell(supervisor, dependencies=dependencies)
+        return OutcomeWiring(shell, dependencies.labels)
     except Exception:  # ruff: ignore[catch-exception-or-base-exception] - recorder construction must not block supervisor startup.
         with contextlib.suppress(Exception):
             log("cache outcome recorder disabled during initialization")
@@ -288,21 +272,37 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
         return OutcomeWiring(FailedOutcomeShell(), NO_LABELS)
 
 
-def _request_labels(supervisor: Supervisor) -> LabelSource:
-    """Name the label source for sccache recording; any other mode has none.
+def _observation_ports(supervisor: Supervisor) -> OutcomeDependencies:
+    """Select a coherent set of evidence sources for the configured backend.
 
-    Only the sccache backend runs a compiler through a shim, so any other
-    mode keeps the counter window for every request.
+    For example, the sccache statistics child and its generation probe share
+    a socket. A backend without counter evidence must never probe that socket.
 
     Returns
     -------
-    LabelSource
-        An unstarted :class:`RequestLabels`, or ``NO_LABELS``.
+    OutcomeDependencies
+        Unstarted collaborators sharing the shell's child reaper.
+
+    Raises
+    ------
+    ValueError
+        If recording was requested for a backend without an observer.
     """
-    if supervisor.settings.cache_mode != "sccache":
-        return NO_LABELS
-    return RequestLabels(
-        supervisor.settings.socket_path.parent, supervisor.groups.process_id
+    settings = supervisor.settings
+    if settings.cache_mode != "sccache":
+        message = "no counter observer for this cache backend"
+        raise ValueError(message)
+    reaper = ChildReaper()
+    return OutcomeDependencies(
+        reaper=reaper,
+        statistics=SccacheStatistics(
+            settings.sccache_executable,
+            os.environ,
+            settings.sccache_socket,
+            reaper=reaper,
+        ),
+        server=PeerServerProcess(settings.sccache_socket),
+        labels=RequestLabels(settings.socket_path.parent, supervisor.groups.process_id),
     )
 
 

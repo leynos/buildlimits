@@ -18,7 +18,6 @@ from outcome_recorder_test_helpers import (
     recorder_ticket,
     state_with_window,
     stats_reading,
-    stats_text,
 )
 
 if typ.TYPE_CHECKING:
@@ -34,45 +33,39 @@ def _reading_result(failure: str, recorder_ports: ModuleType) -> tuple[object, o
     result_by_failure = {
         "timeout": (recorder_ports.QueryFailure("timeout"), GENERATION),
         "read_error": (recorder_ports.QueryFailure("read_error"), GENERATION),
-        "parse_error": (recorder_ports.StatisticsText("not JSON"), GENERATION),
+        "parse_error": (recorder_ports.ReadFailure("parse_error"), GENERATION),
         "unsupported_version": (
-            recorder_ports.StatisticsText('{"version":"9.9.9","stats":{}}'),
+            recorder_ports.ReadFailure("unsupported_version"),
             GENERATION,
         ),
         "generation_unavailable": (
-            recorder_ports.StatisticsText(stats_text(compile_requests=1)),
+            stats_reading(compile_requests=1),
             generation_failure,
         ),
         "generation_changed": (
-            recorder_ports.StatisticsText(stats_text(compile_requests=1)),
+            stats_reading(compile_requests=1),
             changed_generation,
         ),
-        "empty_stats": (recorder_ports.StatisticsText(stats_text()), GENERATION),
+        "empty_stats": (stats_reading(), GENERATION),
         "counter_decreased": (
-            recorder_ports.StatisticsText(
-                stats_text(compile_requests=1, requests_executed=1, cache_hits=1)
-            ),
+            stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
             GENERATION,
         ),
         "ineligible_window": (
-            recorder_ports.StatisticsText(
-                stats_text(compile_requests=1, requests_executed=1, cache_hits=1)
-            ),
+            stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
             GENERATION,
         ),
         "count_mismatch": (
-            recorder_ports.StatisticsText(stats_text(compile_requests=1, cache_hits=1)),
+            stats_reading(compile_requests=1, cache_hits=1),
             GENERATION,
         ),
         "mixed_window": (
-            recorder_ports.StatisticsText(
-                stats_text(
-                    compile_requests=2,
-                    requests_executed=2,
-                    cache_hits=1,
-                    cache_misses=1,
-                    compilations=1,
-                )
+            stats_reading(
+                compile_requests=2,
+                requests_executed=2,
+                cache_hits=1,
+                cache_misses=1,
+                compilations=1,
             ),
             GENERATION,
         ),
@@ -254,9 +247,7 @@ def test_generation_boundaries_distinguish_no_server_from_read_failure(
         state,
         recorder.PollResult(
             now=2.1,
-            result=ports.StatisticsText(
-                stats_text(compile_requests=1, requests_executed=1, cache_hits=1)
-            ),
+            result=stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
             after_generation=values[after_name],
         ),
     )

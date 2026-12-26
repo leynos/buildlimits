@@ -9,10 +9,10 @@ from outcome_recorder_test_helpers import (
     OBSERVED_AT,
     clear_gate_event,
     outcome_module,
-    stats_text,
+    stats_reading,
 )
 
-from buildlimits.outcome_ports import Pending, QueryFailure, StatisticsText, Ticket
+from buildlimits.outcome_ports import Pending, QueryFailure, StatsReading, Ticket
 from buildlimits.outcome_recorder_driver import OutcomeRecorder
 
 if typ.TYPE_CHECKING:
@@ -45,13 +45,11 @@ class FakeStatistics:
         self.started_ticket = Ticket(serial=1, deadline=now + 100.0)
         return self.started_ticket
 
-    def poll(
-        self, ticket: Ticket, now: float
-    ) -> Pending | StatisticsText | QueryFailure:
+    def poll(self, ticket: Ticket, now: float) -> Pending | StatsReading | QueryFailure:
         """Return one empty statistics reading."""
         self.polled.append(now)
         self.polled_tickets.append(ticket)
-        return StatisticsText(stats_text())
+        return stats_reading()
 
 
 class FakeServer:

@@ -11,7 +11,7 @@ from buildlimits.outcome_footprints import _COUNTER_FIELDS, _classify_delta
 from buildlimits.outcome_footprints import FOOTPRINTS as FOOTPRINTS
 
 if typ.TYPE_CHECKING:
-    from buildlimits.outcome_stats import StatsReading
+    from buildlimits.outcome_ports import StatsReading
     from buildlimits.outcome_vocabulary import CacheResult, OutcomeReason
 
 
@@ -59,7 +59,7 @@ def _counter_values(stats: StatsReading) -> tuple[int, ...]:
 
     Examples
     --------
-    >>> from buildlimits.outcome_stats import StatsReading
+    >>> from buildlimits.outcome_ports import StatsReading
     >>> _counter_values(StatsReading(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "0.14.0"))[0]
     0
     """
@@ -100,7 +100,7 @@ def _counters_decreased(before: StatsReading, after: StatsReading) -> bool:
 
     Examples
     --------
-    >>> from buildlimits.outcome_stats import StatsReading
+    >>> from buildlimits.outcome_ports import StatsReading
     >>> empty = StatsReading(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "0.14.0")
     >>> _counters_decreased(empty, empty)
     False
@@ -124,7 +124,7 @@ def _reading_failure(before: Reading, after: Reading) -> OutcomeReason | None:
     Examples
     --------
     >>> generation = Generation("run", 1, 2)
-    >>> from buildlimits.outcome_stats import StatsReading
+    >>> from buildlimits.outcome_ports import StatsReading
     >>> empty = StatsReading(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "0.14.0")
     >>> _reading_failure(Reading(generation, empty), Reading(None, empty))
     'generation_unavailable'
@@ -153,7 +153,7 @@ def _failure_reason(
     Examples
     --------
     >>> generation = Generation("run", 1, 2)
-    >>> from buildlimits.outcome_stats import StatsReading
+    >>> from buildlimits.outcome_ports import StatsReading
     >>> empty = StatsReading(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "0.14.0")
     >>> entry = WindowEntry("g", is_clean=True)
     >>> before = Reading(generation, empty)
@@ -181,7 +181,7 @@ def attribute(
     Examples
     --------
     >>> generation = Generation("run", 1, 2)
-    >>> from buildlimits.outcome_stats import StatsReading
+    >>> from buildlimits.outcome_ports import StatsReading
     >>> stats = StatsReading(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "0.14.0")
     >>> after_stats = dc.replace(
     ...     stats, compile_requests=1, cache_hits=1, requests_executed=1

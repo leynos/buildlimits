@@ -18,7 +18,7 @@ from outcome_recorder_test_helpers import (
     cache_key,
     clear_gate_event,
     complete_query,
-    stats_text,
+    stats_reading,
     stored_record,
 )
 
@@ -51,7 +51,7 @@ def _window_output(
     launches: tuple[tuple[str, dt.datetime], ...],
     generation: str | None,
     observed_at: dt.datetime | None,
-    stats: str | tuple[int, int, int],
+    stats: tuple[int, int, int],
 ) -> tuple[OutcomeRecord, ...]:
     """Drive one accepted window through the real reducer and return its rows.
 
@@ -65,8 +65,8 @@ def _window_output(
     observed_at : datetime | None
         The moment the port returned the reading, or None when the caller
         supplied no wall clock.
-    stats : str | tuple[int, int, int]
-        The statistics text, or the triple ``(requests, executed, hits)``.
+    stats : tuple[int, int, int]
+        The triple ``(requests, executed, hits)``.
 
     Returns
     -------
@@ -74,16 +74,12 @@ def _window_output(
         Every attributed outcome row the reading produced.
     """
     recorder = __import__("buildlimits.outcome_recorder", fromlist=["advance"])
-    text = (
-        stats
-        if isinstance(stats, str)
-        else stats_text(
-            compile_requests=stats[0],
-            requests_executed=stats[1],
-            cache_hits=stats[2],
-            compilations=stats[1] - stats[2],
-            cache_misses=stats[1] - stats[2],
-        )
+    reading = stats_reading(
+        compile_requests=stats[0],
+        requests_executed=stats[1],
+        cache_hits=stats[2],
+        compilations=stats[1] - stats[2],
+        cache_misses=stats[1] - stats[2],
     )
     state = baseline_state(recorder)
     for group_id, completion in launches:
@@ -103,7 +99,9 @@ def _window_output(
             Ended(group_id=group_id, is_clean=True, now=1.25, observed_at=completion),
         )
     state, _ = begin_query(state, recorder, clear_gate_event(recorder, 1.5))
-    _state, output = complete_query(state, recorder, text, 1.6, observed_at=observed_at)
+    _state, output = complete_query(
+        state, recorder, reading, 1.6, observed_at=observed_at
+    )
     return tuple(row for row in output.records if isinstance(row, OutcomeRecord))
 
 

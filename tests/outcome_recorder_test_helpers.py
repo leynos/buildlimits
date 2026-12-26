@@ -13,7 +13,6 @@ from outcome_test_helpers import (
     launch_payload,
     outcome_module,
     stats_reading,
-    stats_text,
 )
 
 __all__ = (
@@ -33,7 +32,6 @@ __all__ = (
     "recorder_ticket",
     "state_with_window",
     "stats_reading",
-    "stats_text",
     "stored_record",
 )
 
@@ -42,6 +40,7 @@ from buildlimits.outcome_record_format import OutcomeRecord
 if typ.TYPE_CHECKING:
     from types import ModuleType
 
+    from buildlimits.outcome_ports import StatsReading
     from buildlimits.outcome_record_format import StoreRecord
 
 
@@ -319,7 +318,7 @@ def begin_fresh_recorder_query() -> tuple[ModuleType, object, _Outputs]:
 def complete_query(  # ruff: ignore[too-many-parameters]  # one argument per reading value; this helper is the packet's own contract; pylint: disable=too-many-arguments
     state: object,
     recorder: ModuleType,
-    text: str,
+    reading: StatsReading,
     now: float,
     *,
     observed_at: dt.datetime | None = OBSERVED_AT,
@@ -337,15 +336,14 @@ def complete_query(  # ruff: ignore[too-many-parameters]  # one argument per rea
 
     Examples
     --------
-    ``complete_query(querying, recorder, stats_text(), 1.0)`` returns the
+    ``complete_query(querying, recorder, stats_reading(), 1.0)`` returns the
     accepted baseline and its reading output.
     """
-    ports = outcome_module("outcome_ports")
     return recorder.advance(
         state,
         recorder.PollResult(
             now=now,
-            result=ports.StatisticsText(text),
+            result=reading,
             after_generation=GENERATION,
             observed_at=observed_at,
         ),

@@ -9,7 +9,7 @@ from buildlimits.outcome_ports import (
     Pending,
     ServerProcessPort,
     StatisticsPort,
-    StatisticsText,
+    StatsReading,
 )
 from buildlimits.outcome_recorder import OUTCOME_QUERY_SECONDS, advance
 from buildlimits.outcome_recorder_effects import _join_outputs
@@ -133,9 +133,7 @@ class OutcomeRecorder:
         # The port has answered, so this is the moment a terminal result's
         # labels or refusals became known.
         observed_at = self._observed_at()
-        after = (
-            self._server.generation() if isinstance(result, StatisticsText) else None
-        )
+        after = self._server.generation() if isinstance(result, StatsReading) else None
         return self.advance(
             PollResult(
                 now=now,

@@ -15,18 +15,16 @@ from types import ModuleType
 
 from outcome_reading_test_helpers import outcome_rows
 from outcome_recorder_test_helpers import (
-    WindowSetup,
-    begin_query,
-    state_with_window,
-)
-from outcome_test_helpers import (
     GENERATION,
     OBSERVED_AT,
+    WindowSetup,
+    begin_query,
     cache_key,
     clear_gate_event,
     launch_payload,
     outcome_module,
-    stats_text,
+    state_with_window,
+    stats_reading,
 )
 
 from buildlimits import outcome_key
@@ -91,18 +89,13 @@ def _polled(
     list[OutcomeRecord]
         The reading's keyed outcome rows, with its window summary excluded.
     """
-    ports = outcome_module("outcome_ports")
     count = reading.count
     _state, output = recorder.advance(
         state,
         recorder.PollResult(
             now=2.0,
-            result=ports.StatisticsText(
-                stats_text(
-                    compile_requests=count,
-                    requests_executed=count,
-                    cache_hits=count,
-                )
+            result=stats_reading(
+                compile_requests=count, requests_executed=count, cache_hits=count
             ),
             after_generation=reading.after,
             after_generation_digest=reading.digest,

@@ -26,11 +26,19 @@ are complete in the [ExecPlan](../execplans/cache-hit-prediction.md);
 quiet-host latency acceptance and the owner's G1 decision remain outstanding.
 An abstraction change must neither discard that evidence nor release EP-M9.
 
-The existing `StatisticsPort` returns sccache statistics text and
-`ServerProcessPort` identifies and samples its server. These are useful test
-seams, but are not backend-neutral observation contracts: the recorder parses
-sccache 0.14.0 counters and applies sccache generation and attribution rules.
-The existing `OutcomeStorePort` already isolates asynchronous persistence.
+The original `StatisticsPort` returned sccache statistics text. The
+[normalized port](../developers-guide.md#72-cache-observation-ports) now
+returns validated cumulative counters or a bounded result. The adapter owns
+version selection and decoding. The recorder retains generation checks and
+window attribution. `ServerProcessPort` identifies and samples the server, and
+`OutcomeStorePort` isolates asynchronous persistence.
+
+The [kache observer in PR #120](https://github.com/leynos/buildlimits/pull/120)
+uses request evidence alone. When integrating it, select that path before
+constructing the counter observer in `supervisor_outcome_setup`. Leave the
+counter window closed. Ambiguous, missing and unmapped events must retain their
+distinct refusal reasons, as tracked in
+[issue #122](https://github.com/leynos/buildlimits/issues/122).
 
 Draft [PR #43](https://github.com/leynos/buildlimits/pull/43), inspected at head
 `2a074c52c70ebfd0171d96ef9262a84ea28358d3`, introduces `CacheBackend` for
