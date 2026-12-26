@@ -76,7 +76,7 @@ def deliver(supervisor: Supervisor, token: bytes) -> None:
     """Sample permission before dequeueing, preserving ownership on failure."""
     try:
         permitted = ServerWatch.cache_allowed(supervisor.server)
-    except OSError, RuntimeError:
+    except Exception:  # ruff: ignore[catch-exception-or-base-exception] - any observer failure closes admission.
         supervisor._unhealthy("cache permission observation failed")
         permitted = False
     supervisor._apply(

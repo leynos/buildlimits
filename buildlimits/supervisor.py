@@ -361,11 +361,7 @@ class Supervisor:
     def _apply(self, effects: list[Effect]) -> None:
         """Carry out admission effects in order."""
         if effects:
-            # Admission already applied the transition and ``Launch`` blocks
-            # in the scope call, so fold the new depth before the handlers run.
-            now = self.clock()
-            supervisor_observability.sample(self, now)
-            supervisor_observability.publish_due(self, now)
+            supervisor_observability.before_effects(self)
         for effect in effects:
             self._effect_handlers[type(effect)](effect)
 
