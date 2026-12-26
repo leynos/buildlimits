@@ -10,10 +10,12 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits import cache_recovery, drain_status, recovery_starvation
+from buildlimits.groups import Groups
 from buildlimits.server_watch import ServerWatch
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import selectors
 
     from buildlimits import config
     from buildlimits.admission import Admission
@@ -125,3 +127,16 @@ def watch_and_recovery(
     )
     holder.append(recovery)
     return watch, recovery
+
+
+def compiler_groups(wiring: Wiring, selector: selectors.BaseSelector) -> Groups:
+    """Bind Linux placement and drain to the supervisor's single selector.
+
+    Returns
+    -------
+    Groups
+        Resource owner sharing the watch's manager, clock and cache backend.
+    """
+    return Groups(
+        wiring.settings, wiring.manager, selector, wiring.clock, wiring.backend
+    )

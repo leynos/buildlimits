@@ -242,7 +242,8 @@ repository's quality gates. See RFC 0001 §6, H2 and W4.
 - [ ] 1.5.2. Add the pull-request and nightly CI jobs.
   - Requires 1.5.1.
   - Run on pull requests that touch `models/` or the update-policy modules
-    (`admission`, `admission_state`, `effects`, `groups`, `group_drain`,
+    (`admission`, `admission_state`, `effects`, `groups`, `group_control`,
+    `group_drain`, `group_scope`,
     `server_watch`, `sccache`, `cache_recovery`, `recovery_starvation`,
     `recovery_barrier`, `supervisor_polling`), and nightly with larger bounds.
   - Success: the jobs finish within the budgets 1.2.6 settled.

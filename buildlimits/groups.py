@@ -19,6 +19,8 @@ from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
 from buildlimits.group_compose import compose_launch
+from buildlimits.group_scope import Running as Running
+from buildlimits.group_scope import Scopes
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 from buildlimits.oom_rank import OomRanker, warning_ranker
@@ -39,34 +41,6 @@ if typ.TYPE_CHECKING:
     from buildlimits.systemd import UserManager
 
 SCOPE_MOVE_TIMEOUT = 5.0
-
-
-@dc.dataclass(slots=True)
-class Running:
-    """The operating-system side of an admitted group.
-
-    Attributes
-    ----------
-    group_id : str
-        The admission group identifier.
-    request_id : int
-        The request it serves.
-    scope_dir : Path
-        The scope's control-group directory.
-    child : launch.HeldChild
-        The launch child, later the group's leader.
-    kill_at : float | None
-        When to escalate a termination to ``SIGKILL``.
-    exec_error : str | None
-        Bounded setup diagnostic retained when a held launch is abandoned.
-    """
-
-    group_id: str
-    request_id: int
-    scope_dir: Path
-    child: launch.HeldChild
-    kill_at: float | None = None
-    exec_error: str | None = None
 
 
 @dc.dataclass(slots=True)
@@ -293,7 +267,26 @@ class Groups:
         group_id : str
             The group to terminate.
         """
-        group_drain.terminate(self, group_id)
+        running = self.running.get(group_id)
+        if running is not None:
+            group_drain.terminate(
+                Scopes(self.running, self.drain_metrics),
+                running,
+                self.clock(),
+                self.settings.cancel_grace_seconds,
+            )
+
+    def retry_termination(self, group_id: str) -> None:
+        """Recover a missed termination without resetting a live deadline."""
+        running = self.running.get(group_id)
+        if running is not None and running.kill_at is None:
+            self.terminate(group_id)
+
+    def close_children(self) -> None:
+        """On shutdown try every child even when one close fails."""
+        with contextlib.ExitStack() as release:
+            for running in self.running.values():
+                release.callback(running.child.close)
 
     def advance(self, draining: cabc.Container[str]) -> list[str]:
         """Escalate overdue terminations and find emptied draining scopes.
@@ -308,7 +301,12 @@ class Groups:
         list[str]
             Draining groups whose scopes have no processes left.
         """
-        return group_drain.advance(self, draining)
+        return group_drain.advance(
+            Scopes(self.running, self.drain_metrics),
+            self.running.values(),
+            draining,
+            self.clock(),
+        )
 
     def remove(self, group_id: str) -> None:
         """Forget an emptied group and close what its launch child left.
