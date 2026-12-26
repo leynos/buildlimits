@@ -196,7 +196,9 @@ class TokenPool:
             stat = self.path.stat()
         except OSError:
             return False
-        return (stat.st_dev, stat.st_ino, stat.st_rdev) == self.identity
+        identity = (stat.st_dev, stat.st_ino, stat.st_rdev)
+        with self._lifecycle:
+            return not self._is_closing and identity == self.identity
 
     def _read_forever(self) -> None:
         """Serve token requests until the pool fails or is closed."""

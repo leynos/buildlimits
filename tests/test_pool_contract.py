@@ -9,7 +9,7 @@ import pytest
 from test_local_pool import _grant
 
 from buildlimits.admission import Admission
-from buildlimits.effects import Launch, ReturnToken
+from buildlimits.effects import Launch, RequestToken, ReturnToken, Shutdown
 from buildlimits.local_pool import LocalPool
 from buildlimits.pool import TokenPool
 
@@ -39,12 +39,25 @@ def pool(request: pytest.FixtureRequest, tmp_path: Path) -> cabc.Iterator[PoolPo
         yield selected
 
 
+def _request_grant(pool: PoolPort) -> Admission:
+    """Start a read only after the admission ledger asks for capacity.
+
+    Returns
+    -------
+    Admission
+        A ledger with a single outstanding token request.
+    """
+    admission = Admission()
+    effects = admission.submit(1)
+    assert RequestToken() in effects, "a queued launch needs a grant"
+    pool.request()
+    return admission
+
+
 @pytest.mark.parametrize("ending", ["failed_launch", "cancelled_before_delivery"])
 def test_grant_reuse_after_unlaunched_request(pool: PoolPort, ending: str) -> None:
     """Every unlaunched grant becomes available to the next independent request."""
-    admission = Admission()
-    admission.submit(1)
-    pool.request()
+    admission = _request_grant(pool)
     if ending == "cancelled_before_delivery":
         admission.cancel(1)
     grant = _grant(pool)
@@ -80,3 +93,27 @@ def test_local_pool_refuses_empty_capacity(slots: int) -> None:
     """Invalid capacity fails at construction before any pool is ready."""
     with pytest.raises(ValueError, match="positive"):
         LocalPool(slots)
+
+
+@pytest.mark.parametrize("ending", ["shutdown", "health_failure"])
+def test_held_grant_drains_before_backend_closes(pool: PoolPort, ending: str) -> None:
+    """Both pools retain work until verified emptiness authorizes its return."""
+    admission = _request_grant(pool)
+    grant = _grant(pool)
+    admission.token_arrived(grant)
+    effects = (
+        admission.begin_closing() if ending == "shutdown" else admission.health_failed()
+    )
+    assert not any(isinstance(effect, ReturnToken) for effect in effects), (
+        "neither shutdown nor fault can return an occupied grant"
+    )
+    assert pool.is_same_device(), "the owned budget stays ready during drain"
+    effects = admission.group_emptied("g1")
+    returns = [effect.token for effect in effects if isinstance(effect, ReturnToken)]
+    assert returns == [grant], "verified emptiness returns exactly its owned grant"
+    pool.give_back(grant)
+    assert Shutdown() in effects, "the drained supervisor can now exit"
+    assert not admission.groups, "shutdown has no remaining group ownership"
+    pool.close()
+    assert not pool.is_same_device(), "a closed backend cannot report readiness"
+    pool.close()
