@@ -81,11 +81,11 @@ before export. All integers use unsigned decimal notation except identifiers.
 
 Add optional `PARENT_SPAN_ID` within the same trace and at most one external
 link per span. A link requires all three of `LINK_ID`, `LINK_SPAN_ID` (same
-formats as the target) and `LINK_KIND` (`response`, `pool` or `blocked`). Omit
-absent fields. Never include requester identifiers, arguments, environment
-values, paths, command output, raw errors, process identifiers, unit names,
-cache keys, arbitrary attributes or payloads. Use a constant journal message.
-Ignore ambient trace context and baggage.
+formats as the target) and `LINK_KIND` (`response`, `pool`, `held`, `retained`
+or `blocked`). Omit absent fields. Never include requester identifiers,
+arguments, environment values, paths, command output, raw errors, process
+identifiers, unit names, cache keys, arbitrary attributes or payloads. Use a
+constant journal message. Ignore ambient trace context and baggage.
 
 ### Join rules
 
@@ -112,32 +112,51 @@ Ignore ambient trace context and baggage.
    to the pool port, and end it when the reader thread's result or failure is
    received by the supervisor. Carry the pair in the read result across that
    thread boundary with the observation. Do not start spans inside the reader
-   thread. When the result lets admission select a request, emit a zero-duration
-   `admission_selection` child linked by `pool`; when it leaves a request
-   waiting, emit an `admission_wait` child linked by `pool`. A request that
-   remains queued across reads ends its current wait at each read result and
-   starts a new wait only if the next result still leaves it waiting. A shared
-   reading keeps one identity for all consumers of that result.
-4. Start a `cache_recovery` root when a recovery transaction opens, before its
-   first effect. End on completion, failure, exhaustion or interruption. Use
-   children `service_stop`, `accounting` and `service_start` around the
+   thread. When a request is submitted while a pool read is outstanding, start
+   its `admission_wait` at submission and link it to that read. This is the
+   observed beginning of its wait for that token attempt. If a read is already
+   complete, the wait starts when the next read is submitted for queued work.
+   End the wait at selection, cancellation, refusal or disconnect. A request
+   that remains queued across reads ends its current wait at each read result
+   and starts another when the next read is submitted. Emit a zero-duration
+   `admission_selection` child linked by `pool` when a result selects a
+   request. A shared read keeps one identity for every consumer of that result.
+   Keep only bounded trace-side state for requests observed at submission or
+   selection. Never scan the admission queue solely to create or finish spans.
+4. Start a `cache_recovery` root before the transaction's first effect,
+   including the manual path's cache hold. Root lifetime follows the open
+   transaction and ends only when it is retired or interrupted. A failed action
+   does not end the root when recovery retries. Exhaustion is an event at the
+   failure limit, not a terminal state if the stop phase continues retrying.
+   Use children `service_stop`, `accounting` and `service_start` around the
    corresponding effects, ending on observed result or timeout. Dispatch alone
    leaves the outcome unknown. These spans measure the supervisor view of
    managed sccache and pool operations. Never instrument third-party internals
    or forward context into a compiler or service environment.
-5. Cache recovery currently holds cache composition while admission can still
-   select a request when a token arrives. Therefore an active recovery alone
-   does not prove that a queued request waited for a recovery barrier. Emit a
-   `blocked` link only if the recovery core supplies an explicit state
-   transition proving that the barrier prevented that request's selection. This
-   ADR does not define such a transition, request-level attribution, or an
-   observable retained-token-to-request link. Until that evidence exists, omit
-   `blocked` links and describe the relationship as unobserved. Do not infer it
-   from overlapping spans or timestamps. If a future design adds the
-   transition, start an `admission_wait` child at that transition and end it at
-   unblock, cancellation, refusal or attempt change. Split at a change of
-   cause, record only the first wait per cause and attempt, and never scan the
-   queue just for tracing.
+5. Observe the actual cache decision in `Admission.token_arrived`. When an
+   otherwise cacheable launch goes direct because the open transaction owns the
+   cache hold, emit an instantaneous `cache_bypass` child of the selected
+   admission with a `held` link to that transaction. Use the existing decision
+   result and hold owner, never a second policy call. If the owner is unknown
+   or another condition already excluded caching, omit the link.
+6. Retain the admission pair alongside the sampled group in a bounded observer
+   table until retirement or window expiry. The drain poll runs before the
+   recovery tick and alone releases drained tokens. Emit an independent
+   `group_release` root with a `retained` link to the original admission. If a
+   recovery is open at that poll, add a `recovery_observation` child with an
+   `observed` link to it. This records the state at release without attributing
+   the release to recovery. Require the same group object and confirmed removal
+   in `release_drained`. Ignore stale groups. Never identify a later recipient
+   by token byte. A shared pool can transfer capacity to another process. Drop
+   entries beyond 64 groups and omit links for missing entries. The table must
+   never keep a retired group alive.
+7. A cache hold does not suspend selection. Reserve `blocked` for a transition
+   that explicitly defers selection of a particular request for recovery. Start
+   an `admission_wait` child linked to the responsible recovery on that
+   transition and end it at unblock, cancellation, refusal or attempt change.
+   The current scheduler has no such transition and emits no such link.
+   Likewise, a retry without a response cannot be attributed to recovery.
+   Record the adapter attempt without guessing why the peer disappeared.
 
 For example, two attempts under one adapter root can link to separate admission
 roots. If only the first waited for a pool read, its wait links to that read. A
@@ -184,9 +203,10 @@ compiler results never consult trace state.
 
 The existing metric owners still count every qualifying transition.
 `recovery_attempts` counts failed recovery actions, not transaction openings.
-`recovery_failures` counts failed attempts, `recovery_exhaustions` counts
-exhausted recovery, and `recovery_completions` counts completed recovery. These
-counters are not a span count and a clean transaction can open without
+`recovery_failures` counts transactions retired with a fault, not each failed
+action. `recovery_exhaustions` records reaching the failure limit, and
+`recovery_completions` counts retired transactions, including faulted endings.
+These counters are not a span count, and a clean transaction can open without
 incrementing `recovery_attempts`. Keep `recovery_stale_openings` and
 `recovery_roots_deadline_stops` independent as well. Traces can explain an
 example. Never derive totals from spans, add identifiers to metrics or feed
@@ -194,19 +214,27 @@ traces to `build-limits-metrics`.
 
 ## Goals and non-goals
 
-Explain individual waits without changing scheduling. Fleet aggregation,
+Explain observed waits, bypasses and releases without changing scheduling. A
+retained grant and a pending read establish concurrent demand, but cannot
+identify which requester would have received that capacity. Fleet aggregation,
 durable audit history and exact reconstruction after crashes are out of scope.
 
 ## Migration plan
 
 1. Add reader and protocol compatibility tests before enabling any producer.
    Verify old peers, malformed extensions and missing responses.
-2. Exercise two blocked requests sharing one recovery and a retry across a
-   restart. Check the actual edges and absence of injected payloads.
+2. Exercise two queued requests during one recovery and a retry across a
+   restart. Select one cacheable request during the hold and one after it. Only
+   the former links to recovery by `held`. Verify `retained` links to the
+   releasing group’s original admission, separate pool links, no `blocked` link
+   and no inferred cause for a disconnected retry.
 3. With the window enabled, saturate each bound and inject SDK, socket and
    journal failures, including recursive callbacks. Compare command results,
    token ownership and metric counts with tracing disabled. Disable the window
    to roll back without migrating data.
+4. Update df12-ansible ADR 0013 to link this successor. The cross-repository
+   backlink remains an integration task because this change is limited to
+   Buildlimits.
 
 ## Known risks and limitations
 
