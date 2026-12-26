@@ -21,6 +21,7 @@ from buildlimits.cache_backend import (
     CacheError,
     LiveCacheWorkError,
     StoppedPopulatedCacheError,
+    require_empty,
 )
 
 if typ.TYPE_CHECKING:
@@ -86,7 +87,7 @@ def account(machine: AccountingPort, now: float) -> None:
     if server_drain != 0:
         return
     try:
-        machine.control.accounted_drain()
+        require_empty(machine.control)
     except (LiveCacheWorkError, StoppedPopulatedCacheError) as error:
         # The service is live or still emptying: an ordinary wait, not a
         # failed read, so it neither spends an attempt nor delays the poll.

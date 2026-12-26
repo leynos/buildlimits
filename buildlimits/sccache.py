@@ -71,6 +71,8 @@ class ManagedSccache:
         The client that composes a cached group. It is the configured
         command, which may be an absolute path or a name resolved on the
         build's ``PATH``.
+    restart_barrier : Path or None
+        Marker the managed unit must check before any start.
     root_counter : RootCounter or None
         Counts the child trees rooted at the server's own processes. ``None``
         reads :func:`buildlimits.proc_trees.count_children` at call time, so a
@@ -83,6 +85,7 @@ class ManagedSccache:
     manager: UserManager = dc.field(default_factory=UserManager)
     executable: str = "sccache"
     root_counter: RootCounter | None = dc.field(default=None, kw_only=True)
+    restart_barrier: Path | None = dc.field(default=None, kw_only=True)
     name: str = dc.field(init=False, default="sccache")
     enabled: bool = dc.field(init=False, default=True)
     in_scope_work: bool = dc.field(init=False, default=False)

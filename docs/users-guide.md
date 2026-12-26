@@ -1915,7 +1915,7 @@ drain fault kind: live_work
 drain check failed; tokens retained: retained detached work: 2 visible
 compiler root(s) in the live sccache server, beyond the 1 cached group(s)
 that may own them
-fallback recovery action: Automatic recovery of the managed sccache service is
+fallback recovery action: Automatic recovery of the managed cache service is
 pending and needs no operator action yet. As a fallback only, if it does not
 start or complete, run build-limits-recover to stop the service under the
 admission barrier, verify it is stopped and empty, and release the retained
@@ -2029,10 +2029,10 @@ stopping the cache would interrupt them; until then the transaction reports
 `cache recovery stopping` with the reason as its last fault. Groups composed
 without the cache do not hold the stop, and every request admitted while a
 transaction runs is composed that way, so a busy queue cannot hold it off. The
-command refuses outright only while the user manager's transport is faulted,
-because a service whose state cannot be read must not be stopped. A supervisor
-in `direct` cache mode manages no cache, and one in `kache` mode manages no
-service, so both answer with `no-cache-recovery`; see
+command refuses outright while the cache state is unreadable, because a service
+whose state cannot be read must not be stopped. A supervisor in `direct` cache
+mode manages no cache, and one in `kache` mode manages no service, so both
+answer with `no-cache-recovery`; see
 [Choose a cache backend](#choose-a-cache-backend).
 
 `--wait` polls the status document every 2 seconds for up to `--wait-timeout`
@@ -2127,7 +2127,7 @@ answer to only one of them:
 | ------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `live_work`         | Live server work beyond the cached groups that could own it, or a live count that could not be read | Under `starved`, wait: tokens return as attribution covers the visible work with other cached groups, and the countdown opens the fallback stop. If the count is unreadable and no countdown appears, run `build-limits-recover` |
 | `stopped_populated` | The cache is stopped but its control group still holds work                                         | Inspect the surviving processes and wait for them to exit; tokens stay held until then                                                                                                                                           |
-| `manager`           | The cache's state could not be read at all                                                          | Restore the systemd user-manager transport. Do not stop or restart the cache                                                                                                                                                     |
+| `manager`           | The cache's state could not be read at all                                                          | Restore access to the cache state. For managed sccache check the systemd user manager. Do not stop or restart the cache                                                                                                          |
 
 _Table 7: Drain fault kinds and their remedies._
 
