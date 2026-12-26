@@ -3,7 +3,7 @@
 ## Preamble
 
 - **RFC number:** 0004
-- **Status:** Proposed
+- **Status:** Jointly ratified subject to review and integration checks.
 - **Created:** 2026-12-26
 - **Scope:**
   [Buildlimits #138](https://github.com/leynos/buildlimits/issues/138) and
@@ -129,7 +129,7 @@ The private user-manager test in `tests/test_lease_custody_systemd.py` uses the
 and real lock probes. It checks ordinary completion, adapter death, supervisor
 death and a shared-cache cancellation alongside a strictly contained writer.
 The last case checks that a detached token returns while the strict writer
-remains protected. Joint ratification, combined cleaner qualification,
-custodian crash recovery and model fidelity review remain release gates. The
-launch acknowledgement adds a refusal path during placement without changing
-the pool or the model's token transitions.
+remains protected. Combined cleaner qualification, custodian crash recovery and
+model fidelity review remain release gates. The launch acknowledgement adds a
+refusal path during placement without changing the pool or the model's token
+transitions.

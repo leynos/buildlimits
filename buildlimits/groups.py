@@ -155,14 +155,7 @@ class Groups:
         if self.slice_dir is None:
             msg = "groups cannot be placed before the supervisor has started"
             raise RuntimeError(msg)
-        entry.group_id = group_id
-        # The launch handler marks the admission decision first. A direct caller
-        # that did not is stamped here, before the fork; a marked entry is never
-        # re-stamped, since a later read would describe placement.
-        if entry.admitted is None:
-            entry.admitted = self.clock()
-        if entry.admitted_at is None:
-            entry.admitted_at = self.wall_clock()
+        entry.stamp_placement(group_id, self.clock, self.wall_clock)
         command = compose_launch(self.labels, self.backend, entry, cached=cached)
         entry.is_request_labelled = command.is_labelled
         spec = self.launch_spec(entry, command)

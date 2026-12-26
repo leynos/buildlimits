@@ -250,7 +250,18 @@ def _checked(request: CompileRequest) -> CompileRequest:
         msg = "lease custody requires a direct compiler"
         raise ProtocolError(msg)
     targets = request.fd_targets
-    if len(set(targets)) != len(targets) or min(targets, default=0) < 0:
+    if not _valid_descriptor_targets(targets):
         msg = "descriptor targets must be distinct and non-negative"
         raise ProtocolError(msg)
     return request
+
+
+def _valid_descriptor_targets(targets: tuple[int, ...]) -> bool:
+    """Check descriptor target uniqueness and the supported numeric range.
+
+    Returns
+    -------
+    bool
+        Whether every target is distinct and non-negative.
+    """
+    return len(set(targets)) == len(targets) and min(targets, default=0) >= 0

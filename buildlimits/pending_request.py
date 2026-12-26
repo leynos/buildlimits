@@ -10,11 +10,11 @@ import typing as typ
 from buildlimits.priority_class import PriorityClass, classify
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import datetime as dt
     import socket
 
-    from buildlimits import attributes
-    from buildlimits.protocol import CompileRequest
+    from buildlimits import attributes, protocol
 
 
 @dc.dataclass(slots=True)
@@ -27,7 +27,7 @@ class Pending:
         The admission identifier.
     conn : socket.socket | None
         The requester's connection, until it closes.
-    request : CompileRequest
+    request : protocol.CompileRequest
         What to run.
     fds : list[int]
         The requester's descriptors, until the launch child has them.
@@ -58,7 +58,7 @@ class Pending:
 
     request_id: int
     conn: socket.socket | None
-    request: CompileRequest
+    request: protocol.CompileRequest
     fds: list[int]
     plan: attributes.AttributePlan
     arrived: float
@@ -81,3 +81,18 @@ class Pending:
     def is_gating(self) -> bool:
         """Whether the request is a gating compile."""
         return self.priority_class is PriorityClass.GATING
+
+    def stamp_placement(
+        self,
+        group_id: str,
+        clock: cabc.Callable[[], float],
+        wall_clock: cabc.Callable[[], dt.datetime],
+    ) -> None:
+        """Record group identity and fill only missing admission timestamps."""
+        self.group_id = group_id
+        # Admission normally stamps these before placement. A direct caller may not,
+        # so complete the record before the child is forked and never restamp it.
+        if self.admitted is None:
+            self.admitted = clock()
+        if self.admitted_at is None:
+            self.admitted_at = wall_clock()

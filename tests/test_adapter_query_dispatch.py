@@ -6,7 +6,7 @@ from unittest import mock
 import pytest
 from rustc_query_support import cargo_probe
 
-from buildlimits import adapter, adapter_metrics
+from buildlimits import adapter, adapter_invocation, adapter_metrics
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -108,12 +108,12 @@ def test_admitted_scope_keeps_precedence_over_query_exemption(
     argv = ["rustc", "-vV"]
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: True)
     monkeypatch.setattr(
-        adapter,
+        adapter_invocation,
         "is_toolchain_query",
         pytest.fail,
     )
     monkeypatch.setattr(
-        adapter,
+        adapter_invocation,
         "AdapterMetrics",
         pytest.fail,
     )

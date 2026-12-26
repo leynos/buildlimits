@@ -21,7 +21,13 @@ from buildlimits.adapter_connection import Dialler as Dialler
 from buildlimits.adapter_connection import SupervisorClosedError
 from buildlimits.adapter_connection import connect as connect
 from buildlimits.adapter_connection import unix_socket as unix_socket
-from buildlimits.adapter_invocation import AdmissionAttempt, Invocation, Progress
+from buildlimits.adapter_invocation import (
+    AdmissionAttempt,
+    Invocation,
+    Progress,
+    dispatch_admitted,
+    dispatch_exempt_query,
+)
 from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
 from buildlimits.adapter_invocation import refusal as _refusal
@@ -52,7 +58,6 @@ from buildlimits.protocol import (
     encode_request,
     send_frame,
 )
-from buildlimits.rustc_query import is_toolchain_query
 from buildlimits.rustdoc import RustdocError, resolve_rustdoc
 from buildlimits.timing import SYSTEM_RETRY_WAIT, RetryWait
 from buildlimits.toolchain_env import toolchain_environment
@@ -322,15 +327,9 @@ def _main(
         cwd = str(Path.cwd())
         env = toolchain_environment(argv, os.environ, cwd)
         if in_admitted_scope(env):
-            if control is not None:
-                _stderr("build-limits: nested lease handoff refused")
-                return FAILURE_STATUS
-            os.execvpe(argv[0], argv, env)  # ruff: ignore[start-process-with-no-shell] - already admitted; become the compiler.
-        if exempt_queries and is_toolchain_query(argv, env, cwd):
-            heartbeat = Heartbeat(crate_label(argv), heartbeat_seconds(env))
-            AdapterMetrics(heartbeat.clock, heartbeat.phase_started).exempted()
-            compiler = compiler_argv(tuple(argv))
-            os.execvpe(compiler[0], compiler, env)  # ruff: ignore[start-process-with-no-shell] - query is proven not to compile; become rustc directly.
+            dispatch_admitted(argv, env, control)
+        if exempt_queries:
+            dispatch_exempt_query(argv, env, cwd)
         if cacheable:
             env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
         return run(Invocation(argv, cacheable and control is None, env, control))

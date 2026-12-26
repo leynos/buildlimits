@@ -5,12 +5,15 @@ import os
 import typing as typ
 
 from buildlimits.adapter_connection import AdapterError
+from buildlimits.adapter_metrics import AdapterMetrics
+from buildlimits.compiler_argv import compiler_argv
+from buildlimits.heartbeat import Heartbeat, crate_label, heartbeat_seconds
 from buildlimits.protocol import Refused
+from buildlimits.rustc_query import is_toolchain_query
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.adapter_metrics import AdapterMetrics
     from buildlimits.tracing import JournalTracer, _OtelSpan
 
 
@@ -195,3 +198,33 @@ def refusal(reply: Refused, progress: Progress) -> AdapterError:
             return BusyError(message)
         case _:
             return AdapterError(reply.message)
+
+
+def dispatch_admitted(
+    argv: list[str], env: dict[str, str], control: int | None
+) -> typ.Never:
+    """Replace the adapter with the nested compiler in its existing scope.
+
+    Raises
+    ------
+    AdapterError
+        If nested execution would bypass a strict lease offer.
+
+    Examples
+    --------
+    A nested rustc without a lease reuses its parent's admission.
+    """
+    if control is not None:
+        msg = "nested lease handoff refused"
+        raise AdapterError(msg)
+    os.execvpe(argv[0], argv, env)  # ruff: ignore[start-process-with-no-shell] - already admitted; become the compiler.
+
+
+def dispatch_exempt_query(argv: list[str], env: dict[str, str], cwd: str) -> None:
+    """Execute a verified toolchain query directly, outside admission."""
+    if not is_toolchain_query(argv, env, cwd):
+        return
+    heartbeat = Heartbeat(crate_label(argv), heartbeat_seconds(env))
+    AdapterMetrics(heartbeat.clock, heartbeat.phase_started).exempted()
+    compiler = compiler_argv(tuple(argv))
+    os.execvpe(compiler[0], compiler, env)  # ruff: ignore[start-process-with-no-shell] - query is proven not to compile; become rustc directly.
