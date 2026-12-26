@@ -1,0 +1,50 @@
+"""Apply the selected containment observer to the scopes still held."""
+
+import dataclasses as dc
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    from pathlib import Path
+
+    from buildlimits.groups import Groups
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ContainmentObserver:
+    """Observe uncovered processes without authorizing any token return.
+
+    Both callbacks share the selected adapter's observation state. Only
+    refresh may update the journal baseline.
+    """
+
+    observe: cabc.Callable[[Path | None, cabc.Iterable[Path]], tuple[int, ...]]
+    refresh: cabc.Callable[[Path | None, cabc.Iterable[Path]], None]
+
+
+def refresh_guard(groups: Groups) -> None:
+    """Read the slice again when this configuration is guarded.
+
+    Parameters
+    ----------
+    groups : Groups
+        The group registry holding the settings, the backend and the reading.
+    """
+    if groups.guard is not None:
+        groups.guard.refresh(groups.slice_dir, admitted_scopes(groups))
+
+
+def admitted_scopes(groups: Groups) -> list[Path]:
+    """List the scopes admission still holds, which the guard treats as covered.
+
+    Parameters
+    ----------
+    groups : Groups
+        The group registry.
+
+    Returns
+    -------
+    list[Path]
+        The scope directory of every group whose scope has not yet emptied.
+    """
+    return [running.scope_dir for running in groups.running.values()]

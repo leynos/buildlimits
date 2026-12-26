@@ -26,11 +26,10 @@ compiling directly.
 import contextlib
 import typing as typ
 
-from buildlimits.cache_modes import is_detached_mode
+from buildlimits.cache_backend import CacheError
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 from buildlimits.recovery_barrier import RecoveryBarrier
-from buildlimits.systemd import SystemdError
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -58,12 +57,12 @@ def new_barrier(marker: Path) -> RecoveryBarrier:
     return RecoveryBarrier(marker)
 
 
-def restart_fault(error: OSError | SystemdError, barrier: RecoveryBarrier) -> str:
+def restart_fault(error: OSError | CacheError, barrier: RecoveryBarrier) -> str:
     """Describe a refused restart, naming the barrier only for a barrier.
 
     Parameters
     ----------
-    error : OSError | SystemdError
+    error : OSError | CacheError
         The failure the restart step met.
     barrier : RecoveryBarrier
         The barrier whose removal failed, if that is what failed.
@@ -71,7 +70,7 @@ def restart_fault(error: OSError | SystemdError, barrier: RecoveryBarrier) -> st
     Returns
     -------
     str
-        The fault text for the status surface and journal. A ``SystemdError``
+        The fault text for the status surface and journal. A ``CacheError``
         carries the manager's own refusal of the start, so prefixing it with
         the barrier's path would attribute the fault to the wrong step.
     """
@@ -84,17 +83,13 @@ def restart_fault(error: OSError | SystemdError, barrier: RecoveryBarrier) -> st
 
 def reclaim_after_accounting(
     *,
-    cache_mode: str,
     barrier: RecoveryBarrier,
-    cache: DetachedCacheBackend,
+    cache: DetachedCacheBackend | None,
 ) -> None:
     """Restore the managed cache after an accounted start-up released its tokens.
 
     Parameters
     ----------
-    cache_mode : str
-        Only a detached mode owns the barrier and the managed server; any
-        other mode returns without touching either.
     barrier : RecoveryBarrier
         The restart barrier left by an interrupted transaction, if any.
     cache : DetachedCacheBackend
@@ -105,7 +100,7 @@ def reclaim_after_accounting(
     Every failure is logged and swallowed: accounting has already succeeded,
     so admission must not wait on a cache that is only slow to return.
     """
-    if not is_detached_mode(cache_mode):
+    if cache is None:
         return
     try:
         # Stat the path rather than asking ``Path.exists``: from Python 3.14
@@ -139,7 +134,7 @@ def reclaim_after_accounting(
             f"reclaimed an interrupted recovery; cannot clear {barrier.path}: {error}"
         )
         return
-    except SystemdError as error:
+    except CacheError as error:
         # The supervisor carries on compiling directly, so the operator who
         # sees no cache must be told why rather than left to guess.
         _report(f"reclaimed an interrupted recovery; cache start refused: {error}")

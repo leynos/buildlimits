@@ -4,13 +4,7 @@ This is the composition root for cache adapters, kept out of
 :mod:`buildlimits.supervisor` so that adding a backend is one table entry and
 one branch here rather than another layer in the event loop's own module.
 
-Two objects come out, because two callers need different things:
-
-- ``composition`` is what admission asks for argv, environment and capability.
-  It is the backend the mode names, or :class:`DirectCache` for ``direct``.
-- ``managed`` is the sccache adapter, always built. Only a detached mode acts
-  on it -- the drain, quiesce and recovery paths -- and those paths are
-  unreachable for an in-scope backend, so an unselected adapter is inert.
+Only the selected backend supplies optional control and observation ports.
 
 See ``docs/adrs/adr-0006-kache-cache-backend.md``.
 """
@@ -19,11 +13,14 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits.cache_backend import CacheBackend, DirectCache
+from buildlimits.cache_guard import ContainmentObserver
 from buildlimits.cache_modes import is_cache
 from buildlimits.kache import Kache
+from buildlimits.kache_guard import Strays
 from buildlimits.sccache import ManagedSccache
 
 if typ.TYPE_CHECKING:
+    from buildlimits.cache_backend import DetachedCacheBackend
     from buildlimits.config import SupervisorConfig
     from buildlimits.systemd import UserManager
 
@@ -36,14 +33,28 @@ class Backends:
     ----------
     composition : CacheBackend
         The backend that composes admitted compiler groups and answers health.
-    managed : ManagedSccache
-        The managed sccache adapter. It is built in every mode, because the
-        recovery machine is wired to it unconditionally, but it is only acted
-        on when the configured mode is detached.
+    managed : DetachedCacheBackend | None
+        Control and accounting for work that can outlive a group.
+    guard : ContainmentObserver | None
+        Optional observer for stray processes outside held scopes.
     """
 
     composition: CacheBackend
-    managed: ManagedSccache
+    managed: DetachedCacheBackend | None = None
+    guard: ContainmentObserver | None = None
+
+    def __post_init__(self) -> None:
+        """Validate control ownership.
+
+        Raises
+        ------
+        ValueError
+            When composition and detached accounting do not agree.
+        """
+        expected = None if self.composition.in_scope_work else self.composition
+        if self.managed is not expected:
+            msg = "detached work requires the selected backend's control port"
+            raise ValueError(msg)
 
 
 def select(settings: SupervisorConfig, manager: UserManager) -> Backends:
@@ -59,29 +70,32 @@ def select(settings: SupervisorConfig, manager: UserManager) -> Backends:
     Returns
     -------
     Backends
-        The composition backend and the managed sccache adapter.
+        The composition backend and its optional capabilities.
 
     Examples
     --------
     >>> from buildlimits.config import SupervisorConfig
     >>> settings = SupervisorConfig(cache_mode="direct")
     >>> built = select(settings, typ.cast("UserManager", object()))
-    >>> built.composition.name, built.managed.name
-    ('direct', 'sccache')
+    >>> built.composition.name, built.managed
+    ('direct', None)
     """
-    managed = ManagedSccache(
-        settings.sccache_unit,
-        settings.sccache_socket,
-        manager,
-        executable=settings.sccache_executable,
-    )
     if not is_cache(settings.cache_mode):
-        return Backends(DirectCache(), managed)
+        return Backends(DirectCache())
     if settings.cache_mode == "kache":
         kache = Kache(
             settings.kache_executable,
             socket_path=settings.kache_socket,
             cache_dir=settings.kache_cache_dir,
         )
-        return Backends(kache, managed)
+        strays = Strays()
+        return Backends(
+            kache, guard=ContainmentObserver(strays.observe, strays.refresh)
+        )
+    managed = ManagedSccache(
+        settings.sccache_unit,
+        settings.sccache_socket,
+        manager,
+        executable=settings.sccache_executable,
+    )
     return Backends(managed, managed)

@@ -137,7 +137,7 @@ class Case:
             The one-instant observation the trigger reads.
         """
         return StarvationReading(
-            cache_mode=self.cache_mode,
+            has_detached_work=self.cache_mode == "sccache",
             policy=self.policy,
             cooling=self.cooling,
             now=self.now,

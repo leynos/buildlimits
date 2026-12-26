@@ -19,7 +19,6 @@ if typ.TYPE_CHECKING:
     from buildlimits.admission import Admission
     from buildlimits.cache_backend import CacheBackend, DetachedCacheBackend
     from buildlimits.metrics import MetricsPort
-    from buildlimits.systemd import UserManager
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -30,15 +29,13 @@ class Wiring:
     ----------
     settings : config.SupervisorConfig
         The validated supervisor configuration.
-    manager : UserManager
-        The user manager port used to drive the cache unit.
     clock : Callable[[], float]
         Monotonic time, read per call by every late probe.
     admission : Admission
         Admission books; recovery reports its token counts here.
     metrics : MetricsPort
         Event metrics shared by the watch and recovery.
-    server : DetachedCacheBackend
+    server : DetachedCacheBackend | None
         The managed server the composition root built. The watch probes it and
         recovery drives its lifecycle, so both must see the same instance.
     backend : CacheBackend
@@ -48,11 +45,10 @@ class Wiring:
     """
 
     settings: config.SupervisorConfig
-    manager: UserManager
     clock: cabc.Callable[[], float]
     admission: Admission
     metrics: MetricsPort
-    server: DetachedCacheBackend
+    server: DetachedCacheBackend | None
     backend: CacheBackend
 
 
@@ -72,7 +68,7 @@ def watch_and_recovery(
 
     Examples
     --------
-    ``watch_and_recovery(Wiring(settings, manager, clock, admission, metrics,
+    ``watch_and_recovery(Wiring(settings, clock, admission, metrics,
     server, backend))`` returns a watch whose ``automatic_recovery_pending``
     reads the recovery machine built in the same call.
     """
@@ -117,7 +113,6 @@ def watch_and_recovery(
         fault_kind=lambda: watch.drain_fault_kind,
         zero_visible_roots=lambda: drain_status.zero_visible_roots(watch.drain),
         roots_are_visible=lambda: drain_status.roots_are_visible(watch.drain),
-        cache_mode=settings.cache_mode,
         metrics=wiring.metrics,
         hold_cache=watch.hold_cache,
         release_cache=watch.release_cache,

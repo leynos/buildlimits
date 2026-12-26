@@ -15,6 +15,7 @@ agree.
 
 import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -58,25 +59,23 @@ def test_the_configured_client_is_the_one_composed(
     assert argv[1:] == ("/t/rustc", "-vV"), "only the client prefixes the compiler"
 
 
-def test_direct_mode_selects_no_cache_and_still_builds_the_managed_adapter() -> None:
-    """A mode without a cache composes nothing and leaves recovery inert."""
-    built = cache_backends.select(SupervisorConfig(cache_mode="direct"), MANAGER)
-
-    assert built.composition.name == "direct", "direct mode composes no cache"
-    assert built.managed.name == "sccache", (
-        "the managed adapter is built in every mode so recovery can be wired"
+@pytest.mark.parametrize("mode", ["direct", "kache"])
+def test_scoped_modes_do_not_construct_detached_control(
+    mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unused detached services must not even be constructed."""
+    unexpected = mock.Mock(side_effect=AssertionError("unexpected detached service"))
+    monkeypatch.setattr(cache_backends, "ManagedSccache", unexpected)
+    built = cache_backends.select(SupervisorConfig(cache_mode=mode), MANAGER)
+    assert built.managed is None, "in-scope work needs no control"
+    assert (built.guard is not None) == (mode == "kache"), (
+        "only kache needs the observer"
     )
 
 
 @pytest.mark.parametrize("mode", sorted(MODES))
 def test_the_mode_table_and_the_selected_adapter_agree(mode: str) -> None:
-    """The two statements of each mode's capability cannot drift apart.
-
-    ``MODES`` answers recovery, server-watch and status; the adapter answers
-    the supervisor. A disagreement would let the supervisor hold a token under
-    one rule while the machinery that decides when it comes back applied the
-    opposite one, so every row is compared against the adapter it selects.
-    """
+    """Display facts must agree with the selected runtime capabilities."""
     settings = SupervisorConfig(cache_mode=mode)
     if mode == "kache":
         settings = SupervisorConfig(
@@ -85,6 +84,7 @@ def test_the_mode_table_and_the_selected_adapter_agree(mode: str) -> None:
     composition = cache_backends.select(settings, MANAGER).composition
     expected = MODES[mode]
 
+    assert composition.enabled is expected.cached, "mode and cache capability disagree"
     assert composition.in_scope_work is expected.in_scope_work, (
         f"{mode}: MODES and the selected adapter disagree on in_scope_work"
     )

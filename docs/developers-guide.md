@@ -841,22 +841,26 @@ the root forgets to pass is invisible there; `tests/test_cache_backends.py`
 exists to catch exactly that, by driving `select` with a non-default setting
 and asking the adapter what it would actually run.
 
-Two readers hold a mode string rather than a backend, because the value they
-judge crossed a boundary before an adapter was built: `ServerWatch` keeps
-`cache_mode` beside its `backend`, and the recovery modules (`recovery_reclaim`,
-`recovery_outlook`, `recovery_starvation`) take one as an argument. They ask
-`buildlimits.cache_modes.is_detached_mode` instead, which is the `ModeFacts`
-row projected by the same table `select` reads, so the two answers cannot
-disagree - but a new conditional added here must decide deliberately which form
-it is given.
+[ADR 025](adrs/adr-0025-selected-cache-capabilities.md) defines selection.
+`Backends` checks that the same object supplies composition and control when
+work can outlive a scope. An in-scope deployment has no control port.
+`ServerWatch` retains the configured name for messages. The selected backend's
+`enabled` flag determines whether to probe it and whether a fallback notice is
+relevant.
+
+When integrating the architecture inventory from #163, classify
+`buildlimits.cache_guard` as application code. Remove the `server_watch`
+exception from the concrete import check once it imports
+`StartupAccountingError` from `cache_backend` and has no dependency on
+`sccache`. The capability tests enforce that boundary independently.
 
 `CacheBackend` is what admission needs: `compose(argv, env)` returns the
 composed vector and environment, `is_reachable()` answers health,
 `fallback_notice()` words the line an uncached build sees, `name` provides the
 journal and status wording, and `in_scope_work` states the capability.
 `DetachedCacheBackend` adds the lifecycle only a detached backend has:
-`accounted_drain`, `drain_observation`, `stop`, `start` and the `unit` a
-refused control verb must name. `drain_observation` returns a
+`accounted_drain`, `drain_observation`, `stop` and `start`. The adapter
+translates control refusals into `CacheError`. `drain_observation` returns a
 `DrainObservation`: a live service's visible compiler trees, or the verified
 stopped-and-empty proof. `accounted_drain` keeps the stricter startup and
 recovery meaning and refuses a live service. `DirectCache` implements the first
@@ -912,12 +916,11 @@ propagates.
 `in_scope_work` is the capability the object-holding paths read. `Supervisor`
 projects it once into `Admission(cache_detached=...)`, and the `SERVER_DRAIN`
 state it gates is likewise read from that value rather than from a mode string,
-so a backend that cannot leave work behind cannot reach it.
-`kache_guard.guarded` reads the same capability to decide whether the
-compilers' slice needs reading for stray cache processes. The start-up quiesce,
-`drain_orphans` and the recovery transaction have only a mode string at the
-point they run, so they consult `is_detached_mode`; a backend that is in scope
-never enters them, because the same table gives that mode `in_scope_work=True`.
+so a backend that cannot leave work behind cannot reach it. Start-up and
+recovery use the selected control port when present.
+`cache_guard.ContainmentObserver` is the optional reporting port for processes
+outside held scopes. Its `observe` method samples for status and `refresh`
+journals changes. Only the kache adapter supplies it today.
 
 To add a backend:
 
@@ -932,9 +935,8 @@ To add a backend:
    `DetachedCacheBackend`.
 3. Add one branch to `cache_backends.select`, passing every configuration
    value the adapter reads -- the tests above will notice a dropped one.
-4. If the backend can start a cache process inside a group, extend
-   `kache_guard`'s executable test to recognize it; the guard is gated on the
-   capability rather than the mode for that reason.
+4. Supply a containment observer if the backend needs a stray-process
+   check. Keep its process identification in that adapter.
 5. Record the decision in an ADR and link it from the design documents.
 
 ## 8. Wire protocol

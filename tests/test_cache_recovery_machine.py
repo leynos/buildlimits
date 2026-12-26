@@ -15,7 +15,7 @@ from cache_recovery_machines import machine_for, scripted_machine
 
 from buildlimits import cache_recovery, recovery_starvation
 from buildlimits.admission import Counts
-from buildlimits.systemd import SystemdError
+from buildlimits.cache_backend import CacheError
 
 
 @pytest.mark.parametrize(
@@ -375,7 +375,7 @@ def test_a_manager_fault_cannot_be_answered_by_stopping_the_cache(
         "the manager fault blocks the trigger"
     )
     assert not state.marker.exists(), "no barrier is written for a transport fault"
-    with pytest.raises(SystemdError):
+    with pytest.raises(CacheError):
         machine.request_stop()
     assert machine.describe(0.0)["phase"] == "idle", (
         "a raised stop leaves the machine idle"

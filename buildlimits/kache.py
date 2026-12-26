@@ -111,6 +111,7 @@ class Kache:
     cache_dir: Path | None = None
 
     name: str = dc.field(init=False, default="kache")
+    enabled: bool = dc.field(init=False, default=True)
     in_scope_work: bool = dc.field(init=False, default=True)
 
     def compose(

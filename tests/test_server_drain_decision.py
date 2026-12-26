@@ -15,6 +15,7 @@ if typ.TYPE_CHECKING:
 
 def _decide(watch: ServerWatch) -> server_drain.DrainDecision:
     """Read one decision from a watch without applying it."""
+    assert watch.server is not None, "this decision requires detached work"
     return server_drain.drain_decision(
         watch.server.drain_observation,
         list(watch.admission.groups.values()),
