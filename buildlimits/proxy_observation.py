@@ -15,6 +15,28 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
+def _proxy_elapsed_ms(raw: str) -> int | None:
+    """Parse bounded proxy timing from its decimal environment representation.
+
+    Returns
+    -------
+    int | None
+        Parsed milliseconds, or ``None`` for a malformed or excessive value.
+
+    Examples
+    --------
+    ``"31"`` returns ``31``. ``"31ms"`` returns ``None``.
+    """
+    if len(raw) > len(str(MAX_PROXY_MS)):
+        return None
+    if not raw.isascii() or not raw.isdecimal():
+        return None
+    elapsed = int(raw)
+    if elapsed > MAX_PROXY_MS:
+        return None
+    return elapsed
+
+
 @dc.dataclass(slots=True)
 class ProxySummary:
     """Supervisor-lifetime totals, independent of cache outcome recording."""
@@ -39,12 +61,8 @@ class ProxySummary:
             return {}
         fields: dict[str, object] = {}
         if raw is not None:
-            if len(raw) > len(str(MAX_PROXY_MS)):
-                return {}
-            if not raw.isascii() or not raw.isdecimal():
-                return {}
-            elapsed = int(raw)
-            if elapsed > MAX_PROXY_MS:
+            elapsed = _proxy_elapsed_ms(raw)
+            if elapsed is None:
                 return {}
             self.count = min(MAX_COUNTER, self.count + 1)
             self.total_ms = min(MAX_COUNTER, self.total_ms + elapsed)

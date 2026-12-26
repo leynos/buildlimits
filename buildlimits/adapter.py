@@ -22,7 +22,13 @@ from buildlimits.adapter_connection import Dialler as Dialler
 from buildlimits.adapter_connection import SupervisorClosedError
 from buildlimits.adapter_connection import connect as connect
 from buildlimits.adapter_connection import unix_socket as unix_socket
-from buildlimits.adapter_invocation import AdmissionAttempt, Invocation, Progress
+from buildlimits.adapter_invocation import (
+    AdmissionAttempt,
+    Invocation,
+    Progress,
+    capture_compile_request,
+    encode_compile_request,
+)
 from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
 from buildlimits.adapter_invocation import refusal as _refusal
@@ -33,7 +39,6 @@ from buildlimits.adapter_signals import _reproduce as _reproduce
 from buildlimits.adapter_signals import observe_signals
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.compiler_resolution import (
-    PROXY_MS_VARIABLE,
     prepare_request_environment,
 )
 from buildlimits.framing import DescriptorSendPressureError
@@ -47,12 +52,10 @@ from buildlimits.heartbeat import write_line as _stderr
 from buildlimits.lease_fds import release_and_warn as _release_leases
 from buildlimits.protocol import (
     Admitted,
-    CompileRequest,
     Finished,
     ProtocolError,
     Queued,
     Refused,
-    encode_request,
     send_frame,
 )
 from buildlimits.rustc_query import is_toolchain_query
@@ -189,8 +192,6 @@ def _send_compile_request(
 
     Raises
     ------
-    ProtocolError
-        If the request exceeds the frame cap even without optional timing.
     AdapterError
         If the deadline expires before the request is sent.
     BusyError
@@ -199,29 +200,15 @@ def _send_compile_request(
         If the supervisor connection is lost while sending the request.
     """
     fds = descriptors.inheritable_descriptors(exclude={conn.fileno()})
-    request = CompileRequest(
-        argv=tuple(invocation.argv),
-        cwd=str(Path.cwd()),
-        env=dict(invocation.env),
-        attributes=attributes.capture(),
-        fd_targets=tuple(fds),
-        label=heartbeat.label,
-        cacheable=invocation.cacheable,
-    )
-    try:
-        frame = encode_request(request)
-    except ProtocolError:
-        # Optional telemetry must never push a valid request over the frame cap.
-        if request.env.pop(PROXY_MS_VARIABLE, None) is None:
-            raise
-        frame = encode_request(request)
+    request = capture_compile_request(invocation, heartbeat.label, tuple(fds))
+    frame = encode_compile_request(request)
     remaining = attempt.deadline - heartbeat.clock()
     if remaining <= 0:
         msg = "compile admission request deadline expired"
         raise AdapterError(msg)
     conn.settimeout(remaining)
     try:
-        send_frame(conn, frame, fds)
+        send_frame(conn, frame, request.fd_targets)
     except DescriptorSendPressureError as error:
         raise BusyError(str(error)) from error
     except ConnectionError as error:
