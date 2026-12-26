@@ -1,63 +1,51 @@
-"""Observe group drain calls while their existing owners retain exit authority."""
+"""Apply cancellation policy over one clock sample and explicit scope facts."""
 
-import functools as ft
 import typing as typ
 
-from buildlimits import cgroups
+from buildlimits.group_control import Population
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.groups import Groups
+    from buildlimits.group_control import Deadline, ScopeControl
 
 
-def terminate(groups: Groups, group_id: str) -> None:
-    """Schedule escalation and invoke the existing termination exactly once.
+def terminate(
+    control: ScopeControl, running: Deadline, now: float, grace: float
+) -> None:
+    """Arm before signalling so even a failed signal cannot extend grace.
 
-    Parameters
-    ----------
-    groups : Groups
-        Owner of compiler scopes, deadlines and the shared drain observer.
-    group_id : str
-        Internal group identity, never passed into metric fields.
+    For example, cancellation at 4 with grace 3 remains due at 7 on retry.
     """
-    running = groups.running.get(group_id)
-    if running is None:
-        return
     if running.kill_at is None:
-        running.kill_at = groups.clock() + groups.settings.cancel_grace_seconds
-    groups.drain_metrics.call(
-        "terminate", ft.partial(cgroups.terminate, running.scope_dir, force=False)
-    )
+        running.kill_at = now + grace
+    control.signal_scope(running.group_id, force=False)
 
 
-def advance(groups: Groups, draining: cabc.Container[str]) -> list[str]:
-    """Escalate due groups and retain tokens until a scope is verified empty.
+def advance(
+    control: ScopeControl,
+    records: cabc.Iterable[Deadline],
+    draining: cabc.Container[str],
+    now: float,
+) -> list[str]:
+    """Escalate at the deadline and report only verified empty drains.
 
-    Parameters
-    ----------
-    groups : Groups
-        Existing compiler-group owner.
-    draining : Container[str]
-        Internal identities admission awaits, excluded from observations.
+    For example, an empty observation for a running leader is never requested.
+    A failed escalation leaves its deadline armed for the next tick.
 
     Returns
     -------
     list[str]
-        Exactly the existing verified-empty group identities.
+        Draining group identifiers with verified empty observations.
     """
-    now = groups.clock()
     emptied = []
-    for running in groups.running.values():
+    for running in records:
         if running.kill_at is not None and now >= running.kill_at:
-            groups.drain_metrics.call(
-                "escalate", ft.partial(cgroups.terminate, running.scope_dir, force=True)
-            )
+            control.signal_scope(running.group_id, force=True)
             running.kill_at = None
-        if running.group_id in draining and not groups.drain_metrics.call(
-            "empty_check",
-            ft.partial(cgroups.is_populated, running.scope_dir),
-            pending=bool,
+        if (
+            running.group_id in draining
+            and control.population(running.group_id) is Population.EMPTY
         ):
             emptied.append(running.group_id)
     return emptied

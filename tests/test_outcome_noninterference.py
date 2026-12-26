@@ -26,6 +26,8 @@ _ADMISSION_MODULES = (
     "effect_dispatch.py",
     "groups.py",
     "group_drain.py",
+    "group_control.py",
+    "group_scope.py",
     "cache_recovery.py",
 )
 _DECISION_MODULES = (
@@ -173,7 +175,7 @@ def test_outcome_hooks_follow_the_admission_effects() -> None:
         encoding="utf-8"
     )
     recovery = (ROOT / "buildlimits/group_recovery.py").read_text(encoding="utf-8")
-    assert placement.index("supervisor.groups.release(running)") < placement.index(
+    assert placement.index("control.release(running)") < placement.index(
         "supervisor.outcomes.launched(entry, group_id)"
     ), "launch observation follows scope release"
     assert recovery.index("supervisor._apply(supervisor.admission.group_emptied") < (

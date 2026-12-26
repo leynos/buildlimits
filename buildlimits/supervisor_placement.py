@@ -2,19 +2,23 @@
 
 import typing as typ
 
-from buildlimits import effect_dispatch, kache_guard, supervisor_shutdown
+from buildlimits import effect_dispatch, group_control, kache_guard, supervisor_shutdown
 from buildlimits.journal import admitted_line
 from buildlimits.protocol import Admitted
 
 if typ.TYPE_CHECKING:
+    from buildlimits.effects import Launch
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
 
 
-def launch(
-    supervisor: Supervisor, request_id: int, group_id: str, *, cached: bool
+def launch[Receipt: group_control.Held](
+    supervisor: Supervisor,
+    effect: Launch,
+    control: group_control.Placement[Receipt],
 ) -> None:
     """Start an admitted compiler inside its transient systemd scope."""
+    request_id, group_id, cached = effect.request_id, effect.group_id, effect.cached
     span = (
         None
         if supervisor.tracer is None
@@ -36,7 +40,7 @@ def launch(
         # which a stray from an earlier group is invisible; admission is when
         # the supervisor is about to make the same promise again.
         kache_guard.refresh_guard(supervisor.groups)
-        running = supervisor.groups.place(entry, group_id, cached=cached)
+        running = control.place(entry, group_id, cached=cached)
         if running is None:
             stop_mode = placement_stop_mode(supervisor)
             supervisor_shutdown.fail_placement(supervisor, entry, group_id)
@@ -49,10 +53,10 @@ def launch(
         effect_dispatch.record_admitted(supervisor, entry, cached=cached)
         supervisor.requests.notify(request_id, Admitted(group_id, cached, notice))
         if entry.conn is None:
-            supervisor.groups.abandon_held(running)
+            control.abandon_held(running)
             outcome = "requester_gone"
             failure_category = "requester_unavailable"
-        elif supervisor.groups.release(running) is False:
+        elif control.release(running) is False:
             outcome = "release_failed"
             failure_category = "launch_release"
         else:

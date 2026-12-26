@@ -1,0 +1,87 @@
+"""Drive cancellation and empty verification without a kernel or a clock."""
+
+import dataclasses as dc
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from import_graph_test_helpers import package_closure
+
+from buildlimits import group_drain
+from buildlimits.group_control import Population
+
+
+@dc.dataclass(slots=True)
+class Record:
+    """Only these two facts are visible to escalation policy."""
+
+    group_id: str = "g1"
+    kill_at: float | None = None
+
+
+@dc.dataclass(slots=True)
+class Script:
+    """A deterministic control adapter with independently scripted evidence."""
+
+    state: Population = Population.UNKNOWN
+    signals: list[tuple[str, bool]] = dc.field(default_factory=list)
+    probes: list[str] = dc.field(default_factory=list)
+    fail_signal: bool = False
+
+    def signal_scope(self, group_id: str, *, force: bool) -> None:
+        """Record even a failed attempt so retry ordering is observable."""
+        self.signals.append((group_id, force))
+        if self.fail_signal:
+            raise ProcessLookupError
+
+    def population(self, group_id: str) -> Population:
+        """Return the observation even when a preceding signal succeeded."""
+        self.probes.append(group_id)
+        return self.state
+
+
+@given(
+    start=st.integers(min_value=0, max_value=10**9),
+    grace=st.integers(min_value=1, max_value=3600),
+    retry=st.integers(min_value=0, max_value=3600),
+)
+def test_retry_preserves_first_deadline(start: int, grace: int, retry: int) -> None:
+    """Cancellation retries cannot postpone a due escalation."""
+    record = Record()
+    script = Script()
+    group_drain.terminate(script, record, start, grace)
+    group_drain.terminate(script, record, start + min(retry, grace - 1), grace)
+    group_drain.advance(script, [record], set(), start + grace - 1)
+    assert script.signals == [("g1", False)] * 2, "still within grace"
+    group_drain.advance(script, [record], set(), start + grace)
+    group_drain.advance(script, [record], set(), start + grace + 1)
+    assert script.signals == [("g1", False)] * 2 + [("g1", True)], "escalate once"
+    assert not script.probes, "no empty check until the leader exits"
+
+
+def test_failed_escalation_and_unknown_probe_retain_the_group() -> None:
+    """Surviving descendants remain covered until explicit empty evidence."""
+    record = Record(kill_at=1)
+    script = Script(fail_signal=True)
+    with pytest.raises(ProcessLookupError):
+        group_drain.advance(script, [record], {"g1"}, 1)
+    assert not script.probes, "the failed signal interrupted this pass"
+    script.fail_signal = False
+    assert not group_drain.advance(script, [record], {"g1"}, 2), "unknown"
+    assert script.signals == [("g1", True)] * 2, "retry the failed escalation"
+    script.state = Population.POPULATED
+    assert not group_drain.advance(script, [record], {"g1"}, 3), "still live"
+    script.state = Population.EMPTY
+    assert group_drain.advance(script, [record], {"g1"}, 4) == ["g1"], "verified"
+    assert script.probes == ["g1"] * 3, "one probe per completed tick"
+
+
+def test_deadlines_have_no_linux_control_dependencies() -> None:
+    """Keep control callbacks injectable even through transitive imports."""
+    closure = package_closure(
+        Path(__file__).parents[1] / "buildlimits", ("group_drain",)
+    )
+    forbidden = {"groups", "group_scope", "systemd", "cgroups", "launch"}
+    assert "group_control" in closure, "the policy uses typed control observations"
+    assert not closure & forbidden, "only the adapter may own Linux resources"

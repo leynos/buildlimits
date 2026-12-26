@@ -89,6 +89,9 @@ class FakeGroups:
     running: dict[str, object] = dc.field(default_factory=dict)
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
 
+    def close_children(self) -> None:
+        """Leave the scripted groups untouched because they own no handles."""
+
     def place(self, entry: Pending, group_id: str, *, cached: bool) -> object | None:
         """Report the scripted placement outcome, admitting ``entry`` on success.
 
