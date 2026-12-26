@@ -354,8 +354,8 @@ distribution. Shims live under `$XDG_RUNTIME_DIR/buildlimits/shims`, and each
 live group has one marker file under `.../markers`; the supervisor deletes a
 marker when the group ends and clears any left behind at start-up. Enabling
 this needs only a new build-limits release: no sccache restart and no sccache
-logging changes. The store moves to format version 6; version 5 history stays
-readable. Before the first version 6 row, a restart seals an older active file
+logging changes. The store moves to format version 7. Version 6 history stays
+readable. Before the first version 7 row, a restart seals an older active file
 in segmented mode and rewrites it in place in unsegmented mode. In segmented
 mode, a file within the segment size whose rows have expired is compacted
 instead, and an oversized file is sealed even then.
@@ -397,23 +397,21 @@ command is left exactly as the build sent it.
 
 - kache writes one line per request to `events.jsonl` in its runtime directory,
   which is the store unless `KACHE_RUNTIME_DIR` is set. When the build sets
-  that variable the supervisor cannot find the log, and the request falls back
-  to the counter window as `events_unavailable`; a request with no
-  `--crate-name` or `--out-dir` falls back as `request_unparsed`. A kache
-  supervisor takes no sccache readings, so such a fallback request is closed
-  only as `window_overflow` once 64 of them have gathered. A kache supervisor
-  takes no sccache readings, so a fallback request is only ever closed as
-  `window_overflow` once 64 of them have gathered; the status line counts them.
+  that variable the supervisor counts `events_unavailable`. A request without
+  `--crate-name` or `--out-dir` counts as `request_unparsed`. Both close at
+  exit with `kache_evidence_missing` on success. Neither waits for counter
+  readings.
 - A request is labelled only when the log and the requests the supervisor
   admitted agree one to one. A `miss` names the directory it rebuilt, so it is
-  matched to its own request even when several requests of one crate run at
-  once. A `hit` names nothing, so it is labelled only for a request with no
-  concurrent peer of the same crate and exactly one event.
+  matched only if exactly one candidate uses that directory. A `hit` names
+  nothing, so it is labelled only for a request with no concurrent peer of the
+  same crate and exactly one event.
 - Otherwise the row is `unattributed` with one of three reasons:
-  `kache_evidence_missing` (no event was found), `kache_ambiguous` (more events
-  than admitted requests, which means another kache client wrote one, or a hit
-  that cannot be told from a concurrent peer's) or `kache_unmapped` (the event
-  is not a `hit` or `miss`, for example `error`).
+  `kache_evidence_missing` (an absent event or incomplete log),
+  `kache_ambiguous` (more events than admitted requests, which means another
+  kache client wrote one, or a hit that cannot be told from a concurrent
+  peer's) or `kache_unmapped` (the event is not a `hit` or `miss`, for example
+  `error`).
 - The supervisor never writes to or deletes the log. The status line adds
   `kache log: ...` with the events nobody claimed, lines it could not read and
   log resyncs, and `build-limits-metrics` totals the same counters under
@@ -1249,12 +1247,12 @@ to a prediction only when it became available strictly earlier than that
 prediction's decision; a decision at exactly the availability instant does not
 see it. A completion time is retained for provenance and is never used instead.
 
-The store format is version 6 and the snapshot format is version 7. Store
-documents of versions 1 to 5 and snapshots of versions 1 to 6 still load, with
-the newer evidence reported as `unrecorded` or absent rather than guessed. A
-history whose rows predate the availability marker reports
-`insufficient label-availability times` until new rows are recorded, and one
-whose rows predate the admission field reports `insufficient admission times`.
+The store and snapshot formats are both version 7. Store documents of versions
+1 to 6 and snapshots of versions 1 to 6 still load, with the newer evidence
+reported as `unrecorded` or absent rather than guessed. A history whose rows
+predate the availability marker reports `insufficient label-availability times`
+until new rows are recorded, and one whose rows predate the admission field
+reports `insufficient admission times`.
 
 A counter-window hit or miss label is dated when the statistics reading that
 produced it returned, not when the compilation finished. sccache exposes no

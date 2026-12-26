@@ -283,15 +283,15 @@ and strips, and the shim's refusals carry their own closed category.
 
 ### D7: version the store and keep history readable
 
-- The outcome store format becomes version 6. The row shape is unchanged; the
+- The outcome store keeps its row shape. The sixth
   version marks that `outcome_attribution` may be `request` and that
-  `outcome_reason` may be `shim_unreported`, `exit_unknown` or one of the three
-  kache reasons of D9. A reader at version 5 refuses a version 6 header as
+  `outcome_reason` may be `shim_unreported` or `exit_unknown`. Version 7 adds
+  the kache reasons of D9. A reader at version 6 refuses a version 7 header as
   `version_mismatch` before reading any row, instead of reporting the first new
   row `corrupt`. A restart settles an older active file before the first
   append, as ADR 011 D5 specifies, and the encoder refuses to write a `request`
   row into an older document.
-- Versions 1 to 5 stay readable and decode unchanged. No historical row is
+- Versions 1 to 6 stay readable and decode unchanged. No historical row is
   re-stamped.
 - The snapshot format is unchanged. Its breakdowns are open count maps, so
   `request` appears as a new key and a version 7 snapshot built from a version
@@ -323,11 +323,14 @@ requests agree one to one:
   admit, and the request is `kache_ambiguous`.
 - **Miss.** A `miss` event names the files it rebuilt. It belongs to the
   request whose output directory those files sit in; exactly one such event is
-  the request's, more than one is `kache_ambiguous`.
+  required. Shared directories and multiple matches are `kache_ambiguous`.
 - **Hit.** A hit has no identity, so it is accepted only for a request with no
   peer and exactly one event in the window. With a peer it is `kache_ambiguous`.
 - **Claiming.** An event a request consumed is removed, so a later request
-  cannot take it.
+  cannot take it. Ambiguous requests remain rivals within the slack. A log gap
+  withholds evidence for all requests whose windows span the gap.
+- **Unavailable log or identity.** A relocated runtime directory or missing
+  request arguments yield missing evidence at exit, without a counter window.
 - **Exit.** As for sccache, a failed exit is `failed` and an unknown exit is
   `exit_unknown` before the log is consulted. The sccache argv classes do not
   apply, because kache caches `bin` and incremental requests.

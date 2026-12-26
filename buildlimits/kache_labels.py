@@ -83,6 +83,7 @@ class KacheLabels:
         self._clock = clock
         self._slack = slack
         self._requests: dict[str, _Remembered] = {}
+        self._unjoinable: set[str] = set()
         self.fallbacks: dict[str, int] = {}
         self.evidence: dict[str, int] = self._tail.counts
 
@@ -110,25 +111,28 @@ class KacheLabels:
         if group_id is None:
             return unchanged
         if _RUNTIME_VARIABLE in env:
-            return self._fallback(unchanged, "events_unavailable")
+            return self._fallback(group_id, unchanged, "events_unavailable")
         name = _option(argv, "--crate-name")
         out_dir = _option(argv, "--out-dir")
         if not name or not out_dir:
-            return self._fallback(unchanged, "request_unparsed")
+            return self._fallback(group_id, unchanged, "request_unparsed")
         absolute = str(Path(cwd) / out_dir)
         self._remember(AdmittedRequest(group_id, name, absolute, self._clock(), None))
         return EventLabelled(tuple(argv), dict(env))
 
-    def _fallback(self, plan: ComposedLaunch, reason: str) -> ComposedLaunch:
-        """Count one launch left to the counter window.
+    def _fallback(
+        self, group_id: str, plan: ComposedLaunch, reason: str
+    ) -> ComposedLaunch:
+        """Count one launch with no usable event source.
 
         Returns
         -------
         ComposedLaunch
-            The unlabelled plan, unchanged.
+            The original command reserved for immediate closure at exit.
         """
         self.fallbacks[reason] = self.fallbacks.get(reason, 0) + 1
-        return plan
+        self._unjoinable.add(group_id)
+        return EventLabelled(plan.argv, plan.env)
 
     def _remember(self, request: AdmittedRequest) -> None:
         """Add a request, forgetting the oldest ended one past the bound."""
@@ -155,6 +159,9 @@ class KacheLabels:
             The group's exit and join verdict, or ``None`` when the group was
             not planned here or its evidence was already collected.
         """
+        if group_id in self._unjoinable:
+            self._unjoinable.remove(group_id)
+            return KacheEvidence(exit_evidence(exit_), "kache_evidence_missing")
         item = self._requests.get(group_id)
         if item is None or item.is_collected:
             return None
@@ -162,7 +169,10 @@ class KacheLabels:
         item.is_collected = True
         item.request = dc.replace(item.request, ended=now)
         self._tail.read_new(seen_at=now)
-        if self._tail.is_caught_up:
+        if (
+            self._tail.is_caught_up
+            and item.request.started - self._slack > self._tail.last_gap
+        ):
             peers = tuple(
                 other.request
                 for key, other in self._requests.items()
@@ -172,7 +182,8 @@ class KacheLabels:
             self._tail.claim(resolution.claimed)
             verdict = resolution.verdict
             item.request = dc.replace(
-                item.request, is_awaiting=verdict == "kache_evidence_missing"
+                item.request,
+                is_awaiting=verdict in {"kache_evidence_missing", "kache_ambiguous"},
             )
         else:
             # An unread backlog could hold the event, so no label is safe.
@@ -183,6 +194,7 @@ class KacheLabels:
 
     def discard(self, group_id: str) -> None:
         """Forget a group that never ran."""
+        self._unjoinable.discard(group_id)
         self._requests.pop(group_id, None)
 
     def _expire(self, now: float) -> None:

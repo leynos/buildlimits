@@ -229,7 +229,7 @@ def _decode_outcome(
         return RecordFailure("corrupt")
     if any(stamp is INVALID_TIMESTAMP for stamp in (admitted, completed)):
         return RecordFailure("corrupt")
-    if not _valid_outcome_fields(value):
+    if not _valid_outcome_fields(value, version):
         return RecordFailure("corrupt")
     if (
         version < REQUEST_ATTRIBUTION_VERSION

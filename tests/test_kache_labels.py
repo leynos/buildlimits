@@ -206,7 +206,7 @@ def test_a_group_is_collected_once_and_an_unplanned_one_never(tmp_path: Path) ->
         ),
     ],
 )
-def test_a_request_that_cannot_be_joined_is_left_to_the_window(
+def test_a_request_that_cannot_be_joined_closes_immediately(
     tmp_path: Path, argv: tuple[str, ...], env: dict[str, str], reason: str
 ) -> None:
     """Unparsable argv or a relocated log falls back, with a closed reason."""
@@ -216,11 +216,11 @@ def test_a_request_that_cannot_be_joined_is_left_to_the_window(
     plan = world.labels.compose_and_reserve(
         argv, entry.request.env, entry.group_id, entry.request.cwd
     )
-    assert (plan.is_labelled, entry.is_request_labelled) == (False, False), (
-        "the request is left to the counter window"
+    assert (plan.is_labelled, entry.is_request_labelled) == (True, False), (
+        "the request bypasses the counter window"
     )
     assert world.labels.fallbacks == {reason: 1}, "the closed reason is counted"
-    assert world.end("g1") is None, "and no evidence is ever collected for it"
+    assert world.end("g1") == "kache_evidence_missing", "closed immediately"
 
 
 def test_the_evidence_counters_surface_what_the_tail_saw(tmp_path: Path) -> None:
@@ -236,3 +236,44 @@ def test_the_evidence_counters_surface_what_the_tail_saw(tmp_path: Path) -> None
     world.now += 600.0
     world.run_alone("g2", "/out/2", None)
     assert world.labels.evidence["unclaimed"] == 1, "the stranger's event expired"
+
+
+@pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
+def test_shared_directory_cannot_identify_a_miss(
+    tmp_path: Path, order: tuple[str, str]
+) -> None:
+    """Neither completion order identifies the writer of shared outputs."""
+    world = _World(tmp_path)
+    for group in ("a", "b"):
+        world.admit(group, "/shared")
+    world.write("miss", out="/shared")
+    world.write("local_hit")
+    assert [world.end(group) for group in order] == ["kache_ambiguous"] * 2, (
+        "the shared directory proves neither identity"
+    )
+
+
+def test_ambiguous_hit_is_not_a_later_requests_evidence(tmp_path: Path) -> None:
+    """A later request inside the slack cannot inherit an unclaimed hit."""
+    world = _World(tmp_path)
+    world.admit("a", "/a")
+    world.admit("b", "/b")
+    world.write("local_hit")
+    for group in ("a", "b"):
+        assert world.end(group) == "kache_ambiguous", "no unique writer"
+    world.now += 0.25
+    assert world.run_alone("c", "/c", None) == "kache_ambiguous", "still contested"
+
+
+def test_damaged_log_withholds_every_overlapping_request(tmp_path: Path) -> None:
+    """A valid foreign event cannot replace missing evidence for either group."""
+    world = _World(tmp_path)
+    world.admit("a", "/a")
+    world.admit("b", "/b", name="other")
+    world.log.write_text("garbage\n", encoding="utf-8")
+    world.write("local_hit")
+    world.write("local_hit", name="other")
+    for group in ("a", "b"):
+        assert world.end(group) == "kache_evidence_missing", "incomplete log"
+    world.now += 5.0
+    assert world.run_alone("c", "/c", "local_hit") == "hit", "clean window"

@@ -174,6 +174,23 @@ def _verdict_of(event: KacheEvent, *, is_directory_match: bool) -> Verdict:
     return "kache_unmapped"
 
 
+def _rivals(
+    request: AdmittedRequest, peers: cabc.Sequence[AdmittedRequest], slack: float
+) -> tuple[AdmittedRequest, ...]:
+    """Find other admitted writers that could own the same evidence.
+
+    Returns
+    -------
+    tuple[AdmittedRequest, ...]
+        Same-crate requests with overlapping evidence windows.
+    """
+    return tuple(
+        peer
+        for peer in peers
+        if peer.crate_name == request.crate_name and _overlaps(request, peer, slack)
+    )
+
+
 def resolve(
     request: AdmittedRequest,
     peers: cabc.Sequence[AdmittedRequest],
@@ -215,17 +232,15 @@ def resolve(
     'kache_evidence_missing'
     """
     window = tuple(event for event in events if _in_window(request, event, slack))
-    rivals = tuple(
-        peer
-        for peer in peers
-        if peer.crate_name == request.crate_name and _overlaps(request, peer, slack)
-    )
+    rivals = _rivals(request, peers, slack)
     if len(window) > 1 + len(rivals):
         return Resolution("kache_ambiguous", ())
     ours = tuple(event for event in window if _is_ours(request, event))
     if len(ours) > 1:
         return Resolution("kache_ambiguous", ())
     if ours:
+        if any(_is_ours(peer, ours[0]) for peer in rivals):
+            return Resolution("kache_ambiguous", ())
         return Resolution(_verdict_of(ours[0], is_directory_match=True), ours)
     return _anonymous(window, has_rivals=bool(rivals))
 

@@ -135,6 +135,7 @@ class EventTail:
         self.offset = 0
         self._inode: int | None = None
         self.is_caught_up = True
+        self.last_gap = float("-inf")
         try:
             status = path.stat()
         except OSError:
@@ -149,6 +150,18 @@ class EventTail:
 
     def read_new(self, *, seen_at: float = 0.0) -> None:
         """Read what has been appended since the last refresh, within bounds."""
+        previous = self.counts.copy()
+        self.is_caught_up = False
+        self._refresh(seen_at)
+        # A lost event can belong to any request spanning this refresh.
+        if not self.is_caught_up or any(
+            self.counts[key] != previous[key]
+            for key in ("malformed", "overflow", "resyncs", "read_errors")
+        ):
+            self.last_gap = seen_at
+
+    def _refresh(self, seen_at: float) -> None:
+        """Advance the cursor only through whole lines."""
         try:
             status = self._path.stat()
         except FileNotFoundError:
@@ -164,8 +177,8 @@ class EventTail:
         except OSError:
             self.counts["read_errors"] += 1
             return
-        self.is_caught_up = self.offset + len(chunk) >= status.st_size
         self._consume(chunk, seen_at)
+        self.is_caught_up = self.offset >= status.st_size
 
     def _follow(self, status: os.stat_result) -> None:
         """Rewind when the log is new, replaced or shorter than the offset."""

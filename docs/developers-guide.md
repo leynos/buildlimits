@@ -1238,7 +1238,7 @@ rather than trusting a separate count field. `tracing_export` reserves
 `statistics_read` and the three store operations with the fixed
 `statistics_query`, `store_io` and `salt` failure categories.
 
-The outcome store is version 5. Versions 1 to 4 remain readable.
+The outcome store is version 7. Versions 1 to 6 remain readable.
 `OutcomeRecord` carries `admitted_at`, `outcome_reason` and
 `outcome_attribution` beside the version 1 fields, plus
 `label_time_provenance`, which the current recorder writes as `verified` for
@@ -1455,7 +1455,11 @@ maps it to a result. On the adapter side,
 may run) returns `Resolved` or an `Unresolved` carrying a closed reason, and
 `prepare_request_environment` is the step that calls it. Store format version 6
 changes no row shape; it only admits the `request` attribution, and
-`encode_line` refuses it beneath an older header.
+`encode_line` refuses it beneath an older header. Version 7 admits the three
+kache reasons in ADR 014 D9. Both the encoder and decoder enforce the minimum
+version for these reasons. The encoder checks vocabulary independently from row
+shape in `_require_vocabulary`. The kache join uses `_rivals` to select the
+same competing writers for directory matches and anonymous hits.
 
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a

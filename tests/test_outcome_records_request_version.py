@@ -1,6 +1,7 @@
 """A request attribution is a version 6 fact; older headers cannot carry it."""
 
 import dataclasses as dc
+import datetime as dt
 import json
 
 import hypothesis as hp
@@ -9,6 +10,9 @@ import pytest
 from outcome_test_helpers import outcome_module
 from test_outcome_records import _fixture
 
+from buildlimits import outcome_record_format
+from buildlimits.outcome_record_codec import decode_header_line
+from buildlimits.outcome_record_encode import encode_line
 from buildlimits.outcome_record_format import REQUEST_ATTRIBUTION_VERSION
 
 # Version 5 and 6 share one row shape, so the header alone dates the row.
@@ -59,3 +63,18 @@ def test_decoder_and_encoder_agree_on_which_versions_state_request(
     assert isinstance(result, records.RecordFailure) != is_writable, (
         "the reader accepts exactly what the writer may write"
     )
+
+
+def test_a_version_six_reader_rejects_the_new_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reader with the previous vocabulary rejects the header before rows."""
+    header = encode_line(
+        outcome_record_format.StoreHeader("s", dt.datetime(2026, 1, 1, tzinfo=dt.UTC))
+    )
+    monkeypatch.setattr(
+        outcome_record_format, "SUPPORTED_FORMAT_VERSIONS", frozenset(range(1, 7))
+    )
+    assert decode_header_line(header.encode()) == outcome_record_format.RecordFailure(
+        "version_mismatch"
+    ), "incompatible store"

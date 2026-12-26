@@ -14,6 +14,8 @@ from buildlimits.json_values import nonnegative_integer
 from buildlimits.outcome_record_format import (
     FORMAT_NAME,
     FORMAT_VERSION,
+    KACHE_REASON_VERSION,
+    KACHE_REASONS,
     MAX_RECORD_BYTES,
     REQUEST_ATTRIBUTION_VERSION,
     SUPPORTED_FORMAT_VERSIONS,
@@ -62,6 +64,7 @@ _ROW_FIELDS_BY_VERSION: dict[int, frozenset[str]] = {
     4: _V4_ROW_FIELDS,
     5: _V5_ROW_FIELDS,
     # Version 6 keeps the version 5 shape; see REQUEST_ATTRIBUTION_VERSION.
+    6: _V5_ROW_FIELDS,
     FORMAT_VERSION: _V5_ROW_FIELDS,
 }
 # The first document version that can state each optional proof. A row that
@@ -106,7 +109,7 @@ def encode_line(
     --------
     >>> import datetime as dt
     >>> encode_line(StoreHeader("salt-1", dt.datetime(2026, 1, 1, tzinfo=dt.UTC)))
-    '{"format":"buildlimits-cache-outcomes","version":6,"salt_id":"salt-1","written_at":"2026-01-01T00:00:00Z"}'
+    '{"format":"buildlimits-cache-outcomes","version":7,"salt_id":"salt-1","written_at":"2026-01-01T00:00:00Z"}'
     """
     document = _document(value, version)
     line = json.dumps(
@@ -234,6 +237,20 @@ def _require_expressible(record: OutcomeRecord, version: int) -> None:
         if version < introduced and getattr(record, name) is not None:
             msg = f"an older document cannot state {name.replace('_', ' ')}"
             raise ValueError(msg)
+    _require_vocabulary(record, version)
+
+
+def _require_vocabulary(record: OutcomeRecord, version: int) -> None:
+    """Check vocabulary additions that leave the serialized fields unchanged.
+
+    Raises
+    ------
+    ValueError
+        If an older reader cannot recognize the attribution or reason.
+    """
+    if version < KACHE_REASON_VERSION and record.outcome_reason in KACHE_REASONS:
+        msg = "an older document cannot state a kache reason"
+        raise ValueError(msg)
     if (
         version < REQUEST_ATTRIBUTION_VERSION
         and record.outcome_attribution == "request"

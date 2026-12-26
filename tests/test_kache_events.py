@@ -219,7 +219,8 @@ def test_the_buffer_is_bounded_and_counts_what_it_drops(tmp_path: Path) -> None:
     _append(
         log, *[_event_line(result="local_hit", crate_name=f"c{i}") for i in range(5)]
     )
-    tail.read_new()
+    tail.read_new(seen_at=12.0)
+    assert tail.last_gap == pytest.approx(12), "overflow invalidates concurrent joins"
     assert [event.crate_name for event in tail.events] == ["c2", "c3", "c4"], (
         "Unclaimed events cannot grow without limit (check 1)"
     )
@@ -267,7 +268,9 @@ def test_an_unreadable_log_is_counted_and_yields_nothing(tmp_path: Path) -> None
     log = tmp_path / "events.jsonl"
     tail = EventTail(log)
     log.mkdir()
-    tail.read_new()
+    tail.read_new(seen_at=12.0)
+    assert not tail.is_caught_up, "the previous cursor proves nothing"
+    assert tail.last_gap == pytest.approx(12), "read errors invalidate concurrent joins"
     assert not tail.events, (
         "A read error leaves no events, never a guessed one (check 1)"
     )
