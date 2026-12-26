@@ -312,3 +312,23 @@ def test_configured_query_policy(
     assert is_normalized_query(argv, env, identity) is expected, (
         "the verdict depends only on the supplied arguments and evidence"
     )
+
+
+def test_unconfigured_driver_needs_no_path_evidence() -> None:
+    """Without a configured wrapper, the recognised driver grammar suffices."""
+    argv = ("clippy-driver", "rustc", "-vV")
+    assert is_normalized_query(argv, {}, WrapperIdentity.NOT_CONFIGURED), (
+        "an unconfigured driver has no configured path to verify"
+    )
+
+
+def test_verified_dylint_driver_cannot_bypass_injected_flags() -> None:
+    """Path identity cannot account for extra compiler arguments."""
+    argv = ("dylint-driver", "rustc", "-vV")
+    env = {
+        "RUSTC_WORKSPACE_WRAPPER": "/synthetic/dylint-driver",
+        "DYLINT_RUSTFLAGS": "-Ctarget-cpu=native",
+    }
+    assert not is_normalized_query(argv, env, WrapperIdentity.VERIFIED), (
+        "the injected arguments still require admission"
+    )
