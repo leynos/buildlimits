@@ -30,7 +30,7 @@ from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.adapter_replies import next_reply as _next_reply
 from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce as _reproduce
-from buildlimits.adapter_signals import observe_signals
+from buildlimits.adapter_signals import observe_progress
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.compiler_resolution import prepare_request_environment
 from buildlimits.framing import DescriptorSendPressureError
@@ -114,16 +114,7 @@ def run(
         The compiler's exit status. A compiler killed by a signal is
         reproduced by killing this process with the same signal.
 
-    Raises
-    ------
-    AdapterError
-        If the supervisor cannot be reached or refuses the request.
-    OSError
-        If the transport fails.
-    ProtocolError
-        If transport or framing fails.
-    KeyboardInterrupt
-        If the interpreter interrupts the invocation.
+    Admission, transport and interruption errors propagate to the caller.
     """
     env = invocation.env
     clock = retry.clock.now
@@ -135,27 +126,13 @@ def run(
     )
     summary = AdapterMetrics(clock, heartbeat.phase_started, metrics)
 
-    def cancel() -> None:
-        """Record local cancellation without taking over signal delivery."""
-        summary.interrupted()
-        heartbeat.observe("cancelled")
-
-    try:
-        with observe_signals(cancel):
-            attempt = AdmissionAttempt(heartbeat.clock() + unavailable, summary)
-            request = functools.partial(_request_once, invocation, heartbeat, attempt)
-            exit_ = _retry_request(request, heartbeat, attempt, retry)
-            heartbeat.observe("finished")
-            summary.finish()
-            return _reproduce(exit_)
-    except KeyboardInterrupt:
-        cancel()
-        raise
-    except AdapterError, OSError, ProtocolError:
-        heartbeat.observe("failed")
-        raise
-    finally:
+    with observe_progress(heartbeat, summary):
+        attempt = AdmissionAttempt(heartbeat.clock() + unavailable, summary)
+        request = functools.partial(_request_once, invocation, heartbeat, attempt)
+        exit_ = _retry_request(request, heartbeat, attempt, retry)
+        heartbeat.observe("finished")
         summary.finish()
+        return _reproduce(exit_)
 
 
 def _request_once(

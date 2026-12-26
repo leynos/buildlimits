@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed for #139 on 2026-12-26. The companion adoption is tracked in
+Jointly ratified for #139 on 2026-12-26 subject to review and integration
+checks. The companion adoption is tracked in
 [agent-helper-scripts #347](https://github.com/leynos/agent-helper-scripts/issues/347).
 
 ## Context
@@ -59,3 +60,7 @@ diagnostics, including a final notice at shutdown. The writer owns no compiler,
 token, lease or admission socket. In-memory capture needs no worker. No
 observer callback, journal record or subprocess is registered. Keep errors and
 ordinary compiler streams on their original paths.
+
+Use `adapter_signals.observe_progress` only around an admitted adapter's retry
+loop. It couples cancellation and failure reporting to signal handler
+restoration and metric finalization. Nested tools bypass this scope.

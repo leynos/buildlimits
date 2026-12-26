@@ -5,9 +5,14 @@ import os
 import signal
 import typing as typ
 
+from buildlimits.adapter_connection import AdapterError
+from buildlimits.protocol import ProtocolError
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits.adapter_metrics import AdapterMetrics
+    from buildlimits.heartbeat import Heartbeat
     from buildlimits.protocol import Exit
 
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -82,3 +87,44 @@ def _reproduce(exit_: Exit) -> int:
     if exit_.code is None:
         return 1
     return exit_.code
+
+
+@contextlib.contextmanager
+def observe_progress(
+    heartbeat: Heartbeat, summary: AdapterMetrics
+) -> cabc.Generator[None]:
+    """Report interruption or transport failure before finalizing metrics.
+
+    Yields
+    ------
+    None
+        The admission attempt with signal observation installed.
+
+    Raises
+    ------
+    AdapterError
+        If the supervisor cannot be reached or refuses the request.
+    OSError
+        If the transport fails.
+    ProtocolError
+        If transport or framing fails.
+    KeyboardInterrupt
+        If the interpreter interrupts the invocation.
+    """
+
+    def cancel() -> None:
+        """Record local cancellation without taking over signal delivery."""
+        summary.interrupted()
+        heartbeat.observe("cancelled")
+
+    try:
+        with observe_signals(cancel):
+            yield
+    except KeyboardInterrupt:
+        cancel()
+        raise
+    except AdapterError, OSError, ProtocolError:
+        heartbeat.observe("failed")
+        raise
+    finally:
+        summary.finish()
