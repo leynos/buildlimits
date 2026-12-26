@@ -1,0 +1,61 @@
+# Architectural decision record (ADR) 023: compiler progress
+
+## Status
+
+Proposed for #139 on 2026-12-26. The companion adoption is tracked in
+[agent-helper-scripts #347](https://github.com/leynos/agent-helper-scripts/issues/347).
+
+## Context
+
+A silent compiler command may be waiting for admission, checking a cache or
+compiling. A standalone wrapper can see only the invocation. Operators
+recognize the existing prefixes and tune the interval in their environment.
+
+## Decision
+
+Use one reporter per invocation. Each producer reports only facts it observes.
+The in-process event carries a stage, a display label and whole elapsed seconds
+from a monotonic clock. The queue position and explanatory notice are optional.
+An absent position differs from zero. Omit unsupported stages entirely.
+
+- A waiting pulse describes the current wait. A queued reply supplies the
+  latest number ahead. Restarting and busy notices explain retries once per
+  reason and invalidate the position. Retries preserve elapsed wait time.
+- Admission ends waiting and starts an active interval. Only an accompanying
+  notice produces immediate output. An independent wrapper starts its active
+  interval when it launches the command.
+- An active pulse means the invocation is still outstanding. Preserve the
+  historical words "still compiling" for compatibility. Neither actual compiler
+  execution nor a cache outcome can be inferred.
+- Finished means a result arrived, including non-zero and signal results.
+  Cancelled means local interruption. Failed means the adapter could not obtain
+  a result. These terminal observations are silent.
+
+Use human-readable standard error only. Keep the active prefix
+`[rustc-heartbeat]` and the queue and retry prefix `[build-limits]`. The
+standalone wrapper may print wall time alongside its pulse. Its current
+[diagnostic](https://github.com/leynos/agent-helper-scripts/blob/797b32599308176a047ddacb00791fcd8581af3f/notdeadyet)
+and the adapter share the active prefix and crate identity. No consumer
+requires a versioned wire format. Do not parse the prose for control decisions.
+
+The adapter takes the first finite positive interval from
+`BUILD_LIMITS_HEARTBEAT_SECS`, `RUSTC_HEARTBEAT_SECS`, then 45 seconds. Bound
+the result to 0.1–86,400 seconds to avoid busy polling and timeout overflow.
+The standalone wrapper uses only the legacy variable. Schedule one pulse per
+interval from the last wake, without replaying missed pulses.
+
+## Consequences
+
+The adapter owns reporting in managed builds. Nested admitted tools execute
+directly. Never chain the standalone wrapper around the adapter as it can add
+its own cache. Use either producer independently. The companion change in #347
+proposes `RUSTC_HEARTBEAT_OWNER=external` for installations retaining the
+script as a pass-through. Only use that mode with a script that implements it.
+Buildlimits needs no setting to own reporting.
+
+Render at most 128 printable label characters. Submit at most one outstanding
+write to borrowed standard error on a daemon thread. A stopped reader can lose
+diagnostics, including a final notice at shutdown. The writer owns no compiler,
+token, lease or admission socket. In-memory capture needs no worker. No
+observer callback, journal record or subprocess is registered. Keep errors and
+ordinary compiler streams on their original paths.

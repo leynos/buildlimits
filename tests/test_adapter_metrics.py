@@ -124,7 +124,10 @@ def _connected_adapter(
 
 @pytest.mark.parametrize("ending", ["refused", "supervisor_lost", "interrupted"])
 def test_adapter_failure_summaries(
-    monkeypatch: pytest.MonkeyPatch, metric_sink: RecordingSink, ending: str
+    monkeypatch: pytest.MonkeyPatch,
+    metric_sink: RecordingSink,
+    ending: str,
+    progress_events,
 ) -> None:
     """Refusal, loss after admission and interruption each emit one summary."""
     client, server = _connected_adapter(monkeypatch)
@@ -152,6 +155,8 @@ def test_adapter_failure_summaries(
     finally:
         server.close()
         client.close()
+    expected = "cancelled" if ending == "interrupted" else "failed"
+    assert progress_events[-1].stage == expected, "observe the local ending"
     assert len(metric_sink.records) == 1, "one terminal record on failure"
     assert metric_sink.records[0]["BUILD_LIMITS_OUTCOME"] == ending, "classified ending"
 
@@ -283,7 +288,7 @@ def test_heartbeat_output_is_unchanged(
         client.close()
         server.close()
     assert capsys.readouterr().err == (
-        "[build-limits] rustc: waiting for a compile slot (0 ahead, 2s)\n"
+        "[build-limits] rustc: waiting for a compile slot (2s)\n"
         "[rustc-heartbeat] rustc: still compiling after 2s\n"
     ), "heartbeat text and timing are unchanged"
     record = metric_sink.records[0]

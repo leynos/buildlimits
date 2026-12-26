@@ -1462,13 +1462,24 @@ the heartbeat interval:
 [build-limits] serde: waiting for a compile slot (1 ahead, 45s)
 ```
 
-A long compilation prints `[rustc-heartbeat]` lines instead. The compiler
-itself writes to the caller's own standard streams, received as passed file
-descriptors, so Cargo's JSON diagnostics reach Cargo unchanged. When the
-managed sccache server is down, a build still runs, uncached, and says so on
-standard error. The adapter exits with the compiler's exit code, or ends itself
-with the same signal; a signal to the adapter closes its connection, and the
-supervisor then terminates that compiler group.
+The count appears only after the supervisor supplies a position. A restart or
+descriptor shortage can cause a retry. Elapsed waiting time includes retries.
+After admission the clock restarts and `[rustc-heartbeat]` reports time in the
+invocation, including any cache lookup. A slow reader can miss lines. Silence
+alone cannot establish that a build has stopped.
+
+The first positive finite setting wins, first `BUILD_LIMITS_HEARTBEAT_SECS`,
+then `RUSTC_HEARTBEAT_SECS`, then 45 seconds. The adapter limits the interval
+to between 0.1 seconds and one day. Run the adapter without `notdeadyet`.
+Combining both wrappers can duplicate progress lines and cache layers. Nested
+invocations in an admitted scope reuse the outer reporter.
+
+The compiler itself writes to the caller's own standard streams, received as
+passed file descriptors, so Cargo's JSON diagnostics reach Cargo unchanged.
+When the managed sccache server is down, a build still runs, uncached, and says
+so on standard error. The adapter exits with the compiler's exit code, or ends
+itself with the same signal; a signal to the adapter closes its connection, and
+the supervisor then terminates that compiler group.
 
 An allow-listed query can finish while every token is held. That exception
 keeps a cheap toolchain probe from waiting for admission while Cargo may hold

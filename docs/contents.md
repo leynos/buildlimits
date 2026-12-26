@@ -98,6 +98,8 @@
   records why the adapters mark rust-cleanup lease descriptors close-on-exec,
   why they keep their own copies, and why they then remove
   `RUST_CLEANUP_LEASE_FDS`.
+- [ADR 023: compiler progress](adrs/adr-0023-compiler-progress.md)
+  defines the compiler progress convention and its ownership rules.
 
 ## Conventions
 

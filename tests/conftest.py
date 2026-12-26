@@ -29,6 +29,7 @@ from cache_recovery_harness import HarnessFactory
 from fizzbee_spike import missing_opt_in_reason
 from restart_world import RestartWorld
 
+from buildlimits import heartbeat
 from buildlimits.config import SupervisorConfig
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics
@@ -37,6 +38,8 @@ from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
+
+    from buildlimits.adapter_progress import ProgressEvent
 
 
 def pytest_collection_modifyitems(
@@ -283,3 +286,30 @@ def unflushed_disk() -> cabc.Iterator[None]:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(os, "fsync", lambda _descriptor: None)
         yield
+
+
+@pytest.fixture
+def progress_events(monkeypatch: pytest.MonkeyPatch) -> list[ProgressEvent]:
+    """Record the adapter observations before ordinary rendering.
+
+    Returns
+    -------
+    list[ProgressEvent]
+        Events in observation order.
+    """
+    events: list[ProgressEvent] = []
+    render = heartbeat.render
+
+    def capture(event: ProgressEvent) -> str | None:
+        """Keep the original output while recording progress.
+
+        Returns
+        -------
+        str | None
+            The rendered progress line, if any.
+        """
+        events.append(event)
+        return render(event)
+
+    monkeypatch.setattr(heartbeat, "render", capture)
+    return events

@@ -73,7 +73,7 @@ def _run() -> int:
 
 
 def test_a_restart_while_queued_is_retried_and_the_build_completes(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], progress_events
 ) -> None:
     """Queued, then told to retry, then admitted by the next supervisor."""
     with contextlib.ExitStack() as owned:
@@ -90,6 +90,16 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
             ],
         )
         status = _run()
+    assert [event.stage for event in progress_events] == [
+        "queued",
+        "restarting",
+        "queued",
+        "admitted",
+        "finished",
+    ], "one logical invocation across the restart"
+    assert [event.ahead for event in progress_events[:3]] == [1, None, 0], (
+        "a position belongs to a single supervisor"
+    )
     assert status == 3, "the compiler's own status passes through after the restart"
     assert capsys.readouterr().err.count("the supervisor is restarting") == 1, (
         "the wait is explained to the user once"

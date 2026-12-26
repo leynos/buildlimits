@@ -10,14 +10,21 @@ interval honours its ``RUSTC_HEARTBEAT_SECS`` unless
 """
 
 import contextlib
+import io
 import math
+import os
 import sys
 import time
 import typing as typ
 from pathlib import Path
+from threading import Thread
+
+from buildlimits.adapter_progress import ProgressEvent, render
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from buildlimits.adapter_progress import Stage
 
 DEFAULT_HEARTBEAT_SECONDS = 45.0
 
@@ -99,12 +106,18 @@ def heartbeat_seconds(env: cabc.Mapping[str, str]) -> float:
     float
         ``BUILD_LIMITS_HEARTBEAT_SECS``, then ``RUSTC_HEARTBEAT_SECS``, then
         the default; invalid, non-finite or non-positive values fall back to
-        the default.
+        the next candidate. Clamp to 0.1 seconds through one day.
     """
-    return positive_seconds(
-        env,
-        ("BUILD_LIMITS_HEARTBEAT_SECS", "RUSTC_HEARTBEAT_SECS"),
-        DEFAULT_HEARTBEAT_SECONDS,
+    return min(
+        86400.0,
+        max(
+            0.1,
+            positive_seconds(
+                env,
+                ("BUILD_LIMITS_HEARTBEAT_SECS", "RUSTC_HEARTBEAT_SECS"),
+                DEFAULT_HEARTBEAT_SECONDS,
+            ),
+        ),
     )
 
 
@@ -134,10 +147,17 @@ class Heartbeat:
         self.phase_started = clock()
         self.next_due = self.phase_started + interval
         self.running = False
-        self.ahead = 0
+        self.ahead: int | None = None
+
+    def observe(self, stage: Stage, detail: str | None = None) -> None:
+        """Report a transition, for example observe("queued") after a position."""
+        elapsed = int(self.clock() - self.phase_started)
+        event = ProgressEvent(stage, self.label, elapsed, self.ahead, detail)
+        report(render(event))
 
     def admitted(self) -> None:
         """Switch from waiting lines to compiling lines."""
+        self.ahead = None
         self.running = True
         self.phase_started = self.clock()
         self.next_due = self.phase_started + self.interval
@@ -171,12 +191,46 @@ class Heartbeat:
         self.next_due = now + self.interval
         elapsed = int(now - self.phase_started)
         if self.running:
-            return f"[rustc-heartbeat] {self.label}: still compiling after {elapsed}s"
-        ahead = f"{self.ahead} ahead, " if waiting_for == "a compile slot" else ""
-        return (
-            f"[build-limits] {self.label}: waiting for {waiting_for} "
-            f"({ahead}{elapsed}s)"
-        )
+            return render(ProgressEvent("active", self.label, elapsed))
+        ahead = self.ahead if waiting_for == "a compile slot" else None
+        return render(ProgressEvent("waiting", self.label, elapsed, ahead, waiting_for))
+
+
+# Never queue behind a stopped reader. A daemon can block in the kernel
+# without retaining the interpreter's buffered stderr lock during shutdown.
+class _Writer:
+    """Retain the one outstanding write for the adapter's single event loop."""
+
+    thread: Thread | None = None
+
+    def offer(self, stream: typ.TextIO, payload: bytes) -> None:
+        """Drop a pulse while the previous write still occupies its worker."""
+        if self.thread is not None and self.thread.is_alive():
+            return
+        self.thread = Thread(target=_deliver, args=(stream, payload), daemon=True)
+        self.thread.start()
+
+
+_WRITER = _Writer()
+
+
+def _deliver(stream: typ.TextIO, payload: bytes) -> None:
+    """Borrow stderr for one write without extending descriptor ownership."""
+    with contextlib.suppress(OSError, ValueError, RuntimeError, AttributeError):
+        os.write(stream.fileno(), payload)
+
+
+def report(line: str | None) -> None:
+    """Offer one progress line without waiting for stderr, e.g. report(beat.tick())."""
+    if line is None or sys.stderr is None:
+        return
+    if isinstance(sys.stderr, io.TextIOWrapper) and isinstance(
+        sys.stderr.buffer, io.BytesIO
+    ):
+        write_line(line)
+        return
+    with contextlib.suppress(OSError, ValueError, RuntimeError, AttributeError):
+        _WRITER.offer(sys.stderr, (line + "\n").encode("utf-8", "replace"))
 
 
 def write_line(line: str | None) -> None:
@@ -188,6 +242,6 @@ def write_line(line: str | None) -> None:
         Progress text; None means no heartbeat is due.
     """
     if line is not None:
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError, ValueError):
             sys.stderr.write(line + "\n")
             sys.stderr.flush()

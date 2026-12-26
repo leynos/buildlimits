@@ -118,9 +118,13 @@ def run(
     ------
     AdapterError
         If the supervisor cannot be reached or refuses the request.
+    OSError
+        If the transport fails.
+    ProtocolError
+        If transport or framing fails.
     KeyboardInterrupt
         If the interpreter interrupts the invocation.
-    """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from admission helpers.
+    """
     env = invocation.env
     clock = retry.clock.now
     heartbeat = Heartbeat(
@@ -130,15 +134,25 @@ def run(
         env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
     )
     summary = AdapterMetrics(clock, heartbeat.phase_started, metrics)
+
+    def cancel() -> None:
+        """Record local cancellation without taking over signal delivery."""
+        summary.interrupted()
+        heartbeat.observe("cancelled")
+
     try:
-        with observe_signals(summary.interrupted):
+        with observe_signals(cancel):
             attempt = AdmissionAttempt(heartbeat.clock() + unavailable, summary)
             request = functools.partial(_request_once, invocation, heartbeat, attempt)
             exit_ = _retry_request(request, heartbeat, attempt, retry)
+            heartbeat.observe("finished")
             summary.finish()
             return _reproduce(exit_)
     except KeyboardInterrupt:
-        summary.interrupted()
+        cancel()
+        raise
+    except AdapterError, OSError, ProtocolError:
+        heartbeat.observe("failed")
         raise
     finally:
         summary.finish()
@@ -254,15 +268,14 @@ def _await_result(
                 deadline = None
                 progress.recorded = True
                 heartbeat.ahead = position
+                heartbeat.observe("queued")
             case Admitted(notice=notice):
                 deadline = None
                 progress.recorded = progress.admitted = True
                 attempt.admitted()
+                heartbeat.observe("admitted", notice)
                 heartbeat.admitted()
                 summary.admission(heartbeat.phase_started)
-                _stderr(
-                    f"[build-limits] {heartbeat.label}: {notice}" if notice else None
-                )
             case Finished(exit=exit_):
                 summary.outcome = "completed"
                 return exit_

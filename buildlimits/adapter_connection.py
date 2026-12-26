@@ -10,7 +10,7 @@ import socket
 import time
 import typing as typ
 
-from buildlimits.heartbeat import Heartbeat, write_line
+from buildlimits.heartbeat import Heartbeat, report
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -107,7 +107,7 @@ def connect(
             if remaining <= 0:
                 msg = f"the build-limits supervisor is unavailable at {path}: {error}"
                 raise AdapterError(msg) from error
-            write_line(heartbeat.tick(waiting_for="the build-limits supervisor"))
+            report(heartbeat.tick(waiting_for="the build-limits supervisor"))
             dialler.sleep(min(remaining, 1.0, max(0.05, heartbeat.timeout())))
             continue
         return conn

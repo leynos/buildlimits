@@ -10,7 +10,6 @@ from buildlimits.adapter_invocation import (
     BusyError,
     RestartingError,
 )
-from buildlimits.heartbeat import write_line
 from buildlimits.tracing import JournalTracer
 
 if typ.TYPE_CHECKING:
@@ -108,11 +107,10 @@ class _RetryState:
         bool
             Whether the deadline permits another physical request.
         """
+        self.heartbeat.ahead = None
         if not self.attempt.restart_announced:
             self.attempt.restart_announced = True
-            write_line(
-                "[build-limits] the supervisor is restarting; retrying admission"
-            )
+            self.heartbeat.observe("restarting")
         now = self.heartbeat.clock()
         if error.recorded:
             self.attempt.deadline = max(self.attempt.deadline, now + self.window)
@@ -126,15 +124,14 @@ class _RetryState:
 
     def after_busy(self, error: BusyError) -> None:
         """Wait once after descriptor pressure and increase capped backoff."""
+        self.heartbeat.ahead = None
         self.last_busy_refusal = error
         remaining = self.attempt.deadline - self.heartbeat.clock()
         if remaining <= 0:
             return
         if not self.busy_announced:
             self.busy_announced = True
-            write_line(
-                "[build-limits] waiting for descriptor headroom; retrying admission"
-            )
+            self.heartbeat.observe("busy")
         with self._finish_restart_after_wait_failure():
             self.retry.clock.sleep(
                 min(remaining, self.busy_delay * self.retry.jitter(0.5, 1.0))

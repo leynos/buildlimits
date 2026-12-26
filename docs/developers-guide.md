@@ -3024,3 +3024,15 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
+
+## Compiler progress observations
+
+Follow [ADR 023](adrs/adr-0023-compiler-progress.md) for the shared convention.
+The adapter's existing reply and retry loops feed `Heartbeat`. Only its
+`ProgressEvent` values reach the pure renderer in `adapter_progress`. Keep that
+boundary local to compiler adapters. Reuse the same event vocabulary for new
+observations and keep admission, metrics and descriptor handling independent.
+The renderer returns either one human diagnostic or silence. The output path
+drops pulses under backpressure. Exercise the overlap with the standalone
+wrapper in `tests/test_adapter_progress.py` and check reply ordering in
+`tests/test_adapter_restart.py`.
