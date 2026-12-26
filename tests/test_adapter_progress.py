@@ -38,8 +38,9 @@ def test_extreme_intervals_are_bounded(setting: str, expected: float) -> None:
     )
 
 
+@pytest.mark.parametrize("resumes", [True, False])
 def test_stalled_reader_drops_second_pulse(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
+    monkeypatch: pytest.MonkeyPatch, tmp_path, *, resumes: bool
 ) -> None:
     """Only one writer can block and a failed sink relinquishes its slot."""
     started = threading.Event()
@@ -66,13 +67,31 @@ def test_stalled_reader_drops_second_pulse(
             report("first")
             assert started.wait(5), "writer started"
             report("second")
+            pulse = heartbeat._WRITER.thread
+            assert pulse is not None, "pulse occupies the writer"
+            join = pulse.join
+            waits: list[float] = []
+
+            def wait_for_pulse(timeout: float) -> None:
+                """Resume the reader only once the diagnostic starts waiting."""
+                waits.append(timeout)
+                if resumes:
+                    release.set()
+                    join(timeout=5)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(pulse, "join", wait_for_pulse)
+                heartbeat.diagnostic("failure")
+            assert len(waits) == 1 and 0 < waits[0] <= 0.05, "one bounded wait"
+
         finally:
             release.set()
         worker = heartbeat._WRITER.thread
         assert worker is not None, "writer started"
         worker.join(timeout=5)
         assert not worker.is_alive(), "worker slot released"
-        assert calls == [b"first\n"], "second pulse was dropped"
+        expected = [b"first\n", b"failure\n"] if resumes else [b"first\n"]
+        assert calls == expected, "only diagnostics wait for the busy writer"
 
 
 scenarios("features/compiler_progress.feature")

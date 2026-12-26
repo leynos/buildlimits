@@ -241,11 +241,20 @@ def report(line: str | None) -> None:
 
 def diagnostic(line: str | None) -> None:
     """Give a final diagnostic a bounded delivery opportunity before exit."""
+    if line is None or sys.stderr is None:
+        return
+    budget = 0.05
+    started = time.monotonic()
+    previous = _WRITER.thread
+    if previous is not None and previous.is_alive():
+        previous.join(timeout=budget)
     report(line)
     worker = _WRITER.thread
-    if worker is not None:
-        with contextlib.suppress(RuntimeError):
-            worker.join(timeout=0.05)
+    if worker is None or worker is previous:
+        return
+    if worker.is_alive():
+        remaining = budget - (time.monotonic() - started)
+        worker.join(timeout=max(0.0, remaining))
 
 
 def write_line(line: str | None) -> None:
