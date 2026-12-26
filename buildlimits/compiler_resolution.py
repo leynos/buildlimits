@@ -17,8 +17,10 @@ import shutil
 import subprocess
 import typing as typ
 from pathlib import Path
+from time import monotonic_ns
 
 from buildlimits.compiler_shim import ShimError, is_rustup_proxy
+from buildlimits.metrics_schema import RESOLUTION_FAILURES as RESOLUTION_FAILURES
 from buildlimits.toolchain_env import toolchain_environment
 
 if typ.TYPE_CHECKING:
@@ -48,14 +50,9 @@ type ResolutionFailure = typ.Literal[
 ``+toolchain``, a proxy that did not answer, an answer that is not a usable
 non-proxy compiler, or a compiler the file system could not be asked about."""
 
-RESOLUTION_FAILURES = frozenset({
-    "no_compiler",
-    "toolchain_argument",
-    "proxy_unanswered",
-    "proxy_answer_unusable",
-    "proxy_check_failed",
-})
-"""Every value of :data:`ResolutionFailure`, for validating what a request sends."""
+PROXY_MS_VARIABLE = "BUILD_LIMITS_PROXY_MS"
+MAX_PROXY_MS = 60_000
+"""Allow for scheduler delay beyond the ten-second subprocess timeout."""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -63,7 +60,8 @@ class Resolved:
     """A concrete compiler was named."""
 
     path: str
-    """The compiler's path, absolute unless the caller's own was relative."""
+    """The compiler path, absolute unless the caller supplied a relative path."""
+    proxy_ms: int | None = dc.field(default=None, compare=False)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -71,7 +69,8 @@ class Unresolved:
     """No concrete compiler could be named, for a known reason."""
 
     reason: ResolutionFailure
-    """The closed reason, so a caller never has to guess from an empty value."""
+    """The closed reason for the failure."""
+    proxy_ms: int | None = dc.field(default=None, compare=False)
 
 
 type Resolution = Resolved | Unresolved
@@ -169,7 +168,10 @@ def resolve_compiler_may_start_proxy(
         return Resolved(str(path))
     if len(argv) > 1 and argv[1].startswith("+"):
         return Unresolved("toolchain_argument")
-    return _ask_proxy(path, env, cwd, run)
+    start = monotonic_ns()
+    result = _ask_proxy(path, env, cwd, run)
+    elapsed = (monotonic_ns() - start) // 1_000_000
+    return dc.replace(result, proxy_ms=min(elapsed, MAX_PROXY_MS))
 
 
 def _ask_proxy(
@@ -259,9 +261,11 @@ def prepare_request_environment(
     sent = {
         name: value
         for name, value in env.items()
-        if name not in {COMPILER_VARIABLE, UNRESOLVED_VARIABLE}
+        if name not in {COMPILER_VARIABLE, UNRESOLVED_VARIABLE, PROXY_MS_VARIABLE}
     }
     found = resolve_compiler_may_start_proxy(argv, sent, cwd, run=run)
+    if found.proxy_ms is not None:
+        sent[PROXY_MS_VARIABLE] = str(found.proxy_ms)
     if isinstance(found, Unresolved):
         # The supervisor counts this reason, so an operator can tell a proxy
         # that timed out from a missing compiler without reading source.

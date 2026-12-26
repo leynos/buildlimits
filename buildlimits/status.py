@@ -9,6 +9,7 @@ fetches it, :mod:`buildlimits.status_render` presents it, and
 :mod:`buildlimits.status_cli` is the operator command.
 """
 
+import dataclasses as dc
 import resource
 import typing as typ
 
@@ -60,6 +61,7 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
     )
     queued = queued_requests(supervisor.requests.pending, admission.queue, now)
     document: dict[str, object] = {
+        "proxy_lookup": dc.asdict(supervisor.requests.proxy),
         "capacity": supervisor.settings.slots,
         "held": admission.tokens_held(),
         "healthy": admission.healthy,

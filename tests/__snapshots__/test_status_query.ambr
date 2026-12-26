@@ -46,6 +46,13 @@
     'health_reason': None,
     'healthy': True,
     'held': 0,
+    'proxy_lookup': dict({
+      'count': 0,
+      'failures': dict({
+      }),
+      'max_ms': 0,
+      'total_ms': 0,
+    }),
     'queued': list([
     ]),
     'recovery_action': None,

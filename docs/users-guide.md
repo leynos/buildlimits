@@ -360,6 +360,22 @@ in segmented mode and rewrites it in place in unsegmented mode. In segmented
 mode, a file within the segment size whose rows have expired is compacted
 instead, and an oversized file is sealed even then.
 
+### Rustup lookup cost
+
+In every cache mode, `build-limits-status --json` includes `proxy_lookup` for
+requests placed since supervisor start. Its `count`, `total_ms` and `max_ms`
+cover timed rustup sysroot queries, including unsuccessful ones. The adapter
+caps each observation at 60,000 ms to allow for scheduling delays beyond the
+ten-second query timeout. Counters saturate at 10¹². The `failures` map counts
+resolution failures by reason, including `no_compiler`, `toolchain_argument` and
+`proxy_check_failed` even when resolution stopped before a query. Missing
+reasons count as zero.
+
+The `request_admitted` metric carries optional `proxy_seconds` and
+`resolution_failure` fields. Older adapters may report only the reason.
+Malformed measurements are ignored. Requests cancelled before placement do not
+contribute to these totals.
+
 ### Why a request fell back
 
 The status line's `window fallbacks` clause counts launches that were left to

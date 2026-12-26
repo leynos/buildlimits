@@ -155,7 +155,15 @@ GATE_REASONS = frozenset({
     "read_skipped",
     "backing_off",
 })
+RESOLUTION_FAILURES = frozenset({
+    "no_compiler",
+    "toolchain_argument",
+    "proxy_unanswered",
+    "proxy_answer_unusable",
+    "proxy_check_failed",
+})
 VOCABULARIES = {
+    "resolution_failure": RESOLUTION_FAILURES,
     "outcome": OUTCOMES,
     "reason": REASONS,
     "cancellation": frozenset({"none", "disconnect", "health"}),
@@ -237,6 +245,7 @@ VOCABULARIES = {
     }),
 }
 DURATIONS = frozenset({
+    "proxy_seconds",
     "wait_seconds",
     "runtime_seconds",
     "accept_pause_seconds",

@@ -352,3 +352,16 @@ def test_the_failures_a_request_may_send_are_exactly_the_closed_reasons() -> Non
     declared = frozenset(typ.get_args(resolution.ResolutionFailure.__value__))
 
     assert declared == resolution.RESOLUTION_FAILURES, "the set and the type agree"
+
+
+def test_slow_proxy_reports_elapsed_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A delayed answer is timed even when the answer proves unusable."""
+    proxy = _proxy(tmp_path)
+    ticks = iter((1_000_000_000, 4_500_000_000))
+    monkeypatch.setattr(_resolution(), "monotonic_ns", lambda: next(ticks))
+    sent = _resolution().prepare_request_environment(
+        (str(proxy),), {}, str(tmp_path), run=_Runner(stdout="/no/such/toolchain")
+    )
+    assert sent["BUILD_LIMITS_PROXY_MS"] == "3500", sent

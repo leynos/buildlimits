@@ -32,7 +32,10 @@ from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce as _reproduce
 from buildlimits.adapter_signals import observe_signals
 from buildlimits.compiler_argv import compiler_argv
-from buildlimits.compiler_resolution import prepare_request_environment
+from buildlimits.compiler_resolution import (
+    PROXY_MS_VARIABLE,
+    prepare_request_environment,
+)
 from buildlimits.framing import DescriptorSendPressureError
 from buildlimits.heartbeat import (
     Heartbeat,
@@ -186,6 +189,8 @@ def _send_compile_request(
 
     Raises
     ------
+    ProtocolError
+        If the request exceeds the frame cap even without optional timing.
     AdapterError
         If the deadline expires before the request is sent.
     BusyError
@@ -203,7 +208,13 @@ def _send_compile_request(
         label=heartbeat.label,
         cacheable=invocation.cacheable,
     )
-    frame = encode_request(request)
+    try:
+        frame = encode_request(request)
+    except ProtocolError:
+        # Optional telemetry must never push a valid request over the frame cap.
+        if request.env.pop(PROXY_MS_VARIABLE, None) is None:
+            raise
+        frame = encode_request(request)
     remaining = attempt.deadline - heartbeat.clock()
     if remaining <= 0:
         msg = "compile admission request deadline expired"

@@ -13,7 +13,7 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits.compiler_argv import compiler_argv
-from buildlimits.compiler_resolution import UNRESOLVED_VARIABLE
+from buildlimits.compiler_resolution import PROXY_MS_VARIABLE, UNRESOLVED_VARIABLE
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -95,4 +95,8 @@ def _without_resolution_note(env: cabc.Mapping[str, str]) -> dict[str, str]:
     dict[str, str]
         A copy of ``env`` without ``BUILD_LIMITS_COMPILER_UNRESOLVED``.
     """
-    return {k: v for k, v in env.items() if k != UNRESOLVED_VARIABLE}
+    return {
+        k: v
+        for k, v in env.items()
+        if k not in {PROXY_MS_VARIABLE, UNRESOLVED_VARIABLE}
+    }
