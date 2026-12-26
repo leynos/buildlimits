@@ -144,9 +144,20 @@ def publish_final(supervisor: Supervisor) -> Publication:
     The interval is sampled at this instant first, because a record may only
     close on a reading taken at its endpoint.
     """
+    return _publish(lambda: _final_record(supervisor))
+
+
+def _final_record(supervisor: Supervisor) -> Publication:
+    """Sample and publish inside the final telemetry exception boundary.
+
+    Returns
+    -------
+    Publication
+        The gauge transport's result when sampling and publication succeed.
+    """
     now = supervisor.clock()
     sample(supervisor, now)
-    return _publish(lambda: supervisor.gauges.publish(now, force=True))
+    return supervisor.gauges.publish(now, force=True)
 
 
 def _publish(publish: cabc.Callable[[], Publication]) -> Publication:
@@ -165,3 +176,15 @@ def _publish(publish: cabc.Callable[[], Publication]) -> Publication:
     with contextlib.suppress(Exception):
         return publish()
     return Publication.SUPPRESSED
+
+
+def before_effects(supervisor: Supervisor) -> None:
+    """Observe committed transitions without interrupting their ownership effects.
+
+    Admission already changed its ledger. Even when the clock fails, effects
+    such as returning a delivered grant must still run.
+    """
+    with contextlib.suppress(Exception):
+        now = supervisor.clock()
+        sample(supervisor, now)
+        publish_due(supervisor, now)
