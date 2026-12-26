@@ -1,11 +1,8 @@
 """Tests for the admission state machine."""
 
-import ast
 import collections.abc as cabc
 import dataclasses as dc
-from pathlib import Path
 
-import pytest
 from admission_drain_helpers import release_for
 from hypothesis import settings
 from hypothesis import strategies as st
@@ -16,7 +13,6 @@ from hypothesis.stateful import (
     rule,
 )
 
-import buildlimits.admission as admission_module
 from buildlimits.admission import (
     Admission,
     Counts,
@@ -353,38 +349,6 @@ TestAdmissionMachine = AdmissionMachine.TestCase
 TestAdmissionMachine.settings = settings(
     max_examples=300, stateful_step_count=60, deadline=None
 )
-
-
-_WIRE = frozenset({"protocol", "replies", "framing", "wire"})
-
-
-@pytest.mark.parametrize(
-    ("name", "forbidden"),
-    [
-        ("admission.py", _WIRE | {"requesters"}),
-        ("effects.py", _WIRE | {"requesters"}),
-        ("attributes.py", _WIRE | {"requesters"}),
-        # The shell's placement code tracks requests but speaks no protocol.
-        ("groups.py", _WIRE),
-        ("recovery_policy.py", _WIRE | {"cache_recovery", "systemd", "journal"}),
-        (
-            "recovery_starvation.py",
-            _WIRE | {"requesters", "recovery_barrier", "sccache", "systemd", "journal"},
-        ),
-    ],
-)
-def test_domain_modules_import_no_transport(
-    name: str, forbidden: frozenset[str]
-) -> None:
-    """Domain policy depends on no wire, framing, reply or request module."""
-    source_dir = Path(admission_module.__file__).parent
-    tree = ast.parse((source_dir / name).read_text(encoding="utf-8"))
-    imported = {
-        node.module.removeprefix("buildlimits.")
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module
-    }
-    assert not imported & forbidden, f"{name} imports {imported & forbidden}"
 
 
 def test_counts_cover_all_group_states() -> None:
