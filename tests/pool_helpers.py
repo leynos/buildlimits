@@ -11,13 +11,13 @@ if typ.TYPE_CHECKING:
 
     import pytest
 
-    from buildlimits.pool import PoolEvent, TokenPool
+    from buildlimits.pool_port import PoolEvent, PoolPort
 
 
 class _PoolOwner(typ.Protocol):
     """Anything that holds the token pool the supervisor reads."""
 
-    pool: TokenPool | None
+    pool: PoolPort | None
 
 
 @dc.dataclass(slots=True)
@@ -132,7 +132,7 @@ def attach_pool(owner: _PoolOwner) -> FakePool:
         The attached double, for scripting events and reading returns.
     """
     pool = FakePool(wake_fd=-1)
-    owner.pool = typ.cast("TokenPool", pool)
+    owner.pool = pool
     return pool
 
 

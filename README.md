@@ -1,13 +1,10 @@
 # 🚦 buildlimits
 
-*Machine-wide admission for concurrent Cargo compilation: one shared budget,
-every build in the queue.*
+*One compile budget across concurrent Cargo builds.*
 
-buildlimits caps how many Cargo compiler groups run at once across a whole
-machine, for every agent, repository and worktree, without changing a single
-build command. A guildmaster token pool holds the budget; a small per-user
-supervisor hands out tokens and takes them back under the accounting rule
-described below.
+A supervisor shares a local budget across participating builds. Independent
+supervisors can share a machine-wide budget through Guildmaster. Each compiler
+group holds its grant until the accounting rule below permits its return.
 
 ______________________________________________________________________
 
@@ -17,8 +14,7 @@ Ten agents running `cargo test` in ten worktrees will happily start a hundred
 `rustc` processes and push the host into swap. Cargo's `--jobs` only governs
 one build at a time.
 
-- **One budget for the whole host**: compile slots are shared across every
-  user process, not negotiated build by build.
+- **Shared capacity** across repositories and worktrees using the supervisor.
 - **Nothing to rewrite**: Cargo already calls `RUSTC_WRAPPER` and `RUSTDOC`;
   buildlimits slots in there.
 - **Honest accounting**: a token returns once its compiler scope is empty and
@@ -34,10 +30,12 @@ ______________________________________________________________________
 
 ### Installation
 
-buildlimits needs Python 3.14, a systemd user manager and a guildmaster pool at
-`/dev/guild`. A cache backend is optional: `sccache` is the default and needs
-its user unit; `kache` needs a daemon the operator runs separately; `direct`
-needs neither.
+buildlimits needs Python 3.14 and a systemd user manager. Select
+`pool_backend = "local"` in new configuration files. See the
+[pool migration guide](docs/users-guide.md#choosing-a-token-pool) before
+upgrading existing installations. A cache backend is optional: `sccache` is the
+default and needs its user unit; `kache` needs a daemon the operator runs
+separately; `direct` needs neither.
 
 ```bash
 uv tool install --python 3.14 git+https://github.com/leynos/buildlimits

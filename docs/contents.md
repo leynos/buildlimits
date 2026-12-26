@@ -98,6 +98,8 @@
   records why the adapters mark rust-cleanup lease descriptors close-on-exec,
   why they keep their own copies, and why they then remove
   `RUST_CLEANUP_LEASE_FDS`.
+- [ADR 021](adrs/adr-0021-token-pools.md) records token ownership, pool scope
+  and compatibility for existing Guildmaster installations.
 
 ## Conventions
 

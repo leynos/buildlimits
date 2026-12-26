@@ -2,8 +2,8 @@
 
 Each event updates state and returns ordered effects for the supervisor to
 execute. No I/O is needed to check the RFC invariants. Waiting requests hold
-no token. Each group holds one opaque byte until its scope empties and any
-detached cache work is accounted for. The pool receives that byte unchanged.
+no token. Each group holds one opaque grant until its scope empties and any
+detached cache work is accounted for. The pool receives that grant unchanged.
 
 An unhealthy supervisor refuses the queue and drains every group. A closing
 one lets running groups finish before refusing waiting requests for retry.
@@ -69,11 +69,6 @@ class Admission(Gauges):
     priority : Priority
         The bounded-bypass state; its default ``max_bypass`` of zero keeps
         the queue first-in, first-out.
-    cache_allowed : Callable[[], bool]
-        Whether composition with the server is permitted now. Defaults to
-        always true so an unwired admission keeps the plain ``cached``
-        reading; the supervisor installs its watch's predicate so a recovery
-        cannot be raced by a launch composed from a stale value.
 
     Examples
     --------
@@ -102,7 +97,6 @@ class Admission(Gauges):
     groups: dict[GroupId, Group] = dc.field(default_factory=dict)
     token_requested: bool = False
     closing: bool = False
-    cache_allowed: cabc.Callable[[], bool] = dc.field(default=lambda: True, repr=False)
     _next_group: int = 1
 
     def submit(
@@ -137,7 +131,9 @@ class Admission(Gauges):
         effects: list[Effect] = [NotifyQueued(request_id, len(self.queue) - 1)]
         return effects + self._demand()
 
-    def token_arrived(self, token: bytes) -> list[Effect]:
+    def token_arrived(
+        self, token: bytes, *, cache_permitted: bool = True
+    ) -> list[Effect]:
         """Admit the next waiting request with a token read from the pool.
 
         That is the head, or a preferred request promoted past older ones
@@ -146,7 +142,9 @@ class Admission(Gauges):
         Parameters
         ----------
         token : bytes
-            The single-byte token the pool supplied.
+            Opaque grant supplied by the pool.
+        cache_permitted : bool
+            Fresh composition permission at delivery.
 
         Returns
         -------
@@ -161,7 +159,7 @@ class Admission(Gauges):
         cached = self.cacheable.pop(request_id) and self.cached
         # Read at the decision itself: a token that waited through a recovery
         # must not be composed with a server the transaction has since stopped.
-        cached = cached and self.cache_allowed()
+        cached = cached and cache_permitted
         group_id = f"g{self._next_group}"
         self._next_group += 1
         self.groups[group_id] = Group(
