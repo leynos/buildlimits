@@ -10,7 +10,6 @@ from buildlimits import (
     cache_backends,
     cgroups,
     config,
-    config_priority,
     effect_dispatch,
     group_recovery,
     startup,
@@ -25,7 +24,6 @@ from buildlimits import (
     supervisor_signals,
     supervisor_wiring,
 )
-from buildlimits.admission import Admission
 from buildlimits.drain_loop import MAX_INTERNAL_FAILURES as MAX_INTERNAL_FAILURES
 from buildlimits.drain_loop import DrainLoop, LoopEffects
 from buildlimits.groups import Groups
@@ -106,20 +104,12 @@ class Supervisor:
             observations.metrics if observations.metrics is not None else Metrics()
         )
         self.tracer = observations.tracer
-        self.routine_lines = (
-            observations.routine_lines
-            if observations.routine_lines is not None
-            else RoutineLineWriter()
-        )
+        lines = observations.routine_lines
+        self.routine_lines = lines if lines is not None else RoutineLineWriter()
 
         built = cache_backends.select(settings, self.manager)
-        # Composition sites ask this object for argv, environment and capability.
+        self.admission = supervisor_wiring.admission_for(settings, built.composition)
         self.backend: CacheBackend = built.composition
-        self.admission = Admission(
-            cache_detached=not self.backend.in_scope_work,
-            capacity=settings.slots,
-            priority=config_priority.priority_for(settings),
-        )
         self.selector = selectors.DefaultSelector()
         self.requests = Requests(
             self.selector,
