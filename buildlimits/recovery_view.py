@@ -14,6 +14,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.cache_recovery import RecoveryInputs, Transaction
+    from buildlimits.admission import Counts
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -24,7 +25,7 @@ class RecoveryView:
     inputs: RecoveryInputs
     elapsed: cabc.Callable[[float], float]
 
-    def outlook(self, now: float) -> recovery_outlook.Outlook:
+    def outlook(self, now: float, *, counts: Counts | None = None) -> recovery_outlook.Outlook:
         """Read eligibility at one instant without issuing an operation.
 
         Returns
@@ -32,7 +33,7 @@ class RecoveryView:
         recovery_outlook.Outlook
             Pending work and eligibility.
         """
-        reading = self.inputs.reading(self.transaction, now, self.elapsed(now))
+        reading = self.inputs.reading(self.transaction, now, self.elapsed(now), counts=counts)
         return recovery_outlook.project(self.transaction.state, reading)
 
     def describe(self, now: float) -> dict[str, object]:
