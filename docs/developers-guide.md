@@ -837,10 +837,12 @@ Only the launch child applies the plan. The production adapter captures every
 resource supported by its platform. Legacy callers may supply a partial limit
 map. To preserve their existing planning results, the request boundary accepts
 that map and emits a bounded diagnostic with the number of omitted limits.
-Those omitted limits inherit the supervisor values. The diagnostic carries no
-caller-supplied names, arguments or environment values. Portable policy imports
-also work without Unix resource and descriptor modules. Package-level public
-exports retain their existing names and resolve their implementations lazily.
+Those omitted limits inherit the supervisor values. If the warning cannot be
+written, admission refuses the request with `attributes` before registration
+and releases its descriptors. The diagnostic carries no caller-supplied names,
+arguments or environment values. Portable policy imports also work without Unix
+resource and descriptor modules. Package-level public exports retain their
+existing names and resolve their implementations lazily.
 
 ### 7.1. The cache backend seam
 

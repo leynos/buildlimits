@@ -221,3 +221,27 @@ def test_accepted_attribute_omissions_are_explicit(
         finally:
             requests.close_all()
             client.close()
+
+
+def test_unreportable_inheritance_refuses_the_request(
+    listener: socket.socket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unavailable diagnostic cannot silently change the caller's limits."""
+    from buildlimits import requesters
+    from buildlimits.protocol import Refused
+
+    def unavailable(_message: str) -> None:
+        """Simulate a broken journal stream."""
+        raise BrokenPipeError
+
+    monkeypatch.setattr(requesters, "log", unavailable)
+    supplied = ProcessAttributes(0o022, os.getpriority(os.PRIO_PROCESS, 0), {})
+    request = CompileRequest(("rustc",), "/", {}, supplied, (0,), "test")
+    with _send(listener, encode_request(request)) as client:
+        assert not _accept(listener), "refusal reclaims the connection and descriptor"
+        frame = recv_frame(client)
+        assert frame is not None, "the caller receives a refusal"
+        response = decode_reply(frame[0])
+        assert isinstance(response, Refused), "no admission with silent inheritance"
+        assert response.reason == "attributes", "attribute failure is final"
+        assert "omitted" in response.message, "explain the missing limits"

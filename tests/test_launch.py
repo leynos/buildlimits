@@ -248,7 +248,19 @@ def test_exec_reproduces_the_complete_captured_attributes(tmp_path: Path) -> Non
     from buildlimits.attributes import capture, plan_attributes
 
     current = capture()
-    caller = dataclasses.replace(current, umask=0o027)
+    if current.nice == 19:
+        pytest.skip("parent already has the lowest priority")
+    limits = current.rlimits.copy()
+    for name in ("RLIMIT_CORE", "RLIMIT_MEMLOCK"):
+        soft, hard = limits[name]
+        if soft != 0:
+            limits[name] = (0, hard)
+            break
+    else:
+        pytest.skip("no reducible core or locked memory allowance")
+    caller = dataclasses.replace(
+        current, umask=current.umask ^ 0o007, nice=current.nice + 1, rlimits=limits
+    )
     expected = dataclasses.asdict(caller)
     report = tmp_path / "attributes.json"
     script = (

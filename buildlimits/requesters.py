@@ -209,12 +209,15 @@ class Requests:
             return refuse_unrecorded(conn, fds, Refused(plan.reason, plan.message))
         omitted = len(current_limits.keys() - request.attributes.rlimits.keys())
         if omitted:
-            # Legacy clients may omit limits. Warn with a count, never their names.
-            with contextlib.suppress(OSError):
+            try:
                 log(
                     f"caller attributes incomplete: {omitted} resource limit(s) "
                     "inherit supervisor values"
                 )
+            except OSError:
+                self._rejected("attributes")
+                refusal = Refused("attributes", "cannot report omitted resource limits")
+                return refuse_unrecorded(conn, fds, refusal)
         request_id = self._next_request
         entry = Pending(request_id, conn, request, fds, plan, arrived=self.clock())
         try:
