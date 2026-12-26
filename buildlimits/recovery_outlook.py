@@ -73,16 +73,6 @@ class Outlook:
     opens_in: float | None
     pending: bool
 
-    def rounded_opens_in(self) -> float | None:
-        """Round the wait as the status document reports every duration.
-
-        Returns
-        -------
-        float | None
-            The wait to the millisecond, or ``None`` when there is none.
-        """
-        return None if self.opens_in is None else round(self.opens_in, 3)
-
 
 def outlook(
     reading: recovery_starvation.StarvationReading,
@@ -135,26 +125,31 @@ def project(
     )
 
 
-def describe(
-    state: recovery_policy.State, view: Outlook, now: float
-) -> dict[str, object]:
-    """Build the recovery status fields from one state and outlook snapshot.
+@dc.dataclass(frozen=True, slots=True)
+class RecoverySnapshot:
+    """An authoritative transaction state and outlook at one monotonic instant."""
 
-    Returns
-    -------
-    dict[str, object]
-        The phase, failures, faults, retry, cooldown, roots delay and outlook.
-    """
-    return {
-        "phase": state.phase,
-        "attempts": state.attempts,
-        "last_fault": None
-        if state.last_fault is None
-        else ascii(state.last_fault)[1:-1],
-        "retry_in": round(max(0.0, state.next_action - now), 3),
-        "cooling_for": round(max(0.0, state.cooling - now), 3),
-        "roots_waited": round(state.roots_waited(now), 3),
-        "automatic": view.automatic,
-        "opens_in": view.rounded_opens_in(),
-        "pending": view.pending,
-    }
+    now: float
+    state: recovery_policy.State
+    outlook: Outlook
+
+    def document(self) -> dict[str, object]:
+        """Render the same transaction fields for status and operator replies.
+
+        Returns
+        -------
+        dict[str, object]
+            Recovery details. An elapsed retry deadline yields zero seconds.
+        """
+        wait = self.outlook.opens_in
+        return {
+            "phase": self.state.phase,
+            "attempts": self.state.attempts,
+            "last_fault": self.state.last_fault,
+            "retry_in": round(max(0.0, self.state.next_action - self.now), 3),
+            "cooling_for": round(max(0.0, self.state.cooling - self.now), 3),
+            "roots_waited": round(self.state.roots_waited(self.now), 3),
+            "automatic": self.outlook.automatic,
+            "opens_in": None if wait is None else round(wait, 3),
+            "pending": self.outlook.pending,
+        }
