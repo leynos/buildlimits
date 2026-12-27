@@ -14,6 +14,7 @@ EXPECTED_ENTRYPOINTS = {
     "buildlimits.cache_recovery.CacheRecovery._execute": "buildlimits/cache_recovery.py",
     "buildlimits.cache_recovery.CacheRecovery._restart": "buildlimits/cache_recovery.py",
     "buildlimits.cache_recovery.CacheRecovery.reclaim_after_accounting": "buildlimits/cache_recovery.py",
+    "buildlimits.cache_recovery.CacheRecovery.pending": "buildlimits/cache_recovery.py",
     "buildlimits.groups.Groups.advance": "buildlimits/groups.py",
     "buildlimits.groups.Groups.remove": "buildlimits/groups.py",
     "buildlimits.recovery_clock.RunSince.reset": "buildlimits/recovery_clock.py",

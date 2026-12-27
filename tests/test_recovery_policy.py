@@ -8,6 +8,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from buildlimits import recovery_policy as policy
+from buildlimits import recovery_starvation
 from buildlimits.recovery_starvation import StarvationReading
 
 
@@ -76,3 +77,161 @@ def test_an_absent_operation_cannot_be_acknowledged() -> None:
     """An idle poll cannot accidentally advance the transaction."""
     with pytest.raises(ValueError, match="no recovery operation"):
         policy.complete(policy.Plan(policy.State()), policy.Accepted(), 1.0)
+
+
+@given(
+    attempts=st.integers(min_value=0),
+    now=st.floats(min_value=-1_000_000, max_value=1_000_000),
+    reason=st.text(max_size=500),
+)
+def test_failure_backoff_is_bounded_and_preserves_feedback(
+    attempts: int, now: float, reason: str
+) -> None:
+    """Every failure advances by the capped retry interval and keeps its text."""
+    state = policy.failure(policy.State(attempts=attempts), now, reason)
+    delay = min(
+        policy.RECOVERY_RETRY_SECONDS * (attempts + 1),
+        policy.RECOVERY_MAX_RETRY_SECONDS,
+    )
+    assert state.next_action == now + delay, "retry delay follows the bounded formula"
+    assert state.attempts == attempts + 1, "one failure spends one attempt"
+    assert state.last_fault == reason[:400], "policy state keeps the source feedback"
+
+
+@given(
+    operation=st.sampled_from(["restart", "retire"]),
+    now=st.floats(min_value=-1_000_000, max_value=1_000_000),
+    reason=st.text(max_size=500),
+)
+def test_terminal_restart_and_retire_failures_enter_cooldown(
+    operation: policy.Operation, now: float, reason: str
+) -> None:
+    """The last failed restart or retirement preserves its fault in cooldown."""
+    phase: policy.Phase = "restarting" if operation == "restart" else "stopping"
+    plan = policy.Plan(
+        policy.State(phase, attempts=policy.RECOVERY_FAILURE_LIMIT - 1), operation
+    )
+    state = policy.complete(plan, policy.Failed(reason), now)
+    assert state.phase == "idle", "the terminal failure finishes the transaction"
+    assert state.cooling == now + recovery_starvation.cooldown_after(faulted=True), (
+        "terminal failure uses the faulted cooldown"
+    )
+    assert state.last_fault == reason[:400], "terminal cooldown preserves the failure"
+
+
+@st.composite
+def _accounting_cases(
+    draw: st.DrawFn,
+) -> tuple[policy.State, StarvationReading, bool]:
+    """Generate accounting inputs across drain, fault, trigger and root visibility."""
+    server_drain = draw(st.integers(min_value=0, max_value=5))
+    trigger = draw(st.sampled_from(["manual", "starved"]))
+    fault_kind = draw(
+        st.sampled_from([None, "manager", "live_work", "stopped_populated"])
+    )
+    visible = draw(st.booleans())
+    now = draw(st.floats(min_value=0, max_value=10_000))
+    state = policy.State("accounting", next_action=0.0, trigger=trigger)
+    reading = StarvationReading(
+        cache_mode="sccache",
+        policy=trigger,
+        cooling=0.0,
+        now=now,
+        counts=gauges(server_drain=server_drain),
+        fault_kind=fault_kind,
+        zero_visible_roots=not visible,
+        drain_age=now,
+    )
+    return state, reading, visible
+
+
+@given(case=_accounting_cases())
+def test_accounting_restarts_only_after_due_accounting_is_accepted(
+    case: tuple[policy.State, StarvationReading, bool],
+) -> None:
+    """Generated accounting observations never plan restart before proof."""
+    state, reading, visible = case
+    plan = policy.plan_tick(state, reading, visible=visible)
+    assert plan.operation != "restart", "accounting cannot skip its proof"
+    assert (plan.operation == "account") is (reading.counts.server_drain == 0), (
+        "only an empty retained drain is ready for an accounting read"
+    )
+    if plan.operation == "account":
+        accepted = policy.complete(plan, policy.Accepted(), reading.now)
+        pending = policy.complete(plan, policy.Pending("still running"), reading.now)
+        failed = policy.complete(plan, policy.Failed("unreadable"), reading.now)
+        assert accepted.phase == "restarting", "accepted proof enables restart"
+        assert pending.phase == failed.phase == "accounting", (
+            "waiting or failed proof cannot enable restart"
+        )
+    else:
+        assert plan.operation is None, "a retained drain needs another observation"
+
+
+@given(
+    phase=st.sampled_from(["quiescing", "stopping"]),
+    now=st.floats(min_value=0, max_value=10_000),
+    reason=st.text(max_size=200),
+)
+def test_automatic_retirement_drops_root_grace_before_host_feedback(
+    phase: policy.Phase, now: float, reason: str
+) -> None:
+    """Retirement never carries an old root proof through success or failure."""
+    state = policy.State(phase, trigger="starved", roots_since=now / 2)
+    reading = StarvationReading(
+        "sccache", "starved", 0.0, now, gauges(), None, False, 0.0
+    )
+    plan = policy.plan_tick(state, reading, visible=False)
+    assert plan.operation == "retire", "an empty automatic drain retires"
+    assert plan.state.roots_since is None, (
+        "the retired proof is discarded before effects"
+    )
+    failed = policy.complete(plan, policy.Failed(reason), now)
+    accepted = policy.complete(plan, policy.Accepted(), now)
+    assert failed.roots_since is None, "a failed retirement cannot revive old grace"
+    assert accepted.roots_since is None, (
+        "an accepted retirement cannot revive old grace"
+    )
+
+
+def test_lapsed_retirement_premise_during_backoff_restarts_root_grace() -> None:
+    """A returned token during backoff cannot lend its old grace to a new drain."""
+    state = policy.State(
+        "stopping", attempts=5, next_action=660.0, trigger="starved", roots_since=0.0
+    )
+    returned = StarvationReading(
+        "sccache", "starved", 0.0, 500.0, gauges(), "live_work", False, 0.0
+    )
+    backoff = policy.plan_tick(state, returned, visible=True)
+    assert backoff.operation is None, "backoff still delays the next host operation"
+    assert backoff.state.roots_since is None, "the absent drain breaks old root grace"
+
+    renewed = StarvationReading(
+        "sccache",
+        "starved",
+        0.0,
+        501.0,
+        gauges(server_drain=1),
+        "live_work",
+        False,
+        0.0,
+    )
+    still_waiting = policy.plan_tick(backoff.state, renewed, visible=True)
+    assert still_waiting.operation is None, "the new drain still waits for retry time"
+    assert still_waiting.state.roots_since is None, (
+        "the new drain starts without old grace"
+    )
+
+    due = policy.plan_tick(
+        still_waiting.state, dc.replace(renewed, now=660.0), visible=True
+    )
+    assert due.refusal, "the new visible root begins a fresh grace period"
+    assert due.state.roots_since == pytest.approx(660.0), (
+        "fresh grace starts at the due retry"
+    )
+    deadline = policy.plan_tick(
+        due.state, dc.replace(renewed, now=1_260.0), visible=True
+    )
+    assert deadline.operation == "stop" and deadline.is_deadline, (
+        "only a complete fresh grace authorizes the deadline stop"
+    )

@@ -3,9 +3,9 @@
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import drain_status, recovery_starvation, server_drain
-from buildlimits.cache_recovery import CacheRecovery
-from buildlimits.recovery_outlook import Transaction, project
+from buildlimits import drain_status, server_drain
+from buildlimits.cache_recovery import CacheRecovery, Transaction
+from buildlimits.recovery_starvation import RetainedDrainAge
 from buildlimits.server_watch import ServerWatch
 
 if typ.TYPE_CHECKING:
@@ -76,7 +76,8 @@ def watch_and_recovery(
     transaction = Transaction(settings.cache_recovery)
     drain = server_drain.DrainState()
 
-    drain_age = recovery_starvation.RetainedDrainAge()
+    drain_age = RetainedDrainAge()
+    recovery: CacheRecovery
 
     def automatic_recovery_pending() -> bool:
         """Report whether recovery has work it would start without demand.
@@ -86,18 +87,7 @@ def watch_and_recovery(
         bool
             Whether the recovery machine reports a pending automatic step.
         """
-        now = wiring.clock()
-        reading = recovery_starvation.StarvationReading(
-            cache_mode=settings.cache_mode,
-            policy=transaction.policy,
-            cooling=transaction.state.cooling,
-            now=now,
-            counts=wiring.admission.counts(),
-            fault_kind=drain.kind,
-            zero_visible_roots=drain_status.zero_visible_roots(drain),
-            drain_age=drain_age.elapsed(now),
-        )
-        return project(transaction, reading).pending
+        return recovery.pending(wiring.clock())
 
     watch = ServerWatch(
         server,
