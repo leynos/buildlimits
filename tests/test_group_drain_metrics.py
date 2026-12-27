@@ -9,6 +9,8 @@ import pytest
 from buildlimits import cgroups
 from buildlimits.admission import Group, GroupState
 from buildlimits.config import SupervisorConfig
+from buildlimits.drain_metrics import DrainMetrics
+from buildlimits.group_control import Population
 from buildlimits.group_scope import Scopes
 from buildlimits.groups import Running
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
@@ -204,6 +206,34 @@ def test_removed_scope_cannot_receive_a_late_signal(supervisor: Supervisor) -> N
         scopes.population("g1")
 
 
+def test_scope_adapter_uses_shimmed_cgroup_files(tmp_path: Path) -> None:
+    """The Linux adapter reads population and force controls at its scope path."""
+    scope_dir = tmp_path / "buildlimits-1-g1.scope"
+    scope_dir.mkdir()
+    (scope_dir / "cgroup.procs").write_text("4194305\n", encoding="ascii")
+    events = scope_dir / "cgroup.events"
+    events.write_text("populated 1\n", encoding="ascii")
+    running = Running("g1", 1, scope_dir, typ.cast("HeldChild", object()))
+    scopes = Scopes({"g1": running}, DrainMetrics())
+
+    scopes.signal_scope("g1", force=False)
+    scopes.signal_scope("g1", force=True)
+    assert (scope_dir / "cgroup.kill").read_text(encoding="ascii") == "1", (
+        "force termination uses the kernel's group-wide control"
+    )
+    assert scopes.population("g1") is Population.POPULATED, (
+        "a populated control file retains the group"
+    )
+
+    events.write_text("populated 0\n", encoding="ascii")
+    assert scopes.population("g1") is Population.EMPTY, (
+        "an empty control file is verified through the adapter"
+    )
+    events.write_text("populated unknown\n", encoding="ascii")
+    with pytest.raises(OSError, match="invalid cgroup population observation"):
+        scopes.population("g1")
+
+
 def test_retry_and_cleanup_share_the_original_owner(
     supervisor: Supervisor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -259,4 +289,6 @@ def test_shutdown_attempts_every_close_on_failure(supervisor: Supervisor) -> Non
         )
     with pytest.raises(OSError, match="close failed"):
         groups.close_children()
-    assert sorted(closed) == ["g1", "g2", "g3"], "each child must close once"
+    assert closed == ["g3", "g2", "g1"], (
+        "every child closes once after the first callback failure"
+    )

@@ -1,4 +1,12 @@
-"""Linux resource records and observed scope operations for compiler groups."""
+"""Implement Linux compiler-group control and scope observations.
+
+This module implements the ``Running`` and ``Scopes`` records for the
+``Population`` and scope-control contracts in :mod:`buildlimits.group_control`.
+It owns cgroup observations and signalling. :mod:`buildlimits.groups` and the
+supervisor's placement and recovery paths consume these records. Lifecycle
+policy remains in :mod:`buildlimits.group_drain`, and this adapter never
+returns an admission token.
+"""
 
 import dataclasses as dc
 import functools as ft

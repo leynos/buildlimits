@@ -1,4 +1,8 @@
-"""Apply cancellation policy over one clock sample and explicit scope facts."""
+"""Apply drain policy through the ``ScopeControl`` and ``Deadline`` contracts.
+
+The policy uses the interfaces defined in :mod:`buildlimits.group_control`.
+It neither owns Linux scope resources nor returns admission tokens.
+"""
 
 import typing as typ
 
