@@ -1,15 +1,63 @@
 """Contract checks for the compiler progress observer."""
 
+import contextlib
 import os
 import threading
 import typing as typ
 from unittest import mock
 
 import pytest
-from pytest_bdd import given, scenarios, then, when
 
-from buildlimits import heartbeat
-from buildlimits.heartbeat import Heartbeat, heartbeat_seconds, report
+from buildlimits.heartbeat import (
+    Heartbeat,
+    ProgressWriter,
+    heartbeat_seconds,
+    report_transition,
+)
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    from pathlib import Path
+
+    from buildlimits.adapter_progress import Stage
+
+
+@contextlib.contextmanager
+def _blocked_writer(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    first_line: str,
+    fails: bool,
+) -> cabc.Generator[tuple[ProgressWriter, threading.Event, list[bytes]]]:
+    """Hold one heartbeat write until the test releases it.
+
+    The context manager releases and joins the writer even when an assertion
+    fails, so a backpressure regression cannot leave a daemon thread behind.
+    """
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def write(_fd: int, data: bytes) -> int:
+        """Record each offered line while the first write is stalled."""
+        calls.append(data)
+        started.set()
+        assert release.wait(5), "test releases the stalled writer"
+        if fails:
+            raise BrokenPipeError
+        return len(data)
+
+    with (tmp_path / "err").open("w") as stream:
+        writer = ProgressWriter(stream)
+        monkeypatch.setattr(os, "write", write)
+        try:
+            writer.report(first_line)
+            assert started.wait(5), "pulse occupies the writer"
+            yield writer, release, calls
+        finally:
+            release.set()
+            assert writer.wait(5), "stalled writer is joined"
 
 
 def test_elapsed_time_and_missing_observations(progress_events) -> None:
@@ -43,96 +91,85 @@ def test_stalled_reader_drops_second_pulse(
     monkeypatch: pytest.MonkeyPatch, tmp_path, *, resumes: bool
 ) -> None:
     """Only one writer can block and a failed sink relinquishes its slot."""
-    started = threading.Event()
-    release = threading.Event()
-    calls = []
+    with _blocked_writer(monkeypatch, tmp_path, first_line="first", fails=True) as (
+        writer,
+        release,
+        calls,
+    ):
+        assert not writer.report("second"), "busy writer drops the pulse"
+        wait = writer.wait
+        waits: list[float] = []
 
-    def stalled(_fd: int, data: bytes) -> typ.NoReturn:
-        """Hold the writer until the adapter has tried the second pulse.
+        def wait_for_pulse(timeout: float) -> bool:
+            """Resume the reader only once the diagnostic starts waiting."""
+            waits.append(timeout)
+            if resumes:
+                release.set()
+                return wait(5)
+            return False
 
-        Raises
-        ------
-        BrokenPipeError
-            When the simulated reader closes.
-        """
-        calls.append(data)
-        started.set()
-        release.wait(5)
-        raise BrokenPipeError
-
-    with (tmp_path / "err").open("w") as stream:
-        monkeypatch.setattr(heartbeat.sys, "stderr", stream)
-        monkeypatch.setattr(os, "write", stalled)
-        try:
-            report("first")
-            assert started.wait(5), "writer started"
-            report("second")
-            pulse = heartbeat._WRITER.thread
-            assert pulse is not None, "pulse occupies the writer"
-            join = pulse.join
-            waits: list[float] = []
-
-            def wait_for_pulse(timeout: float) -> None:
-                """Resume the reader only once the diagnostic starts waiting."""
-                waits.append(timeout)
-                if resumes:
-                    release.set()
-                    join(timeout=5)
-
-            with monkeypatch.context() as patch:
-                patch.setattr(pulse, "join", wait_for_pulse)
-                heartbeat.diagnostic("failure")
-            assert len(waits) == 1 and 0 < waits[0] <= 0.05, "one bounded wait"
-
-        finally:
-            release.set()
-        worker = heartbeat._WRITER.thread
-        assert worker is not None, "writer started"
-        worker.join(timeout=5)
-        assert not worker.is_alive(), "worker slot released"
+        with monkeypatch.context() as patch:
+            patch.setattr(writer, "wait", wait_for_pulse)
+            writer.diagnostic("failure")
+        assert waits[0] == pytest.approx(0.05), "the pulse gets a bounded wait"
+        assert len(waits) == (2 if resumes else 1), "only join a delivered diagnostic"
+        assert max(waits) <= 0.05, "no unbounded joins"
         expected = [b"first\n", b"failure\n"] if resumes else [b"first\n"]
         assert calls == expected, "only diagnostics wait for the busy writer"
 
 
-scenarios("features/compiler_progress.feature")
+@pytest.mark.parametrize(
+    ("notice", "expected"),
+    [
+        (("busy", None), b"waiting for descriptor headroom"),
+        (("restarting", None), b"supervisor is restarting"),
+        (("admitted", "running without cache"), b"running without cache"),
+    ],
+    ids=["busy-retry", "restart-retry", "uncached-admission"],
+)
+def test_one_time_notice_waits_behind_a_briefly_busy_pulse(
+    notice: tuple[Stage, str | None],
+    expected: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Keep a transition notice after a pulse writer promptly becomes free."""
+    stage, detail = notice
+    with _blocked_writer(monkeypatch, tmp_path, first_line="pulse", fails=False) as (
+        writer,
+        _release,
+        calls,
+    ):
+        beat = Heartbeat("crate", 1.0, clock=lambda: 0.0, writer=writer)
+        report_transition(beat, stage, detail)
+        if stage in {"busy", "restarting"}:
+            report_transition(beat, stage, detail)
+        assert calls == [b"pulse\n"], "notice waits behind the active pulse"
+    assert len(calls) == 2 and expected in calls[1], "one notice is delivered"
 
 
-@given("the standalone wrapper's active pulse", target_fixture="reference")
-def standalone_pulse() -> str:
-    """Supply the overlapping diagnostic from agent-helper-scripts #347.
-
-    Returns
-    -------
-    str
-        The reference pulse with its wall clock normalized.
-    """
-    return "[rustc-heartbeat] crate=shared_probe still compiling at 12:00:00"
-
-
-@when("the adapter runs for the shared interval", target_fixture="pulse")
-def adapter_pulse() -> str | None:
-    """Advance the monotonic clock by the interval shared with the wrapper.
-
-    Returns
-    -------
-    str | None
-        The diagnostic due on the first interval.
-    """
-    now = 0.0
-    interval = heartbeat_seconds({"RUSTC_HEARTBEAT_SECS": "0.1"})
-    beat = Heartbeat("shared_probe", interval, clock=lambda: now)
-    beat.admitted()
-    now = 0.1
-    return beat.tick()
-
-
-@then("both identify the active crate without claiming queue state")
-def shared_active_contract(reference: str, pulse: str | None) -> None:
-    """Check only the facts observable by both producers."""
-    for line in (reference, pulse):
-        assert line and line.startswith("[rustc-heartbeat] "), "active prefix"
-        assert "shared_probe" in line and "still compiling" in line, "active crate"
-        assert "[build-limits]" not in line and "ahead" not in line, "no queue facts"
+def test_a_stalled_writer_keeps_notices_bounded_and_drops_pulses(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Sustained backpressure retains only the fixed notice allowance."""
+    with _blocked_writer(monkeypatch, tmp_path, first_line="pulse", fails=False) as (
+        writer,
+        _release,
+        calls,
+    ):
+        accepted = [
+            writer.report(f"notice {number}", notice=True) for number in range(4)
+        ]
+        assert accepted == [True, True, True, False], "pending notices have a fixed cap"
+        assert not writer.report("another pulse"), (
+            "a pulse never joins the pending notices"
+        )
+    assert calls == [
+        b"pulse\n",
+        b"notice 0\n",
+        b"notice 1\n",
+        b"notice 2\n",
+    ], "only bounded notices follow the stalled pulse"
 
 
 @pytest.mark.parametrize("reason", ["busy", "restarting"])
@@ -159,5 +196,8 @@ def test_immediate_refusals_keep_waiting_pulses(
     assert max(delays) <= 0.101, "backoff wakes at the next pulse"
     stages = [event.stage for event in progress_events]
     assert stages.count("waiting") >= 9, "pulse through backoff"
+    seconds = [event.seconds for event in progress_events if event.stage == "waiting"]
+    assert seconds == sorted(seconds), "no retry resets the waiting clock"
+    assert seconds[-1] == 1, "the last pulse includes the full second of backoff"
     assert stages.count(reason) >= 2, "record every repeated refusal"
     assert capsys.readouterr().err.count("retrying admission") == 1, "one notice"

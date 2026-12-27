@@ -6,6 +6,7 @@ import signal
 import typing as typ
 
 from buildlimits.adapter_connection import AdapterError
+from buildlimits.heartbeat import report_transition
 from buildlimits.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -115,16 +116,15 @@ def observe_progress(
     def cancel() -> None:
         """Record local cancellation without taking over signal delivery."""
         summary.interrupted()
-        heartbeat.observe("cancelled")
+        report_transition(heartbeat, "cancelled")
 
     try:
         with observe_signals(cancel):
             yield
     except KeyboardInterrupt:
-        cancel()
+        summary.outcome = "interrupted"
+        report_transition(heartbeat, "cancelled")
         raise
     except AdapterError, OSError, ProtocolError:
-        heartbeat.observe("failed")
+        report_transition(heartbeat, "failed")
         raise
-    finally:
-        summary.finish()

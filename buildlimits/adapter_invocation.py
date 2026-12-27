@@ -2,9 +2,11 @@
 
 import dataclasses
 import os
+import sys
 import typing as typ
 
 from buildlimits.adapter_connection import AdapterError
+from buildlimits.heartbeat import ProgressWriter
 from buildlimits.protocol import Refused
 
 if typ.TYPE_CHECKING:
@@ -67,12 +69,17 @@ class Invocation:
     env : Mapping[str, str]
         The environment to send and to read the adapter settings from; a
         snapshot of this process's own unless the caller computed another.
+    writer : ProgressWriter
+        One sink shared by progress and any terminal error.
     """
 
     argv: cabc.Sequence[str]
     cacheable: bool
     env: cabc.Mapping[str, str] = dataclasses.field(
         default_factory=lambda: dict(os.environ)
+    )
+    writer: ProgressWriter = dataclasses.field(
+        default_factory=lambda: ProgressWriter(sys.stderr), compare=False, repr=False
     )
 
 

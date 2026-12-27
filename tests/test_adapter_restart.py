@@ -22,6 +22,7 @@ from buildlimits.protocol import (
     Refused,
     encode_reply,
 )
+from buildlimits.timing import Clock, RetryWait
 
 if typ.TYPE_CHECKING:
     from conftest import RecordingSink
@@ -90,7 +91,11 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
                 ],
             ],
         )
-        status = _run()
+        delays: list[float] = []
+        retry = RetryWait(
+            Clock(lambda: sum(delays, 0.0), delays.append), lambda _lo, hi: hi
+        )
+        status = adapter.run(adapter.Invocation(["rustc"], cacheable=True), retry=retry)
     assert [event.stage for event in progress_events] == [
         "queued",
         "restarting",
@@ -102,6 +107,9 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
     ], "one logical invocation across the restart"
     assert [event.ahead for event in progress_events[:3]] == [1, None, 0], (
         "a position belongs to a single supervisor"
+    )
+    assert [event.seconds for event in progress_events[:5]] == [0, 0, 0, 0, 1], (
+        "the second restart carries a full second back into the queue"
     )
     assert status == 3, "the compiler's own status passes through after the restart"
     assert capsys.readouterr().err.count("the supervisor is restarting") == 1, (

@@ -10,7 +10,7 @@ from buildlimits.adapter_invocation import (
     BusyError,
     RestartingError,
 )
-from buildlimits.heartbeat import report
+from buildlimits.heartbeat import report_transition
 from buildlimits.tracing import JournalTracer
 
 if typ.TYPE_CHECKING:
@@ -108,7 +108,7 @@ class _RetryState:
             Whether the deadline permits another physical request.
         """
         self.heartbeat.ahead = None
-        self.heartbeat.observe("restarting")
+        report_transition(self.heartbeat, "restarting")
         now = self.heartbeat.clock()
         if error.recorded:
             self.attempt.deadline = max(self.attempt.deadline, now + self.window)
@@ -123,7 +123,7 @@ class _RetryState:
     def after_busy(self, error: BusyError) -> None:
         """Wait once after descriptor pressure and increase capped backoff."""
         self.heartbeat.ahead = None
-        self.heartbeat.observe("busy")
+        report_transition(self.heartbeat, "busy")
         self.last_busy_refusal = error
         remaining = self.attempt.deadline - self.heartbeat.clock()
         if remaining <= 0:
@@ -137,12 +137,12 @@ class _RetryState:
         beat = self.heartbeat
         end = beat.clock() + delay
         while delay > 0:
-            report(beat.tick())
+            beat.writer.report(beat.tick())
             chunk = min(delay, beat.timeout())
             if chunk > 0:
                 self.retry.clock.sleep(chunk)
             delay = min(delay - chunk, end - beat.clock())
-        report(beat.tick())
+        beat.writer.report(beat.tick())
 
     @contextlib.contextmanager
     def _finish_restart_after_wait_failure(

@@ -1310,14 +1310,14 @@ be written, and 2 on invalid usage or an unreadable configuration.
 The adapters read only their environment, so the same settings work for Cargo,
 agents and shells alike.
 
-| Variable                        | Default                         | Effect                                                  |
-| ------------------------------- | ------------------------------- | ------------------------------------------------------- |
-| `BUILD_LIMITS_SOCKET`           | the supervisor's default socket | Overrides the socket the adapters connect to            |
-| `BUILD_LIMITS_UNAVAILABLE_SECS` | `300`                           | How long an adapter waits for an unreachable supervisor |
-| `BUILD_LIMITS_HEARTBEAT_SECS`   | `RUSTC_HEARTBEAT_SECS`, or `45` | Interval between waiting and compiling progress lines   |
-| `BUILD_LIMITS_RUSTUP`           | `rustup` on `PATH`              | The rustup used to resolve the real rustdoc             |
-| `BUILD_LIMITS_COMPILERS_SLICE`  | `buildlimits-compilers.slice`   | The slice whose scopes count as already admitted        |
-| `RUST_CLEANUP_LEASE_FDS`        | unset                           | Lease descriptors the adapters stop passing on          |
+| Variable                        | Default                         | Effect                                                               |
+| ------------------------------- | ------------------------------- | -------------------------------------------------------------------- |
+| `BUILD_LIMITS_SOCKET`           | the supervisor's default socket | Overrides the socket the adapters connect to                         |
+| `BUILD_LIMITS_UNAVAILABLE_SECS` | `300`                           | How long an adapter waits for an unreachable supervisor              |
+| `BUILD_LIMITS_HEARTBEAT_SECS`   | `RUSTC_HEARTBEAT_SECS`, or `45` | Interval between progress lines, clamped from 0.1 seconds to one day |
+| `BUILD_LIMITS_RUSTUP`           | `rustup` on `PATH`              | The rustup used to resolve the real rustdoc                          |
+| `BUILD_LIMITS_COMPILERS_SLICE`  | `buildlimits-compilers.slice`   | The slice whose scopes count as already admitted                     |
+| `RUST_CLEANUP_LEASE_FDS`        | unset                           | Lease descriptors the adapters stop passing on                       |
 
 _Table 3: Adapter environment variables._
 
@@ -1465,8 +1465,10 @@ the heartbeat interval:
 The count appears only after the supervisor supplies a position. A restart or
 descriptor shortage can cause a retry. Elapsed waiting time includes retries.
 After admission the clock restarts and `[rustc-heartbeat]` reports time in the
-invocation, including any cache lookup. A slow reader can miss lines. Silence
-alone cannot establish that a build has stopped.
+invocation, including any cache lookup. A slow reader can miss pulses. One-time
+retry and uncached-admission notices wait behind the active write, within a
+fixed queue bound. A sustained stall can still prevent delivery. Silence alone
+cannot establish that a build has stopped.
 
 The first positive finite setting wins, first `BUILD_LIMITS_HEARTBEAT_SECS`,
 then `RUSTC_HEARTBEAT_SECS`, then 45 seconds. The adapter limits the interval

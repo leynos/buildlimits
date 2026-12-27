@@ -55,7 +55,9 @@ script as a pass-through. Only use that mode with a script that implements it.
 Buildlimits needs no setting to own reporting.
 
 Render at most 128 printable label characters. Submit at most one outstanding
-write to borrowed standard error on a daemon thread. A stopped reader can lose
+write to borrowed standard error on a daemon thread. While that write is
+pending, retain at most three one-time notices for delivery after it. Drop
+additional pulses and notices over the bound. A stopped reader can still lose
 diagnostics, including a final notice at shutdown. The writer owns no compiler,
 token, lease or admission socket. In-memory capture needs no worker. No
 observer callback, journal record or subprocess is registered. Keep errors and
@@ -76,5 +78,6 @@ of the companion `notdeadyet` and run
 `python -m pytest tests/test_progress_transport.py` in the project environment.
 This opt-in fixture checks standalone pulses and external ownership. The latter
 also runs the adapter through the wrapper with a full stderr pipe, an inherited
-lease and a scripted supervisor using the real admission ledger. The supervisor
-fixture runs a test compiler without contacting a deployed service.
+lease and a scripted supervisor using the real admission ledger. Its opt-in
+systemd case uses a real supervisor to check token and lease lifetime while the
+adapter's stderr remains full. Neither fixture contacts a deployed service.

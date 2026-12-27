@@ -13,7 +13,6 @@ import typing as typ
 
 from buildlimits.adapter_connection import AdapterError, SupervisorClosedError
 from buildlimits.framing import TruncatedFrameError
-from buildlimits.heartbeat import report
 from buildlimits.protocol import decode_reply, recv_frame
 
 if typ.TYPE_CHECKING:
@@ -48,7 +47,7 @@ def next_reply(
             raise AdapterError(msg)
         timeout = min(timeout, remaining)
     ready, _writable, _errored = select.select([conn], [], [], timeout)
-    report(heartbeat.tick())
+    heartbeat.writer.report(heartbeat.tick())
     if not ready:
         return None
     return receive_reply(conn, heartbeat, deadline)

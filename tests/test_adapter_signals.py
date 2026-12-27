@@ -61,3 +61,25 @@ def test_observe_signals_restores_handlers(
     assert all(signal.getsignal(number) is known_handler for number in SIGNALS), (
         "the caller's known signal handlers are restored"
     )
+
+
+@pytest.mark.parametrize(
+    ("error", "stage"), [(KeyboardInterrupt, "cancelled"), (OSError, "failed")]
+)
+def test_progress_failure_restores_handlers(
+    error, stage, known_handler, progress_events
+) -> None:
+    """Transport failure and interruption propagate after restoring handlers."""
+    from unittest import mock
+
+    from buildlimits.adapter_signals import observe_progress
+    from buildlimits.heartbeat import Heartbeat
+
+    summary = mock.Mock()
+    with pytest.raises(error), observe_progress(Heartbeat("probe", 1.0), summary):
+        raise error
+    assert [event.stage for event in progress_events] == [stage], "one terminal event"
+    assert all(signal.getsignal(number) is known_handler for number in SIGNALS), (
+        "handlers restored"
+    )
+    summary.finish.assert_not_called()

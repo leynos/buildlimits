@@ -3033,6 +3033,18 @@ The adapter's existing reply and retry loops feed `Heartbeat`. Only its
 boundary local to compiler adapters. Reuse the same event vocabulary for new
 observations and keep admission, metrics and descriptor handling independent.
 The renderer returns either one human diagnostic or silence. The output path
-drops pulses under backpressure. Exercise the overlap with the standalone
-wrapper in `tests/test_adapter_progress.py` and check reply ordering in
+drops pulses under backpressure and queues at most three one-time notices
+behind the active write. Exercise the overlap with the standalone wrapper in
+`tests/test_adapter_progress.py`, real-supervisor resource lifetime under a
+stalled sink in `tests/test_progress_transport.py`, and reply ordering in
 `tests/test_adapter_restart.py`.
+
+`Heartbeat.observe()` returns the rendered progress line for the current
+observation. `ProgressWriter` owns writes and one-time notices for a single
+invocation. Its transition operation keeps notices behind an active write and
+drops pulses when the bounded queue is full. The adapter finalizes the summary
+once when observation ends, before reproducing the compiler outcome. Keep this
+writer lifecycle separate from admission and cache accounting. Interval
+selection prefers the first positive finite value from
+`BUILD_LIMITS_HEARTBEAT_SECS` and `RUSTC_HEARTBEAT_SECS`, then uses the
+45-second default. The accepted interval is clamped from 0.1 seconds to one day.

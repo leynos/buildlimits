@@ -36,9 +36,11 @@ from buildlimits.compiler_resolution import prepare_request_environment
 from buildlimits.framing import DescriptorSendPressureError
 from buildlimits.heartbeat import (
     Heartbeat,
+    ProgressWriter,
     crate_label,
     heartbeat_seconds,
     positive_seconds,
+    report_transition,
 )
 from buildlimits.heartbeat import diagnostic as _stderr
 from buildlimits.lease_fds import release_and_warn as _release_leases
@@ -119,20 +121,25 @@ def run(
     env = invocation.env
     clock = retry.clock.now
     heartbeat = Heartbeat(
-        crate_label(invocation.argv), heartbeat_seconds(env), clock=clock
+        crate_label(invocation.argv),
+        heartbeat_seconds(env),
+        clock=clock,
+        writer=invocation.writer,
     )
     unavailable = positive_seconds(
         env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
     )
     summary = AdapterMetrics(clock, heartbeat.phase_started, metrics)
 
-    with observe_progress(heartbeat, summary):
-        attempt = AdmissionAttempt(heartbeat.clock() + unavailable, summary)
-        request = functools.partial(_request_once, invocation, heartbeat, attempt)
-        exit_ = _retry_request(request, heartbeat, attempt, retry)
-        heartbeat.observe("finished")
+    try:
+        with observe_progress(heartbeat, summary):
+            attempt = AdmissionAttempt(heartbeat.clock() + unavailable, summary)
+            request = functools.partial(_request_once, invocation, heartbeat, attempt)
+            exit_ = _retry_request(request, heartbeat, attempt, retry)
+            report_transition(heartbeat, "finished")
+    finally:
         summary.finish()
-        return _reproduce(exit_)
+    return _reproduce(exit_)
 
 
 def _request_once(
@@ -245,12 +252,12 @@ def _await_result(
                 deadline = None
                 progress.recorded = True
                 heartbeat.ahead = position
-                heartbeat.observe("queued")
+                report_transition(heartbeat, "queued")
             case Admitted(notice=notice):
                 deadline = None
                 progress.recorded = progress.admitted = True
                 attempt.admitted()
-                heartbeat.observe("admitted", notice)
+                report_transition(heartbeat, "admitted", notice)
                 heartbeat.admitted()
                 summary.admission(heartbeat.phase_started)
             case Finished(exit=exit_):
@@ -307,8 +314,9 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
     int
         The compiler's exit status, or the adapter's own failure status.
     """
+    writer = ProgressWriter(sys.stderr)
     if not argv:
-        _stderr("build-limits: no compiler given")
+        writer.diagnostic("build-limits: no compiler given")
         return USAGE_STATUS
     try:
         # One effective environment serves all paths, so a launch under
@@ -327,14 +335,14 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
             # (ADR 014 D2); only the adapter can ask the proxy in the
             # caller's own directory and environment.
             env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
-        return run(Invocation(argv, cacheable, env))
+        return run(Invocation(argv, cacheable, env, writer))
     except (
         AdapterError,
         attributes.AttributeCaptureError,
         ProtocolError,
         OSError,
     ) as error:
-        _stderr(f"build-limits: {error}")
+        writer.diagnostic(f"build-limits: {error}")
         return FAILURE_STATUS
 
 
