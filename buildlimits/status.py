@@ -147,13 +147,15 @@ def _compilers(supervisor: Supervisor) -> cabc.Iterator[Compiler]:
         admitted = entry.admitted if entry else metadata.get("admitted")
         if not isinstance(admitted, (float, int)):
             admitted = None
+        label = entry.request.label if entry else metadata.get("label")
+        directory = entry.request.cwd if entry else metadata.get("directory")
         yield Compiler(
             group=group.group_id,
             state=group.state.value,
             cached=group.cached,
             metadata_available=entry is not None or bool(metadata),
-            label=entry.request.label if entry else metadata.get("label"),
-            directory=entry.request.cwd if entry else metadata.get("directory"),
+            label=label if isinstance(label, str) else None,
+            directory=directory if isinstance(directory, str) else None,
             admitted=admitted,
         )
 
