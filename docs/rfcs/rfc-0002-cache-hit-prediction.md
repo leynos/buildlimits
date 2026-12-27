@@ -11,6 +11,15 @@
   path described under "Current state" now releases a `SERVER_DRAIN` token by
   capacity attribution from a live reading; `accounted_drain` remains the
   strict stopped-and-empty path for start-up and recovery.
+- **Amended:** 2026-12-27 for
+  [issue #136](https://github.com/leynos/buildlimits/issues/136). In the design
+  of 3B and invariant Q2, read `cache_allowed()` as the `cache_permitted` input
+  to `Admission.token_arrived`. At grant delivery, the shell
+  (`supervisor_polling.deliver`) samples `ServerWatch.cache_allowed` and passes
+  a `CachePermission` value to the core. A failed sample closes admission and
+  returns the unassigned grant. The permission applies to both pool backends.
+  Prediction still cannot override a hold or make an ineligible request
+  cacheable.
 - **Baseline:** `main` at `32e2105`, with sccache 0.14.0 on the host. RFC
   0001, the FizzBee model of admission and recovery, has since been accepted
   and is on `main`[^1].
