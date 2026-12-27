@@ -1,47 +1,46 @@
-"""Resolve standalone unit commands from the installed distribution record."""
+"""Resolve standalone unit commands from the installed distribution record.
+
+setup_cli calls installed_scripts when constructing template fields. The
+command selector requires status, rustc and rustdoc records plus exactly one
+executable for each selected service, including the optional archive command.
+Missing metadata, ambiguous entries and unusable files raise SetupError so
+setup cannot render a service referring to an unverified installation.
+"""
 
 import os
-from importlib import metadata
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    from importlib import metadata
 from pathlib import Path
 
 from buildlimits.setup_manager import SetupError
 
 
-def installed_scripts(*, history: bool) -> dict[str, Path]:
+def installed_scripts(
+    files: list[metadata.PackagePath] | None, *, history: bool
+) -> dict[str, Path]:
     """Validate the installation and return template commands for selected units.
 
     Returns
     -------
     dict[str, Path]
         Absolute service paths, e.g. the archive command for history.
+
+    Raises
+    ------
+    SetupError
+        When metadata is missing or required commands are unusable.
     """
-    files = _record()
+    if files is None:
+        message = "Reinstall Buildlimits with its distribution metadata"
+        raise SetupError(message)
     for name in ("status", "rustc", "rustdoc"):
         _command(files, name)
     scripts = {"supervisor": _command(files, "supervisor")}
     if history:
         scripts["archive"] = _command(files, "outcome-archive")
     return scripts
-
-
-def _record() -> list[metadata.PackagePath]:
-    """Read the installer record, including scripts outside site-packages.
-
-    Returns
-    -------
-    list[metadata.PackagePath]
-        Recorded files relative to the installed package root.
-
-    Raises
-    ------
-    SetupError
-        If Buildlimits has no distribution metadata.
-    """
-    try:
-        return metadata.files("buildlimits") or []
-    except metadata.PackageNotFoundError as error:
-        message = "Reinstall Buildlimits with its distribution metadata"
-        raise SetupError(message) from error
 
 
 def _command(files: list[metadata.PackagePath], name: str) -> Path:
@@ -59,10 +58,14 @@ def _command(files: list[metadata.PackagePath], name: str) -> Path:
     """
     matches = [entry for entry in files if entry.name == f"build-limits-{name}"]
     if len(matches) != 1:
-        message = f"Reinstall Buildlimits to locate build-limits-{name}"
+        reason = "ambiguous records" if matches else "missing record"
+        message = f"Reinstall Buildlimits: {reason} for build-limits-{name}"
         raise SetupError(message)
     executable = Path(matches[0].locate()).resolve()
-    if not executable.is_file() or not os.access(executable, os.X_OK):
+    if not executable.is_file():
         message = f"Reinstall Buildlimits, missing executable {executable}"
+        raise SetupError(message)
+    if not os.access(executable, os.X_OK):
+        message = f"Reinstall Buildlimits, non-executable command {executable}"
         raise SetupError(message)
     return executable

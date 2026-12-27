@@ -1,4 +1,10 @@
-"""Verify installed units in a disposable systemd user account."""
+"""Verify installed wheel units in an opted-in disposable systemd user account.
+
+BUILD_LIMITS_SETUP_WHEEL supplies the distribution. harness_units checks user
+manager availability; missing wheel, manager or systemd-analyze skips the test.
+The trial requires a fresh external configuration root and installs separately
+from checkout imports before applying and verifying the generated units.
+"""
 
 import os
 import shutil
