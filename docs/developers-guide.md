@@ -1087,9 +1087,16 @@ The supervisor takes one monotonic reading for `status.sample` per request. The
 resulting `status_snapshot.Snapshot` holds admission counts, the pool
 configuration, cache health, waiting requests and groups in ledger order.
 Recovery contributes its immutable state and typed outlook for that instant,
-using the same frozen admission-count sample as the projection. Only
-`status_snapshot.project` needs these read models. Admission and recovery
-remain authoritative and never consume the rendered document.
+using the same frozen admission-count sample as the projection. The status
+adapter and projection consume these read models. Admission and recovery remain
+authoritative and never consume the rendered document.
+
+`recovery_outlook.RecoverySnapshot` holds `now`, the immutable
+`recovery_policy.State` and its typed `Outlook`. Keep it free of JSON keys and
+presentation rounding. `status_snapshot.recovery_document` owns that mapping
+and is also used by `CacheRecovery.describe`, so the status and operator reply
+keep the same recovery fields. The sampler converts retained group labels and
+directories to `str | None` before constructing `Compiler` read models.
 
 The event loop samples the ledger in one turn. Descriptor enumeration and
 optional outcome diagnostics can finish later. These observations do not
@@ -1110,7 +1117,8 @@ and descriptor usage stay null, and failed descriptor enumeration retains its
 error number. Disabled outcome sections stay absent. Projection allocates fresh
 JSON containers so a consumer cannot edit the next report.
 
-`status.describe` builds the status document from the supervisor's own state:
+`status.describe` calls `status.sample` and `status_snapshot.project` to build
+the status document from the supervisor's own state:
 capacity, held tokens, the queue, groups, health, whether the supervisor is
 `restarting` (closing for a graceful stop), the last `drain_fault` and its
 `drain_fault_kind` (`live_work`, `stopped_populated` or `manager`), the
@@ -1132,10 +1140,10 @@ The status and recovery document commands share `document_cli.document_parser`
 for their program name and raw `--json` option. Each command adds its own
 operational flags after that common setup.
 
-Admission readiness is a separate, pure classification. `status.describe`
-passes the supervisor health and closing flags, one frozen `Counts` ledger
-snapshot, the immediate `drain_fault_kind`, and the recovery outlook fields
-`automatic`, `phase`, `attempts` and `pending` to
+Admission readiness is a separate, pure classification.
+`status_snapshot._admission` passes the supervisor health and closing flags,
+one frozen `Counts` ledger snapshot, the immediate `drain_fault_kind`, and the
+recovery outlook fields `automatic`, `phase`, `attempts` and `pending` to
 `admission_readiness.classify`. The classifier does not inspect cache
 reachability or make supervisor calls. It applies this precedence: `unhealthy`,
 `closing`, `blocked`, `draining`, `saturated`, then `ready`. Only `ready`,
@@ -1153,6 +1161,12 @@ the path is guaranteed to finish. The classifier is read-only: it never
 releases or reassigns a token. A retained server-drain token returns either
 from the drain probe's attribution of a live reading or from the transaction's
 verified stopped-and-empty accounting; the classifier does neither.
+
+`status_snapshot` is the only owner of the JSON status shape. Its recovery
+helper rounds retry, cooldown and opening durations to three decimal places,
+clamps elapsed deadlines to zero and preserves a missing opening as `None`.
+Keep those presentation details out of `recovery_outlook`, which owns typed
+recovery values and timing policy.
 
 The `devhost.buildlimits` provisioning collection and its role live in
 dev-env-rocky, which owns host provisioning. That external consumer must use
@@ -1249,7 +1263,7 @@ without recording it, so describing the machine between ticks moves nothing.
 `RecoveryView.outlook(now)` and `RecoveryView.describe(now)` project the
 transaction and the same reading without running host effects or changing state.
 `recovery_outlook.project` derives eligibility, and
-`recovery_outlook.describe` assembles status fields from that immutable result.
+`status_snapshot.recovery_document` assembles status fields from that immutable result.
 `status_render` prints the idle line from `opens_in`, honouring an explicit
 `null`, and falls back to `cooling_for` only for a document without the key.
 `status.describe` calls `drain_status.recovery_action` with the watch's

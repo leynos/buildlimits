@@ -1,4 +1,11 @@
-"""Project one turn of application observations without consulting the host."""
+"""Project typed supervisor observations into status documents.
+
+This module keeps host sampling separate from pure JSON projection. The
+``status.sample`` adapter supplies one monotonic instant and typed ledger
+observations. For example, a local pool adds ``pool_backend=local`` and
+``capacity_source=enforced`` to the projected document, while a legacy pool
+with no backend omits those fields.
+"""
 
 import copy
 import dataclasses as dc
@@ -31,8 +38,8 @@ class Compiler:
     state: str
     cached: bool
     metadata_available: bool
-    label: object
-    directory: object
+    label: str | None
+    directory: str | None
     admitted: float | None
 
 
@@ -175,7 +182,7 @@ def project(snapshot: Snapshot) -> dict[str, object]:
         "cache_mode": cache.mode,
         "caching": cache.enabled,
         **cache.stray_fields(),
-        "cache_recovery": snapshot.recovery.document(),
+        "cache_recovery": recovery_document(snapshot.recovery),
         "admission": _admission(snapshot),
         "queued": [
             {
@@ -209,6 +216,30 @@ def project(snapshot: Snapshot) -> dict[str, object]:
     if snapshot.diagnostics.retention is not None:
         document["retention"] = copy.deepcopy(snapshot.diagnostics.retention)
     return document
+
+
+def recovery_document(snapshot: RecoverySnapshot) -> dict[str, object]:
+    """Render recovery read-model values in the status presentation layer.
+
+    Returns
+    -------
+    dict[str, object]
+        Recovery details using the stable status keys and three-decimal times.
+    """
+    wait = snapshot.outlook.opens_in
+    state = snapshot.state
+    now = snapshot.now
+    return {
+        "phase": state.phase,
+        "attempts": state.attempts,
+        "last_fault": state.last_fault,
+        "retry_in": round(max(0.0, state.next_action - now), 3),
+        "cooling_for": round(max(0.0, state.cooling - now), 3),
+        "roots_waited": round(state.roots_waited(now), 3),
+        "automatic": snapshot.outlook.automatic,
+        "opens_in": None if wait is None else round(wait, 3),
+        "pending": snapshot.outlook.pending,
+    }
 
 
 def _pool_metadata(pool: Pool) -> dict[str, str]:
