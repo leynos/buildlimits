@@ -76,3 +76,8 @@ supervisor only after those processes no longer use it. Remove only files
 created by `build-limits-setup` after checking their contents and ownership.
 Reinstalling or changing the Python tool does not remove the generated user
 units or configuration.
+
+## Archive configuration
+
+Archive `run` and `retain` refuse an explicitly selected `--config` file that
+is missing or unreadable. The read-only `inspect` command remains exempt.

@@ -6,14 +6,13 @@ tests/test_manager_transport.py`` from the repository root.
 """
 
 import json
-import resource
 import subprocess
 import typing as typ
 from pathlib import Path
 
 import pytest
 
-from buildlimits import setup_manager, systemd
+from buildlimits import setup_manager
 from buildlimits.systemd import SystemdError, UserManager
 
 if typ.TYPE_CHECKING:
@@ -148,9 +147,7 @@ def test_invalid_unit_state_cannot_establish_a_stopped_proof(state: object) -> N
 
 
 @pytest.mark.parametrize("available", [True, False])
-def test_setup_waits_for_manager_registration(
-    monkeypatch: pytest.MonkeyPatch, *, available: bool
-) -> None:
+def test_setup_waits_for_manager_registration(*, available: bool) -> None:
     """A cold broker initially knows no owner for the user manager name."""
     paths = 0
 
@@ -167,13 +164,15 @@ def test_setup_waits_for_manager_registration(
             list(argv), 1, "", "Call failed: The connection does not exist"
         )
 
-    monkeypatch.setattr(systemd, "run", query)
-    monkeypatch.setattr(resource, "prlimit", lambda *_: (1024, 65536))
     if available:
-        assert setup_manager.manager_limits() == (65536, [Path("/custom/user")]), (
+        assert setup_manager.manager_limits(
+            runner=query, prlimit=lambda *_: (1024, 65536), sleep=lambda _: None
+        ) == (65536, [Path("/custom/user")]), (
             "read both properties from the newly registered manager"
         )
     else:
         with pytest.raises(setup_manager.SetupError, match="connection does not exist"):
-            setup_manager.manager_limits()
+            setup_manager.manager_limits(
+                runner=query, prlimit=lambda *_: (1024, 65536), sleep=lambda _: None
+            )
         assert paths == 3, "stop after the bounded discovery attempts"

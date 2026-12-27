@@ -1,4 +1,11 @@
-"""Read-only preflight of the effective user manager for standalone setup."""
+"""Read-only preflight of the effective user manager for standalone setup.
+
+setup_cli obtains a HostProbe from host_probe before applying files.
+manager_limits discovers the user manager and reads its descriptor ceiling;
+check_units refuses conflicting fragments and drop-ins across its search path.
+Device and socket probes establish the selected backend's prerequisites.
+SetupError carries actionable failures back to the CLI without changing units.
+"""
 
 import dataclasses as dc
 import os
@@ -6,13 +13,17 @@ import resource
 import stat
 import time
 import typing as typ
+from functools import partial
 from pathlib import Path
 
 from buildlimits import bus_properties, systemd
 from buildlimits.config import runtime_dir
 
 if typ.TYPE_CHECKING:
+    import argparse
     import collections.abc as cabc
+
+    from buildlimits.systemd import Runner
 
 
 class SetupError(Exception):
@@ -30,7 +41,13 @@ class HostProbe:
     is_socket: cabc.Callable[[Path], bool]
 
 
-def host_probe(env: cabc.Mapping[str, str]) -> HostProbe:
+def host_probe(
+    env: cabc.Mapping[str, str],
+    *,
+    controllers: Path = Path("/sys/fs/cgroup/cgroup.controllers"),
+    observe: cabc.Callable[[Path], int] = lambda path: path.stat().st_mode,
+    access: cabc.Callable[[Path, int], bool] = os.access,
+) -> HostProbe:
     """Select the local probes, e.g. the caller's user manager socket.
 
     Returns
@@ -40,26 +57,72 @@ def host_probe(env: cabc.Mapping[str, str]) -> HostProbe:
     """
     private = runtime_dir(env).parent / "systemd/private"
     return HostProbe(
-        has_controllers=Path("/sys/fs/cgroup/cgroup.controllers").is_file(),
-        has_manager_socket=private.is_socket(),
-        limits=manager_limits,
-        device_ready=_device_ready,
-        is_socket=Path.is_socket,
+        has_controllers=_kind(controllers, stat.S_ISREG, observe),
+        has_manager_socket=_kind(private, stat.S_ISSOCK, observe),
+        limits=partial(
+            manager_limits,
+            runner=systemd.run,
+            prlimit=resource.prlimit,
+            sleep=time.sleep,
+            retry_delays=(0.1, 0.3),
+        ),
+        device_ready=partial(_device_ready, observe=observe, access=access),
+        is_socket=partial(_kind, kind=stat.S_ISSOCK, observe=observe),
     )
 
 
-def _device_ready(path: Path) -> bool:
+def _device_ready(
+    path: Path,
+    *,
+    observe: cabc.Callable[[Path], int] = lambda item: item.stat().st_mode,
+    access: cabc.Callable[[Path, int], bool] = os.access,
+) -> bool:
     """Check access to a character device, e.g. the Guildmaster pool.
 
     Returns
     -------
     bool
     """
-    return path.is_char_device() and os.access(path, os.R_OK | os.W_OK)
+    return _kind(path, stat.S_ISCHR, observe) and access(path, os.R_OK | os.W_OK)
 
 
-def manager_limits() -> tuple[int, list[Path]]:
+def _kind(
+    path: Path,
+    kind: cabc.Callable[[int], bool],
+    observe: cabc.Callable[[Path], int],
+) -> bool:
+    """Classify a resource while preserving actionable inspection failures.
+
+    Returns
+    -------
+    bool
+        False for an absent resource or a different resource kind.
+
+    Raises
+    ------
+    SetupError
+        When access to the resource cannot be established.
+    """
+    try:
+        return kind(observe(path))
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        message = f"Cannot inspect setup resource {path}: {error}"
+        raise SetupError(message) from error
+
+
+def manager_limits(
+    *,
+    runner: Runner,
+    prlimit: cabc.Callable[[int, int], tuple[int, int]],
+    sleep: cabc.Callable[[float], None],
+    retry_delays: cabc.Sequence[float] = (0.1, 0.3),
+) -> tuple[int, list[Path]]:
     """Read the actual manager's limits, even from a restricted shell.
+
+    The composition root supplies the bus runner, process-limit reader and
+    retry delay so transport, kernel inspection and waiting remain explicit.
 
     Returns
     -------
@@ -72,15 +135,19 @@ def manager_limits() -> tuple[int, list[Path]]:
         If the user bus or manager process cannot be queried.
     """
     try:
-        pid, roots = _discover_manager()
-        hard = resource.prlimit(pid, resource.RLIMIT_NOFILE)[1]
+        pid, roots = _discover_manager(runner, sleep, retry_delays)
+        hard = prlimit(pid, resource.RLIMIT_NOFILE)[1]
     except (bus_properties.BusQueryError, systemd.SystemdError, OSError) as error:
         message = f"Check user bus access and manager process limits: {error}"
         raise SetupError(message) from error
     return hard, [Path(root) for root in roots]
 
 
-def _discover_manager() -> tuple[int, list[str]]:
+def _discover_manager(
+    runner: Runner,
+    sleep: cabc.Callable[[float], None],
+    retry_delays: cabc.Sequence[float],
+) -> tuple[int, list[str]]:
     """Allow a cold broker to register systemd after a user manager restart.
 
     Returns
@@ -88,12 +155,12 @@ def _discover_manager() -> tuple[int, list[str]]:
     tuple[int, list[str]]
         The manager PID and unit paths from a complete discovery attempt.
     """
-    for delay in (0.1, 0.3):
+    for delay in retry_delays:
         try:
-            return bus_properties.manager_identity(systemd.run)
+            return bus_properties.manager_identity(runner)
         except bus_properties.BusCallError:
-            time.sleep(delay)
-    return bus_properties.manager_identity(systemd.run)
+            sleep(delay)
+    return bus_properties.manager_identity(runner)
 
 
 def check_units(paths: list[Path], units: Path, assets: Path) -> None:
@@ -146,3 +213,32 @@ def _require_absent(path: Path) -> None:
         return
     message = f"Reconcile conflicting user unit or drop-in before setup: {path}"
     raise SetupError(message)
+
+
+def host_problem(options: argparse.Namespace, probe: HostProbe) -> str | None:
+    """Find the first host issue, for example reporting unavailable cgroups.
+
+    Returns
+    -------
+    str | None
+    """
+    if not probe.has_controllers:
+        return "Enable cgroup v2 before installing Buildlimits"
+    if not probe.has_manager_socket:
+        return "Start the systemd user manager and check XDG_RUNTIME_DIR"
+    return _backend_problem(options, probe)
+
+
+def _backend_problem(options: argparse.Namespace, probe: HostProbe) -> str | None:
+    """Explain why the selected optional backend cannot be used.
+
+    Returns
+    -------
+    str | None
+        An actionable backend failure, or no failure.
+    """
+    if options.guildmaster and not probe.device_ready(options.guildmaster):
+        return f"Check Guildmaster device and access: {options.guildmaster}"
+    if options.kache and not probe.is_socket(options.kache):
+        return f"Start the external kache daemon at {options.kache}"
+    return None

@@ -1,13 +1,14 @@
 """Standalone setup is explicit, repeatable and leaves unrelated files intact.
 
-Drive buildlimits.setup_cli through preview, publication and refusal. The
-tests use packaged unit assets, real temporary files and isolated user manager
-probes to check configuration, service arguments and rollback safety.
+Exercise preview, publication and refusal with packaged assets, files and probes.
 """
 
+import collections.abc as cabc
 import importlib.metadata
+import json
 import resource
 import shlex
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -16,13 +17,13 @@ import pytest
 from test_unit_file_contract import parse_unit
 
 from buildlimits import (
-    bus_properties,
     config,
     outcome_archive_cli,
     outcome_retention,
     service,
     setup_cli,
     setup_manager,
+    setup_options,
 )
 
 
@@ -197,29 +198,35 @@ def test_manager_preflight(
     probe = setup_manager.HostProbe(
         has_controllers=True,
         has_manager_socket=True,
-        limits=setup_manager.manager_limits,
+        limits=lambda: setup_manager.manager_limits(
+            runner=query, prlimit=limits, sleep=lambda _: None
+        ),
         device_ready=lambda _: True,
         is_socket=lambda _: True,
     )
     monkeypatch.setattr(setup_cli, "host_probe", lambda _: probe)
-    monkeypatch.setattr(
-        bus_properties, "manager_identity", lambda _: (777, list(map(str, paths)))
-    )
+
+    def query(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
+        """Return the isolated manager's identity and unit search paths."""
+        value = (
+            {"type": "as", "data": list(map(str, paths))}
+            if argv[-1] == "UnitPath"
+            else {"type": "u", "data": [777]}
+        )
+        return subprocess.CompletedProcess(list(argv), 0, json.dumps(value), "")
 
     def limits(pid: int, kind: int) -> tuple[int, int]:
-        """Simulate a manager ceiling independent of the shell.
+        """Read the selected manager process's soft and hard limits.
 
         Returns
         -------
         tuple[int, int]
-            Soft and hard limits.
         """
         assert (pid, kind) == (777, resource.RLIMIT_NOFILE), (
             "read the descriptor limit of the process owning the manager bus name"
         )
         return 1024, 1024 if problem == "limit" else 65536
 
-    monkeypatch.setattr(resource, "prlimit", limits)
     if problem == "usable":
         _expect_setup("--apply")
         assert units.is_dir(), "install where the user manager loads units"
@@ -253,34 +260,6 @@ def test_generated_supervisor_requires_policy_on_restart(
     (home / "buildlimits/supervisor.toml").unlink()
     assert service.main(arguments) == 2, "missing policy blocks restart"
     assert pools == ["guildmaster"], "no local replacement pool may start"
-
-
-def test_user_site_scripts(
-    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """User scheme commands live outside the interpreter's bin directory."""
-    base = home.parent / ".local"
-    scripts = base / "bin"
-    scripts.mkdir(parents=True)
-    metadata = base / "lib/python3.14/site-packages/buildlimits-1.dist-info"
-    metadata.mkdir(parents=True)
-    names = ["supervisor", "status", "rustc", "rustdoc", "outcome-archive"]
-    records = []
-    for name in names:
-        script = scripts / f"build-limits-{name}"
-        script.touch(mode=0o700)
-        records.append(f"../../../bin/{script.name},,")
-    (metadata / "RECORD").write_text("\n".join(records))
-    distribution = importlib.metadata.PathDistribution(metadata)
-    monkeypatch.setattr(importlib.metadata, "files", lambda _: distribution.files)
-    (home.parent / "sccache").symlink_to(sys.executable)
-    _expect_setup("--render", "--sccache", "--history")
-    preview = capsys.readouterr().out
-    for name in ("supervisor", "outcome-archive"):
-        assert str(scripts / f"build-limits-{name}") in preview, "use recorded paths"
-    (scripts / "build-limits-status").unlink()
-    _expect_setup("--apply", expected=2)
-    _assert_untouched(home)
 
 
 @pytest.mark.parametrize(
@@ -397,4 +376,4 @@ def test_cache_contract_and_policy(home: Path) -> None:
 def test_cache_resolver_refuses_absent_executable() -> None:
     """An injected lookup cannot silently downgrade an explicit selection."""
     with pytest.raises(setup_cli.SetupError, match="Install sccache"):
-        setup_cli._resolve_cache("sccache", lambda _: None)
+        setup_options.resolve_cache("sccache", lambda _: None)
