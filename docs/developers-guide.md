@@ -1250,22 +1250,24 @@ without recording it, so describing the machine between ticks moves nothing.
 `recovery_outlook.outlook`, and `status_render` prints the idle line from
 `opens_in`, honouring an explicit `null`, and falls back to `cooling_for` only
 for a document without the key. `status.sample` calls
-`drain_status.recovery_action` with the watch's `DrainState` and its
-`automatic_recovery_pending` callback; the predicate reads the guidance live
-from `drain_guidance`: the mandatory text, or the fallback text for a live-work
-fault while recovery is pending. A readable live retention is not a failed
-check: it sets `drain_fault`, `drain_fault_kind` and the live-work action but
-not `drain_attempts`. The action reads as the fallback while automatic recovery
-is pending and as the operator command otherwise, so a manual policy or an
-exhausted outlook still names who must act. Guidance also appears for a live
-count that cannot be read, and for the stopped-populated and manager faults.
-`recovery_stop.request_stop(cache, fault_kind)` owns the one refusal that
-stands between a transaction and a stop: it raises `SystemdError` without
-stopping the cache when the last drain fault was a `manager` transport fault,
-because a cache whose state cannot be read must not be stopped, and otherwise
-queues the stop. `CacheRecovery.request_stop` delegates to it and the driver
-calls that method. The `DrainLoop` internal-error action involves no cache
-recovery and stays mandatory. Deferred: shortening
+`drain_status.recovery_action` and `drain_status.recovery_action_is_fallback`
+with the watch's `DrainState` and predicates over the captured
+`recovery.outlook.pending` value. Both helpers therefore use the same recovery
+observation as the rest of the document. The action helper reads the guidance
+from `drain_guidance`, returning the mandatory text or the fallback text for a
+live-work fault while recovery is pending. A readable live retention is not a
+failed check: it sets `drain_fault`, `drain_fault_kind` and the live-work
+action but not `drain_attempts`. The action reads as the fallback while
+automatic recovery is pending and as the operator command otherwise, so a
+manual policy or an exhausted outlook still names who must act. Guidance also
+appears for a live count that cannot be read, and for the stopped-populated and
+manager faults. `recovery_stop.request_stop(cache, fault_kind)` owns the one
+refusal that stands between a transaction and a stop: it raises `SystemdError`
+without stopping the cache when the last drain fault was a `manager` transport
+fault, because a cache whose state cannot be read must not be stopped, and
+otherwise queues the stop. `CacheRecovery.request_stop` delegates to it and the
+driver calls that method. The `DrainLoop` internal-error action involves no
+cache recovery and stays mandatory. Deferred: shortening
 `RECOVERY_STALE_DRAIN_SECONDS` when retention covers most of the pool.
 
 The automatic stop has a second, longer deadline. `recovery_policy._stop` first
