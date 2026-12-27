@@ -77,20 +77,16 @@ DEFAULT_UNAVAILABLE_SECONDS = 300.0
 DEFAULT_COMPILERS_SLICE = "buildlimits-compilers.slice"
 USAGE_STATUS = 2
 FAILURE_STATUS = 1
+_FAILURES = (AdapterError, attributes.AttributeCaptureError, ProtocolError, OSError)
 
 
 def in_admitted_scope(env: cabc.Mapping[str, str]) -> bool:
     """Decide whether this process already runs inside an admitted scope.
 
-    Parameters
-    ----------
-    env : Mapping[str, str]
-        The environment, which may name a non-default compilers slice.
-
     Returns
     -------
     bool
-        Whether the process's own control group is a compiler scope.
+        Whether the current group belongs to the configured compiler slice.
     """
     own = cgroups.own_path()
     if own is None:
@@ -107,15 +103,8 @@ def run(
 ) -> int:
     """Run one compiler invocation under admission.
 
-    Parameters
-    ----------
-    invocation : Invocation
-        The compiler's argument vector, whether it may be cached, and the
-        environment to send and to read the adapter settings from.
-    retry : RetryWait
-        Monotonic time, sleeper and jitter for descriptor-pressure retries.
-    metrics : MetricsPort | None
-        Silent summary port; absent means native journal emission.
+    Use the invocation environment and retry clock. Without a metrics
+    port the adapter emits a native journal summary.
 
     Returns
     -------
@@ -123,7 +112,8 @@ def run(
         The compiler's exit status. A compiler killed by a signal is
         reproduced by killing this process with the same signal.
 
-    Admission, transport and interruption errors propagate to the caller.
+    CLI invocations report admission errors before finalization. Other
+    callers receive the exception. Interruptions always propagate.
     """
     env = invocation.env
     heartbeat = AdmissionProgress(
@@ -157,6 +147,10 @@ def run(
             pacing = retry_pacing(heartbeat, retry.clock.sleep)
             exit_ = _retry_request(request, pacing, attempt, retry)
             observe("finished")
+    except _FAILURES as error:
+        if invocation.on_failure is None:
+            raise
+        return invocation.on_failure(error)
     finally:
         summary.finish()
     return _reproduce(exit_)
@@ -271,7 +265,9 @@ def _await_result(
             case Queued(position=position):
                 deadline = None
                 progress.recorded = True
-                heartbeat.record_queue_position(position)
+                heartbeat.presenter.present(
+                    heartbeat.schedule.record_queue_event(position), notice=True
+                )
             case Admitted(notice=notice):
                 deadline = None
                 progress.recorded = progress.admitted = True
@@ -300,9 +296,6 @@ def _reply_or_restart(
 ) -> Reply | None:
     """Wait for one reply, treating a lost supervisor as a restart before admission.
 
-    Before admission nothing ran, so the request is safe to resubmit; after it
-    the compiler may have, and the build must fail.
-
     Returns
     -------
     Reply | None
@@ -317,12 +310,27 @@ def _reply_or_restart(
     """  # ruff: ignore[extraneous-docstring-exception] - Progress builds it.
     try:
         if deadline is None:
-            return _next_reply(conn, heartbeat)
-        return _next_reply(conn, heartbeat, deadline=deadline)
+            reply = _next_reply(conn, heartbeat)
+        else:
+            reply = _next_reply(conn, heartbeat, deadline=deadline)
     except SupervisorClosedError as error:
         if progress.admitted:
             raise
         raise progress.restart(str(error)) from error
+    heartbeat.pulse()
+    return reply
+
+
+def _report_failure(writer: ProgressWriter, error: Exception) -> int:
+    """Offer one terminal error using the invocation budget.
+
+    Returns
+    -------
+    int
+        The adapter failure status regardless of diagnostic delivery.
+    """
+    writer.diagnostic(f"build-limits: {error}")
+    return FAILURE_STATUS
 
 
 def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> int:
@@ -334,12 +342,11 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
         The compiler's exit status, or the adapter's own failure status.
     """
     writer = ProgressWriter(sys.stderr)
+    report_failure = functools.partial(_report_failure, writer)
     if not argv:
         writer.diagnostic("build-limits: no compiler given")
         return USAGE_STATUS
     try:
-        # One effective environment serves all paths, so a launch under
-        # admission and either direct exec see the same compiler lookup.
         cwd = str(Path.cwd())
         env = toolchain_environment(argv, os.environ, cwd)
         if in_admitted_scope(env):
@@ -355,15 +362,9 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
             # (ADR 014 D2); only the adapter can ask the proxy in the
             # caller's own directory and environment.
             env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
-        return run(Invocation(argv, cacheable, env, writer))
-    except (
-        AdapterError,
-        attributes.AttributeCaptureError,
-        ProtocolError,
-        OSError,
-    ) as error:
-        writer.diagnostic(f"build-limits: {error}")
-        return FAILURE_STATUS
+        return run(Invocation(argv, cacheable, env, writer, on_failure=report_failure))
+    except _FAILURES as error:
+        return report_failure(error)
 
 
 def rustc_main() -> int:

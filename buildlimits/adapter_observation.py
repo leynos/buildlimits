@@ -9,7 +9,7 @@ import functools
 import time
 import typing as typ
 
-from buildlimits.adapter_progress import render
+from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.adapter_retry import RetryPacing
 from buildlimits.heartbeat import Heartbeat
 from buildlimits.heartbeat_writer import Delivery, ProgressWriter
@@ -17,7 +17,7 @@ from buildlimits.heartbeat_writer import Delivery, ProgressWriter
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.adapter_progress import ProgressEvent, Stage
+    from buildlimits.adapter_progress import Stage
 
 
 _DEDUPLICATED_NOTICE_STAGES = frozenset({"busy", "restarting"})
@@ -67,24 +67,6 @@ class AdmissionProgress:
         self.schedule = Heartbeat(label, interval, clock)
         self.presenter = presenter if presenter is not None else ProgressPresenter()
 
-    def record_queue_position(self, position: int) -> None:
-        """Store and present the position from a queued reply.
-
-        Examples
-        --------
-        >>> admission = AdmissionProgress("demo", 1.0)
-        >>> admission.record_queue_position(2)
-        >>> admission.schedule.ahead
-        2
-        """
-        self.schedule.set_queue_position(position)
-        report_transition(self, "queued")
-
-    def record_refusal(self, stage: typ.Literal["busy", "restarting"]) -> None:
-        """Leave the previous queue before reporting a supervisor refusal."""
-        self.schedule.clear_queue_position()
-        report_transition(self, stage)
-
     def pulse(self, waiting_for: str = "a compile slot") -> None:
         """Offer a due pulse without postponing a ready reply."""
         event = self.schedule.take_due_event(waiting_for)
@@ -111,8 +93,15 @@ def retry_pacing(
     """
     return RetryPacing(
         functools.partial(paced_sleep, beat, sleep),
-        beat.record_refusal,
+        functools.partial(present_refusal, beat),
     )
+
+
+def present_refusal(
+    beat: AdmissionProgress, stage: typ.Literal["busy", "restarting"]
+) -> None:
+    """Present the refusal event returned by the admission state."""
+    beat.presenter.present(beat.schedule.record_queue_event(stage), notice=True)
 
 
 def paced_sleep(

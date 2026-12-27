@@ -1479,8 +1479,12 @@ guarantee delivery because a write can still be pending at exit.
 When the count is positive, `BUILD_LIMITS_PROGRESS_LOSS_CAUSE` identifies the
 most frequent known cause. For example, `pulse_busy` means a previous write was
 still pending and `short_write` means the stream accepted only part of a line.
-A tie uses the first cause in the adapter's fixed category order.
-`BUILD_LIMITS_RESTART_RETRIES` reports restart attempts separately.
+A terminal diagnostic that cannot be submitted within the shared 50 ms budget
+counts towards `BUILD_LIMITS_PROGRESS_DROPPED` with cause `diagnostic_budget`.
+A timeout after submission leaves delivery unknown. Errors before admission
+processing starts have no admission summary. A tie uses the first cause in the
+adapter's fixed category order. `BUILD_LIMITS_RESTART_RETRIES` reports restart
+attempts separately.
 
 The first positive finite setting wins, first `BUILD_LIMITS_HEARTBEAT_SECS`,
 then `RUSTC_HEARTBEAT_SECS`, then 45 seconds. The adapter limits the interval

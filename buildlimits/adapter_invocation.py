@@ -75,6 +75,8 @@ class Invocation:
         snapshot of this process's own unless the caller computed another.
     writer : ProgressWriter | None
         One sink shared by progress and any terminal error.
+    on_failure : Callable | None
+        Convert admission errors to CLI diagnostics before summary emission.
     renderer : Callable
         Convert observations into optional diagnostic lines for this invocation.
     """
@@ -89,6 +91,9 @@ class Invocation:
     )
     renderer: cabc.Callable[[ProgressEvent], str | None] = dataclasses.field(
         default=render, compare=False, repr=False
+    )
+    on_failure: cabc.Callable[[Exception], int] | None = dataclasses.field(
+        default=None, compare=False, repr=False, kw_only=True
     )
 
 

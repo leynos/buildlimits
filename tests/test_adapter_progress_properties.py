@@ -170,13 +170,18 @@ class ProgressMachine(RuleBasedStateMachine):
     def queue(self, ahead: int) -> None:
         """Supply a fresh supervisor position."""
         self.rank = ahead
-        self.beat.record_queue_position(ahead)
+        self.beat.presenter.present(
+            self.beat.schedule.record_queue_event(ahead), notice=True
+        )
 
     @precondition(lambda self: not self.beat.schedule.running)
     @rule(busy=st.booleans())
     def refusal(self, *, busy: bool) -> None:
         """Refusal clears rank before reporting a one-time notice."""
-        self.beat.record_refusal("busy" if busy else "restarting")
+        self.beat.presenter.present(
+            self.beat.schedule.record_queue_event("busy" if busy else "restarting"),
+            notice=True,
+        )
         self.reasons.add("descriptor headroom" if busy else "supervisor is restarting")
         self.rank = None
 

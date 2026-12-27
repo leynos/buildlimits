@@ -1,8 +1,8 @@
 """Waiting for the supervisor's next reply, with heartbeats between replies.
 
-Only the compiler adapter uses this boundary. It reads one framed reply, writes a
-due heartbeat even for a ready socket, and reports a supervisor that
-closes or resets the connection as :class:`SupervisorClosedError`, which the
+Only the compiler adapter uses this boundary. It decodes one framed reply
+without producing diagnostics. It reports a supervisor that closes or resets
+the connection as :class:`SupervisorClosedError`, which the
 caller reads as a restart or as a lost compiler according to what it was told
 before.
 """
@@ -25,7 +25,7 @@ if typ.TYPE_CHECKING:
 def next_reply(
     conn: socket.socket, heartbeat: AdmissionProgress, *, deadline: float | None = None
 ) -> Reply | None:
-    """Offer a due pulse whether or not a reply is ready, then read if ready.
+    """Read a reply when ready, bounded by the next pulse deadline.
 
     Returns
     -------
@@ -47,7 +47,6 @@ def next_reply(
             raise AdapterError(msg)
         timeout = min(timeout, remaining)
     ready, _writable, _errored = select.select([conn], [], [], timeout)
-    heartbeat.pulse()
     if not ready:
         return None
     return receive_reply(conn, heartbeat, deadline)

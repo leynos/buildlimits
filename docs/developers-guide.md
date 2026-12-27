@@ -420,6 +420,9 @@ Each module owns one decision. This table is the single module inventory.
 | `cgroups`, `startup`, `proc_trees`                                                 | Control-group reads, the restart barrier, diagnostic process trees and shared `/proc` identity parsing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `protocol`, `replies`, `framing`, `frame_payload`, `wire`                          | Versioned JSON frames with passed descriptors                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `adapter`, `adapter_*`, `heartbeat`, `rustdoc`, `timing`                           | Cargo-facing entry points, restart handling, signal handling, progress and rustdoc                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `adapter_lifecycle`                                                                | Observe cancellation and failure during admission and separate keyboard unwinding from fatal signal handling                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `adapter_observation`                                                              | Schedule admission events, present due pulses and suppress repeated accepted notices                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `adapter_progress`                                                                 | Define progress events and render optional diagnostic lines                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `heartbeat_config`                                                                 | Select the first finite positive interval from `BUILD_LIMITS_HEARTBEAT_SECS`, `RUSTC_HEARTBEAT_SECS` or 45 seconds, clamped to 0.1 seconds through one day                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `heartbeat_writer`                                                                 | One `ProgressWriter` per invocation allows one outstanding stderr write and exposes a bounded count of known losses to the adapter summary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `adapter_invocation`, `adapter_retry`                                              | Invocation state and deadline-preserving busy and restart retries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -3041,13 +3044,14 @@ while the writer holds its lock. `AdapterMetrics.interrupted_by_keyboard`
 leaves finalization to the caller while the exception unwinds.
 
 `adapter_observation.AdmissionProgress` pairs one `Heartbeat` schedule with one
-`ProgressPresenter`. Call `AdmissionProgress.record_queue_position` to update
-the schedule and report the supervisor's position together. The retry loop calls
-`AdmissionProgress.record_refusal` to clear the old position before presenting
-a refusal. Admission also clears the position. Reporting a transition alone
-never updates the schedule. `Heartbeat.observe` builds a `ProgressEvent` for
-the requested `Stage` without changing the queue position. `take_due_event`
-advances the schedule only when a pulse is due.
+`ProgressPresenter`. The schedule extends `Heartbeat` and returns events
+without writing. Call `Heartbeat.record_queue_event` to update the position and
+return its event. The retry callback `present_refusal` calls
+`Heartbeat.record_queue_event` to clear the position before presentation.
+Admission also clears it. `report_transition` presents the event returned by
+`Heartbeat.observe` without changing the schedule. The adapter checks for a due
+pulse after each reply read, including a ready reply. Only a due pulse advances
+the deadline in `take_due_event`.
 
 The presenter calls `Invocation.renderer` (normally `adapter_progress.render`)
 before suppressing repeated notices. Tests pass `progress_events.render` to
@@ -3069,6 +3073,13 @@ submissions return `Delivery.DROPPED`. Worker startup and stream failures do
 not interrupt the compiler. `TerminalDiagnostic` shares a 50 ms budget between
 pending traffic and the last diagnostic. Shutdown may discard a pending notice.
 
+The CLI sets `Invocation.on_failure` so `adapter.run` offers a terminal error
+before finalizing the admission summary. A terminal line that cannot be offered
+within the budget increments `BUILD_LIMITS_PROGRESS_DROPPED` with cause
+`diagnostic_budget`. Timing out after acceptance leaves delivery unknown.
+Library callers receive exceptions by default. Usage errors, preparation
+failures and direct execution paths have no admission summary.
+
 `LossLedger` counts failures by fixed `LossCause` categories. For example, a
 busy worker can reject a pulse before any write, while an accepted line can
 later suffer a short write. Inspect `ProgressWriter.losses` for the breakdown.
@@ -3077,8 +3088,8 @@ handling reads this pair without taking a lock. Only positive totals include
 `progress_loss_cause` in `adapter_finished`. The first maximum in `LossCause`
 order wins ties. The fixed categories are `no_stream`, `pulse_busy`,
 `notice_queue_full`, `offer_failure`, `thread_start_failure`, `write_exception`
-and `short_write`. Tests inject a thread starter into one writer to exercise a
-failed launch without changing thread creation elsewhere.
+`short_write` and `diagnostic_budget`. Tests inject a thread starter into one
+writer to exercise a failed launch without changing thread creation elsewhere.
 
 `heartbeat_config` selects the first finite positive interval from
 `BUILD_LIMITS_HEARTBEAT_SECS` and `RUSTC_HEARTBEAT_SECS`, then falls back to 45
@@ -3086,6 +3097,10 @@ seconds. It clamps the interval to 0.1 seconds through one day.
 `Heartbeat.take_due_event()` advances the next deadline only for a due pulse.
 `adapter_observation.paced_sleep` wakes at these deadlines without retrying
 early.
+
+The standalone pulse fixture retains its original timestamp and elapsed value
+to exercise parsing of a real diagnostic. Compare its shape and crate identity
+without assuming either time matches a later run.
 
 Exercise reply readiness in `tests/test_adapter_progress.py`, retry ordering in
 `tests/test_adapter_restart.py` and timing and phase invariants in

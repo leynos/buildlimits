@@ -251,3 +251,27 @@ def test_adapter_finished_caps_progress_drops(
         "the summary saturates the drop count"
     )
     assert progress_writer.dropped == 3, "the writer retains the observed loss count"
+
+
+def test_terminal_timeout_precedes_cli_summary(
+    monkeypatch: pytest.MonkeyPatch, metric_sink: RecordingSink
+) -> None:
+    """An exhausted terminal budget is counted before CLI error finalization."""
+    writer = ProgressWriter(sys.stderr)
+    wait = mock.Mock(return_value=False)
+    monkeypatch.setattr(writer, "wait", wait)
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _: writer)
+    monkeypatch.setattr(adapter, "in_admitted_scope", lambda _: False)
+    monkeypatch.setattr(adapter_metrics, "JournalSink", lambda **_: metric_sink)
+    monkeypatch.setattr(
+        adapter, "_retry_request", mock.Mock(side_effect=OSError("private path"))
+    )
+    status = adapter._main(["rustc"], cacheable=False)
+    assert status == adapter.FAILURE_STATUS, "retain the adapter error status"
+    wait.assert_called_once_with(0.05)
+    assert len(metric_sink.records) == 1, "emit a single admission summary"
+    record = metric_sink.records[0]
+    assert record["BUILD_LIMITS_PROGRESS_DROPPED"] == "1", "count the missed line"
+    assert record["BUILD_LIMITS_PROGRESS_LOSS_CAUSE"] == "diagnostic_budget", (
+        "only a fixed cause may reach the journal"
+    )

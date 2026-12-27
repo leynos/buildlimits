@@ -38,6 +38,7 @@ class LossCause(enum.Enum):
     THREAD_START_FAILURE = enum.auto()
     WRITE_EXCEPTION = enum.auto()
     SHORT_WRITE = enum.auto()
+    DIAGNOSTIC_BUDGET = enum.auto()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -95,6 +96,9 @@ class DiagnosticWriter(typ.Protocol):
 
     stream: typ.TextIO | None
 
+    def record_budget_loss(self) -> None:
+        """Count a terminal line rejected before submission."""
+
     def report(self, line: str | None, *, notice: bool = False) -> Delivery:
         """Offer one diagnostic line."""
 
@@ -123,6 +127,7 @@ class TerminalDiagnostic:
             return Delivery.DROPPED
         started = self._clock()
         if not writer.wait(self.BUDGET_SECONDS):
+            writer.record_budget_loss()
             return Delivery.DROPPED
         result = writer.report(line)
         if result is Delivery.ACCEPTED:
@@ -257,6 +262,10 @@ class ProgressWriter:
             return True
         worker.join(timeout=timeout)
         return not worker.is_alive()
+
+    def record_budget_loss(self) -> None:
+        """Count only a diagnostic that could not be offered in time."""
+        self._losses.record(LossCause.DIAGNOSTIC_BUDGET)
 
     def diagnostic(
         self, line: str | None, *, clock: cabc.Callable[[], float] = time.monotonic

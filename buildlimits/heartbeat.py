@@ -76,6 +76,19 @@ class Heartbeat:
         """
         self.ahead = None
 
+    def record_queue_event(
+        self, update: int | typ.Literal["busy", "restarting"]
+    ) -> ProgressEvent:
+        """Apply an observed queue position or an explicit refusal.
+
+        Returns
+        -------
+        ProgressEvent
+            The new position or a refusal without stale queue membership.
+        """
+        self.ahead = update if isinstance(update, int) else None
+        return self.observe("queued" if isinstance(update, int) else update)
+
     def observe(self, stage: Stage, detail: str | None = None) -> ProgressEvent:
         """Build a transition event without changing queue position.
 

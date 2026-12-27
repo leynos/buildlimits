@@ -84,6 +84,11 @@ offers no line. Pending writes and any later failures remain unknown. Read the
 count without taking the writer lock so a signal can finalize metrics during
 submission. Never include a label, path or error text in this count.
 
+Offer terminal admission errors before finalizing the CLI summary. Count a line
+rejected because the 50 ms budget expired before submission under the fixed
+cause `diagnostic_budget`. A timeout after acceptance leaves the result
+unknown. Failures before admission processing have no admission summary.
+
 When losses are known, include `progress_loss_cause` in the same summary. Use
 the most frequent fixed cause, resolving ties by declaration order. Publish the
 count and cause together so an interrupt cannot read them from different

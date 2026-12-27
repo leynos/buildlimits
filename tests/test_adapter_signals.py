@@ -108,10 +108,11 @@ def test_progress_lifecycle_leaves_signal_handlers_unchanged(
         summary.interrupted.assert_not_called()
 
 
+@pytest.mark.parametrize("keyboard", [False, True], ids=["signal", "keyboard"])
 def test_adapter_run_installs_signal_observation_at_its_boundary(
-    monkeypatch: pytest.MonkeyPatch, metric_sink, progress_events
+    monkeypatch: pytest.MonkeyPatch, metric_sink, progress_events, *, keyboard: bool
 ) -> None:
-    """Run exposes signal installation around the retry lifecycle."""
+    """Only a fatal signal finalizes before the signal context unwinds."""
     from unittest import mock
 
     from buildlimits import adapter
@@ -120,28 +121,49 @@ def test_adapter_run_installs_signal_observation_at_its_boundary(
     from buildlimits.protocol import Exit
 
     callbacks = []
+    before_finalization = []
 
     @contextlib.contextmanager
     def observe(interrupted: cabc.Callable[[], None]) -> cabc.Generator[None]:
-        """Capture the cancellation callback passed to signal installation."""
+        """Capture the summary before control returns to the adapter."""
         callbacks.append(interrupted)
-        yield
+        try:
+            yield
+        finally:
+            if not keyboard:
+                interrupted()
+            before_finalization.extend(metric_sink.records)
 
+    retry = mock.Mock(return_value=Exit(code=0))
+    reproduce = mock.Mock(return_value=0)
     monkeypatch.setattr(adapter, "observe_signals", observe)
-    retry_request = mock.Mock(return_value=Exit(code=0))
-    monkeypatch.setattr(adapter, "_retry_request", retry_request)
-    result = adapter.run(
-        adapter.Invocation(
-            ["rustc"],
-            cacheable=True,
-            writer=ProgressWriter(None),
-            renderer=progress_events.render,
-        ),
-        metrics=Metrics(metric_sink, source="adapter"),
+    monkeypatch.setattr(adapter, "_retry_request", retry)
+    monkeypatch.setattr(adapter, "_reproduce", reproduce)
+    invocation = adapter.Invocation(
+        ["rustc"],
+        cacheable=True,
+        writer=ProgressWriter(None),
+        renderer=progress_events.render,
     )
-    assert result == 0, "adapter returns the compiler result"
-    retry_request.assert_called_once()
-    assert len(callbacks) == 1, "adapter installs one signal callback per invocation"
+    metrics = Metrics(metric_sink, source="adapter")
+    if keyboard:
+        retry.side_effect = KeyboardInterrupt
+        with pytest.raises(KeyboardInterrupt):
+            adapter.run(invocation, metrics=metrics)
+        assert not before_finalization, "keyboard unwinding defers finalization"
+        reproduce.assert_not_called()
+    else:
+        assert adapter.run(invocation, metrics=metrics) == 0, (
+            "return the compiler status"
+        )
+        reproduce.assert_called_once()
+        assert len(before_finalization) == 1, "summary precedes reproduction"
+    retry.assert_called_once()
+    assert len(callbacks) == 1, "install one callback per invocation"
+    assert len(metric_sink.records) == 1, "emit one summary"
+    assert metric_sink.records[0]["BUILD_LIMITS_OUTCOME"] == "interrupted", (
+        "both interruption paths report cancellation"
+    )
 
 
 def test_signal_during_writer_start_reproduces_without_rendering() -> None:

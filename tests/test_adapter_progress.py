@@ -125,6 +125,9 @@ def test_stalled_reader_drops_second_pulse(
         assert waits == pytest.approx([0.05, 0.02] if resumes else [0.05]), (
             "one shared deadline"
         )
+        assert writer.losses[LossCause.DIAGNOSTIC_BUDGET] == int(not resumes), (
+            "only a pre-submission timeout loses a terminal diagnostic"
+        )
         expected = [b"first\n", b"failure\n"] if resumes else [b"first\n"]
         assert calls == expected, "only diagnostics wait for the busy writer"
 
@@ -271,7 +274,7 @@ def test_due_pulse_is_independent_of_reply_readiness(
     """A continuously readable supervisor cannot starve the waiting pulse."""
     import socket
 
-    from buildlimits.adapter_replies import next_reply
+    from buildlimits.adapter import Progress, _reply_or_restart
     from buildlimits.protocol import Queued, encode_reply
 
     now = 0.0
@@ -286,7 +289,9 @@ def test_due_pulse_is_independent_of_reply_readiness(
         expected = Queued(3) if ready else None
         if expected is not None:
             peer.sendall(encode_reply(expected))
-        assert next_reply(client, beat) == expected, "ready reply is consumed"
+        assert _reply_or_restart(client, beat, None, Progress()) == expected, (
+            "the adapter wait boundary consumes a ready reply"
+        )
         assert writer.wait(5), "the due pulse was offered before returning"
         writes.assert_called_once_with(
             stream.fileno(), b"[build-limits] probe: waiting for a compile slot (2s)\n"
@@ -348,3 +353,20 @@ def test_progress_vocabulary(snapshot: SnapshotAssertion) -> None:
     assert all(lines.values()), "each visible stage produces a line"
     assert render(ProgressEvent("finished", "demo", 45)) is None, "silent exit"
     assert lines == snapshot, "operator-facing prefixes and notices are stable"
+
+
+def test_admission_state_has_no_output_dependency() -> None:
+    """Admission observations return facts without constructing a writer."""
+    from buildlimits.heartbeat import Heartbeat
+
+    now = 0.0
+    state = Heartbeat("probe", 1.0, lambda: now)
+    queued = state.record_queue_event(4)
+    assert queued.stage == "queued" and queued.ahead == 4, "observed position"
+    refused = state.record_queue_event("busy")
+    assert refused.stage == "busy" and refused.ahead is None, "refusal leaves queue"
+    assert state.ahead is None, "stale position cleared"
+    now = 2.0
+    pulse = state.take_due_event()
+    assert pulse is not None and pulse.stage == "waiting", "due event remains data"
+    assert state.take_due_event() is None, "one observation consumes the deadline"
