@@ -301,11 +301,14 @@ class Requests:
                 self._reply(entry, Refused("exec-failed", entry.exec_error))
             else:
                 self._reply(entry, Finished(exit_))
-            runtime = self.clock() - (entry.admitted or entry.arrived)
-            self.lines.write(
-                finished_line(entry, runtime, exit_),
-                routine=is_routine_finish(entry, exit_),
-            )
+            # Runtime lines are observations, so a failed clock or destination
+            # cannot interrupt the remaining admission effects.
+            with contextlib.suppress(Exception):
+                runtime = self.clock() - (entry.admitted or entry.arrived)
+                self.lines.write(
+                    finished_line(entry, runtime, exit_),
+                    routine=is_routine_finish(entry, exit_),
+                )
         finally:
             self._finished(
                 entry,
@@ -353,9 +356,14 @@ class Requests:
     def _finished(self, entry: Pending, *, outcome: str, reason: str = "none") -> None:
         """Emit a terminal record, reclaiming ownership even if measurement fails."""
         try:
-            self._emit(
-                **finished_fields(entry, self.clock(), outcome=outcome, reason=reason)
-            )
+            # Include sampling in the telemetry boundary. An unavailable
+            # duration is omitted rather than preventing later refusals.
+            with contextlib.suppress(Exception):
+                self._emit(
+                    **finished_fields(
+                        entry, self.clock(), outcome=outcome, reason=reason
+                    )
+                )
         finally:
             self.forget(entry.request_id)
 
