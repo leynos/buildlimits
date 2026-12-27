@@ -69,17 +69,8 @@ def test_an_unnamed_event_and_a_valid_competitor_are_ambiguous(
     world = KacheLabelWorld(tmp_path)
     world.admit("a", "/out/a")
     world.admit("b", "/out/b")
-    events = (
-        {"ts": format_event_time(world.now), "result": "local_hit"},
-        {
-            "ts": format_event_time(world.now),
-            "crate_name": "fixture",
-            "result": "local_hit",
-        },
-    )
-    world.log.write_text(
-        "".join(json.dumps(event) + "\n" for event in events), encoding="utf-8"
-    )
+    world.write("local_hit", name="")
+    world.write("local_hit")
 
     assert [world.end(group) for group in ("a", "b")] == [
         "kache_ambiguous",

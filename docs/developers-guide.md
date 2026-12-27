@@ -653,7 +653,10 @@ one-to-one rule behind it. A hit needs one event and no peer; a miss also needs
 one unique output-directory match. The closed reasons are
 `kache_evidence_missing`, `kache_ambiguous` and `kache_unmapped`. An event
 without `crate_name` is unmapped for one candidate and ambiguous when it could
-belong to overlapping requests.
+belong to any overlapping request, including one with a different known crate
+name. If the initial event-log status lookup fails, `EventTail` marks the first
+complete refresh as a gap; request windows that span that unknown boundary
+remain missing evidence.
 
 ## 5. Admission core
 
@@ -2438,8 +2441,11 @@ a second writer are each seen end to end.
 malformed and overlong records, truncation, inode rotation and unreadable logs.
 Its generated append/read/claim/prune sequence checks the per-refresh byte
 bound, buffer capacity and event accounting without recreating the reader's
-cursor or buffer algorithm. The example tests remain the evidence for file
-replacement and line-recovery behaviour.
+cursor or buffer algorithm. `tests/test_kache_label_evidence_boundaries.py`
+checks that unnamed evidence remains contested across different crate names and
+that a failed startup boundary withholds old events without disabling later
+windows. The example tests remain the evidence for file replacement and
+line-recovery behaviour.
 
 `tests/test_cache_outcomes_systemd.py` runs the recording shell with a scripted
 fake sccache and checks miss/hit labels, the barrier gate, generation reset,

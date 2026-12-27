@@ -158,6 +158,7 @@ class EventTail:
         self.counts: dict[str, int] = dict.fromkeys(_COUNTS, 0)
         self.offset = 0
         self._inode: int | None = None
+        self._initial_boundary_unknown = False
         self.is_caught_up = True
         self.last_gap = float("-inf")
         try:
@@ -166,6 +167,7 @@ class EventTail:
             return
         except OSError:
             self.counts["read_errors"] += 1
+            self._initial_boundary_unknown = True
             return
         self._inode = status.st_ino
         self.offset = status.st_size
@@ -186,6 +188,9 @@ class EventTail:
             for key in ("malformed", "overflow", "resyncs", "read_errors")
         ):
             self.last_gap = seen_at
+        if self._initial_boundary_unknown and self.is_caught_up:
+            self.last_gap = seen_at
+            self._initial_boundary_unknown = False
 
     def _refresh(self, seen_at: float) -> None:
         """Advance the cursor only through whole lines."""

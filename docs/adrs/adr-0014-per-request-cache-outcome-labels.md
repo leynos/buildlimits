@@ -316,8 +316,11 @@ requests agree one to one:
 
 - **Window.** The candidate events are those with the request's crate name and
   a time inside its lifetime, widened by one second either side.
-- **Peers.** The other admitted requests of the same crate whose widened
-  lifetimes overlap are its peers.
+- **Peers.** For a named event, the other admitted requests of the same crate
+  whose widened lifetimes overlap are its peers. If the candidate window
+  includes an event with no crate name, every overlapping admitted request is a
+  peer, even when its known crate name differs; the event cannot identify which
+  request wrote it.
 - **Bijection guard.** The events in the window may number at most one per
   request (itself and its peers). More means a writer the supervisor did not
   admit, and the request is `kache_ambiguous`.
@@ -332,7 +335,10 @@ requests agree one to one:
   event, so later requests cannot claim evidence that may belong to it.
 - **Claiming.** An event a request consumed is removed, so a later request
   cannot take it. Ambiguous requests remain rivals within the slack. A log gap
-  withholds evidence for all requests whose windows span the gap.
+  withholds evidence for all requests whose windows span the gap. If the first
+  status lookup fails, the starting boundary is unknown; the first complete
+  refresh records a gap, and requests whose windows span it remain
+  unattributed. Later windows beyond that gap can still be resolved.
 - **Unavailable log or identity.** A relocated runtime directory or missing
   request arguments yield missing evidence at exit, without a counter window.
   These requests remain possible writers. Unknown crate names or output
@@ -345,12 +351,13 @@ requests agree one to one:
   apply, because kache caches `bin` and incremental requests.
 
 Three closed reasons are new: `kache_evidence_missing` (no event: the log is
-absent, unreadable, behind, or the event not yet written), `kache_ambiguous`
-(the log and the admitted requests disagree, or a hit cannot be told apart from
-a peer's) and `kache_unmapped` (the event is not a hit or a miss this record
-maps: `error`, `skip`, a missing `crate_name`, `result` or `ts`, or a miss with
-no paths). An event with no crate name stays in the candidate window as
-unmapped evidence; with overlapping requests it is ambiguous rather than
+absent, unreadable, behind, the starting boundary unknown, or the event not yet
+written), `kache_ambiguous` (the log and the admitted requests disagree, or a
+hit cannot be told apart from a peer's) and `kache_unmapped` (the event is not
+a hit or a miss this record maps: `error`, `skip`, a missing `crate_name`,
+`result` or `ts`, or a miss with no paths). An event with no crate name stays
+in the candidate window as unmapped evidence; with overlapping requests,
+including requests whose known crate names differ, it is ambiguous rather than
 assigned to one of them. Each leaves the request `unattributed` with attribution
 `none`. A hit label therefore always rests on exactly one hit event, in the
 request's window, for its crate, with no other writer.

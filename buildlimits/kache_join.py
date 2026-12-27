@@ -137,6 +137,17 @@ def _in_window(request: AdmittedRequest, event: KacheEvent, slack: float) -> boo
     )
 
 
+def _has_unnamed_event(events: cabc.Sequence[KacheEvent]) -> bool:
+    """Say whether any candidate event lacks a crate identity.
+
+    Returns
+    -------
+    bool
+        Whether a candidate event could belong to any overlapping request.
+    """
+    return any(not event.crate_name for event in events)
+
+
 def _directory_of(path: str) -> str:
     """Return the directory part of a rebuilt output path.
 
@@ -180,19 +191,24 @@ def _verdict_of(event: KacheEvent, *, is_directory_match: bool) -> Verdict:
 
 
 def _rivals(
-    request: AdmittedRequest, peers: cabc.Sequence[AdmittedRequest], slack: float
+    request: AdmittedRequest,
+    peers: cabc.Sequence[AdmittedRequest],
+    slack: float,
+    *,
+    has_unnamed_event: bool,
 ) -> tuple[AdmittedRequest, ...]:
     """Find other admitted writers that could own the same evidence.
 
     Returns
     -------
     tuple[AdmittedRequest, ...]
-        Same-crate requests with overlapping evidence windows.
+        Overlapping same-crate requests, plus any crate when an event has no
+        crate name and could belong to every overlapping request.
     """
     return tuple(
         peer
         for peer in peers
-        if peer.crate_name in {"", request.crate_name}
+        if (peer.crate_name in {"", request.crate_name} or has_unnamed_event)
         and _overlaps(request, peer, slack)
     )
 
@@ -205,12 +221,14 @@ def resolve(
 ) -> Resolution:
     """Decide one request's verdict from the events and the other requests.
 
-    The requests of the same crate whose lives overlap this one's are its peers.
-    Together they are the only writers the supervisor admitted, so the events
-    in the window may number at most one per request; more means a writer the
-    supervisor did not admit, and every such request is withheld. A miss is
-    matched by the directory it rebuilt into. A hit has no such identity, so it
-    is accepted only when this request has no peer and exactly one event.
+    Overlapping requests of the same crate are peers for named events. An
+    unnamed event can belong to any overlapping request, regardless of crate.
+    Together the peers are the only writers the supervisor admitted, so the
+    events in the window may number at most one per request; more means a
+    writer the supervisor did not admit, and every such request is withheld. A
+    miss is matched by the directory it rebuilt into. A hit has no such
+    identity, so it is accepted only when this request has no peer and exactly
+    one event.
 
     Parameters
     ----------
@@ -238,7 +256,12 @@ def resolve(
     'kache_evidence_missing'
     """
     window = tuple(event for event in events if _in_window(request, event, slack))
-    rivals = _rivals(request, peers, slack)
+    rivals = _rivals(
+        request,
+        peers,
+        slack,
+        has_unnamed_event=_has_unnamed_event(window),
+    )
     if len(window) > 1 + len(rivals):
         return Resolution("kache_ambiguous", (), is_awaiting=True)
     ours = tuple(event for event in window if _is_ours(request, event))

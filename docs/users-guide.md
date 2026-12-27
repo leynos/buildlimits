@@ -406,15 +406,17 @@ command is left exactly as the build sent it.
   admitted agree one to one. A `miss` names the directory it rebuilt, so it is
   matched only if exactly one candidate uses that directory. A `hit` names
   nothing, so it is labelled only for a request with no concurrent peer of the
-  same crate and exactly one event.
+  same crate and exactly one event. An event with no crate name can belong to
+  any overlapping request, including requests with different crate names.
 - Otherwise the row is `unattributed` with one of three reasons:
   `kache_evidence_missing` (no candidate event, including an empty window with
-  concurrent peers, or an incomplete log), `kache_ambiguous` (more events than
-  admitted requests, which means another kache client wrote one, or a hit that
-  cannot be told from a concurrent peer's) or `kache_unmapped` (the event is
-  not a `hit` or `miss`, or has no `crate_name`, for example `error`. An
-  unnamed event with one candidate closes as `kache_unmapped`; with overlapping
-  requests it stays ambiguous and is not assigned to either one.
+  concurrent peers, an incomplete log or an unknown initial log boundary),
+  `kache_ambiguous` (more events than admitted requests, which means another
+  kache client wrote one, or a hit that cannot be told from a concurrent
+  peer's) or `kache_unmapped` (the event is not a `hit` or `miss`, or has no
+  `crate_name`, for example `error`. An unnamed event with one candidate closes
+  as `kache_unmapped`; with overlapping requests of any crate names it stays
+  ambiguous and is not assigned to either one.
 - The supervisor never writes to or deletes the log. The status line adds
   `kache log: ...` with the events nobody claimed, lines it could not read and
   log resyncs, and `build-limits-metrics` totals the same counters under
