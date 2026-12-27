@@ -1214,13 +1214,16 @@ publication attempt.
 `supervisor_observability.configure` builds the publisher over the supervisor's
 port before wrapping that port in the forwarder, and returns
 `ObservationPorts(pressure, gauges)`. The tick and the admission boundary call
-`sample(supervisor, now)` and then `publish_due(supervisor, now)`; `shutdown`
-calls `publish_final(supervisor)`, which samples at that instant and forces the
-last record. All three contain an escaping exception and report
-`Publication.SUPPRESSED`, because a telemetry fault must not count as a control
-fault in the drain loop or change the process exit status. Shutdown logs the
-outcome and writes the forced record before `supervisor_stopped`, so a reader
-that sums intervals sees the last one.
+`sample(supervisor, now)` before `publish_due(supervisor, now)`. When the
+sampler raises, `sample` returns false and `before_effects` returns
+`Publication.SUPPRESSED` immediately. This keeps a later publication result
+from masking the fault. The supervisor still runs the committed effects.
+Shutdown calls `publish_final(supervisor)`, which samples at that instant and
+forces the last record. Publication failures stay inside the observation
+boundary so a telemetry fault cannot count as a control fault in the drain loop
+or change the process exit status. Shutdown logs the outcome and writes the
+forced record before `supervisor_stopped`, so a reader that sums intervals sees
+the last one.
 
 `Supervisor._apply` folds a sample before it runs any effect handler. Admission
 has already applied the transition an effect describes, and a `Launch` handler
