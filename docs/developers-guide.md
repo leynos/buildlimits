@@ -3106,38 +3106,44 @@ effects outside it so a failed observation cannot skip a grant return.
 [ADR 026](adrs/adr-0026-standalone-provisioning.md) assigns unit ownership to
 the distribution. The setup adapter owns option checks, path resolution,
 template substitution, and exclusive file publication. The setup-only
-`setup_cli` composes the command environment, installed distribution records,
-executable lookup and host probes. `setup_options` parses and validates the
-operator's choices, `setup_render` produces file contents without side effects,
-and `setup_install` validates destinations before exclusive publication. Its
-`_validate_destination` helper may raise on conflicts, even when a destination
-already exists. The `setup_scripts` adapter uses the installed distribution
-record for both preview and installation. This keeps user-site units tied to
-the package's own console scripts even when a global interpreter launches
-setup. The supervisor unit requires the configured file on every start to
-prevent an unintended switch from shared to local capacity. The setup-only
-`setup_manager` adapter uses the existing user bus runner for the manager's PID
-and unit search path. Its `HostProbe` groups setup-only cgroup, manager, device
-and socket checks. Its composition supplies the bus runner, process-limit
-reader and retry delay explicitly to `manager_limits`. The CLI resolves the
-configuration root and optional cache binary before formatting TOML. These
-probes are independent of supervisor health checks. Setup queries the manager's
-unit path before asking the broker for its owner PID. After a restart the
-broker may still be registering the manager. Setup retries failed bus commands
-twice, repeating both queries together. Malformed replies and exhausted retries
-block installation. It reads the manager's hard limit with `prlimit` and
-rejects competing fragments and drop-ins before publication. The archive timer
-names its configuration explicitly so that maintenance requires a readable
-policy even during a migration. Keep the timer service in the host user
-namespace. In a user service, `PrivateTmp=yes` can remap the root owner of
-`/home` to an unmapped ID, so archive path validation correctly refuses the
-resulting ownership. Setup shares no service lifecycle state with the
-supervisor. Keep optional backends out of the default path. The slice names
-express the parent relationship through systemd's dash hierarchy. The
-180-second start bound allows 60 seconds beyond the configured 120-second
-drain. Preserve the unlimited graceful stop, notification and mixed kill mode.
-Managed cache ordering and the negative recovery-marker condition must survive
-a supervisor restart.
+`setup_cli.system_inputs` selects production readers at the command boundary.
+The local `Inputs` value carries the environment, home, executable lookup,
+distribution reader, host probe and selected asset directory. `compose_plan`
+returns a `Plan` without publishing files, and `main` presents or applies it to
+the selected output stream. These values belong only to standalone setup.
+`setup_options` validates operator choices, `setup_render` produces file
+contents, and `setup_install` validates destinations before exclusive
+publication. `setup_contract` owns the shared error and packaged asset names.
+`setup_conflicts` checks existing unit ownership, while `setup_prerequisites`
+interprets sampled host facts. `setup_install._validate_destination` may raise
+on conflicts, even when a destination already exists. The `setup_scripts`
+adapter uses the installed distribution record for both preview and
+installation. This keeps user-site units tied to the package's own console
+scripts even when a global interpreter launches setup. The supervisor unit
+requires the configured file on every start to prevent an unintended switch
+from shared to local capacity. The setup-only `setup_manager` adapter uses the
+existing user bus runner for the manager's PID and unit search path. Its
+`HostProbe` groups setup-only cgroup, manager, device and socket checks. Its
+composition supplies the bus runner, process-limit reader and retry delay
+explicitly to `manager_limits`. The CLI resolves the configuration root and
+optional cache binary before formatting TOML. These probes are independent of
+supervisor health checks. Setup queries the manager's unit path before asking
+the broker for its owner PID. After a restart the broker may still be
+registering the manager. Setup retries failed bus commands twice, repeating
+both queries together. Malformed replies and exhausted retries block
+installation. It reads the manager's hard limit with `prlimit` and rejects
+competing fragments and drop-ins before publication. The archive timer names
+its configuration explicitly so that maintenance requires a readable policy
+even during a migration. Keep the timer service in the host user namespace. In
+a user service, `PrivateTmp=yes` can remap the root owner of `/home` to an
+unmapped ID, so archive path validation correctly refuses the resulting
+ownership. Setup shares no service lifecycle state with the supervisor. Keep
+optional backends out of the default path. The slice names express the parent
+relationship through systemd's dash hierarchy. The 180-second start bound
+allows 60 seconds beyond the configured 120-second drain. Preserve the
+unlimited graceful stop, notification and mixed kill mode. Managed cache
+ordering and the negative recovery-marker condition must survive a supervisor
+restart.
 
 Build an sdist and wheel with `uv build`. Install the wheel into a fresh
 environment, change out of the checkout, and exercise `build-limits-setup`. Run

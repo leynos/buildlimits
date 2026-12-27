@@ -1,4 +1,9 @@
-"""The user's guide's tested examples must name what the code reads."""
+"""Check the executable and configuration contracts in docs/users-guide.md.
+
+Load its marked examples and compare their options, TOML and command ordering
+with the application interfaces. Setup and archive examples must use the named
+configuration and preserve activation and readiness before compilation.
+"""
 
 import datetime as dt
 import tomllib

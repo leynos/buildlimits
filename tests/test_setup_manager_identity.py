@@ -11,7 +11,7 @@ from unittest import mock
 
 import pytest
 
-from buildlimits import bus_properties
+from buildlimits import bus_properties, setup_contract
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -76,7 +76,7 @@ def test_invalid_discovery_is_not_retried() -> None:
 
     run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "not-json", ""))
 
-    with pytest.raises(setup_manager.SetupError):
+    with pytest.raises(setup_contract.SetupError):
         setup_manager.manager_limits(
             runner=run, prlimit=lambda *_: (1, 65536), sleep=sleeps.append
         )

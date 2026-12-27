@@ -1,8 +1,8 @@
 """Supervisor configuration and the runtime paths the adapters share.
 
-The role writes optional settings to ``~/.config/buildlimits/supervisor.toml``.
-Adapters read only ``BUILD_LIMITS_SOCKET`` and ``BUILD_LIMITS_HEARTBEAT_SECS``.
-Sockets live under ``$XDG_RUNTIME_DIR`` to fit the Unix path limit.
+Optional settings live in ``~/.config/buildlimits/supervisor.toml``. Adapters
+read only ``BUILD_LIMITS_SOCKET`` and ``BUILD_LIMITS_HEARTBEAT_SECS``. Sockets
+use ``$XDG_RUNTIME_DIR`` to fit the Unix path limit.
 """
 
 import dataclasses as dc
@@ -142,16 +142,13 @@ class SupervisorConfig:
         How many times a request may be overtaken before it is protected;
         inert while ``admission_priority`` is ``off``.
     recovery_marker : Path
-        The restart barrier. The managed service refuses to start while this
-        path exists, so recovery cannot leave the cache running with its
-        detached work unaccounted.
+        The managed service refuses to start while this barrier exists,
+        preserving accounting for detached cache work during recovery.
     kache_executable : str
         The kache client, when ``cache_mode`` is ``kache``.
     kache_socket : Path or None
-        The separately managed kache daemon's socket, exported to every
-        admitted group as ``KACHE_SOCKET_PATH``. Validation requires it when
-        ``cache_mode`` is ``kache``; ``None`` is valid only in the other
-        modes, where the key is inert.
+        The external daemon socket, exported as ``KACHE_SOCKET_PATH``.
+        Required in kache mode, and inert in every other mode.
     compiler_oom_score_adj : int
         The ``oom_score_adj`` each admitted compile is raised to, so the
         kernel's OOM killer prefers it to the supervisor and the cache server.
@@ -193,7 +190,9 @@ class SupervisorConfig:
         default_factory=lambda: runtime_dir() / "cache-recovery"
     )
     kache_executable: str = "kache"
+    # Required only when cache_mode selects the external kache daemon.
     kache_socket: Path | None = None
+    # Name the cache store when it lives on a different filesystem.
     kache_cache_dir: Path | None = None
     compiler_oom_score_adj: int = oom_rank.DEFAULT_SCORE
     pool_backend: str = "local"
@@ -207,7 +206,7 @@ def load(
     Parameters
     ----------
     path : Path | None
-        The TOML file, or None for defaults only.
+        The TOML file, or None for defaults.
     header_floor : int | None
         The encoder's smallest replacement header, or None to omit its rule.
     required : bool
@@ -216,6 +215,7 @@ def load(
     Returns
     -------
     SupervisorConfig
+        Validated settings from the selected file or the documented defaults.
 
     Raises
     ------

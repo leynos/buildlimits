@@ -1,33 +1,29 @@
-"""Read-only preflight of the effective user manager for standalone setup.
+"""Read-only bus and kernel preflight for standalone setup.
 
-setup_cli obtains a HostProbe from host_probe before applying files.
-manager_limits discovers the user manager and reads its descriptor ceiling;
-check_units refuses conflicting fragments and drop-ins across its search path.
-Device and socket probes establish the selected backend's prerequisites.
-SetupError carries actionable failures back to the CLI without changing units.
+setup_cli composes the readers passed to host_probe. Its HostProbe retains
+resource observations and an explicit manager_limits reader. The bus layer's
+manager_identity performs each discovery attempt, while the injected schedule
+bounds cold-registration retries. Kernel reads establish descriptor ceilings
+and resource kinds. setup_conflicts and setup_prerequisites interpret the
+resulting evidence separately. SetupError preserves actionable failures.
 """
 
 import dataclasses as dc
 import os
 import resource
 import stat
-import time
 import typing as typ
 from functools import partial
 from pathlib import Path
 
 from buildlimits import bus_properties, systemd
 from buildlimits.config import runtime_dir
+from buildlimits.setup_contract import SetupError
 
 if typ.TYPE_CHECKING:
-    import argparse
     import collections.abc as cabc
 
     from buildlimits.systemd import Runner
-
-
-class SetupError(Exception):
-    """The host cannot safely use this configuration."""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -41,12 +37,20 @@ class HostProbe:
     is_socket: cabc.Callable[[Path], bool]
 
 
+class ProbeInputs(typ.TypedDict, total=False):
+    """Optional readers and resource path accepted by host_probe."""
+
+    controllers: Path
+    observe: cabc.Callable[[Path], int]
+    access: cabc.Callable[[Path, int], bool]
+    runner: Runner
+    prlimit: cabc.Callable[[int, int], tuple[int, int]]
+    sleep: cabc.Callable[[float], None]
+    retry_delays: cabc.Sequence[float]
+
+
 def host_probe(
-    env: cabc.Mapping[str, str],
-    *,
-    controllers: Path = Path("/sys/fs/cgroup/cgroup.controllers"),
-    observe: cabc.Callable[[Path], int] = lambda path: path.stat().st_mode,
-    access: cabc.Callable[[Path, int], bool] = os.access,
+    env: cabc.Mapping[str, str], **inputs: typ.Unpack[ProbeInputs]
 ) -> HostProbe:
     """Select the local probes, e.g. the caller's user manager socket.
 
@@ -55,16 +59,19 @@ def host_probe(
     HostProbe
         Prerequisites for this invocation.
     """
+    controllers = inputs["controllers"]
+    observe = inputs["observe"]
+    access = inputs["access"]
     private = runtime_dir(env).parent / "systemd/private"
     return HostProbe(
         has_controllers=_kind(controllers, stat.S_ISREG, observe),
         has_manager_socket=_kind(private, stat.S_ISSOCK, observe),
         limits=partial(
             manager_limits,
-            runner=systemd.run,
-            prlimit=resource.prlimit,
-            sleep=time.sleep,
-            retry_delays=(0.1, 0.3),
+            runner=inputs["runner"],
+            prlimit=inputs["prlimit"],
+            sleep=inputs["sleep"],
+            retry_delays=inputs["retry_delays"],
         ),
         device_ready=partial(_device_ready, observe=observe, access=access),
         is_socket=partial(_kind, kind=stat.S_ISSOCK, observe=observe),
@@ -161,84 +168,3 @@ def _discover_manager(
         except bus_properties.BusCallError:
             sleep(delay)
     return bus_properties.manager_identity(runner)
-
-
-def check_units(paths: list[Path], units: Path, assets: Path) -> None:
-    """Reject alternate units or overrides, including an old history timer.
-
-    Raises
-    ------
-    SetupError
-        If setup cannot establish a single owner.
-    """
-    if units not in paths:
-        message = f"Reconcile XDG_CONFIG_HOME with user manager UnitPath: {units}"
-        raise SetupError(message)
-    for asset in assets.iterdir():
-        if asset.suffix != ".toml":
-            _check_unit(paths, units / asset.name)
-
-
-def _check_unit(paths: list[Path], destination: Path) -> None:
-    """Check all drop-in scopes, including e.g. buildlimits-.service.d."""
-    names = [destination.name, destination.suffix[1:]]
-    prefix = destination.stem
-    while "-" in prefix:
-        prefix = prefix.rsplit("-", 1)[0]
-        names.append(f"{prefix}-{destination.suffix}")
-    for directory in paths:
-        fragment = directory / destination.name
-        candidates = [directory / f"{name}.d" for name in names]
-        if fragment != destination:
-            candidates.append(fragment)
-        for candidate in candidates:
-            _require_absent(candidate)
-
-
-def _require_absent(path: Path) -> None:
-    """Fail closed on unreadable directories and dangling links such as masks.
-
-    Raises
-    ------
-    SetupError
-        For a conflicting file or directory.
-    """
-    try:
-        mode = path.lstat().st_mode
-    except FileNotFoundError:
-        return
-    # Distributions ship empty directories such as systemd/user/slice.d.
-    general = path.name in {"slice.d", "service.d", "timer.d"} and stat.S_ISDIR(mode)
-    if general and not any(path.iterdir()):
-        return
-    message = f"Reconcile conflicting user unit or drop-in before setup: {path}"
-    raise SetupError(message)
-
-
-def host_problem(options: argparse.Namespace, probe: HostProbe) -> str | None:
-    """Find the first host issue, for example reporting unavailable cgroups.
-
-    Returns
-    -------
-    str | None
-    """
-    if not probe.has_controllers:
-        return "Enable cgroup v2 before installing Buildlimits"
-    if not probe.has_manager_socket:
-        return "Start the systemd user manager and check XDG_RUNTIME_DIR"
-    return _backend_problem(options, probe)
-
-
-def _backend_problem(options: argparse.Namespace, probe: HostProbe) -> str | None:
-    """Explain why the selected optional backend cannot be used.
-
-    Returns
-    -------
-    str | None
-        An actionable backend failure, or no failure.
-    """
-    if options.guildmaster and not probe.device_ready(options.guildmaster):
-        return f"Check Guildmaster device and access: {options.guildmaster}"
-    if options.kache and not probe.is_socket(options.kache):
-        return f"Start the external kache daemon at {options.kache}"
-    return None

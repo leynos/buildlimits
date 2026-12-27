@@ -10,17 +10,19 @@ import tempfile
 import typing as typ
 from pathlib import Path
 
-from buildlimits.setup_manager import HostProbe, SetupError, check_units, host_problem
+from buildlimits.setup_conflicts import check_units
+from buildlimits.setup_contract import ARCHIVE_UNIT, CACHE_UNIT, MIN_NOFILE, SetupError
+from buildlimits.setup_prerequisites import host_problem
 
 if typ.TYPE_CHECKING:
     import argparse
-_ASSETS = Path(__file__).with_name("units")
-_CACHE = "buildlimits-sccache.service"
-_ARCHIVE = "buildlimits-outcome-archive"
-_NOFILE = 65536
+
+    from buildlimits.setup_manager import HostProbe
 
 
-def check_host(options: argparse.Namespace, units: Path, probe: HostProbe) -> None:
+def check_host(
+    options: argparse.Namespace, units: Path, probe: HostProbe, assets: Path
+) -> None:
     """Check prerequisites before writing, including e.g. Guildmaster access.
 
     Raises
@@ -32,10 +34,10 @@ def check_host(options: argparse.Namespace, units: Path, probe: HostProbe) -> No
     if problem:
         raise SetupError(problem)
     hard, paths = probe.limits()
-    if hard != resource.RLIM_INFINITY and hard < _NOFILE:
-        message = f"Raise the user manager hard LimitNOFILE to {_NOFILE}"
+    if hard != resource.RLIM_INFINITY and hard < MIN_NOFILE:
+        message = f"Raise the user manager hard LimitNOFILE to {MIN_NOFILE}"
         raise SetupError(message)
-    check_units(paths, units, _ASSETS)
+    check_units(paths, units, assets)
 
 
 def install(units: Path, files: dict[Path, str]) -> None:
@@ -70,7 +72,7 @@ def _check_optional_units(units: Path, files: dict[Path, str]) -> None:
     ------
     SetupError
     """
-    for name in (_CACHE, f"{_ARCHIVE}.service", f"{_ARCHIVE}.timer"):
+    for name in (CACHE_UNIT, f"{ARCHIVE_UNIT}.service", f"{ARCHIVE_UNIT}.timer"):
         existing = units / name
         if existing not in files and existing.exists(follow_symlinks=False):
             message = f"Review existing optional unit before migration: {existing}"
