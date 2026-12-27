@@ -1,5 +1,6 @@
 """The pure join between admitted kache requests and kache's event log (ADR 014)."""
 
+import dataclasses as dc
 import typing as typ
 
 import pytest
@@ -10,6 +11,7 @@ from buildlimits.kache_join import (
     AdmittedRequest,
     KacheEvent,
     resolve,
+    unavailable_evidence,
 )
 
 _SLACK = 1.0
@@ -64,6 +66,26 @@ def test_a_lone_request_takes_its_one_matching_event(
 ) -> None:
     """One admitted request and one event in its window map one to one."""
     assert _verdict(_request(), events) == expected, "the join table decides"
+
+
+def test_missing_and_ambiguous_requests_remain_awaiting() -> None:
+    """The domain result carries whether a late event can still be a peer."""
+    missing = resolve(_request(), (), (), _SLACK)
+    ambiguous = resolve(_request(), (_request("g2"),), (_event(),), _SLACK)
+
+    assert missing.verdict == "kache_evidence_missing", "the event did not arrive"
+    assert missing.is_awaiting, "a late event can still belong to the request"
+    assert ambiguous.verdict == "kache_ambiguous", "the hit has a possible rival"
+    assert ambiguous.is_awaiting, "the rival must remain visible to later joins"
+
+
+def test_incomplete_event_history_remains_awaited() -> None:
+    """The adapter's incomplete-tail fact is resolved as missing evidence."""
+    resolution = unavailable_evidence()
+
+    assert resolution.verdict == "kache_evidence_missing", "the log is incomplete"
+    assert not resolution.claimed, "no event can be safely consumed"
+    assert resolution.is_awaiting, "the request remains a possible late-event peer"
 
 
 def test_an_extra_event_in_the_window_is_a_foreign_writer() -> None:
@@ -207,6 +229,54 @@ def test_a_hit_always_has_a_hit_event_in_its_window(events: list[KacheEvent]) ->
         assert any(event.result == "miss" for event in in_window), (
             "No hit is ever produced without a hit event for the request's name (check 2)"
         )
+
+
+@given(
+    st.lists(
+        st.tuples(
+            _names,
+            st.floats(min_value=95.0, max_value=115.0, allow_nan=False),
+            st.floats(min_value=0.1, max_value=10.0, allow_nan=False),
+        ),
+        min_size=1,
+        max_size=5,
+    ),
+    st.lists(_events(), max_size=8),
+)
+def test_sequential_claims_never_reuse_an_event(
+    request_specs: list[tuple[str, float, float]], events: list[KacheEvent]
+) -> None:
+    """Generated overlaps and event sets preserve one-to-one claims."""
+    remembered = [
+        AdmittedRequest(f"g{index}", name, f"/o{index}", start, start + duration)
+        for index, (name, start, duration) in enumerate(request_specs)
+    ]
+    remaining = tuple(
+        dc.replace(event, cache_key=str(index)) for index, event in enumerate(events)
+    )
+    claimed_keys: list[str] = []
+
+    for index, request in enumerate(remembered):
+        peers = tuple(
+            other for peer_index, other in enumerate(remembered) if peer_index != index
+        )
+        resolution = resolve(request, peers, remaining, _SLACK)
+        if resolution.verdict in _LABELS:
+            assert len(resolution.claimed) == 1, (
+                "A hit or miss has exactly one owned event"
+            )
+        for event in resolution.claimed:
+            assert event.cache_key is not None, (
+                "generated events have stable identities"
+            )
+            assert event.cache_key not in claimed_keys, "An event is not claimed twice"
+            claimed_keys.append(event.cache_key)
+        remembered[index] = dc.replace(request, is_awaiting=resolution.is_awaiting)
+        remaining = tuple(
+            event for event in remaining if event not in resolution.claimed
+        )
+
+    assert len(claimed_keys) == len(set(claimed_keys)), "No event has two owners"
 
 
 def test_the_slack_is_symmetric_around_the_request() -> None:

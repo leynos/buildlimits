@@ -1,4 +1,11 @@
-"""Resource-free and construction boundaries for optional outcome recording."""
+"""Build optional outcome-recording resources and supervisor-facing facts.
+
+``build_shell`` assembles the recorder, store, label source and dependencies
+used by :mod:`buildlimits.supervisor_outcomes`; ``start_labels`` prepares that
+source before any group is composed. ``GroupEnding`` captures the evidence a
+supervisor group has at completion. These helpers keep construction and
+recording details outside :mod:`buildlimits.supervisor`'s admission decisions.
+"""
 
 import contextlib
 import dataclasses as dc

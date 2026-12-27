@@ -227,10 +227,11 @@ Check a running compile with `cat /proc/PID/oom_score_adj`.
 
 Outcome recording is off by default. Set `cache_outcomes = "record"` only after
 installing the recording-capable build and all journal readers that understand
-its event vocabulary. Recording requires `cache_mode = "sccache"` and a
-supported server version. This release supports sccache 0.14.0. It observes
-completed cached requests; it never changes admission, cache composition or
-compiler execution.
+its event vocabulary. Recording requires `cache_mode = "sccache"` with a
+supported server version, or `cache_mode = "kache"` with `kache_cache_dir` set.
+This release supports sccache 0.14.0 and the verified kache versions listed
+below. It observes completed cached requests; it never changes admission, cache
+composition or compiler execution.
 
 The local store is `$XDG_STATE_HOME/buildlimits/cache-outcomes.jsonl`, or
 `~/.local/state/buildlimits/cache-outcomes.jsonl` when `XDG_STATE_HOME` is
@@ -411,7 +412,9 @@ command is left exactly as the build sent it.
   concurrent peers, or an incomplete log), `kache_ambiguous` (more events than
   admitted requests, which means another kache client wrote one, or a hit that
   cannot be told from a concurrent peer's) or `kache_unmapped` (the event is
-  not a `hit` or `miss`, for example `error`).
+  not a `hit` or `miss`, or has no `crate_name`, for example `error`. An
+  unnamed event with one candidate closes as `kache_unmapped`; with overlapping
+  requests it stays ambiguous and is not assigned to either one.
 - The supervisor never writes to or deletes the log. The status line adds
   `kache log: ...` with the events nobody claimed, lines it could not read and
   log resyncs, and `build-limits-metrics` totals the same counters under

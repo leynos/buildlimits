@@ -13,11 +13,12 @@ Every failure falls back or withholds: nothing in this module can fail a build.
 
 import dataclasses as dc
 import time
+import types
 import typing as typ
 from pathlib import Path
 
 from buildlimits.kache_events import EventTail
-from buildlimits.kache_join import AdmittedRequest, resolve
+from buildlimits.kache_join import AdmittedRequest, resolve, unavailable_evidence
 from buildlimits.outcome_request_label import KacheEvidence
 from buildlimits.request_collector import exit_evidence
 from buildlimits.request_composer import ComposedLaunch, EventLabelled, Unlabelled
@@ -38,7 +39,7 @@ HORIZON_SECONDS = 30.0
 """How long an ended request stays a possible peer of a later one."""
 
 MAX_REMEMBERED = 1024
-"""The most requests remembered, live or ended."""
+"""Soft cap; live requests can keep the remembered count above this value."""
 
 _RUNTIME_VARIABLE = "KACHE_RUNTIME_DIR"
 
@@ -85,11 +86,21 @@ class KacheLabels:
         self._slack = slack
         self._requests: dict[str, _Remembered] = {}
         self._lost_until = float("-inf")
-        self.fallbacks: dict[str, int] = {}
-        self.evidence: dict[str, int] = self._tail.counts
+        self._fallback_counts: dict[str, int] = {}
+        self.fallbacks: cabc.Mapping[str, int] = types.MappingProxyType(
+            self._fallback_counts
+        )
+        self.evidence: cabc.Mapping[str, int] = types.MappingProxyType(
+            self._tail.counts
+        )
+
+    @property
+    def is_windowed(self) -> bool:
+        """Kache's event log labels requests without counter-window readings."""
+        return False
 
     def start(self) -> None:
-        """Keep the tail initialized at the end of the existing log."""
+        """Do nothing; ``EventTail`` anchored the log during construction."""
 
     def compose_and_reserve(
         self,
@@ -125,7 +136,7 @@ class KacheLabels:
 
     def _fallback(self, item: _Remembered, reason: str) -> None:
         """Keep a possible writer even when its own evidence is unusable."""
-        self.fallbacks[reason] = self.fallbacks.get(reason, 0) + 1
+        self._fallback_counts[reason] = self._fallback_counts.get(reason, 0) + 1
         item.can_join = False
 
     def _remember(self, entry: _Remembered) -> None:
@@ -177,25 +188,18 @@ class KacheLabels:
         item.is_collected = True
         item.request = dc.replace(item.request, ended=now)
         self._tail.read_new(seen_at=now)
-        if self._can_resolve(item):
-            peers = tuple(
-                other.request
-                for key, other in self._requests.items()
-                if key != group_id
-            )
-            resolution = resolve(item.request, peers, self._tail.events, self._slack)
-            self._tail.claim(resolution.claimed)
-            verdict = resolution.verdict
-            item.request = dc.replace(
-                item.request,
-                is_awaiting=verdict in {"kache_evidence_missing", "kache_ambiguous"},
-            )
-        else:
-            # An unread backlog could hold the event, so no label is safe.
-            verdict = "kache_evidence_missing"
-            item.request = dc.replace(item.request, is_awaiting=True)
+        peers = tuple(
+            other.request for key, other in self._requests.items() if key != group_id
+        )
+        resolution = (
+            resolve(item.request, peers, self._tail.events, self._slack)
+            if self._can_resolve(item)
+            else unavailable_evidence()
+        )
+        self._tail.claim(resolution.claimed)
+        item.request = dc.replace(item.request, is_awaiting=resolution.is_awaiting)
         self._expire(now)
-        return KacheEvidence(exit_evidence(exit_), verdict)
+        return KacheEvidence(exit_evidence(exit_), resolution.verdict)
 
     def discard(self, group_id: str) -> None:
         """Forget a group that never ran."""

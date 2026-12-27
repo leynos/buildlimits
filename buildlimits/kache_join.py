@@ -30,7 +30,7 @@ class KacheEvent:
     Attributes
     ----------
     crate_name : str
-        The crate the event reports, as the compiler was given it.
+        The reported crate name, or empty when the event did not name one.
     result : str
         kache's own result word, for example ``miss`` or ``local_hit``.
     at : float
@@ -88,10 +88,13 @@ class Resolution:
         The label, or the closed reason it is withheld.
     claimed : tuple[KacheEvent, ...]
         The events consumed, which no later request may take.
+    is_awaiting : bool
+        Whether a late event may still belong to this request.
     """
 
     verdict: Verdict
     claimed: tuple[KacheEvent, ...]
+    is_awaiting: bool = False
 
 
 def _overlaps(first: AdmittedRequest, second: AdmittedRequest, slack: float) -> bool:
@@ -120,16 +123,16 @@ def _overlaps(first: AdmittedRequest, second: AdmittedRequest, slack: float) -> 
 
 
 def _in_window(request: AdmittedRequest, event: KacheEvent, slack: float) -> bool:
-    """Say whether an event is the request's name and inside its slackened life.
+    """Say whether an event may name the request and is inside its time window.
 
     Returns
     -------
     bool
-        ``True`` for an event the request may own.
+        ``True`` for an event with this crate name or no crate name in-window.
     """
     end = float("inf") if request.ended is None else request.ended
     return (
-        event.crate_name == request.crate_name
+        event.crate_name in {"", request.crate_name}
         and request.started - slack <= event.at <= end + slack
     )
 
@@ -223,7 +226,7 @@ def resolve(
     Returns
     -------
     Resolution
-        The verdict and the events consumed.
+        The verdict, consumed events and late-event state.
 
     Examples
     --------
@@ -237,15 +240,26 @@ def resolve(
     window = tuple(event for event in events if _in_window(request, event, slack))
     rivals = _rivals(request, peers, slack)
     if len(window) > 1 + len(rivals):
-        return Resolution("kache_ambiguous", ())
+        return Resolution("kache_ambiguous", (), is_awaiting=True)
     ours = tuple(event for event in window if _is_ours(request, event))
     if len(ours) > 1:
-        return Resolution("kache_ambiguous", ())
+        return Resolution("kache_ambiguous", (), is_awaiting=True)
     if ours:
         if any(_is_ours(peer, ours[0]) for peer in rivals):
-            return Resolution("kache_ambiguous", ())
+            return Resolution("kache_ambiguous", (), is_awaiting=True)
         return Resolution(_verdict_of(ours[0], is_directory_match=True), ours)
     return _anonymous(window, has_rivals=bool(rivals))
+
+
+def unavailable_evidence() -> Resolution:
+    """Return the domain result when the adapter has no complete log window.
+
+    Returns
+    -------
+    Resolution
+        Missing evidence with no claimed event and the request left awaiting.
+    """
+    return Resolution("kache_evidence_missing", (), is_awaiting=True)
 
 
 def _anonymous(window: tuple[KacheEvent, ...], *, has_rivals: bool) -> Resolution:
@@ -260,10 +274,10 @@ def _anonymous(window: tuple[KacheEvent, ...], *, has_rivals: bool) -> Resolutio
         The sole event's verdict, or the reason none can be given.
     """
     if not window:
-        return Resolution("kache_evidence_missing", ())
+        return Resolution("kache_evidence_missing", (), is_awaiting=True)
     if has_rivals:
-        return Resolution("kache_ambiguous", ())
+        return Resolution("kache_ambiguous", (), is_awaiting=True)
     (only,) = window
     if only.out_paths:
-        return Resolution("kache_ambiguous", ())
+        return Resolution("kache_ambiguous", (), is_awaiting=True)
     return Resolution(_verdict_of(only, is_directory_match=False), window)

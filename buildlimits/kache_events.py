@@ -32,7 +32,7 @@ MAX_EVENTS = 4096
 """The most unclaimed events kept; the oldest is dropped past it."""
 
 _UNMAPPED = "unmapped"
-"""The result given to an event whose own result or time was unreadable."""
+"""The result given when an event lacks a usable crate, result or time."""
 
 _FRACTION = re.compile(r"(\.\d{6})\d+")
 
@@ -62,12 +62,36 @@ def _epoch(text: object) -> float | None:
         return None
 
 
-def parse_event(line: str, *, seen_at: float = 0.0) -> KacheEvent | None:
-    """Read one log line as an event, or ``None`` when it names no crate.
+def _unmapped_without_name(
+    document: dict[str, object], *, seen_at: float
+) -> KacheEvent | None:
+    """Keep an unnamed event-shaped record as unmapped evidence.
 
-    An event that names a crate but lacks a readable result or time is kept
-    with the result ``unmapped`` (and ``seen_at`` as its time), because it is
-    evidence that something wrote in the window that the join must not skip.
+    Returns
+    -------
+    KacheEvent | None
+        The unmapped event when the object has a result or timestamp, or
+        ``None`` when it is not event-shaped.
+
+    Examples
+    --------
+    >>> _unmapped_without_name({"result": "hit"}, seen_at=2.0).result
+    'unmapped'
+    >>> _unmapped_without_name({}, seen_at=2.0) is None
+    True
+    """
+    if "ts" not in document and "result" not in document:
+        return None
+    moment = _epoch(document.get("ts"))
+    return KacheEvent("", _UNMAPPED, seen_at if moment is None else moment, (), None)
+
+
+def parse_event(line: str, *, seen_at: float = 0.0) -> KacheEvent | None:
+    """Read one event-shaped JSON object, or ``None`` for a non-event line.
+
+    An event without a crate name, or one that lacks a readable result or time,
+    is kept with the result ``unmapped``. The join can then withhold a result
+    without silently treating an observed event as if no event had arrived.
 
     Parameters
     ----------
@@ -97,7 +121,7 @@ def parse_event(line: str, *, seen_at: float = 0.0) -> KacheEvent | None:
         return None
     name = document.get("crate_name")
     if not isinstance(name, str) or not name:
-        return None
+        return _unmapped_without_name(document, seen_at=seen_at)
     result = document.get("result")
     moment = _epoch(document.get("ts"))
     paths = document.get("rebuilt_paths")
@@ -138,7 +162,10 @@ class EventTail:
         self.last_gap = float("-inf")
         try:
             status = path.stat()
+        except FileNotFoundError:
+            return
         except OSError:
+            self.counts["read_errors"] += 1
             return
         self._inode = status.st_ino
         self.offset = status.st_size

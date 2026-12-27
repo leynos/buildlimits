@@ -33,6 +33,14 @@ def _labels(tmp_path: Path) -> RequestLabels:
     return labels
 
 
+def test_sccache_and_unlabelled_sources_use_the_counter_window(
+    tmp_path: Path,
+) -> None:
+    """Only an event-log source bypasses window readings for every request."""
+    assert _labels(tmp_path).is_windowed, "sccache can fall back per request"
+    assert NO_LABELS.is_windowed, "unlabelled modes use the counter window"
+
+
 def test_a_concrete_rustc_is_replaced_by_its_shim(tmp_path: Path) -> None:
     """The compiler is swapped; every other argument is the caller's own."""
     compiler = _compiler(tmp_path, "stable")

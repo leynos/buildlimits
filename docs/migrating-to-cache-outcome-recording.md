@@ -23,28 +23,39 @@ behaviour is described under
 
 _Table 1: Behaviour added by cache-outcome recording._
 
-Recording also requires `cache_mode = "sccache"`. The supervisor validates that
-combination, and the `cache_outcomes` value itself, at startup, so an
+Recording requires `cache_mode = "sccache"` with a supported server version, or
+`cache_mode = "kache"` with `kache_cache_dir` set. The supervisor validates
+that combination, and the `cache_outcomes` value itself, at startup, so an
 incompatible configuration fails before any compiler is admitted. The sccache
 version is not checked at startup: an unsupported version is detected on a
 later statistics reading, which disables recording while admission continues.
+Kache was verified with versions 1.2.2 and 2.0.0-rc.1.
 
-The store format is version 5 and the snapshot format is version 7. An outcome
+The store format is version 7 and the snapshot format is version 7. An outcome
 row adds the UTC `admitted_at` moment captured at admission, `outcome_reason`
 and `outcome_attribution` (version 2), the `label_time_provenance` marker that
 says whether its label time is proven (version 3), the `generation_digest` that
 names the sccache generation its reading observed (version 4), and the UTC
 `completed_at` moment with the bounded `attempt` and `supervisor_generation`
-correlation tokens (version 5). A snapshot adds the bounded label-loss
-diagnostics, including the per-generation breakdown, and, per event, the
-`label_observed_verified` marker that carries the same statement as the row's
-provenance, the completion moment and correlation pair (version 5), the
-generation digest that proves a repeated attempt's rows came from one reading
-(version 6), and a digest over the row evidence the event does not map (version
-7). Version 1 to 4 stores and 1 to 6 snapshots remain readable, and their rows
-report the newer evidence as `unrecorded` or absent, so a history written
-before the markers existed contributes no proven labels, admission times,
-generation counts or correlations to the prediction benchmark.
+correlation tokens (version 5), request attribution and the shim reasons
+`shim_unreported` and `exit_unknown` (version 6), and the kache reasons
+`kache_evidence_missing`, `kache_ambiguous` and `kache_unmapped` (version 7). A
+snapshot adds the bounded label-loss diagnostics, including the per-generation
+breakdown, and, per event, the `label_observed_verified` marker that carries
+the same statement as the row's provenance, the completion moment and
+correlation pair (version 5), the generation digest that proves a repeated
+attempt's rows came from one reading (version 6), and a digest over the row
+evidence the event does not map (version 7). Version 1 to 6 stores and 1 to 6
+snapshots remain readable, and their rows report the newer evidence as
+`unrecorded` or absent, so a history written before the markers existed
+contributes no proven labels, admission times, generation counts or
+correlations to the prediction benchmark.
+
+For kache, set `kache_cache_dir` to the store that owns `events.jsonl` and leave
+`KACHE_RUNTIME_DIR` unset. A redirected log cannot supply evidence, so a
+request closes as `kache_evidence_missing`; it does not switch to a counter
+window. The status shows the `kache log: ...` counters, and the metrics report
+adds a `kache_evidence` object.
 
 The compatibility promise covers documents a **release** wrote. Snapshots taken
 by intermediate revisions of this branch before the omission fields existed
@@ -107,6 +118,10 @@ expect the sequence counter to advance by one even if the store was quiet.
    cache_outcomes = "record"
    ```
 
+   For kache, the same setting requires `cache_mode = "kache"` and
+   `kache_cache_dir` to name the store. Keep `KACHE_RUNTIME_DIR` unset so the
+   event source can read the store's `events.jsonl`.
+
 5. Restart the supervisor gracefully again, then confirm the new line:
 
    ```bash
@@ -115,7 +130,8 @@ expect the sequence counter to advance by one even if the store was quiet.
 
    The line reads `cache outcomes recording: N attributed, M readings`. Once a
    reading or outcome has closed it also names the last reason, which is the
-   first thing to check while diagnosing missing attribution.
+   first thing to check while diagnosing missing attribution. With kache, also
+   check the `kache log: ...` line for unread, unclaimed or resynced events.
 
 6. When the first cached requests have completed, confirm that history is
    being written and that replay can read it:
@@ -180,6 +196,8 @@ those labels cannot be detected.
 | Store    | 3       | `label_time_provenance`, written `verified` by the recorder that dates a row                |
 | Store    | 4       | `generation_digest`, a salted key naming the sccache generation a reading observed          |
 | Store    | 5       | `completed_at`, `attempt` and `supervisor_generation` on an outcome row                     |
+| Store    | 6       | `request` attribution and the `shim_unreported` and `exit_unknown` reasons                  |
+| Store    | 7       | `kache_evidence_missing`, `kache_ambiguous` and `kache_unmapped` reasons                    |
 | Snapshot | 3       | `label_observed_verified` on every event, so a row states its label-time proof              |
 | Snapshot | 4       | `by_generation` and `labels_by_generation` in the diagnostics, the per-generation breakdown |
 | Snapshot | 5       | `completed_at`, `attempt` and `supervisor_generation` on every event                        |

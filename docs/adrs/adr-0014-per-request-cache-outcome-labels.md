@@ -348,10 +348,12 @@ Three closed reasons are new: `kache_evidence_missing` (no event: the log is
 absent, unreadable, behind, or the event not yet written), `kache_ambiguous`
 (the log and the admitted requests disagree, or a hit cannot be told apart from
 a peer's) and `kache_unmapped` (the event is not a hit or a miss this record
-maps: `error`, `skip`, a missing `result` or `ts`, or a miss with no paths).
-Each leaves the request `unattributed` with attribution `none`. A hit label
-therefore always rests on exactly one hit event, in the request's window, for
-its crate, with no other writer.
+maps: `error`, `skip`, a missing `crate_name`, `result` or `ts`, or a miss with
+no paths). An event with no crate name stays in the candidate window as
+unmapped evidence; with overlapping requests it is ambiguous rather than
+assigned to one of them. Each leaves the request `unattributed` with attribution
+`none`. A hit label therefore always rests on exactly one hit event, in the
+request's window, for its crate, with no other writer.
 
 The log is read incrementally from a saved offset, starting at the end of an
 existing file (earlier history is nobody's evidence) or the top of one created

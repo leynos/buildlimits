@@ -26,8 +26,8 @@
   check, its prerequisites, the `make fizzbee`, `make model-fidelity` and
   `make model-check` targets, the `python -m modelcheck` command, the optional
   outcome archiver and segmented store, per-request cache-outcome labels (store
-  format version 6, the `labelled` and `label_rate` fields and the shim and
-  marker files), and what a rollback removes.
+  format version 7, the `labelled` and `label_rate` fields, the sccache shim
+  and marker files, and the kache event log), and what a rollback removes.
 
 ## Decisions
 
@@ -79,9 +79,8 @@
   reporting contract behind issue #69.
 - [ADR 014: per-request cache-outcome labels](adrs/adr-0014-per-request-cache-outcome-labels.md)
   records the sccache 0.14 verification spike, the per-compiler shell shim and
-  marker file that label each request without a quiet point, the closed
-  classification table, the version 6 store and the counter-window fallback
-  behind issue #107.
+  marker file, the kache event-log join, the closed classification table, the
+  version 7 store and the counter-window fallback behind issue #107.
 - [ADR 015: fault priorities in the journal](adrs/adr-0015-fault-priorities-in-the-journal.md)
   records why each fault, recovery and archive state is written at a syslog
   priority through the records that already exist, and the states left at info,

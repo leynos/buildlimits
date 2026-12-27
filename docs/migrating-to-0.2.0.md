@@ -72,7 +72,7 @@ behaviour is described under
 | Prediction         | None                                              | Adds opt-in `predict-dataset` and `predict-benchmark`                                                                                |
 | OOM ranking        | A compile inherits its launcher's `oom_score_adj` | Raised to `compiler_oom_score_adj` (default 800) before release                                                                      |
 | Priority admission | FIFO admission only                               | Adds optional `admission_priority` (`off` by default, or `gating`) and `priority_max_bypass` (default 4, range 1 to 1000)            |
-| Cache labels       | Counter-window labels only                        | Adds per-request labels, store format version 6 and the `labelled` and `label_rate` fields                                           |
+| Cache labels       | Counter-window labels only                        | Adds per-request labels, store format version 7, the `labelled` and `label_rate` fields, and a kache event-log source                |
 
 _Table 1: What 0.2.0 adds._
 
@@ -116,14 +116,15 @@ request is now labelled from its own evidence instead of a counter window
 configuring; a host that records outcomes picks the change up with the release.
 What an operator may notice:
 
-- **Store format version 6.** Rows may carry the attribution `request` and the
-  reasons `shim_unreported` and `exit_unknown`. Version 5 and older history
-  stays readable. Before the first version 6 row, a restart seals an older
-  active file in segmented mode and rewrites it in place in unsegmented mode.
-  In segmented mode, a file within the segment size whose rows have expired is
-  compacted instead, and an oversized file is sealed even then. A reader at
-  version 5 refuses a version 6 document as `version_mismatch`, so upgrade
-  readers before writers.
+- **Store format version 7.** Version 6 added the attribution `request` and the
+  reasons `shim_unreported` and `exit_unknown`; version 7 adds the kache reasons
+  `kache_evidence_missing`, `kache_ambiguous` and `kache_unmapped`. Version 6
+  and older history stays readable. Before the first version 7 row, a restart
+  seals an older active file in segmented mode and rewrites it in place in
+  unsegmented mode. In segmented mode, a file within the segment size whose
+  rows have expired is compacted instead, and an oversized file is sealed even
+  then. A reader at version 6 refuses a version 7 document as
+  `version_mismatch`, so upgrade readers before writers.
 - **Status and metrics.** The status line reports `N labelled of M outcomes`
   and the counts of requests that fell back to the counter window, by reason
   (listed in the users' guide under "Why a request fell back"). The metrics
@@ -136,6 +137,17 @@ What an operator may notice:
 - **Rustup proxies.** A request whose compiler is a rustup proxy costs the
   adapter one `rustc --print sysroot` call (about 31 ms) before admission. A
   concrete compiler costs nothing.
+
+### Kache requests
+
+For `cache_mode = "kache"`, set `cache_outcomes = "record"` and
+`kache_cache_dir`. Labels come from kache's `events.jsonl`; buildlimits leaves
+the compiler command unchanged. If the build sets `KACHE_RUNTIME_DIR`, its log
+is elsewhere and cannot provide evidence, so the request closes as
+`kache_evidence_missing` instead of using a counter window. Kache also adds the
+`kache_evidence` metrics object and the `kache log: ...` status clause. The
+verified versions are 1.2.2 and 2.0.0-rc.1. See
+[kache requests](users-guide.md#kache-requests) for the join rules.
 
 Rolling back needs no data change beyond restoring a version 5 store, as for
 any store version bump.

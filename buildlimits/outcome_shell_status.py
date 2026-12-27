@@ -1,9 +1,9 @@
-"""The outcome shell's status projections.
+"""The outcome shell's bounded status projections.
 
-Retention is the archiver's own document, assembled from the supervisor's
-settings and the writer's live counters. The shell only forwards it, and a
-failed read must not fail the status call that asked, so the forwarding and its
-bounded failure marker live here rather than among the recorder transitions.
+``describe`` combines recorder counters without changing recorder state.
+``retention`` forwards the archiver's own document, assembled from the
+supervisor's settings and the writer's live counters. These read-only views
+stay outside the recorder transitions.
 """
 
 import typing as typ
@@ -12,7 +12,19 @@ from buildlimits import supervisor_outcome_setup
 
 if typ.TYPE_CHECKING:
     from buildlimits.outcome_ports import OutcomeStorePort
+    from buildlimits.outcome_shell_stats import OutcomeCounters
     from buildlimits.supervisor import Supervisor
+
+
+def describe(*, enabled: bool, counters: OutcomeCounters) -> dict[str, object]:
+    """Build the bounded status payload for one active outcome shell.
+
+    Returns
+    -------
+    dict[str, object]
+        The enabled marker and privacy-safe counters.
+    """
+    return {"enabled": enabled, **counters.describe()}
 
 
 def retention(supervisor: Supervisor, writer: OutcomeStorePort) -> dict[str, object]:

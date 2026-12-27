@@ -413,6 +413,11 @@ Each module owns one decision. This table is the single module inventory.
 | `sccache`, `sccache_cgroup`, `server_watch`                                        | The managed cache's reachability, control-group reads and accounting; `SERVER_DRAIN` release                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `cache_backend`, `cache_backends`, `cache_modes`                                   | The backend protocols, the composition root that turns a mode into adapters, and the vocabulary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `kache`, `kache_guard`, `compiler_argv`                                            | The in-scope cache's composition and health; stray-process reports; leading cache-layer removal                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `kache_events`                                                                     | Bounded read, parsing and resync of kache's `events.jsonl` ([ADR 014 D9](adrs/adr-0014-per-request-cache-outcome-labels.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `kache_join`                                                                       | Pure one-to-one join of admitted requests and kache events ([ADR 014 D9](adrs/adr-0014-per-request-cache-outcome-labels.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `kache_labels`                                                                     | Composes kache requests and coordinates event-tail claims ([ADR 014 D9](adrs/adr-0014-per-request-cache-outcome-labels.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `label_sources`                                                                    | Selects the label source for each cache mode ([ADR 014 D9](adrs/adr-0014-per-request-cache-outcome-labels.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `metrics_report_kache`                                                             | Totals event-tail evidence counters for metrics ([ADR 014 D9](adrs/adr-0014-per-request-cache-outcome-labels.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `server_drain`, `drain_ports`, `drain_status`, `drain_faults`, `server_release`    | The `SERVER_DRAIN` lifecycle, the narrow ports its command reads, the read-only guidance and root predicates, the fault report and its retry budget, and the attribution rule that selects the groups a visible-work reading releases                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `cache_recovery`, `recovery_*`                                                     | The recovery transaction, its barrier, reclamation, trigger and guidance                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `cache_quiesce`                                                                    | Start-up stop of a live managed cache under the barrier, before the strict accounting                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -635,6 +640,20 @@ key that belongs to the other backend and the mode that key requires.
 `config.from_mapping` calls it before range validation and turns a message into
 a `ConfigError`. Add a setting that only one cache mode can use to `_MODE_KEYS`
 there, not to `config.py`.
+
+### Kache outcome evidence
+
+ADR 014 D9 keeps per-request kache labels on the cache's own event log.
+`label_sources.label_source` selects `KacheLabels` for configured kache;
+`request_labels` supplies the sccache shim source and `NO_LABELS` for modes
+without a per-request source. `KacheLabels` composes the command unchanged and
+uses `kache_events.EventTail` as the observation boundary. That adapter reads
+and parses bounded log data; the pure `kache_join.resolve` function applies the
+one-to-one rule behind it. A hit needs one event and no peer; a miss also needs
+one unique output-directory match. The closed reasons are
+`kache_evidence_missing`, `kache_ambiguous` and `kache_unmapped`. An event
+without `crate_name` is unmapped for one candidate and ambiguous when it could
+belong to overlapping requests.
 
 ## 5. Admission core
 
@@ -1406,25 +1425,28 @@ reading, baseline included, still requires no cached movement or detached
 drain, because a compilation in flight at the boundary would move counters into
 the next window. A window overflow resets the baseline in `outcome_recorder`.
 
-Request-labelled launches (ADR 014) bypass the window. `Groups.labels` is a
-`LabelSource`: `NO_LABELS` for every mode but sccache recording, and
-`RequestLabels` otherwise. `build_shell` returns an `OutcomeWiring` of the
-shell and its label source, and `Supervisor` unpacks it into `outcomes` and
-`groups.labels` in one assignment; `build_shell` assigns nothing itself, and a
-failed recorder returns `NO_LABELS` there. The returned source is not started.
-`Supervisor.start` calls `supervisor_outcomes.start_labels` next, by name,
-because `LabelSource.start` creates the marker directory and deletes every
-marker an earlier supervisor process left in it. A source that cannot start is
-replaced by `NO_LABELS`, so recording carries on and each request keeps the
-counter window.
+Request-labelled launches (ADR 014) bypass the counter window.
+`label_sources.label_source` selects the `LabelSource` in `Groups.labels`:
+`RequestLabels` for sccache, `KacheLabels` for kache with a store directory, and
+`NO_LABELS` otherwise. `build_shell` returns an `OutcomeWiring` of the shell
+and its label source, and `Supervisor` unpacks it into `outcomes` and
+`groups.labels` in one assignment; a failed recorder returns `NO_LABELS`.
+`Supervisor.start` calls `supervisor_outcomes.start_labels` before the first
+request. `RequestLabels.start` creates the marker directory and sweeps old
+markers; `KacheLabels` anchors its `EventTail` during construction and its
+`start` method has no work. The `LabelSource.is_windowed` capability tells
+`OutcomeShell` whether it must keep sampling the counter window: it is true for
+`RequestLabels` and `NO_LABELS`, because requests may need window fallback, and
+false for kache's per-request event evidence. A start failure replaces the
+source with `NO_LABELS`, so active recording can continue through the window.
 
-`RequestLabels` holds one unit of each kind and offers the groups only the
-`LabelSource` methods they call: `fallbacks`, `compose_and_reserve`, `take` and
-`discard`, plus `start` for the composition root. It does not inherit from them.
-`ShimComposer` (`request_composer`) separates deciding from acting:
-`inspect_request` reads the file system to find the compiler, anchoring relative
-`PATH` entries at the request's directory with the helper the adapter uses
-(`compiler_resolution.locate_program`), and returns `WrapPlan` or
+For sccache, `RequestLabels` holds one unit of each kind and offers the groups
+only the `LabelSource` methods they call: `fallbacks`, `compose_and_reserve`,
+`take` and `discard`, plus `start` for the composition root. It does not
+inherit from them. `ShimComposer` (`request_composer`) separates deciding from
+acting: `inspect_request` reads the file system to find the compiler, anchoring
+relative `PATH` entries at the request's directory with the helper the adapter
+uses (`compiler_resolution.locate_program`), and returns `WrapPlan` or
 `FallbackPlan` without installing, reserving or counting anything. A file
 system that cannot answer is the fallback `compiler_lookup_failed`, not a
 missing compiler. `compose_and_reserve` installs the shim, reserves the marker
@@ -2267,6 +2289,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `admission_operations.py`                 | `StepResult`, `first`, `first_uncancelled`, `cancel` and `step`: the one generated-operation driver both admission property modules sample                                                                                                                                                                                                                                                                                                                                                             |
 | `groups_helpers.py`                       | `FakeGroups` (with `on_place` and `advance`), a group registry that scripts whether placement succeeds                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `kache_guard_helpers.py`                  | `fake_scope`, the `cache_processes` fixture, `observed_stray` and `journalled_lines` (a `JournalledLines` list that also keeps each line's priority) for the stray-process guard                                                                                                                                                                                                                                                                                                                       |
+| `kache_label_fixtures.py`                 | `KacheLabelWorld`, `make_entry` and `format_event_time` for kache request/event ordering tests                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `kache_stand_in.py`                       | `StandInOptions`, `start_ready_kache`, `await_ready`, `assert_stand_in_is_running` and `stand_in_failure`: a kache-named stand-in held open by a pipe, the bundled start seams (source, name, arguments, timeout, start hook) and the diagnostics its failure paths carry                                                                                                                                                                                                                              |
 | `kache_harness_steps.py`                  | `KacheHarnessSteps`, the waiting and daemon steps the kache systemd scenarios share                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `supervisor_helpers.py`                   | `OneSlotScenario`, `one_slot_supervisor` (with its selectable port factory), `_empty_runner` and the `supervisor` fixture: scaffolding for direct-unit supervisor tests                                                                                                                                                                                                                                                                                                                                |
@@ -2410,6 +2433,13 @@ kache labels through the real supervisor and scopes. Its fake kache client
 appends the event a real one would write (`FAKE_KACHE_RESULT` selects `miss`,
 `local_hit`, `hit_twice` or `silent`), so a miss, a hit, a withheld request and
 a second writer are each seen end to end.
+
+`tests/test_kache_events.py` keeps named boundary tests for partial lines,
+malformed and overlong records, truncation, inode rotation and unreadable logs.
+Its generated append/read/claim/prune sequence checks the per-refresh byte
+bound, buffer capacity and event accounting without recreating the reader's
+cursor or buffer algorithm. The example tests remain the evidence for file
+replacement and line-recovery behaviour.
 
 `tests/test_cache_outcomes_systemd.py` runs the recording shell with a scripted
 fake sccache and checks miss/hit labels, the barrier gate, generation reset,

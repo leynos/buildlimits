@@ -29,6 +29,11 @@ class LabelSource(typ.Protocol):
     """What :class:`~buildlimits.groups.Groups` needs from request labelling."""
 
     @property
+    def is_windowed(self) -> bool:
+        """Whether requests can use counter-window evidence from this source."""
+        ...
+
+    @property
     def evidence(self) -> cabc.Mapping[str, int]:
         """Evidence channel counts, empty for shim sources."""
         ...
@@ -54,10 +59,12 @@ class LabelSource(typ.Protocol):
         ...
 
     def start(self) -> None:
-        """Create the marker directory and delete markers an earlier run left.
+        """Prepare source-specific filesystem state before the first request.
 
-        This touches the file system, so the composition root calls it by name
-        before the first request is composed.
+        The shim source creates its marker directory and deletes markers left
+        by an earlier run. The kache source anchors its event tail when the
+        source is constructed; its ``start`` method has no work. The
+        composition root calls this method before composing any request.
         """
         ...
 
@@ -83,6 +90,11 @@ class NoLabels:
         """
         self.evidence: cabc.Mapping[str, int] = types.MappingProxyType({})
         self.fallbacks: cabc.Mapping[str, int] = types.MappingProxyType({})
+
+    @property
+    def is_windowed(self) -> bool:
+        """Use counter-window evidence because this source labels no request."""
+        return True
 
     def compose_and_reserve(  # ruff: ignore[unused-self]  # protocol member; pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -165,6 +177,11 @@ class RequestLabels:
         self.start = self._collector.start
         self.take = self._collector.take
         self.discard = self._collector.discard
+
+    @property
+    def is_windowed(self) -> bool:
+        """Allow the counter window for each request the shim cannot label."""
+        return True
 
     @property
     def evidence(self) -> cabc.Mapping[str, int]:

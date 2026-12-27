@@ -1,4 +1,10 @@
-"""Total the counters of kache's event-log tail for the outcome report (ADR 014)."""
+"""Build the kache evidence section from event-tail counters (ADR 014).
+
+The :func:`kache_section` function supplies the ``kache_evidence`` object that
+:mod:`buildlimits.metrics_report` includes in its outcome report. It totals
+unclaimed events, malformed lines, log resyncs, buffer overflows and read
+errors from ``outcome_reading`` records; it does not interpret cache outcomes.
+"""
 
 import typing as typ
 

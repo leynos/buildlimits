@@ -30,6 +30,7 @@ _UNLABELLED = Unlabelled(("rustc", "-vV"), {})
 class _SpySource:
     """A label source that records each composition and answers a fixed launch."""
 
+    is_windowed: typ.ClassVar[bool] = True
     fallbacks: typ.ClassVar[dict[str, int]] = {}
     evidence: typ.ClassVar[dict[str, int]] = {}
 

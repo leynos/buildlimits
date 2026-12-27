@@ -16,6 +16,7 @@ from outcome_shell_test_support import (
 )
 from request_helpers import crate_pending
 
+from buildlimits import outcome_shell_status
 from buildlimits.drain_loop import DrainLoop, LoopEffects
 from buildlimits.effects import Effect, Exit, ReturnToken, Shutdown, Terminate
 from buildlimits.supervisor_outcome_setup import GroupEnding
@@ -142,7 +143,9 @@ def test_describe_failure_reports_without_disabling_recording(tmp_path: Path) ->
     published = (list(world.metrics.events), list(world.writer.records))
     assert shell.describe()["enabled"] is True, "the recorder starts enabled"
 
-    with mock.patch.object(shell, "_describe", side_effect=RuntimeError("diagnostic")):
+    with mock.patch.object(
+        outcome_shell_status, "describe", side_effect=RuntimeError("diagnostic")
+    ):
         assert shell.describe() == {
             "enabled": False,
             "reason": "snapshot_unavailable",

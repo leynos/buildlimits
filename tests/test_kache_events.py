@@ -1,10 +1,14 @@
 """The bounded, resyncing tail of kache's ``events.jsonl`` (ADR 014 D8)."""
 
 import json
+import os
+import tempfile
 import typing as typ
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from buildlimits.kache_events import EventTail, parse_event
 
@@ -57,12 +61,24 @@ def test_an_event_line_is_read_as_name_result_and_time() -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["", "not json\n", "[1, 2]\n", "{}\n", _event_line(crate_name=None)],
-    ids=["empty", "garbage", "array", "object", "no-crate"],
+    ["", "not json\n", "[1, 2]\n"],
+    ids=["empty", "garbage", "array"],
 )
-def test_a_line_that_names_no_crate_is_no_event(text: str) -> None:
-    """Nothing can be joined without a crate name."""
+def test_non_json_and_non_object_lines_are_not_events(text: str) -> None:
+    """Only a decoded JSON object can be an event."""
     assert parse_event(text) is None, "unjoinable lines are not events"
+
+
+@pytest.mark.parametrize("name", [None, "", 42], ids=["absent", "empty", "wrong-type"])
+def test_an_event_without_a_crate_name_is_unmapped(name: object) -> None:
+    """A valid event without its crate stays visible but cannot name a result."""
+    event = parse_event(_event_line(crate_name=name), seen_at=500.0)
+    assert event is not None, "the log contains a JSON event"
+    assert not event.crate_name, "the missing identity remains explicit"
+    assert event.result == "unmapped", "no request gets a guessed cache result"
+    assert event.at == pytest.approx(1796990416.142924, abs=1e-6), (
+        "a readable timestamp remains available to bound candidate windows"
+    )
 
 
 @pytest.mark.parametrize("field", ["result", "ts"])
@@ -75,9 +91,30 @@ def test_an_event_missing_a_field_is_kept_but_unmappable(field: str) -> None:
     assert event.result not in {"local_hit", "remote_hit", "miss"}, (
         "A named crate without a result or time still blocks a guessed label (check 2)"
     )
-    assert event.at == (500.0 if field == "ts" else event.at), (
+    expected_at = 500.0 if field == "ts" else 1796990416.142924
+    assert event.at == pytest.approx(expected_at, abs=1e-6), (
         "A named crate without a result or time still blocks a guessed label (check 3)"
     )
+
+
+def test_an_event_tail_counts_an_anchor_permission_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An inaccessible initial log is visible in the evidence counters."""
+    log = tmp_path / "events.jsonl"
+    original_stat = Path.stat
+
+    def deny_log_stat(path: Path) -> os.stat_result:
+        """Deny only the initial stat of the event log."""
+        if path == log:
+            raise PermissionError("fixture denial")
+        return original_stat(path)
+
+    monkeypatch.setattr(Path, "stat", deny_log_stat)
+
+    tail = EventTail(log)
+
+    assert tail.counts["read_errors"] == 1, "the anchor failure is counted once"
 
 
 def test_the_tail_starts_at_the_end_of_an_existing_log(tmp_path: Path) -> None:
@@ -261,6 +298,54 @@ def test_claiming_and_pruning_account_for_every_event(tmp_path: Path) -> None:
         "Claimed events leave quietly; unclaimed ones are counted as they expire"
     )
     assert tail.counts["unclaimed"] == 1, "only the second was never anybody's"
+
+
+@given(st.lists(st.integers(min_value=0, max_value=9), min_size=1, max_size=20))
+def test_generated_tail_operations_preserve_bounds_and_accounting(
+    batches: list[int],
+) -> None:
+    """Generated append/read/claim/prune sequences preserve tail contracts."""
+    with tempfile.TemporaryDirectory() as directory:
+        log = Path(directory) / "events.jsonl"
+        log.touch()
+        max_read = 512
+        max_events = 5
+        tail = EventTail(log, max_read=max_read, max_events=max_events)
+        claimed = 0
+        next_key = 0
+
+        def read_once() -> None:
+            """Apply one refresh and check its byte and buffer bounds."""
+            before = tail.offset
+            tail.read_new(seen_at=float(next_key))
+            assert tail.offset - before <= max_read, "one refresh stays byte-bounded"
+            assert len(tail.events) <= max_events, "the buffer stays event-bounded"
+
+        for batch_size in batches:
+            _append(
+                log,
+                *[
+                    _event_line(cache_key=f"key-{next_key + index}")
+                    for index in range(batch_size)
+                ],
+            )
+            next_key += batch_size
+            read_once()
+            for _ in range(20):
+                if tail.is_caught_up:
+                    break
+                read_once()
+            assert tail.is_caught_up, "the generated batch is drained by bounded reads"
+
+            to_claim = tail.events[: min(batch_size % 3, len(tail.events))]
+            tail.claim(to_claim)
+            claimed += len(to_claim)
+            tail.prune_before(float("inf"))
+            assert not tail.events, "pruning removes the rest of the batch"
+
+        assert tail.counts["events"] == (
+            tail.counts["overflow"] + tail.counts["unclaimed"] + claimed
+        ), "each parsed event was claimed, overflowed or pruned once"
 
 
 def test_an_unreadable_log_is_counted_and_yields_nothing(tmp_path: Path) -> None:

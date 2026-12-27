@@ -1,4 +1,14 @@
-"""Choose how each cache mode labels its cached requests per request (ADR 014)."""
+"""Choose the per-request source that observes each cache mode (ADR 014).
+
+The single public function, :func:`label_source`, joins the mode decision to
+the :class:`~buildlimits.request_labels.LabelSource` collaborators. It selects
+the shim-based ``RequestLabels`` and ``NO_LABELS`` from
+:mod:`buildlimits.request_labels`, or the kache event-log source from
+:mod:`buildlimits.kache_labels`. Sccache uses the shim; kache uses its event
+log when ``kache_cache_dir`` is set; all other configurations keep the counter
+window. Constructing the kache source anchors its event tail at the current
+end of ``events.jsonl``; later reads happen when a group ends.
+"""
 
 import typing as typ
 

@@ -11,6 +11,7 @@ from outcome_shell_test_support import (
     make_outcome_world,
 )
 
+from buildlimits.kache_labels import EVENTS_FILE, KacheLabels
 from buildlimits.outcome_request_label import KacheEvidence
 
 if typ.TYPE_CHECKING:
@@ -21,7 +22,11 @@ def _kache_world(tmp_path: Path, statistics: PendingStatistics) -> typ.Any:  # r
     """Build a recording shell whose supervisor runs in kache mode."""
     return make_outcome_world(
         tmp_path,
-        OutcomeWorldOptions(statistics_port=statistics, cache_mode="kache"),
+        OutcomeWorldOptions(
+            statistics_port=statistics,
+            cache_mode="kache",
+            labels=KacheLabels(tmp_path / EVENTS_FILE),
+        ),
     )
 
 
