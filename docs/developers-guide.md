@@ -3162,3 +3162,28 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
+
+### Token pool contract
+
+`buildlimits.pool_port` defines `PoolPort`, `Token`, `PoolFailure` and the
+`PoolEvent` union. The supervisor owns this port. Its `wake_fd` is registered
+with the selector, `request()` starts one outstanding demand, and `events()`
+collects grants or terminal errors without blocking the event loop.
+`give_back(token)` returns the original opaque bytes exactly once and raises
+`OSError` for an invalid return. `is_same_device()` checks continued budget
+identity. `close()` releases adapter resources after shutdown accounting.
+
+`LocalPool` supplies a budget for one supervisor through an in-memory ledger
+and nonblocking pipe. Its optional `grant_identity` callable supplies opaque
+bytes for deterministic tests, and must produce distinct identities across
+outstanding grants. Production uses random identities. `TokenPool` supplies
+Guildmaster grants through its blocking reader thread and selector wake pipe.
+Neither adapter chooses queue order or cache composition.
+
+At grant delivery, `supervisor_polling.deliver` samples cache permission and
+passes the required `cache_permitted` keyword to `Admission.token_arrived`.
+`False` selects direct work and `None` returns an unassigned grant after an
+observation failure. A failed observer marks admission unhealthy with its
+exception class in the diagnostic, preserving the grant return even if refusing
+queued requests or terminating running groups fails. Permission changes during
+a pending read therefore affect the delivery decision.

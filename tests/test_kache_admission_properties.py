@@ -182,7 +182,7 @@ def test_a_cached_kache_group_is_composed_cached_and_never_stranded() -> None:
     admission.submit(1)
     [launch] = [
         effect
-        for effect in admission.token_arrived(b"+")
+        for effect in admission.token_arrived(b"+", cache_permitted=True)
         if isinstance(effect, effect_model.Launch)
     ]
     assert launch.cached, "a cacheable request in kache mode is composed cached"

@@ -73,7 +73,7 @@ def _submit(supervisor: Supervisor, owned: contextlib.ExitStack) -> None:
 @when("the pool supplies one token", target_fixture="launches")
 def _deliver(supervisor: Supervisor) -> list[Launch]:
     """Deliver one token at the public admission boundary."""
-    effects = supervisor.admission.token_arrived(b"a")
+    effects = supervisor.admission.token_arrived(b"a", cache_permitted=True)
     return [effect for effect in effects if isinstance(effect, Launch)]
 
 

@@ -113,7 +113,7 @@ def _draining(token: bytes) -> Admission:
     """Build an admission state with one group waiting on the server's load."""
     admission = Admission(cached=True)
     admission.submit(1, cacheable=True)
-    admission.token_arrived(token)
+    admission.token_arrived(token, cache_permitted=True)
     group = next(iter(admission.groups.values()))
     group.state = GroupState.SERVER_DRAIN
     return admission

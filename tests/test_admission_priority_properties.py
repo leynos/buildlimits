@@ -146,7 +146,9 @@ class PriorityMachine(RuleBasedStateMachine):
         """Supply a token when one was asked for and one is free."""
         if self.token_requested and self.pool:
             self.token_requested = False
-            self.apply(self.admission.token_arrived(self.pool.pop(0)))
+            self.apply(
+                self.admission.token_arrived(self.pool.pop(0), cache_permitted=True)
+            )
 
     @rule()
     def finish_oldest_group(self) -> None:
@@ -232,7 +234,7 @@ def _launch_order(admission: Admission, tokens: int) -> list[int]:
     return [
         effect.request_id
         for index in range(tokens)
-        for effect in admission.token_arrived(bytes([index]))
+        for effect in admission.token_arrived(bytes([index]), cache_permitted=True)
         if isinstance(effect, Launch)
     ]
 
