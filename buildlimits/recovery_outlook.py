@@ -118,18 +118,10 @@ def outlook(
     )
 
 
-@dc.dataclass(slots=True)
-class Transaction:
-    """Single state cell shared with the drain guidance reader."""
-
-    policy: str
-    state: recovery_policy.State = dc.field(default_factory=recovery_policy.State)
-
-
 def project(
-    transaction: Transaction, reading: recovery_starvation.StarvationReading
+    state: recovery_policy.State, reading: recovery_starvation.StarvationReading
 ) -> Outlook:
-    """Project the current state without rendering status or polling the host.
+    """Project one immutable state without rendering status or polling the host.
 
     Returns
     -------
@@ -138,7 +130,29 @@ def project(
     """
     return outlook(
         reading,
-        is_idle=transaction.state.phase == "idle",
-        has_attempts_left=transaction.state.attempts
-        < recovery_policy.RECOVERY_FAILURE_LIMIT,
+        is_idle=state.phase == "idle",
+        has_attempts_left=state.attempts < recovery_policy.RECOVERY_FAILURE_LIMIT,
     )
+
+
+def describe(
+    state: recovery_policy.State, view: Outlook, now: float
+) -> dict[str, object]:
+    """Build the recovery status fields from one state and outlook snapshot.
+
+    Returns
+    -------
+    dict[str, object]
+        The phase, failures, faults, retry, cooldown, roots delay and outlook.
+    """
+    return {
+        "phase": state.phase,
+        "attempts": state.attempts,
+        "last_fault": state.last_fault,
+        "retry_in": round(max(0.0, state.next_action - now), 3),
+        "cooling_for": round(max(0.0, state.cooling - now), 3),
+        "roots_waited": round(state.roots_waited(now), 3),
+        "automatic": view.automatic,
+        "opens_in": view.rounded_opens_in(),
+        "pending": view.pending,
+    }

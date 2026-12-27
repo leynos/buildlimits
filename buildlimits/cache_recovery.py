@@ -23,11 +23,9 @@ from buildlimits.cache_backend import (
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
-from buildlimits.recovery_guidance import report_deadline_stop, report_exhaustion
-from buildlimits.recovery_policy import (
-    RECOVERY_FAILURE_LIMIT,
-    RECOVERY_MAX_RETRY_SECONDS,
-)
+from buildlimits.recovery_guidance import report_deadline_stop, report_failure
+from buildlimits.recovery_policy import RECOVERY_FAILURE_LIMIT as RECOVERY_FAILURE_LIMIT
+from buildlimits.recovery_policy import RECOVERY_MAX_RETRY_SECONDS
 from buildlimits.recovery_policy import RECOVERY_RETRY_SECONDS as RECOVERY_RETRY_SECONDS
 from buildlimits.recovery_policy import Phase as Phase
 from buildlimits.recovery_reclaim import (
@@ -46,6 +44,19 @@ if typ.TYPE_CHECKING:
     from buildlimits.cache_backend import DetachedCacheBackend
     from buildlimits.recovery_barrier import RecoveryBarrier
     from buildlimits.recovery_starvation import StarvationReading
+
+
+@dc.dataclass(slots=True)
+class Transaction:
+    """Driver-owned state cell read by recovery guidance and the watch."""
+
+    policy: str
+    _state: policy_core.State = dc.field(default_factory=policy_core.State)
+
+    @property
+    def state(self) -> policy_core.State:
+        """The immutable snapshot currently shared with readers."""
+        return self._state
 
 
 @dc.dataclass(slots=True)
@@ -88,7 +99,7 @@ class CacheRecovery:
         release restarts the clock the trigger reads.
     """
 
-    transaction: recovery_outlook.Transaction
+    transaction: Transaction
     cache: DetachedCacheBackend
     marker: Path
     counts: cabc.Callable[[], Counts] = dc.field(kw_only=True)
@@ -122,6 +133,14 @@ class CacheRecovery:
         """Read the current immutable transaction snapshot."""
         return self.transaction.state
 
+    def replace_state_for_test(self, state: policy_core.State) -> None:
+        """Seed one immutable state snapshot for a focused driver test."""
+        self.transaction._state = state
+
+    def _commit_state(self, state: policy_core.State) -> None:
+        """Publish one immutable snapshot through the driver-owned cell."""
+        self.transaction._state = state
+
     def outlook(self, now: float) -> recovery_outlook.Outlook:
         """Observe automatic recovery eligibility without advancing the machine.
 
@@ -131,8 +150,18 @@ class CacheRecovery:
             Eligibility and pending work at this instant.
         """
         return recovery_outlook.project(
-            self.transaction, self._reading(now, self.drain_age.elapsed(now))
+            self.state, self._reading(now, self.drain_age.elapsed(now))
         )
+
+    def pending(self, now: float) -> bool:
+        """Read whether automatic recovery is pending through the driver view.
+
+        Returns
+        -------
+        bool
+            Whether the policy outlook reports pending automatic recovery.
+        """
+        return self.outlook(now).pending
 
     def describe(self, now: float) -> dict[str, object]:
         """Describe the transaction for the status document at ``now``.
@@ -142,18 +171,7 @@ class CacheRecovery:
         dict[str, object]
             The phase, failures, faults, retry, cooldown, roots delay and outlook.
         """
-        outlook = self.outlook(now)
-        return {
-            "phase": self.state.phase,
-            "attempts": self.state.attempts,
-            "last_fault": self.state.last_fault,
-            "retry_in": round(max(0.0, self.state.next_action - now), 3),
-            "cooling_for": round(max(0.0, self.state.cooling - now), 3),
-            "roots_waited": round(self.state.roots_waited(now), 3),
-            "automatic": outlook.automatic,
-            "opens_in": outlook.rounded_opens_in(),
-            "pending": outlook.pending,
-        }
+        return recovery_outlook.describe(self.state, self.outlook(now), now)
 
     def request(self, trigger: str, now: float) -> dict[str, object]:
         """Open one transaction, or report the running one.
@@ -193,7 +211,7 @@ class CacheRecovery:
         )
         if self.state.phase == "accounting" and now >= self.state.next_action:
             self.drain_age.record(reading.counts.server_drain, now=now)
-        self.transaction.state = plan.state
+        self._commit_state(plan.state)
         if plan.refusal:
             self._apply(plan, policy_core.Failed(plan.refusal), now)
         elif plan.operation is not None:
@@ -244,7 +262,7 @@ class CacheRecovery:
 
     def _begin(self, trigger: str, now: float, reason: str = "") -> None:
         """Open one transaction and announce it once, with the reason if known."""
-        self.transaction.state = policy_core.opening(self.state, trigger, now)
+        self._commit_state(policy_core.opening(self.state, trigger, now))
         self.metrics.emit(
             "cache_recovery", **gauge_fields(self.counts()), phase=self.state.phase
         )
@@ -302,12 +320,10 @@ class CacheRecovery:
     ) -> None:
         """Feed the result back before publishing the next phase."""
         previous = plan.state
-        updated = policy_core.complete(plan, result, now)
-        self.transaction.state = updated
-        if isinstance(result, policy_core.Failed):
-            self._report_failure(
-                previous, policy_core.failure(previous, now, result.reason)
-            )
+        updated, failed = policy_core.completed_state(plan, result, now)
+        self._commit_state(updated)
+        if failed is not None:
+            report_failure(previous, failed, self.metrics)
             if plan.operation == "retire" and updated.phase != "idle":
                 self._restore(now)
         if updated.phase == previous.phase:
@@ -330,8 +346,8 @@ class CacheRecovery:
         except OSError as error:
             reason = f"cannot restore {self.barrier.path}: {error}"
             previous = self.state
-            self.transaction.state = policy_core.failure(previous, now, reason)
-            self._report_failure(previous, self.state)
+            self._commit_state(policy_core.failure(previous, now, reason))
+            report_failure(previous, self.state, self.metrics)
 
     def _finished(self, plan: policy_core.Plan, now: float) -> None:
         """Release permission only after a successful restart acknowledgement."""
@@ -355,14 +371,3 @@ class CacheRecovery:
             phase="idle",
             recovery_completions=1,
         )
-
-    def _report_failure(
-        self, previous: policy_core.State, failed: policy_core.State
-    ) -> None:
-        """Count every attempt but deduplicate journal lines."""
-        self.metrics.emit("cache_recovery", phase=failed.phase, recovery_attempts=1)
-        if previous.last_fault != failed.last_fault:
-            with contextlib.suppress(OSError):
-                log(f"cache recovery: {failed.last_fault}", priority=Priority.WARNING)
-        if failed.attempts == RECOVERY_FAILURE_LIMIT:
-            report_exhaustion(failed.phase, self.metrics)
