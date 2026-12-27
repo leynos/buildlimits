@@ -4,7 +4,14 @@ Guildmaster reports no free, held or waiting counts, and probing its pool by
 reading it would take a token. The status therefore comes from the
 supervisor's own state: capacity, held tokens, waiting requests, running and
 draining groups, and whether new groups are being cached. :func:`describe`
-builds that document inside the supervisor. :mod:`buildlimits.status_client`
+samples typed observations inside the supervisor through :func:`sample`,
+then calls :func:`buildlimits.status_snapshot.project`. The resulting
+:class:`~buildlimits.status_snapshot.Snapshot` contains
+:class:`~buildlimits.admission_state.Counts`,
+:class:`~buildlimits.recovery_outlook.RecoverySnapshot` and the queue,
+compiler, cache and lifecycle values defined in
+:mod:`buildlimits.status_snapshot`. Projection allocates fresh mutable
+containers without changing those observations. :mod:`buildlimits.status_client`
 fetches it, :mod:`buildlimits.status_render` presents it, and
 :mod:`buildlimits.status_cli` is the operator command.
 """
