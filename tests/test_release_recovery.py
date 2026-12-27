@@ -47,9 +47,15 @@ class Hosts:
         self.delay = 0
         self.authorized = True
         self.uploads: list[str] = []
+        self.edits: list[list[str]] = []
+        self.github_downloads: dict[str, bytes] = {}
+        self.pypi_downloads: dict[str, bytes] = {}
+        self.index_result: Result | None = None
 
     def _index(self) -> Result:
         """Model pending project and delayed visibility."""
+        if self.index_result is not None:
+            return self.index_result
         if self.delay or not self.pypi:
             self.delay = max(0, self.delay - 1)
             return Result(0, "{}\n404", "")
@@ -88,7 +94,9 @@ class Hosts:
         match args:
             case ["curl", *rest] if "--output" in rest:
                 path = Path(rest[-2])
-                path.write_bytes(self.pypi[path.name])
+                path.write_bytes(
+                    self.pypi_downloads.get(path.name, self.pypi[path.name])
+                )
             case ["curl", *_]:
                 return self._index()
             case ["gh", "attestation", "verify", *_]:
@@ -117,20 +125,26 @@ class Hosts:
             case "create":
                 assert "--draft" in args, "release must begin private"
                 self.draft = True
-            case "upload":
-                path = Path(args[-1])
-                assert path.name not in self.assets, "refusing duplicate upload"
-                self.uploads.append(path.name)
-                self.assets[path.name] = path.read_bytes()
-            case "download":
-                path = Path(args[-1])
-                path.write_bytes(self.assets[path.name])
+            case "upload" | "download":
+                self._transfer_asset(op, Path(args[-1]))
             case "edit":
                 assert "--draft=false" in args, "publication must un-draft"
+                self.edits.append(args.copy())
                 self.published = True
             case _:
                 pytest.fail(f"unexpected operation {op}")
         return SUCCESS
+
+    def _transfer_asset(self, operation: str, path: Path) -> None:
+        """Transfer one named asset according to the simulated remote inventory."""
+        if operation == "upload":
+            assert path.name not in self.assets, "refusing duplicate upload"
+            self.uploads.append(path.name)
+            self.assets[path.name] = path.read_bytes()
+        else:
+            path.write_bytes(
+                self.github_downloads.get(path.name, self.assets[path.name])
+            )
 
 
 def proof(files: dict[str, bytes]) -> bytes:
@@ -178,6 +192,11 @@ def test_release_round_trip(hosts: Hosts, published: dict[str, bytes]) -> None:
     drive("ensure-draft")
     assert hosts.uploads[0] == PROOF, "proof must precede files"
     drive("stage-pypi")
+    outputs = Path("outputs").read_text(encoding="utf-8").splitlines()
+    expected_upload = str(published.keys() != PAIR.keys()).lower()
+    assert f"has-uploads={expected_upload}" in outputs, (
+        "publisher gating follows missing names"
+    )
     staged = {path.name: path.read_bytes() for path in Path("stage").iterdir()}
     assert staged.keys() == PAIR.keys() - published.keys(), "stage only missing files"
     hosts.pypi.update(staged)

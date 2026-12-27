@@ -1,4 +1,13 @@
-"""Drive bounded release steps using the locked tooling environment."""
+"""Run the release workflow's bounded Cyclopts commands.
+
+`.github/workflows/release.yml` invokes this module with
+`python -m scripts.release_assets_cli`. `collect` validates and copies the
+attested pair, `stage-pypi` stages files absent from PyPI, `ensure-draft`
+reconciles the GitHub draft and its provenance, and `publish-release` performs
+the final checks before publication. This adapter composes the validation,
+index, command, digest, recovery, and phase helpers; it owns workflow
+environment and output effects.
+"""
 
 import json
 import os
@@ -17,7 +26,6 @@ from scripts.release_assets import (
     collect_distributions,
     missing_names,
     parse_github_asset_digests,
-    parse_pep691_index,
     sha256_file,
 )
 from scripts.release_commands import (
@@ -29,7 +37,14 @@ from scripts.release_digests import (
     require_github_release_digests,
     require_local_distribution_digests,
 )
-from scripts.release_recovery import prepare, require_bundles
+from scripts.release_index import IndexPolicy, poll_index
+from scripts.release_phase import phase
+from scripts.release_recovery import (
+    ReleaseIdentity,
+    execute_recovery,
+    plan_recovery,
+    require_bundles,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -128,39 +143,28 @@ def _fetch_index_once(url: str) -> tuple[int, str]:
     return status, body
 
 
-def _read_index(url: str, expected: cabc.Collection[str] = ()) -> dict[str, PypiFile]:
+def _read_index(
+    url: str,
+    expected: cabc.Collection[str] = (),
+    *,
+    sleep: cabc.Callable[[float], None] | None = None,
+    clock: cabc.Callable[[], float] | None = None,
+) -> dict[str, PypiFile]:
     """Read PyPI's index, polling briefly when a just-uploaded file is absent.
 
     Returns
     -------
     dict[str, PypiFile]
 
-    Raises
-    ------
-    ReleaseAssetError
-        If the input violates the release contract.
     """
-    expected_names = set(expected)
-    index: dict[str, PypiFile] = {}
-    for attempt in range(_INDEX_ATTEMPTS):
-        status, body = _fetch_index_once(url)
-        match status:
-            case 404:
-                index = {}
-            case 200:
-                index = parse_pep691_index(body, url)
-            case _:
-                msg = f"PyPI Simple index returned HTTP {status}"
-                raise ReleaseAssetError(msg)
-        if not expected_names or expected_names <= index.keys():
-            return index
-        if attempt + 1 < _INDEX_ATTEMPTS:
-            print(f"PyPI index HTTP {status}; retry {attempt + 1}/{_INDEX_ATTEMPTS}")
-            print(f"Retry delay: {_INDEX_RETRY_DELAY_SECONDS}s")
-            time.sleep(_INDEX_RETRY_DELAY_SECONDS)
-    absent = sorted(expected_names - index.keys())
-    msg = f"PyPI Simple index did not list expected release files: {absent}"
-    raise ReleaseAssetError(msg)
+    policy = IndexPolicy(
+        _fetch_index_once,
+        time.sleep if sleep is None else sleep,
+        time.monotonic if clock is None else clock,
+        _INDEX_ATTEMPTS,
+        _INDEX_RETRY_DELAY_SECONDS,
+    )
+    return poll_index(url, expected, policy)
 
 
 def _write_output(name: str, value: str) -> None:
@@ -185,12 +189,20 @@ def _stage_pypi() -> None:
     require_local_distribution_digests(known, index)
     destination = Path(_required("STAGING_DIR"))
     _clear_directory(destination)
+    _stage_missing(distributions, index, destination)
+
+
+def _stage_missing(
+    distributions: tuple[Path, ...], index: dict[str, PypiFile], destination: Path
+) -> None:
+    """Copy an already validated selection and report the upload decision."""
     remaining_names = set(
         missing_names((path.name for path in distributions), index.keys())
     )
     remaining = [path for path in distributions if path.name in remaining_names]
     for path in remaining:
         shutil.copyfile(path, destination / path.name)
+        print(f"release staged={path.name}")
     _write_output("has-uploads", str(bool(remaining)).lower())
     if remaining:
         print(f"Staged {len(remaining)} distribution(s) for PyPI.")
@@ -276,8 +288,28 @@ def _prerelease_flag() -> str:
     return prerelease
 
 
-def _draft() -> None:
+def _proofs_path() -> Path:
+    """Resolve the workflow's selected-proof exchange file.
+
+    Returns
+    -------
+    Path
+        An explicitly configurable path, defaulting beside DIST_DIR.
+    """
+    return Path(
+        os.environ.get(
+            "PROOFS_PATH", str(Path(_required("DIST_DIR")).parent / "proofs.json")
+        )
+    )
+
+
+def _draft() -> dict[str, str]:
     """Resolve canonical bytes and verify evidence before entering PyPI.
+
+    Returns
+    -------
+    dict[str, str]
+        Selected proof digests also written to the workflow exchange file.
 
     Raises
     ------
@@ -288,18 +320,27 @@ def _draft() -> None:
     tag = _required("RELEASE_TAG")
     files = collect_distributions(Path(_required("DIST_DIR")))
     names = [path.name for path in files]
-    selected = prepare(
+    plan = plan_recovery(
         tag,
         files,
         _read_index(_required("SIMPLE_INDEX_URL")),
         _release_assets(tag, names),
+    )
+    selected = execute_recovery(
+        plan,
+        ReleaseIdentity(
+            _required("GITHUB_REPOSITORY"),
+            _required("GITHUB_REF"),
+            _required("GITHUB_SHA"),
+        ),
     )
     assets = _release_assets(tag, names)
     require_bundles(selected, assets)
     if any(assets.get(path.name) != sha256_file(path) for path in files):
         msg = "GitHub draft differs from verified release"
         raise ReleaseAssetError(msg)
-    Path("dist/proofs.json").write_text(json.dumps(selected), encoding="utf-8")
+    _proofs_path().write_text(json.dumps(selected), encoding="utf-8")
+    return selected
 
 
 def _publish_release() -> None:
@@ -310,7 +351,7 @@ def _publish_release() -> None:
     index = _read_index(_required("SIMPLE_INDEX_URL"), names)
     require_local_distribution_digests(distributions, index)
     assets = _release_assets(tag, names)
-    selected = json.loads(Path("dist/proofs.json").read_text(encoding="utf-8"))
+    selected = json.loads(_proofs_path().read_text(encoding="utf-8"))
     require_bundles(selected, assets)
     require_github_release_digests(names, index, assets, next(iter(selected)))
     prerelease = _prerelease_flag()
@@ -328,36 +369,19 @@ def _publish_release() -> None:
     print(f"Published release {tag} with PyPI's distribution bytes.")
 
 
-def _phase(name: str, action: cabc.Callable[[], None]) -> cabc.Callable[[], None]:
-    """Record a fixed-size outcome for a CLI action such as staging.
-
-    Returns
-    -------
-    Callable
-        Instrumented action with no user-controlled diagnostic fields.
-    """
-
-    def execute() -> None:
-        """Report even interrupted phases without consuming exceptions."""
-        outcome = "failed"
-        try:
-            action()
-            outcome = "success"
-        finally:
-            print(f"release phase={name} outcome={outcome}", flush=True)
-
-    return execute
-
-
 app = App()
-app.command(_phase("collect", _collect), name="collect")
-app.command(_phase("stage-pypi", _stage_pypi), name="stage-pypi")
-app.command(_phase("ensure-draft", _draft), name="ensure-draft")
-app.command(_phase("publish-release", _publish_release), name="publish-release")
+app.command(phase("collect", _collect), name="collect")
+app.command(phase("stage-pypi", _stage_pypi), name="stage-pypi")
+app.command(phase("ensure-draft", _draft), name="ensure-draft")
+app.command(phase("publish-release", _publish_release), name="publish-release")
 
 if __name__ == "__main__":
     try:
         app()
     except (OSError, ValueError) as error:
-        print(f"::error::{_escape_workflow_command_data(str(error))}", file=sys.stderr)
+        diagnostic = _escape_workflow_command_data(str(error) or type(error).__name__)
+        print(
+            f"::error::{diagnostic}",
+            file=sys.stderr,
+        )
         raise SystemExit(1) from error

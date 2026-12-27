@@ -1,4 +1,11 @@
-"""Check the exact wheel and sdist payload before either is signed."""
+"""Qualify the wheel and source archive before release attestation.
+
+`qualify` checks the built pair's names, metadata, provisioning files, pure
+wheel headers, RECORD entries, and declared console scripts. It reads local
+archives and uses `release_assets.collect_distributions` and
+`ReleaseAssetError`; the `pure-python-wheel` action runs it before uploading
+the build artefact consumed by `release.yml`.
+"""
 
 import base64
 import configparser

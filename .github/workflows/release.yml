@@ -133,6 +133,7 @@ jobs:
         id: stage
         env:
           DIST_DIR: dist/release
+          PROOFS_PATH: dist/proofs.json
           SIMPLE_INDEX_URL: https://pypi.org/simple/buildlimits/
           STAGING_DIR: dist/pypi-staging
         run: |
@@ -173,6 +174,7 @@ jobs:
       - name: Create or reuse the tag's release
         env:
           DIST_DIR: dist/release
+          PROOFS_PATH: dist/proofs.json
           SIMPLE_INDEX_URL: https://pypi.org/simple/buildlimits/
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
@@ -217,6 +219,7 @@ jobs:
       - name: Reconcile and publish the GitHub Release
         env:
           DIST_DIR: dist/release
+          PROOFS_PATH: dist/proofs.json
           RELEASE_TAG: ${{ github.ref_name }}
           SIMPLE_INDEX_URL: https://pypi.org/simple/buildlimits/
           PRERELEASE: ${{ needs.check-version.outputs.prerelease }}

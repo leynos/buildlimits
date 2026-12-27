@@ -23,6 +23,9 @@ These documents take precedence over this guide when they disagree with it:
 - [ADR 019](adrs/adr-0019-lease-descriptors-close-on-exec.md) records why the
   adapters mark rust-cleanup lease descriptors close-on-exec and then remove
   the variable that names them.
+- [ADR 027](adrs/adr-0027-verified-release-publication.md) records the
+  release workflow's trusted publisher, draft-first order, and immutable
+  provenance rules.
 - The [repository layout](repository-layout.md) names every path and its
   responsibility.
 - The [documentation style guide](documentation-style-guide.md) governs all
@@ -63,6 +66,11 @@ investigating a specific failure; reconcile with `make all` before committing.
 | `make outcome-archive-bench` | Measures archiving one segment and prints a JSON report; see §9.1                                   |
 
 _Table 1: Make targets and the gates behind them._
+
+The release-specific tests are included in `make test`. Run them directly with
+`uv run --locked python -m pytest tests/test_release_recovery.py
+tests/test_release_qualification.py`
+when checking a release tooling change.
 
 Python sources are discovered through Git, tracked and untracked, so `git init`
 must have run before the first gate. `make all` starts with `make check-lock`,
@@ -2998,8 +3006,46 @@ composite actions.
 - `model-fidelity.yml` runs `make model-fidelity` on pull requests: all three
   drift reports and the drift tests, which compare the models with the
   production surface rather than exploring a state space.
-- `release.yml` builds the pure-Python wheel when a `v*.*.*` tag is pushed and
-  attaches it to the release.
+- `release.yml` defines `check-version`, `pure-wheel`, `attest`,
+  `publish-pypi`, `draft-release`, and `publish-release` jobs. Their dependency
+  order validates the tag and archive pair, creates and verifies the GitHub
+  draft before PyPI upload, then checks both destinations and retained
+  provenance before making the release public. The `publish-pypi` job uses
+  OpenID Connect (OIDC) Trusted Publishing in the protected `pypi` environment.
+  See the [release procedure](releasing.md) for publisher setup and recovery.
+
+### Release tooling
+
+Release helpers under `scripts/` are maintainer workflow adapters and their
+supporting validation. They are outside the installed `buildlimits` package.
+The runtime package does not depend on the release-only dependency group.
+`uv sync --locked --only-group release` installs the pinned Cyclopts and Cuprum
+clients used by the release workflow; the group is not part of project runtime
+dependencies.
+
+| Module               | Responsibility and effect boundary                                                                                                                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `release_assets`     | Shared distribution records, filename checks, PEP 691 and GitHub asset parsing, and file hashing. Parsing and validation do not invoke external clients; `sha256_file` reads a file.                                   |
+| `release_digests`    | Compares local, PyPI, and GitHub distribution digests. The comparisons are value-based; local digest checks read the candidate files.                                                                                  |
+| `release_inventory`  | `qualify` reads the built wheel and source archive to check their metadata, file manifests, provisioning units, and console scripts before attestation.                                                                |
+| `release_provenance` | Checks GitHub's attestation JSON for a statement whose subject names the exact file and SHA-256 digest.                                                                                                                |
+| `release_curl`       | Holds the fixed HTTPS-only curl arguments used for PyPI index and file requests.                                                                                                                                       |
+| `release_index`      | `IndexPolicy` carries the fetch, sleep, and clock operations; `poll_index` owns bounded waiting for PyPI index visibility.                                                                                             |
+| `release_commands`   | Runs allowlisted `curl` and `gh` commands through Cuprum with deadlines; `download_pypi_file` also checks the downloaded digest.                                                                                       |
+| `release_recovery`   | `plan_recovery` records the release inventories and byte-source choices. `execute_recovery` verifies provenance, obtains canonical bytes, and uploads only missing release assets.                                     |
+| `release_phase`      | Wraps a CLI action with one fixed outcome record, elapsed time, and workflow run identifier while preserving exceptions.                                                                                               |
+| `release_assets_cli` | The workflow entry point. Its `collect`, `stage-pypi`, `ensure-draft`, and `publish-release` commands validate build output, stage absent PyPI files, reconcile the GitHub draft, and publish only after final checks. |
+| `release_version`    | Checks the pushed tag against `[project].version` and writes the validated workflow outputs.                                                                                                                           |
+| `release_gh_version` | Rejects GitHub CLI versions older than 2.102.0 before provenance verification.                                                                                                                                         |
+
+The `release` dependency group pins Cyclopts and Cuprum for this workflow. The
+runtime package has no dependency on either tool. The
+`tests/test_release_qualification.py` module checks the wheel and source
+archive inventory. `tests/test_release_recovery.py` exercises recovery,
+publication, provenance, and workflow boundaries. The workflow requires GitHub
+CLI 2.102.0 or newer because provenance verification depends on its
+identity-checking flags. The release procedure and imported source revisions
+are recorded in [ADR 027](adrs/adr-0027-verified-release-publication.md).
 
 Helper scripts follow the [scripting standards](scripting-standards.md):
 Cyclopts for command-line interfaces, `cuprum` for external commands, `pathlib`

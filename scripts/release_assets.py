@@ -1,4 +1,12 @@
-"""Pure validation and digest logic for release distributions."""
+"""Shared data and validation helpers for release distributions.
+
+`collect_distributions` checks the wheel and source archive inventory;
+`parse_pep691_index` and `parse_github_asset_digests` normalize remote
+inventories; `missing_names` compares them. `sha256_file` reads candidate
+bytes. `release_commands`, `release_digests`, `release_inventory`,
+`release_recovery`, and `release_assets_cli` reuse these contracts; this module
+does not issue external commands.
+"""
 
 import dataclasses as dc
 import hashlib
@@ -100,6 +108,17 @@ def collect_distributions(directory: Path) -> tuple[Path, ...]:
     ReleaseAssetError
         If the directory is empty, contains unknown entries, has no wheel, or
         does not contain exactly one source archive.
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as temporary_directory:
+    ...     directory = Path(temporary_directory)
+    ...     (directory / "buildlimits-1.0.0-py3-none-any.whl").touch()
+    ...     (directory / "buildlimits-1.0.0.tar.gz").touch()
+    ...     [path.name for path in collect_distributions(directory)]
+    ['buildlimits-1.0.0-py3-none-any.whl', 'buildlimits-1.0.0.tar.gz']
     """
     entries = _distribution_entries(directory)
     wheels = tuple(entry for entry in entries if entry.name.endswith(".whl"))
@@ -133,6 +152,15 @@ def parse_pep691_index(body: str, index_url: str) -> dict[str, PypiFile]:
     ReleaseAssetError
         If the response is malformed or a file lacks a safe name, SHA-256
         digest, or download URL.
+
+    Examples
+    --------
+    >>> body = '{"files":[{"filename":"buildlimits-1.0.0.tar.gz",'
+    >>> body += '"hashes":{"sha256":"' + "a" * 64 + '"},'
+    >>> body += '"url":"https://files.pythonhosted.org/buildlimits-1.0.0.tar.gz"}]}'
+    >>> index = parse_pep691_index(body, "https://pypi.org/simple/buildlimits/")
+    >>> index["buildlimits-1.0.0.tar.gz"].sha256
+    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     """
     try:
         document = json.loads(body)
@@ -219,6 +247,13 @@ def parse_github_asset_digests(body: str) -> dict[str, str | None]:
     ------
     ReleaseAssetError
         If the response is malformed or repeats an asset name.
+
+    Examples
+    --------
+    >>> body = '{"assets":[{"name":"buildlimits-1.0.0.tar.gz",'
+    >>> body += '"digest":"sha256:' + "b" * 64 + '"}]}'
+    >>> parse_github_asset_digests(body)["buildlimits-1.0.0.tar.gz"]
+    'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
     """
     try:
         document = json.loads(body)
@@ -305,6 +340,16 @@ def sha256_file(path: Path) -> str:
     -------
     str
         Lowercase hexadecimal SHA-256 digest.
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as temporary_directory:
+    ...     path = Path(temporary_directory) / "release.whl"
+    ...     _ = path.write_bytes(b"release")
+    ...     sha256_file(path)
+    'a4d451ec23463726f72c43d64c710968f6b602cd653b4de8adee1b556240a829'
     """
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -326,5 +371,10 @@ def missing_names(
     -------
     list[str]
         Expected filenames absent from the destination, sorted by name.
+
+    Examples
+    --------
+    >>> missing_names(["wheel.whl", "source.tar.gz"], {"wheel.whl"})
+    ['source.tar.gz']
     """
     return sorted(set(expected) - set(present))
