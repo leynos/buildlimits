@@ -1,4 +1,16 @@
-"""Validate adapter notes and retain constant-space resolution totals."""
+"""Validate proxy notes and count each decoded lookup once.
+
+The adapter sends bounded timing and closed resolution-failure notes through
+the compile request environment. ``requesters.Requests.receive`` feeds decoded
+notes here before placement, so refusals and cancellations remain visible.
+``ProxyObservations.receive`` updates supervisor-lifetime totals and returns
+the fixed fields for the one ``proxy_lookup`` metric; status reads the same
+``ProxySummary`` without counting again. The retry window keeps only recent
+valid identifiers, and malformed notes never become labels or affect admission.
+
+The wire names, duration ceiling and failure vocabulary come from
+``compiler_resolution``. Counter saturation uses ``metrics_schema.MAX_COUNTER``.
+"""
 
 import collections
 import dataclasses as dc
@@ -113,7 +125,12 @@ class ProxyObservations:
             when the note is absent, malformed or an in-window retry.
         """
         note = _sample(env)
-        if note is None or self._repeated(env.get(PROXY_ID_VARIABLE, "")):
+        if note is None:
+            return None
+        identity = env.get(PROXY_ID_VARIABLE, "")
+        repeated = self.is_repeat(identity)
+        self.remember(identity)
+        if repeated:
             return None
         summary = self.summary
         if note.elapsed is not None:
@@ -125,22 +142,40 @@ class ProxyObservations:
             failures[note.reason] = min(MAX_COUNTER, failures.get(note.reason, 0) + 1)
         return _sample_fields(note)
 
-    def _repeated(self, identity: str) -> bool:
-        """Refresh recent identifiers without retaining arbitrary request data.
+    def is_repeat(self, identity: str) -> bool:
+        """Check whether a valid identifier is still in the retry window.
 
         Returns
         -------
         bool
             Whether this identifier was already in the retry window.
         """
-        if len(identity) != IDENTITY_LENGTH or not set(identity) <= set(
-            "0123456789abcdef"
-        ):
-            return False
+        return self._valid_identity(identity) and identity in self._recent
+
+    def remember(self, identity: str) -> None:
+        """Refresh or insert one valid identifier and evict the oldest entry.
+
+        Invalid identifiers are intentionally ignored because they cannot
+        safely identify a retry.
+        """
+        if not self._valid_identity(identity):
+            return
         if identity in self._recent:
             self._recent.move_to_end(identity)
-            return True
+            return
         self._recent[identity] = None
         if len(self._recent) > RETRY_WINDOW:
             self._recent.popitem(last=False)
-        return False
+
+    @staticmethod
+    def _valid_identity(identity: str) -> bool:
+        """Accept only the adapter's fixed-size lowercase hexadecimal token.
+
+        Returns
+        -------
+        bool
+            Whether the identity has the expected length and alphabet.
+        """
+        return len(identity) == IDENTITY_LENGTH and set(identity) <= set(
+            "0123456789abcdef"
+        )

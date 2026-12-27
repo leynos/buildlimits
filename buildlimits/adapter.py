@@ -33,14 +33,16 @@ from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
 from buildlimits.adapter_invocation import refusal as _refusal
 from buildlimits.adapter_metrics import AdapterMetrics
+from buildlimits.adapter_proxy import (
+    DEFAULT_PROXY_LOOKUP_SETTINGS,
+    ProxyLookupSettings,
+    prepare_compile_environment,
+)
 from buildlimits.adapter_replies import next_reply as _next_reply
 from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce as _reproduce
 from buildlimits.adapter_signals import observe_signals
 from buildlimits.compiler_argv import compiler_argv
-from buildlimits.compiler_resolution import (
-    prepare_request_environment,
-)
 from buildlimits.framing import DescriptorSendPressureError
 from buildlimits.heartbeat import (
     Heartbeat,
@@ -307,7 +309,13 @@ def _reply_or_restart(
         raise progress.restart(str(error)) from error
 
 
-def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> int:
+def _main(
+    argv: list[str],
+    *,
+    cacheable: bool,
+    exempt_queries: bool = False,
+    proxy_settings: ProxyLookupSettings = DEFAULT_PROXY_LOOKUP_SETTINGS,
+) -> int:
     """Run an adapter entry point.
 
     Returns
@@ -334,7 +342,12 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
             # The supervisor wraps a concrete compiler, never a rustup proxy
             # (ADR 014 D2); only the adapter can ask the proxy in the
             # caller's own directory and environment.
-            env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
+            env = prepare_compile_environment(
+                compiler_argv(tuple(argv)),
+                env,
+                cwd,
+                settings=proxy_settings,
+            )
         return run(Invocation(argv, cacheable, env))
     except (
         AdapterError,

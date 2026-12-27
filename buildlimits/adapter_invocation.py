@@ -1,4 +1,10 @@
-"""Bounded admission retries share one invocation deadline and metric summary."""
+"""Capture, encode and retry one adapter invocation.
+
+``capture_compile_request`` snapshots caller-owned inputs before the request
+crosses the process boundary. ``encode_compile_request`` keeps that snapshot
+unchanged when it drops optional proxy telemetry to fit the frame limit, while
+the retry helpers preserve one invocation deadline and metric summary.
+"""
 
 import dataclasses
 import os
@@ -247,7 +253,9 @@ def encode_compile_request(request: CompileRequest) -> bytes:
         return encode_request(request)
     except ProtocolError:
         # Optional telemetry must never push a valid request over the frame cap.
-        identity = request.env.pop(PROXY_ID_VARIABLE, None)
-        if request.env.pop(PROXY_MS_VARIABLE, None) is None and identity is None:
+        reduced_env = dict(request.env)
+        identity = reduced_env.pop(PROXY_ID_VARIABLE, None)
+        elapsed = reduced_env.pop(PROXY_MS_VARIABLE, None)
+        if elapsed is None and identity is None:
             raise
-        return encode_request(request)
+        return encode_request(dataclasses.replace(request, env=reduced_env))

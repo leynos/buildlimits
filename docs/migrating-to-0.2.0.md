@@ -68,6 +68,7 @@ behaviour is described under
 | Drain progress     | One `drain_progress` record per drain success     | Repeated successes summarized                                                                                                        |
 | Journal priority   | Every record and line at priority 6               | Fault, recovery and archive states at warning, error or notice; see [Journal priorities](users-guide.md#journal-priorities)          |
 | Status units       | Supervisor state only                             | Adds failed `buildlimits-*` units and pending jobs (`units` in `--json`)                                                             |
+| Proxy lookup       | No lookup summary                                 | Adds bounded `proxy_lookup` totals and failures in status, plus one `proxy_lookup` journal metric per decoded observation            |
 | Journal switch     | None                                              | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                                                                    |
 | Prediction         | None                                              | Adds opt-in `predict-dataset` and `predict-benchmark`                                                                                |
 | OOM ranking        | A compile inherits its launcher's `oom_score_adj` | Raised to `compiler_oom_score_adj` (default 800) before release                                                                      |
@@ -127,15 +128,25 @@ What an operator may notice:
 - **Status and metrics.** The status line reports `N labelled of M outcomes`
   and the counts of requests that fell back to the counter window, by reason
   (listed in the users' guide under "Why a request fell back"). The metrics
-  report's `cache_outcomes` section gains `labelled` and `label_rate`.
+  report's `cache_outcomes` section gains `labelled` and `label_rate`. The
+  status JSON also adds `proxy_lookup` with `count`, `total_ms`, `max_ms` and a
+  `failures` map. A separate `proxy_lookup` journal metric carries
+  `proxy_seconds` and `resolution_failure`; `request_admitted` does not repeat
+  those lookup fields.
 - **Files.** The supervisor writes a small shell shim per concrete `rustc` under
   `$XDG_RUNTIME_DIR/buildlimits/shims` and one marker file per live group under
   `$XDG_RUNTIME_DIR/buildlimits/markers`, and clears leftover markers at
   start-up. Nothing is written to the sccache directory, and no sccache restart
   is needed.
 - **Rustup proxies.** A request whose compiler is a rustup proxy costs the
-  adapter one `rustc --print sysroot` call (about 31 ms) before admission. A
-  concrete compiler costs nothing.
+  adapter one `rustc --print sysroot` call (about 31 ms) before admission. The
+  lookup is timed and its closed failure reasons are counted in every cache
+  mode, including when cache-outcome recording is off. The status and journal
+  additions are described in
+  [Rustup lookup cost](users-guide.md#rustup-lookup-cost). An older adapter may
+  send only the failure reason; the supervisor still counts it, and readers
+  that ignore the new fields keep their current behaviour. A concrete compiler
+  costs nothing.
 
 Rolling back needs no data change beyond restoring a version 5 store, as for
 any store version bump.

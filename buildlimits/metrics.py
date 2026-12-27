@@ -4,7 +4,6 @@ The package owns this vocabulary; it shares no runtime dependency with
 rust-cleanup. Telemetry failures must never interfere with token accounting.
 """
 
-import contextlib
 import math
 import typing as typ
 
@@ -40,6 +39,7 @@ from buildlimits.metrics_schema import (
 from buildlimits.metrics_schema import (
     VOCABULARIES as VOCABULARIES,
 )
+from buildlimits.metrics_warning import deliver_warning
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -314,47 +314,65 @@ class Metrics:
             event, a refused field set and a failing transport alike, so a
             caller can avoid acting on a record the operator never received.
         """
+        defer_warning = isinstance(event, str) and event == "proxy_lookup"
         if not isinstance(event, str) or event not in EVENTS:
-            self._drop()
+            self._drop(defer_warning=defer_warning)
             return False
         record = {
             "BUILD_LIMITS_SCHEMA": "1",
             "BUILD_LIMITS_SOURCE": self.source,
             "BUILD_LIMITS_EVENT": event,
         }
+        kept = self._attach_fields(record, fields, defer_warning=defer_warning)
+        try:
+            accepted = self.sink.emit(record, priority=record_priority(event, kept))
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - telemetry cannot change admission or compiler results.
+            self._drop(defer_warning=defer_warning)
+            return False
+        if not accepted:
+            self._drop(defer_warning=defer_warning)
+        return bool(accepted)
+
+    def _attach_fields(
+        self,
+        record: dict[str, str],
+        fields: dict[str, object],
+        *,
+        defer_warning: bool,
+    ) -> dict[str, str]:
+        """Append valid fields, return them for priority, and count invalids.
+
+        Returns
+        -------
+        dict[str, str]
+            Accepted measurement strings.
+        """
         kept: dict[str, str] = {}
         for name, value in fields.items():
             bounded = bounded_field(name, value)
             if bounded is None:
                 self.dropped_fields = min(MAX_COUNTER, self.dropped_fields + 1)
-                self._warning()
+                self._warning(deferred=defer_warning)
             else:
                 record[f"BUILD_LIMITS_{name.upper()}"] = bounded
                 kept[name] = bounded
-        try:
-            accepted = self.sink.emit(record, priority=record_priority(event, kept))
-        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - telemetry cannot change admission or compiler results.
-            self._drop()
-            return False
-        if not accepted:
-            self._drop()
-        return bool(accepted)
+        return kept
 
-    def _drop(self) -> None:
+    def _drop(self, *, defer_warning: bool = False) -> None:
         """Count one lost record without retaining its content."""
         self.dropped_records = min(MAX_COUNTER, self.dropped_records + 1)
-        self._warning()
+        self._warning(deferred=defer_warning)
 
-    def _warning(self) -> None:
+    def _warning(self, *, deferred: bool = False) -> None:
         """Warn once, shielding admission from a failing diagnostic callback."""
         if self._warned or self.warn is None:
             return
         self._warned = True
-        # Diagnostic callbacks are best-effort too; do not echo their errors.
-        with contextlib.suppress(Exception):
-            self.warn(
-                "dropping compile-admission metrics outside the emission contract"
-            )
+        deliver_warning(
+            self.warn,
+            "dropping compile-admission metrics outside the emission contract",
+            deferred=deferred,
+        )
 
 
 def gauge_fields(counts: Counts) -> dict[str, int | bool]:

@@ -9,7 +9,6 @@ answer. The answer travels in the request environment, leaving ``argv`` and
 therefore every request identity untouched.
 """
 
-import contextlib
 import dataclasses as dc
 import os
 import shutil
@@ -17,12 +16,11 @@ import shutil
 # ruff: ignore[suspicious-subprocess-import] - fixed argv, no shell.
 import subprocess
 import typing as typ
-import uuid
 from pathlib import Path
-from time import monotonic_ns
 
 from buildlimits.compiler_shim import ShimError, is_rustup_proxy
 from buildlimits.metrics_schema import RESOLUTION_FAILURES as RESOLUTION_FAILURES
+from buildlimits.timing import SYSTEM_CLOCK, Clock
 from buildlimits.toolchain_env import toolchain_environment
 
 if typ.TYPE_CHECKING:
@@ -40,6 +38,7 @@ the supervisor can count the reason without reading anything free-form."""
 RESOLUTION_TIMEOUT_SECONDS = 10.0
 
 type Runner = cabc.Callable[..., subprocess.CompletedProcess[str]]
+type ProxyLookupObserver = cabc.Callable[[int], None]
 
 type ResolutionFailure = typ.Literal[
     "no_compiler",
@@ -64,7 +63,6 @@ class Resolved:
 
     path: str
     """The compiler path, absolute unless the caller supplied a relative path."""
-    proxy_ms: int | None = dc.field(default=None, compare=False)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -73,10 +71,108 @@ class Unresolved:
 
     reason: ResolutionFailure
     """The closed reason for the failure."""
-    proxy_ms: int | None = dc.field(default=None, compare=False)
 
 
 type Resolution = Resolved | Unresolved
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ResolutionRuntime:
+    """Dependencies for one compiler resolution and its optional observation."""
+
+    run: Runner = subprocess.run
+    clock: Clock = SYSTEM_CLOCK
+    on_proxy_lookup: ProxyLookupObserver | None = None
+
+    def resolve_compiler(
+        self, argv: cabc.Sequence[str], env: cabc.Mapping[str, str], cwd: str
+    ) -> Resolution:
+        """Name a compiler, measuring a proxy query through the injected clock.
+
+        Parameters
+        ----------
+        argv : Sequence[str]
+            The compiler invocation, compiler first.
+        env : Mapping[str, str]
+            The request's environment.
+        cwd : str
+            The request's working directory.
+
+        Returns
+        -------
+        Resolution
+            The concrete compiler or a closed reason, with query duration when
+            a rustup proxy ran.
+        """
+        if self.on_proxy_lookup is None:
+            return resolve_compiler_may_start_proxy(argv, env, cwd, run=self.run)
+        runner = _MeasuredRunner(self.run, self.clock, self.on_proxy_lookup)
+        try:
+            return resolve_compiler_may_start_proxy(argv, env, cwd, run=runner)
+        finally:
+            runner.observe_completion()
+
+    def prepare_environment(
+        self, argv: cabc.Sequence[str], env: cabc.Mapping[str, str], cwd: str
+    ) -> dict[str, str]:
+        """Return a compiler environment with only resolution choices applied.
+
+        Parameters
+        ----------
+        argv : Sequence[str]
+            The compiler invocation, compiler first.
+        env : Mapping[str, str]
+            The request's environment.
+        cwd : str
+            The request's working directory.
+
+        Returns
+        -------
+        dict[str, str]
+            A fresh environment with the concrete compiler or closed failure
+            reason. Observation notes remain the adapter's responsibility.
+        """
+        sent = without_resolution_notes(env)
+        sent.pop(COMPILER_VARIABLE, None)
+        found = self.resolve_compiler(argv, sent, cwd)
+        if isinstance(found, Unresolved):
+            sent[UNRESOLVED_VARIABLE] = found.reason
+        elif found.path != argv[0]:
+            sent[COMPILER_VARIABLE] = found.path
+            sent = toolchain_environment((found.path, *argv[1:]), sent, cwd)
+        return sent
+
+
+@dc.dataclass(slots=True)
+class _MeasuredRunner:
+    """Measure one proxy call through answer validation with an injected clock."""
+
+    runner: Runner
+    clock: Clock
+    observer: ProxyLookupObserver
+    started_at: float | None = None
+
+    def __call__(
+        self, *args: object, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        """Start the proxy query and remember its monotonic start.
+
+        Returns
+        -------
+        subprocess.CompletedProcess[str]
+            The proxy process result from the injected runner.
+        """
+        self.started_at = self.clock.now()
+        return self.runner(*args, **kwargs)
+
+    def observe_completion(self) -> None:
+        """Report elapsed query and validation time after resolution returns."""
+        if self.started_at is None:
+            return
+        elapsed_ms = min(
+            int(max(0.0, self.clock.now() - self.started_at) * 1000), MAX_PROXY_MS
+        )
+        self.observer(elapsed_ms)
 
 
 def locate_program(program: str, env: cabc.Mapping[str, str], cwd: str) -> Path | None:
@@ -171,10 +267,7 @@ def resolve_compiler_may_start_proxy(
         return Resolved(str(path))
     if len(argv) > 1 and argv[1].startswith("+"):
         return Unresolved("toolchain_argument")
-    start = monotonic_ns()
-    result = _ask_proxy(path, env, cwd, run)
-    elapsed = (monotonic_ns() - start) // 1_000_000
-    return dc.replace(result, proxy_ms=min(elapsed, MAX_PROXY_MS))
+    return _ask_proxy(path, env, cwd, run)
 
 
 def _ask_proxy(
@@ -276,23 +369,4 @@ def prepare_request_environment(
         ``BUILD_LIMITS_COMPILER_UNRESOLVED`` set to the closed reason when no
         compiler could be named.
     """
-    sent = without_resolution_notes(env)
-    sent.pop(COMPILER_VARIABLE, None)
-    found = resolve_compiler_may_start_proxy(argv, sent, cwd, run=run)
-    if found.proxy_ms is not None or isinstance(found, Unresolved):
-        # Admission retries reuse this environment, even across a reconnect.
-        with contextlib.suppress(OSError):
-            sent[PROXY_ID_VARIABLE] = uuid.uuid4().hex
-    if found.proxy_ms is not None:
-        sent[PROXY_MS_VARIABLE] = str(found.proxy_ms)
-    if isinstance(found, Unresolved):
-        # The supervisor counts this reason, so an operator can tell a proxy
-        # that timed out from a missing compiler without reading source.
-        sent[UNRESOLVED_VARIABLE] = found.reason
-    elif found.path != argv[0]:
-        sent[COMPILER_VARIABLE] = found.path
-        # Rustup prepends the toolchain's lib directory to a poisoned loader
-        # path; the shim runs the concrete compiler directly, so it must
-        # arrive already repaired.
-        sent = toolchain_environment((found.path, *argv[1:]), sent, cwd)
-    return sent
+    return ResolutionRuntime(run=run).prepare_environment(argv, env, cwd)

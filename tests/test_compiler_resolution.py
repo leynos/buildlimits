@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 from outcome_test_helpers import outcome_module
 
+from buildlimits.timing import Clock
+
 # Loaded lazily by name, as the other outcome tests do.
 _resolution = functools.partial(outcome_module, "compiler_resolution")
 
@@ -355,40 +357,21 @@ def test_the_failures_a_request_may_send_are_exactly_the_closed_reasons() -> Non
 
 
 def test_slow_proxy_reports_elapsed_time(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """A delayed answer is timed even when the answer proves unusable."""
     proxy = _proxy(tmp_path)
-    ticks = iter((1_000_000_000, 4_500_000_000))
-    monkeypatch.setattr(_resolution(), "monotonic_ns", lambda: next(ticks))
-    sent = _resolution().prepare_request_environment(
-        (str(proxy),), {}, str(tmp_path), run=_Runner(stdout="/no/such/toolchain")
+    ticks = iter((1.0, 4.5))
+    observed: list[int] = []
+    runtime = _resolution().ResolutionRuntime(
+        run=_Runner(stdout="/no/such/toolchain"),
+        clock=Clock(now=lambda: next(ticks)),
+        on_proxy_lookup=observed.append,
     )
-    assert sent["BUILD_LIMITS_PROXY_MS"] == "3500", sent
-
-
-def test_unavailable_observation_identity_preserves_resolution(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Optional retry accounting must never prevent compiler selection."""
-    proxy = _proxy(tmp_path)
-    toolchain = _toolchain(tmp_path, "stable")
-
-    def unavailable() -> typ.Never:
-        """Simulate an unavailable source of random bytes.
-
-        Raises
-        ------
-        OSError
-            Always, before an observation identifier is available.
-        """
-        message = "random bytes unavailable"
-        raise OSError(message)
-
-    monkeypatch.setattr("uuid.uuid4", unavailable)
-    sent = _resolution().prepare_request_environment(
-        (str(proxy),), {}, str(tmp_path), run=_Runner(stdout=str(toolchain))
+    sent = runtime.prepare_environment(
+        (str(proxy),),
+        {},
+        str(tmp_path),
     )
-    assert sent["BUILD_LIMITS_COMPILER"] == str(toolchain / "bin/rustc"), sent
-    assert "BUILD_LIMITS_PROXY_MS" in sent, "timing is independent of identity"
-    assert "BUILD_LIMITS_PROXY_ID" not in sent, "no invented retry identifier"
+    assert observed == [3500], "the injected monotonic clock controls the duration"
+    assert "BUILD_LIMITS_PROXY_MS" not in sent, "resolution does not attach telemetry"
