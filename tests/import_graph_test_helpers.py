@@ -117,7 +117,9 @@ def package_closure(package: Path, roots: list[str] | tuple[str, ...]) -> set[st
     return seen
 
 
-def _bindings(tree: ast.Module, module: str, member: str) -> set[str]:
+def _bindings(
+    statements: cabc.Iterable[ast.stmt], module: str, member: str
+) -> set[str]:
     """Resolve a standard-library member through module-level import aliases.
 
     Returns
@@ -126,7 +128,7 @@ def _bindings(tree: ast.Module, module: str, member: str) -> set[str]:
         Names for the member, for example TC and t.TYPE_CHECKING.
     """
     names: set[str] = set()
-    for statement in tree.body:
+    for statement in statements:
         match statement:
             case ast.Import(names=aliases):
                 names.update(
@@ -146,12 +148,17 @@ def _bindings(tree: ast.Module, module: str, member: str) -> set[str]:
 def _executable(tree: ast.Module) -> cabc.Iterator[ast.AST]:
     """Traverse the tree using its own imported guard bindings.
 
-    Returns
-    -------
-    Iterator[ast.AST]
+    Yields
+    ------
+    ast.AST
         Nodes on potentially executable paths.
     """
-    return _runtime_nodes(tree, _bindings(tree, "typing", "TYPE_CHECKING"))
+    guards: set[str] = set()
+    for statement in tree.body:
+        # A later assignment must not invalidate an earlier type-only branch.
+        guards = _unshadowed([statement], guards)
+        guards.update(_bindings([statement], "typing", "TYPE_CHECKING"))
+        yield from _runtime_nodes(statement, guards)
 
 
 def _runtime_nodes(node: ast.AST, guards: set[str]) -> cabc.Iterator[ast.AST]:
@@ -163,7 +170,7 @@ def _runtime_nodes(node: ast.AST, guards: set[str]) -> cabc.Iterator[ast.AST]:
         Each node except those under a type-only guard.
     """
     if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-        guards = _unshadowed(node, guards)
+        guards = _unshadowed(ast.iter_child_nodes(node), guards)
     yield node
     children = (
         node.orelse
@@ -187,7 +194,7 @@ def runtime_imports(path: Path, package: str, modules: set[str]) -> set[str]:
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     names: set[str] = set()
-    constructors = _bindings(tree, "pathlib", "Path")
+    constructors = _bindings(tree.body, "pathlib", "Path")
     for node in _executable(tree):
         match node:
             case ast.Call(
@@ -233,7 +240,7 @@ def _parents(names: set[str]) -> set[str]:
     return parents
 
 
-def _scope_nodes(scope: ast.AST) -> cabc.Iterator[ast.AST]:
+def _scope_nodes(scope: cabc.Iterable[ast.AST]) -> cabc.Iterator[ast.AST]:
     """Visit bindings in one scope without entering nested scopes.
 
     Yields
@@ -241,7 +248,7 @@ def _scope_nodes(scope: ast.AST) -> cabc.Iterator[ast.AST]:
     ast.AST
         A nested definition binds its name here, but owns its own parameters.
     """
-    pending = list(ast.iter_child_nodes(scope))
+    pending = list(scope)
     while pending:
         child = pending.pop()
         yield child
@@ -251,7 +258,7 @@ def _scope_nodes(scope: ast.AST) -> cabc.Iterator[ast.AST]:
             pending.extend(ast.iter_child_nodes(child))
 
 
-def _unshadowed(node: ast.AST, guards: set[str]) -> set[str]:
+def _unshadowed(scope: cabc.Iterable[ast.AST], guards: set[str]) -> set[str]:
     """Conservatively retain only unshadowed typing names within this scope.
 
     Returns
@@ -260,7 +267,7 @@ def _unshadowed(node: ast.AST, guards: set[str]) -> set[str]:
         Guards whose root is neither a local parameter nor a stored name.
     """
     bindings = set()
-    for child in _scope_nodes(node):
+    for child in _scope_nodes(scope):
         match child:
             case (
                 ast.FunctionDef(name=name)

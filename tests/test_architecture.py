@@ -186,6 +186,20 @@ def test_runtime_dependencies_point_inward() -> None:
         ("from typing import TYPE_CHECKING as TC\nif TC:\n    import os", set()),
         ("import typing as t\nif t.TYPE_CHECKING:\n    import os", set()),
         ("if TC:\n    import os", {"os"}),
+        ("from typing import TYPE_CHECKING as TC\nTC = True\nif TC: import os", {"os"}),
+        (
+            "import typing as t\nimport flags as t\nif t.TYPE_CHECKING: import os",
+            {"os"},
+        ),
+        (
+            (
+                "from typing import TYPE_CHECKING as TC\n"
+                "if TC: import time\n"
+                "TC = True\n"
+                "if TC: import os"
+            ),
+            {"os"},
+        ),
         (
             "import typing as typ\nif typ.TYPE_CHECKING:\n    from .. import device",
             set(),

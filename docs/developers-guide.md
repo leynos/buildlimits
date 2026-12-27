@@ -3044,9 +3044,11 @@ Run `uv run pytest tests/test_architecture.py` for focused checks. Normal
 checks. The runtime graph follows static imports, re-exports and nested package
 initializers. It excludes the already loaded package root from implicit edges.
 Module-level typing imports identify `TYPE_CHECKING` guards, including aliases.
-When a parameter or local binding shadows a guard, the scanner retains that
-scope's imports. A nested function's bindings do not affect its enclosing
-scope. The graph flags direct calls to `read_text`, `read_bytes`, `write_text`,
+The scanner tracks these names in module statement order. An assignment or
+replacement import invalidates the guard for subsequent statements. When a
+parameter or local binding shadows a guard, the scanner retains that scope's
+imports. A nested function's bindings do not affect its enclosing scope. The
+graph flags direct calls to `read_text`, `read_bytes`, `write_text`,
 `write_bytes` and `iterdir` on an imported `pathlib.Path` constructor result.
 Lexical transformations and like-named decoder methods remain valid. This
 representative check cannot follow arbitrary values, prove purity or see
