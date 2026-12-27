@@ -90,7 +90,10 @@ def select(settings: SupervisorConfig, manager: UserManager) -> Backends:
         )
         strays = Strays()
         return Backends(
-            kache, guard=ContainmentObserver(strays.observe, strays.refresh)
+            kache,
+            guard=ContainmentObserver(
+                strays.observe, strays.refresh, backend_name=kache.name
+            ),
         )
     managed = ManagedSccache(
         settings.sccache_unit,
