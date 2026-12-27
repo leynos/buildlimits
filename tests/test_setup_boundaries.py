@@ -13,7 +13,7 @@ from unittest import mock
 
 import pytest
 
-from buildlimits import setup_manager, setup_scripts
+from buildlimits import setup_cli, setup_contract, setup_scripts
 
 
 def test_probe_uses_runtime_manager_socket(tmp_path: Path) -> None:
@@ -24,13 +24,13 @@ def test_probe_uses_runtime_manager_socket(tmp_path: Path) -> None:
     controllers.touch()
     with socket.socket(socket.AF_UNIX) as connection:
         connection.bind(str(private))
-        probe = setup_manager.host_probe(
+        probe = setup_cli.host_probe(
             {"XDG_RUNTIME_DIR": str(tmp_path)}, controllers=controllers
         )
         assert probe.has_manager_socket, "observe the selected private socket"
         assert probe.has_controllers, "observe the supplied cgroup path"
     private.unlink()
-    assert not setup_manager.host_probe(
+    assert not setup_cli.host_probe(
         {"XDG_RUNTIME_DIR": str(tmp_path)}, controllers=controllers
     ).has_manager_socket, "an absent manager is unavailable"
 
@@ -48,7 +48,7 @@ def test_device_requires_character_kind_and_both_access_modes(
         calls.append(requested)
         return accessible
 
-    probe = setup_manager.host_probe(
+    probe = setup_cli.host_probe(
         {"XDG_RUNTIME_DIR": str(tmp_path)},
         observe=lambda _: mode,
         access=access,
@@ -65,8 +65,8 @@ def test_probe_distinguishes_permission_failure(tmp_path: Path) -> None:
     """An inaccessible resource retains its cause instead of looking absent."""
     denied = mock.Mock(side_effect=PermissionError("permission denied"))
 
-    with pytest.raises(setup_manager.SetupError, match=r"Cannot inspect.*permission"):
-        setup_manager.host_probe({"XDG_RUNTIME_DIR": str(tmp_path)}, observe=denied)
+    with pytest.raises(setup_contract.SetupError, match=r"Cannot inspect.*permission"):
+        setup_cli.host_probe({"XDG_RUNTIME_DIR": str(tmp_path)}, observe=denied)
 
 
 @pytest.mark.parametrize("fault", ["missing", "duplicate", "not-executable"])
@@ -92,7 +92,7 @@ def test_distribution_refusal_names_the_record_problem(
         "duplicate": "ambiguous",
         "not-executable": "non-executable command",
     }[fault]
-    with pytest.raises(setup_manager.SetupError, match=expected):
+    with pytest.raises(setup_contract.SetupError, match=expected):
         setup_scripts.installed_scripts(selected, history=False)
 
 
@@ -105,5 +105,8 @@ def test_missing_distribution_has_actionable_diagnostic(
     records = mock.Mock(
         side_effect=importlib.metadata.PackageNotFoundError("buildlimits")
     )
-    assert setup_cli.main(["--render"], records=records) == 2, "refuse missing metadata"
+    assert (
+        setup_cli.main(["--render"], inputs=setup_cli.system_inputs(records=records))
+        == 2
+    ), "refuse missing metadata"
     assert "distribution metadata" in capsys.readouterr().err, "explain reinstallation"

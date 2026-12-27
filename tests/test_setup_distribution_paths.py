@@ -34,14 +34,22 @@ def test_user_site_scripts(
     (metadata / "RECORD").write_text("\n".join(records))
     distribution = importlib.metadata.PathDistribution(metadata)
 
-    assert setup_cli.main(["--render"], records=lambda _: distribution.files) == 0, (
-        "render installed records"
-    )
+    assert (
+        setup_cli.main(
+            ["--render"],
+            inputs=setup_cli.system_inputs(records=lambda _: distribution.files),
+        )
+        == 0
+    ), "render installed records"
     preview = capsys.readouterr().out
     for name in ("supervisor",):
         assert str(scripts / f"build-limits-{name}") in preview, "use recorded paths"
     (scripts / "build-limits-status").unlink()
-    assert setup_cli.main(["--apply"], records=lambda _: distribution.files) == 2, (
-        "refuse incomplete metadata"
-    )
+    assert (
+        setup_cli.main(
+            ["--apply"],
+            inputs=setup_cli.system_inputs(records=lambda _: distribution.files),
+        )
+        == 2
+    ), "refuse incomplete metadata"
     assert not home.exists(), "invalid metadata prevents publication"

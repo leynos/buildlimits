@@ -7,19 +7,16 @@ Retention defaults remain owned by outcome_retention.
 
 import json
 import typing as typ
-from pathlib import Path
 from string import Template
 
 from buildlimits.outcome_retention import DEFAULT_MAX_AGE_DAYS, STANDALONE_MAX_BYTES
-from buildlimits.setup_manager import SetupError
+from buildlimits.setup_contract import ARCHIVE_UNIT, CACHE_UNIT, SetupError
 from buildlimits.setup_options import cache_mode
 
 if typ.TYPE_CHECKING:
     import argparse
     import collections.abc as cabc
-_ASSETS = Path(__file__).with_name("units")
-_CACHE = "buildlimits-sccache.service"
-_ARCHIVE = "buildlimits-outcome-archive"
+    from pathlib import Path
 
 
 def argument(path: Path) -> str:
@@ -56,7 +53,7 @@ def _settings(options: argparse.Namespace, binary: Path | None) -> dict[str, str
         "pool": "guildmaster" if options.guildmaster else "local",
         "slots": str(options.slots),
         "cache": mode,
-        "cache_unit": _CACHE if options.sccache else "",
+        "cache_unit": CACHE_UNIT if options.sccache else "",
         "server": argument(binary) if binary else "",
         "options": "\n".join(lines),
     }
@@ -104,7 +101,7 @@ def _history_settings(options: argparse.Namespace) -> list[str]:
 
 
 def render(
-    options: argparse.Namespace, root: Path, fields: dict[str, str]
+    options: argparse.Namespace, root: Path, fields: dict[str, str], assets: Path
 ) -> dict[Path, str]:
     """Render the selected configuration and units from the installed wheel.
 
@@ -116,7 +113,7 @@ def render(
     config = root / "buildlimits/supervisor.toml"
     fields = {**fields, "config": argument(config)}
     files = {}
-    for asset in sorted(_ASSETS.iterdir()):
+    for asset in sorted(assets.iterdir()):
         if not _include_asset(asset, options):
             continue
         path = config if asset.suffix == ".toml" else root / "systemd/user" / asset.name
@@ -146,8 +143,8 @@ def _include_asset(asset: Path, options: argparse.Namespace) -> bool:
     -------
     bool
     """
-    if asset.name == _CACHE:
+    if asset.name == CACHE_UNIT:
         return options.sccache
-    if asset.stem == _ARCHIVE:
+    if asset.stem == ARCHIVE_UNIT:
         return options.history
     return True
