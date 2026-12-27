@@ -120,3 +120,26 @@ def test_failed_transition_observation_preserves_effects(operation: str) -> None
         assert supervisor.admission.counts() == committed, "the ledger is unchanged"
         assert scenario.pool.outstanding == 1, "the grant request still ran"
         assert scenario.sink.of_event("observation_failure"), "failure was counted"
+
+
+def test_sampler_exception_cannot_be_masked_by_publication() -> None:
+    """The inner sampling boundary reports suppression while effects still run."""
+    with one_slot_supervisor() as scenario:
+        supervisor = scenario.supervisor
+        effects = supervisor.admission.submit(1)
+        with (
+            mock.patch.object(supervisor.gauges, "sample", side_effect=OSError),
+            mock.patch.object(
+                supervisor.gauges, "publish", wraps=supervisor.gauges.publish
+            ) as publish,
+        ):
+            result = supervisor_observability.before_effects(supervisor)
+            supervisor._apply(effects)
+        assert result is Publication.SUPPRESSED, "the failed sample decides the result"
+        publish.assert_not_called()
+        assert scenario.pool.outstanding == 1, "the request still reaches the pool"
+        failures = scenario.sink.of_event("observation_failure")
+        assert len(failures) == 2, "one diagnostic per sampling attempt"
+        assert all(
+            record["BUILD_LIMITS_OPERATION"] == "gauge_sample" for record in failures
+        ), "the sample fault is distinguished from a publication fault"
