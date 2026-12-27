@@ -881,12 +881,16 @@ it unset. `sccache_cgroup.live_roots` reports an unreadable live root count as
 `ControlGroup` or `ActiveState` snapshot with `ValueError`.
 
 `server_drain.release_drained_tokens` runs once a second while a token waits in
-`SERVER_DRAIN`. The poll is split: `drain_decision` reads `drain_observation`,
-asks `server_release.releasable` which groups the reading covers and
+`SERVER_DRAIN`. The command calls `drain_decision(read, groups, *, since, now)`
+with `DrainState.settling_since` as `since` and the reading's monotonic instant
+as `now`. The `server_release.SettleStarts` alias maps group IDs to monotonic
+start times. The decision reads `drain_observation`, asks
+`server_release.releasable` which groups the reading covers and
 `server_release.settled` which of those have been covered for the settle
-period, writing nothing; `DrainDecision` carries the settled groups and the
-settle periods still running, so the command applies exactly that selection
-through `Admission.release_drained`, `DrainMetrics`, the journal and
+period, writing nothing. The resulting `server_release.Settlement` carries
+`releases` and `since`, passed on as `DrainDecision.releases` and
+`DrainDecision.settling`. The command applies exactly that selection through
+`Admission.release_drained`, `DrainMetrics`, the journal and
 `ServerWatch.drain`, the explicit `DrainState` that carries the retention,
 retry, guidance and `settling_since` fields. A failed reading clears
 `settling_since`, and a reading whose only held tokens are settling leaves the

@@ -1,4 +1,14 @@
-"""Signal an actual drain reading during the second client's jobserver wait."""
+"""Signal an actual drain reading during the second client's jobserver wait.
+
+For issue #104, tests/test_cache_recovery_systemd.py launches this subprocess
+probe as its isolated supervisor. It wraps buildlimits.server_drain's
+drain_decision, freezing only the settlement instant so a slow test cannot
+exhaust the five-second wait. The wrapper touches the observed marker only
+when the waiting marker exists and the reading sees one owner and one active
+compile. It returns the production decision unchanged. The probe runs
+buildlimits.service.main with the supplied configuration and exits with its
+result.
+"""
 
 import sys
 import typing as typ
@@ -18,6 +28,7 @@ if typ.TYPE_CHECKING:
 def observe(waiting: str, observed: str, config: str) -> None:
     """Wrap the fixture's drain command without changing its decision."""
     original = server_drain.drain_decision
+    frozen: float | None = None
 
     def observed_read(
         read: cabc.Callable[[], DrainObservation],
@@ -33,8 +44,11 @@ def observe(waiting: str, observed: str, config: str) -> None:
         DrainDecision
             The unchanged production decision.
         """
+        nonlocal frozen
+        if frozen is None:
+            frozen = now
         armed = Path(waiting).exists()
-        decision = original(read, groups, since=since, now=now)
+        decision = original(read, groups, since=since, now=frozen)
         covered = decision.owners == 1 and decision.reading.active_compiles == 1
         if armed and covered:
             Path(observed).touch()

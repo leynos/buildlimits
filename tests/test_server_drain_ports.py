@@ -286,12 +286,12 @@ def test_the_command_journals_only_through_the_injected_port(
     fakes, _, _ = _release_one()
 
     assert fakes.journal.lines == [
+        "settle_released cache_name=sccache groups=1 elapsed_seconds=5.000",
         (
             "sccache attribution: 0 visible compiler root(s), 0 cached group(s) "
             "may own them; 1 drain token(s) may return"
-        )
-    ], "the release wording is the only line the command writes"
-    assert fakes.journal.writes == 1, "the journal port is written exactly once"
+        ),
+    ], "the elapsed time accompanies the release wording"
     captured = capsys.readouterr()
     assert not captured.err, "the command never writes to stderr itself"
 

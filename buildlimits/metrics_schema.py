@@ -22,6 +22,7 @@ EVENTS = frozenset({
     "request_finished",
     "gauges",
     "server_drain_released",
+    "server_drain_settle",
     "pool_failure",
     "health_changed",
     "internal_error",
@@ -237,6 +238,7 @@ VOCABULARIES = {
     }),
 }
 DURATIONS = frozenset({
+    "settle_seconds",
     "wait_seconds",
     "runtime_seconds",
     "accept_pause_seconds",
@@ -254,6 +256,9 @@ COUNTERS = frozenset({
     "connection_attempts",
     "failures",
     "released",
+    "settle_started",
+    "settle_restarted",
+    "settle_released",
     "fd_retained",
     "fd_budget",
     "fd_high_water",
