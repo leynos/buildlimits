@@ -126,11 +126,13 @@ def _stray_lines(state: cabc.Mapping[str, object]) -> list[str]:
     []
     """
     strays = state.get("stray_kache_processes")
+    label = "kache" if strays else "cache"
+    strays = strays or state.get("stray_cache_processes")
     if not strays:
         return []
     listed = ", ".join(str(pid) for pid in typ.cast("list[int]", strays))
     return [
-        f"stray kache process outside admitted scopes: {listed}; no token covers it"
+        f"stray {label} process outside admitted scopes: {listed}; no token covers it"
     ]
 
 

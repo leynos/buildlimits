@@ -1433,9 +1433,11 @@ a notice on standard error and `direct_fallback` as its `cache_path`. Nothing
 is held up waiting for a daemon to appear.
 
 A `kache` or `kache-engine` process found outside every admitted scope is
-listed in `stray_kache_processes` in the status document, always present so
-that an empty list means "none found" rather than "not guarded". When the
-reading changes, the guard also writes a plain line to the journal, beginning
+listed in `stray_kache_processes` in the status document. This field is always
+present and stays empty when the kache guard is absent. Other containment
+observers report their own list in `stray_cache_processes` and the status
+command labels them as stray cache processes. When the kache reading changes,
+the guard also writes a plain line to the journal, beginning
 `stray kache process outside admitted scopes:`. The guard reports; it never
 kills. In kache mode no such process ever holds a token, because no second
 admission layer exists to account for.

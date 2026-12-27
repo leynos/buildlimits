@@ -12,9 +12,12 @@ from cache_unit_fake import FakeClock
 from buildlimits import (
     cache_backend,
     cache_backends,
+    cache_guard,
     cache_quiesce,
     drain_guidance,
     recovery_starvation,
+    status,
+    status_render,
 )
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Launch, ReturnToken
@@ -300,3 +303,31 @@ def _recover_retained(
     assert remote.accounted and marker.exists(), "proof precedes barrier retirement"
     recovery.tick(64.0)
     assert remote.restarts == 1 and not marker.exists(), "restart after accounting"
+
+
+def test_stray_status_follows_selected_observer(tmp_path: Path) -> None:
+    """Only the kache observer may populate its legacy process list."""
+    settings = SupervisorConfig(cache_mode="kache", kache_socket=tmp_path / "sock")
+    with contextlib.closing(Supervisor(settings)) as supervisor:
+        groups = supervisor.groups
+        assert groups.guard is not None, "kache selects its containment observer"
+        groups.guard = dc.replace(groups.guard, observe=lambda *_args: (4242,))
+        legacy = status.describe(supervisor)
+        assert legacy["stray_kache_processes"] == [4242], "retain the kache field"
+        assert (
+            "stray kache process outside admitted scopes: 4242"
+            in status_render.render(legacy)
+        ), "retain the kache warning"
+
+        groups.guard = cache_guard.ContainmentObserver(
+            lambda *_args: (5252,), lambda *_args: None
+        )
+        alternate = status.describe(supervisor)
+        assert alternate["stray_kache_processes"] == [], (
+            "avoid attributing other processes to kache"
+        )
+        assert alternate["stray_cache_processes"] == [5252], "report uncovered work"
+        assert (
+            "stray cache process outside admitted scopes: 5252"
+            in status_render.render(alternate)
+        ), "use a neutral warning"

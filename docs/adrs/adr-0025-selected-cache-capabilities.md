@@ -52,7 +52,10 @@ recorded in ADR 006.
 Direct execution needs neither optional port. A new in-scope backend can supply
 its own process identification without changing recovery. A detached backend
 can implement its own service controls without exposing a systemd unit.
-Configuration, status fields and cache attribution remain unchanged. The
-absence of a control port prevents manual and automatic recovery from starting.
-A synthetic detached backend exercises the transaction in
+Existing configurations retain their status fields and cache attribution. The
+kache observer identifies its backend to preserve the legacy
+`stray_kache_processes` field and warning. Other observers report uncovered
+work in `stray_cache_processes` and leave the legacy list empty. The absence of
+a control port prevents manual and automatic recovery from starting. A
+synthetic detached backend exercises the transaction in
 `tests/test_cache_capabilities.py`.
