@@ -10,6 +10,7 @@ from adapter_doubles import assert_strict_request
 
 from buildlimits import adapter, protocol
 from buildlimits.lease_custody import CONTROL, LEASES
+from buildlimits.metrics import Metrics
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -133,3 +134,52 @@ def test_entry_distinguishes_invalid_and_unavailable_offers(
     finally:
         if lease_fd is not None:
             os.close(lease_fd)
+
+
+@pytest.mark.parametrize(
+    "failure", ["reply", "send"], ids=["busy-reply", "send-pressure"]
+)
+def test_strict_busy_failure_records_refused_outcome(
+    monkeypatch: pytest.MonkeyPatch,
+    metric_sink,
+    failure: str,
+) -> None:
+    """Both strict busy refusals finish with the bounded refused outcome."""
+    adapter_end, supervisor_end = socket.socketpair()
+    control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
+
+    def connect(*_args: object, **_kwargs: object) -> socket.socket:
+        """Return the controlled supervisor channel."""
+        return adapter_end
+
+    monkeypatch.setattr(adapter, "connect", connect)
+    if failure == "reply":
+        supervisor_end.sendall(
+            protocol.encode_reply(
+                protocol.Refused(reason="busy", message="descriptor pressure")
+            )
+        )
+    else:
+
+        def refuse_send(*_args: object, **_kwargs: object) -> None:
+            """Represent descriptor-send pressure before request recording."""
+            raise adapter.BusyError("descriptor pressure")
+
+        monkeypatch.setattr(adapter, "send_compile_request", refuse_send)
+
+    try:
+        with pytest.raises(adapter.BusyError, match="descriptor pressure"):
+            adapter.run_strict_once(
+                adapter.Invocation(["rustc", "x.rs"], cacheable=False, env={}),
+                control=control.fileno(),
+                metrics=Metrics(metric_sink, source="adapter"),
+            )
+
+        assert metric_sink.records[0]["BUILD_LIMITS_OUTCOME"] == "refused", (
+            "a strict busy refusal is recorded as terminal refusal"
+        )
+    finally:
+        adapter_end.close()
+        supervisor_end.close()
+        control.close()
+        producer.close()

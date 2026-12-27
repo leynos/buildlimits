@@ -1,6 +1,7 @@
 """Probe RFC 0004's hold-only handoff independently of any admission token."""
 
 import contextlib
+import errno
 import fcntl
 import os
 import socket
@@ -273,6 +274,61 @@ def test_descriptor_role_inspection_preserves_flags_and_descriptors(
         assert control.get_inheritable(), "control inheritance is unchanged"
 
 
+def _duplicate_for_offer(
+    stack: contextlib.ExitStack,
+    lock_fds: list[int],
+    indices: list[int],
+) -> tuple[int, ...]:
+    """Duplicate selected locks and register each right with its owner.
+
+    Examples
+    --------
+    A stack closes every returned descriptor when its scope exits, including
+    descriptors allocated before a later duplication failure.
+    """
+    offered = []
+    for index in indices:
+        fd = os.dup(lock_fds[index])
+        stack.callback(os.close, fd)
+        offered.append(fd)
+    return tuple(offered)
+
+
+def test_partial_offer_duplication_closes_rights_after_emfile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Earlier duplicates close when a later allocation exhausts descriptors."""
+    with contextlib.ExitStack() as owner:
+        lock_fds = [
+            owner.enter_context(tempfile.TemporaryFile()).fileno() for _ in range(2)
+        ]
+        real_dup = os.dup
+        duplicated: list[int] = []
+        calls = 0
+
+        def fail_after_one(fd: int) -> int:
+            """Allocate once, then model the kernel's descriptor limit."""
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError(errno.EMFILE, "simulated descriptor exhaustion")
+            duplicate = real_dup(fd)
+            duplicated.append(duplicate)
+            return duplicate
+
+        monkeypatch.setattr(os, "dup", fail_after_one)
+        with pytest.raises(OSError, match="simulated descriptor exhaustion") as raised:
+            with contextlib.ExitStack() as offered_owner:
+                _duplicate_for_offer(offered_owner, lock_fds, [0, 1])
+
+        assert raised.value.errno == errno.EMFILE, "the second allocation is refused"
+        assert calls == 2, "the test reaches a partial allocation failure"
+        leaked = set(duplicated).intersection(open_fds())
+        for fd in leaked:
+            os.close(fd)
+        assert not leaked, "the first descriptor is closed by its owning stack"
+
+
 @given(
     indices=st.lists(st.integers(min_value=0, max_value=15), min_size=1, max_size=16)
 )
@@ -292,9 +348,7 @@ def test_descriptor_role_inspection_accepts_distinct_files_and_rejects_aliases(
             control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
             stack.enter_context(control)
             stack.enter_context(producer)
-            offered = tuple(os.dup(lock_fds[index]) for index in indices)
-            for fd in offered:
-                stack.callback(os.close, fd)
+            offered = _duplicate_for_offer(stack, lock_fds, indices)
 
             if len(set(indices)) == len(indices):
                 inspect_descriptor_roles(offered, control.fileno())

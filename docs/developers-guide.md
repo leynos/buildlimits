@@ -2143,8 +2143,24 @@ Strict requests use `compile-lease-v1`, are non-cacheable and make one request
 attempt. The producer's custodian owns the persistent fences; Buildlimits does
 not infer their lifetime from admission tokens. Keep this check inside
 placement, before the launch barrier opens. For cross-project tests set
-`BUILD_LIMITS_LEASE_LAUNCHER` to an absolute path to the matching
-`rust-cleanup-lease` and run `make test-systemd-user`.
+`BUILD_LIMITS_LEASE_LAUNCHER` to the `rust-cleanup-lease` installed in the
+matching clean editable checkout. The integration test pins rust-cleanup to
+`5591bd3aec3970001877e83fd81cdf458f140aae`. It checks the checkout revision,
+working tree, launcher interpreter, editable source metadata and console entry
+point before running real scopes.
+
+For example, prepare the pinned companion checkout and run the cross-project
+acceptance test from the Buildlimits checkout.
+
+```sh
+RUST_CLEANUP_CHECKOUT="$HOME/src/rust-cleanup"
+git clone git@github.com:leynos/rust-cleanup.git "$RUST_CLEANUP_CHECKOUT"
+git -C "$RUST_CLEANUP_CHECKOUT" checkout --detach \
+  5591bd3aec3970001877e83fd81cdf458f140aae
+make -C "$RUST_CLEANUP_CHECKOUT" build
+BUILD_LIMITS_LEASE_LAUNCHER="$RUST_CLEANUP_CHECKOUT/.venv/bin/rust-cleanup-lease" \
+  make test-systemd-user
+```
 
 `lease_fds.close_on_exec(env)` reads `RUST_CLEANUP_LEASE_FDS` (the format
 rust-cleanup's `lease_handoff.child_environment` writes: comma-separated

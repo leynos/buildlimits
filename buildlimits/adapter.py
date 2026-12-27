@@ -158,6 +158,8 @@ def run_strict_once(
     ------
     AdapterError
         If the supervisor cannot be reached or refuses the request.
+    BusyError
+        If the strict request encounters descriptor pressure before recording.
     KeyboardInterrupt
         If the interpreter interrupts the invocation.
     """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from admission helpers.
@@ -199,6 +201,8 @@ def _run(
     ------
     AdapterError
         If the supervisor cannot be reached or refuses the request.
+    BusyError
+        If a strict one-shot request encounters descriptor pressure.
     KeyboardInterrupt
         If the interpreter interrupts the invocation.
     """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from request helpers.
@@ -226,6 +230,9 @@ def _run(
             return _reproduce(exit_)
     except KeyboardInterrupt:
         summary.interrupted()
+        raise
+    except BusyError:
+        summary.outcome = "refused"
         raise
     finally:
         summary.finish()
