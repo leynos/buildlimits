@@ -5,7 +5,7 @@ import dataclasses as dc
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from import_graph_test_helpers import package_closure
 
@@ -85,20 +85,22 @@ def test_failed_escalation_and_unknown_probe_retain_the_group() -> None:
             st.integers(min_value=-100, max_value=100),
             st.booleans(),
             st.sampled_from(tuple(Population)),
+            st.booleans(),
         ),
         min_size=1,
         max_size=40,
     ),
     grace=st.integers(min_value=1, max_value=20),
 )
+@example(actions=[("advance", 0, False, Population.EMPTY, False)], grace=1)
 def test_generated_drain_actions_preserve_deadline_and_empty_proof(
-    actions: list[tuple[str, int, bool, Population]], grace: int
+    actions: list[tuple[str, int, bool, Population, bool]], grace: int
 ) -> None:
     """Generated drain calls retain deadlines and require same-tick proof."""
     record = Record()
     script = Script()
 
-    for action, now, fail_signal, population in actions:
+    for action, now, fail_signal, population, is_draining in actions:
         script.fail_signal = fail_signal
         script.state = population
         deadline_before = record.kill_at
@@ -119,10 +121,11 @@ def test_generated_drain_actions_preserve_deadline_and_empty_proof(
             )
             continue
 
+        draining = {"g1"} if is_draining else set()
         escalation_due = deadline_before is not None and now >= deadline_before
         if escalation_due and fail_signal:
             with pytest.raises(ProcessLookupError):
-                group_drain.advance(script, [record], {"g1"}, now)
+                group_drain.advance(script, [record], draining, now)
             assert record.kill_at == deadline_before, (
                 "a failed escalation keeps its deadline armed"
             )
@@ -134,7 +137,7 @@ def test_generated_drain_actions_preserve_deadline_and_empty_proof(
             )
             continue
 
-        emptied = group_drain.advance(script, [record], {"g1"}, now)
+        emptied = group_drain.advance(script, [record], draining, now)
         expected_deadline = None if escalation_due else deadline_before
         assert record.kill_at == expected_deadline, (
             "only a successful due escalation disarms the deadline"
@@ -143,12 +146,14 @@ def test_generated_drain_actions_preserve_deadline_and_empty_proof(
         assert script.signals[signal_count_before:] == expected_signal, (
             "force escalation runs only when the armed deadline is due"
         )
-        expected_empty = ["g1"] if population is Population.EMPTY else []
+        expected_empty = (
+            ["g1"] if is_draining and population is Population.EMPTY else []
+        )
         assert emptied == expected_empty, (
             "only a draining group with same-tick empty evidence is reported"
         )
-        assert len(script.probes) == probe_count_before + 1, (
-            "each completed drain tick takes one population observation"
+        assert script.probes[probe_count_before:] == (["g1"] if is_draining else []), (
+            "only draining groups receive a population observation"
         )
 
 
