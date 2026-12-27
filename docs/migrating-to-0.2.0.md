@@ -363,22 +363,3 @@ restores the per-request journal lines as well as removing the model check, so a
 `$XDG_CACHE_HOME/buildlimits/fizzbee/` and the `.tools/fizzbee` link may be
 deleted; neither is read by the package. Trace files committed as evidence are
 ordinary tracked files and are removed by the same revert.
-
-## Local and shared token budgets
-
-Fileless supervisor start-up now selects a local pool. Its configured slots are
-shared by compiler groups admitted through that supervisor. Separate
-supervisors each have their own budget, so deployments that require a shared
-host budget should keep Guildmaster.
-
-Existing configuration files without `pool_backend` continue to select
-Guildmaster. Set `pool_backend = "guildmaster"` explicitly when retaining a
-shared device. Set `pool_backend = "local"` to move deliberately to an isolated
-budget, removing `device` at the same time. A local configuration containing a
-`device` is rejected. Before switching, drain active compiler groups and
-account for cache-server work, then restart the supervisor. Coordinate the same
-choice in downstream provisioning so it preserves the intended budget.
-
-The status document adds `pool_backend`, `pool_scope` and `capacity_source`.
-The text summary reports those fields so operators can distinguish shared and
-isolated capacity. Existing readers may ignore these additive fields.

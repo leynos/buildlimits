@@ -19,6 +19,7 @@ from buildlimits import startup
 from buildlimits import supervisor as supervisor_module
 from buildlimits.admission import Admission
 from buildlimits.config import SupervisorConfig
+from buildlimits.metrics import Metrics
 from buildlimits.pool import PoolFailure, Token
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 from buildlimits.supervisor_polling import HEALTH_POLL_SECONDS
@@ -28,7 +29,6 @@ from buildlimits.timing import Clock
 if typ.TYPE_CHECKING:
     from conftest import RecordingSink
 
-    from buildlimits.metrics import Metrics
     from buildlimits.pool import TokenPool
 
 OWN_CGROUP = PurePosixPath(
@@ -59,19 +59,20 @@ def _empty_runner(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
 # -- start() ------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("backend", ["local", "guildmaster"])
 def test_start_opens_the_pool_and_registers_the_listener(
+    backend: str,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    metrics,
     metric_sink,
 ) -> None:
     """Start-up opens a token pool, registers the listener, and refreshes caching."""
     monkeypatch.setattr(startup, "drain_slice", lambda *_args: 0)
     monkeypatch.setattr(Supervisor, "_watch_signals", lambda self: None)
-    opened: list[Path] = []
+    opened: list[Path | int] = []
     pipe_fds: list[int] = []
 
-    def _fake_pool(path: Path) -> FakePool:
+    def _fake_pool(path: Path | int) -> FakePool:
         """Record which device path was opened and hand back a fake pool."""
         opened.append(path)
         read_end, write_end = os.pipe2(os.O_CLOEXEC)
@@ -79,8 +80,9 @@ def test_start_opens_the_pool_and_registers_the_listener(
         return FakePool(wake_fd=read_end)
 
     monkeypatch.setattr(supervisor_module, "TokenPool", _fake_pool)
+    monkeypatch.setattr(supervisor_module, "LocalPool", _fake_pool)
     settings = SupervisorConfig(
-        pool_backend="guildmaster",
+        pool_backend=backend,
         socket_path=tmp_path / "run" / "supervisor.sock",
         sccache_socket=tmp_path / "run" / "sccache.sock",
         cache_mode="sccache",
@@ -89,14 +91,16 @@ def test_start_opens_the_pool_and_registers_the_listener(
         settings,
         UserManager(_empty_runner),
         clock=lambda: 0.0,
-        telemetry=SupervisorTelemetry(metrics=metrics),
+        telemetry=SupervisorTelemetry(metrics=Metrics(sink=metric_sink)),
     )
     try:
         instance.start(OWN_CGROUP)
         assert metric_sink.records[-1]["BUILD_LIMITS_EVENT"] == "supervisor_started", (
             "start after barrier"
         )
-        assert opened == [settings.device], "the configured device was opened"
+        assert opened == [settings.slots if backend == "local" else settings.device], (
+            "startup selects the configured backend and budget"
+        )
         assert isinstance(instance.pool, FakePool), "the fake pool was installed"
         assert instance.listener is not None, "the listener was created"
         registered = {key.fd for key in instance.selector.get_map().values()}
