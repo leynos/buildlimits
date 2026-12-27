@@ -102,12 +102,11 @@ class LiveCacheWorkError(CacheError):
 
 
 class StoppedPopulatedCacheError(CacheError):
-    """A detached cache is stopped but its control group still holds work.
+    """A stopped detached cache still has outstanding work.
 
-    The cgroup need not name the process that holds the retained work; a
-    member may simply be slow to exit. Either way the stopped state cannot
-    account for it, so the diagnosis is separate from both a live cache and a
-    manager transport fault.
+    The backend can confirm that the service stopped and that work remains.
+    Keep the affected grants until the backend verifies completion. This is
+    distinct from a live service or an unreadable state.
     """
 
 
