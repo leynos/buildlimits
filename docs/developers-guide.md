@@ -757,10 +757,10 @@ single operation selected for a poll. `Accepted`, `Pending` and `Failed` are
 the typed feedback variants, combined as `Result`, consumed by
 `recovery_policy.complete`. The policy reuses `recovery_starvation` and
 `recovery_roots`, while `CacheRecovery` executes the selected manager and
-barrier effects. `recovery_outlook.describe` is the pure status projection over
-a state snapshot and its `Outlook` view. It escapes control characters in
-failed and pending diagnostics while retaining raw feedback in the snapshot.
-The ownership and transition boundary is recorded in
+barrier effects. `status_snapshot.recovery_document` is the pure status
+projection over a state snapshot and its `Outlook` view. It escapes control
+characters in failed and pending diagnostics while retaining raw feedback in
+the snapshot. The ownership and transition boundary is recorded in
 [ADR 028](adrs/adr-0028-recovery-policy.md).
 
 Start-up takes a singleton lock and passes the restart barrier:

@@ -359,3 +359,16 @@ def test_generated_repeated_projections_do_not_share_mutable_containers(
     assert second_recovery["phase"] == State().phase, "recovery mapping is rebuilt"
     assert second_outcomes["values"] == outcome_values, "outcomes are deep copied"
     assert second_retention == {"rows": len(outcome_values)}, "retention is deep copied"
+
+
+def test_fractional_visible_root_wait_uses_the_captured_instant() -> None:
+    """The recovery projection preserves subsecond visible-root wait time."""
+    snapshot = RecoverySnapshot(
+        10.125,
+        State(roots_since=9.0004),
+        Outlook(automatic=True, opens_in=None, pending=True),
+    )
+    document = status_snapshot.recovery_document(snapshot)
+    assert document["roots_waited"] == pytest.approx(1.125), (
+        "round root wait to milliseconds"
+    )

@@ -4,14 +4,13 @@ import types
 import typing as typ
 from pathlib import Path
 
+import pytest
 from graceful_stop_helpers import build_running
 
 from buildlimits import status
 from buildlimits.cache_recovery import CacheRecovery
 
 if typ.TYPE_CHECKING:
-    import pytest
-
     from buildlimits.admission_state import Counts
     from buildlimits.recovery_outlook import Outlook
     from buildlimits.supervisor import Supervisor
@@ -53,5 +52,26 @@ def test_recovery_and_status_share_one_counts_sample(
         snapshot = status.sample(supervisor, 10.0)
         assert snapshot.pool.counts is counts, "report the same sample"
         assert observed == [counts], "read counts exactly once"
+    finally:
+        supervisor.selector.close()
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [{}, {"label": 17, "directory": False, "admitted": "unknown"}],
+)
+def test_retained_compiler_metadata_preserves_unknown_values(
+    tmp_path: Path, metadata: dict[str, object]
+) -> None:
+    """Missing and invalid retained metadata never invent a compiler identity."""
+    supervisor, _groups = build_running(tmp_path, lambda: 10.0)
+    supervisor.requests.pending.clear()
+    supervisor.requests.completed_metadata["g1"] = metadata
+    try:
+        (compiler,) = status.sample(supervisor, 10.0).groups
+        assert compiler.label is None, "unknown label remains absent"
+        assert compiler.directory is None, "unknown directory remains absent"
+        assert compiler.admitted is None, "unknown start remains absent"
+        assert compiler.metadata_available is bool(metadata), "retain provenance"
     finally:
         supervisor.selector.close()

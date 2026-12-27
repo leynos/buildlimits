@@ -60,7 +60,7 @@ class Transaction:
         return self._state
 
 
-@dc.dataclass(slots=True)
+@dc.dataclass(slots=True, kw_only=True)
 class RecoveryInputs:
     """Observe admission and drain state independently of the recovery driver.
 
@@ -71,18 +71,15 @@ class RecoveryInputs:
     fault_kind : Callable[[], str | None]
         Classifies the drain probe's last fault; a manager fault never stops the cache.
     zero_visible_roots : Callable[[], bool]
-        Whether the probe established zero visible roots; unproven answers
-        False and releases no token.
+        Only a proven absence of visible roots allows release.
     cache_mode : str
         Only ``sccache`` owns the barrier and server.
     """
 
-    counts: cabc.Callable[[], Counts] = dc.field(kw_only=True)
-    fault_kind: cabc.Callable[[], str | None] = dc.field(kw_only=True)
-    zero_visible_roots: cabc.Callable[[], bool] = dc.field(
-        default=lambda: False, kw_only=True
-    )
-    cache_mode: str = dc.field(default="sccache", kw_only=True)
+    counts: cabc.Callable[[], Counts]
+    fault_kind: cabc.Callable[[], str | None]
+    zero_visible_roots: cabc.Callable[[], bool] = dc.field(default=lambda: False)
+    cache_mode: str = "sccache"
 
     def reading(
         self,
@@ -136,9 +133,8 @@ class CacheRecovery:
         Denies composition for that many seconds, and nothing else, to close
         the window in which a token can arrive between stop and restart.
     release_cache : Callable[[], None]
-        Ends the hold once the restart has been accepted, re-deciding
-        composition on a fresh probe. A refused restart keeps it: a group
-        composed with a server that did not come back is unaccounted.
+        Recheck composition after a successful restart. Keep the hold on
+        refusal to avoid launching against an unavailable server.
     drain_age : RetainedDrainAge
         The retained-drain age shared with the server watch, so a partial
         release restarts the clock the trigger reads.
