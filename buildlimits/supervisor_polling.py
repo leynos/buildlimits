@@ -80,6 +80,7 @@ def deliver(supervisor: Supervisor, token: bytes) -> None:
         # No request owns this grant yet. Health effects may fail while
         # refusing a requester or terminating another group, so return this
         # unassigned grant even when that failure propagates to the drain loop.
+        supervisor._metric("pool_failure", operation="cache_permission")
         try:
             supervisor._unhealthy(
                 "cache permission observation failed: " + type(error).__name__

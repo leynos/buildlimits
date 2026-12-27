@@ -155,7 +155,7 @@ def test_the_summary_reports_correlation_outcomes_and_omissions() -> None:
 
 @pytest.mark.parametrize(
     ("backend", "scope", "source"),
-    [("local", "supervisor", "configuration"), ("guildmaster", "shared", "device")],
+    [("local", "supervisor", "enforced"), ("guildmaster", "shared", "configured")],
 )
 def test_pool_summary_names_budget_ownership(
     backend: str,
