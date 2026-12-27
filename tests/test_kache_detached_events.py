@@ -35,12 +35,11 @@ from request_helpers import crate_pending
 
 from buildlimits import effect_dispatch, status, status_render
 from buildlimits.admission import Admission
-from buildlimits.cache_recovery import CacheRecovery
+from buildlimits.cache_recovery import CacheRecovery, Transaction
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Exit, Launch, ReturnToken
 from buildlimits.metrics import Metrics
 from buildlimits.recovery_barrier import RecoveryBarrier
-from buildlimits.recovery_outlook import Transaction
 from buildlimits.sccache import ManagedSccache
 from buildlimits.server_watch import UNREACHABLE_POLLS_BEFORE_DIRECT, ServerWatch
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry

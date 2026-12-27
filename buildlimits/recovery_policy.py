@@ -1,4 +1,14 @@
-"""Pure recovery decisions. One plan owns at most one synchronous operation."""
+"""Pure recovery decisions. One plan owns at most one synchronous operation.
+
+Recovery transitions are replayable values so host effects stay in
+:mod:`buildlimits.cache_recovery`. Each poll passes an immutable
+:class:`State`, a typed :class:`Result`, and the admission and starvation
+readings to :func:`plan_tick`, which selects at most one operation. The
+:func:`complete` transition consumes feedback after that operation. The policy
+reuses :mod:`buildlimits.recovery_starvation` and
+:mod:`buildlimits.recovery_roots`. The focused replay and invariant tests live
+in :mod:`tests.test_recovery_policy`.
+"""
 
 import dataclasses as dc
 import typing as typ
@@ -93,7 +103,7 @@ def plan_tick(state: State, reading: StarvationReading, *, visible: bool) -> Pla
     if state.phase == "idle" or reading.now < state.next_action:
         return _backoff(state, reading, visible=visible)
     if _can_retire(state, reading):
-        return Plan(state, "retire")
+        return Plan(dc.replace(state, roots_since=None), "retire")
     if state.phase == "quiescing":
         return Plan(state, "write")
     if state.phase == "stopping":
@@ -111,6 +121,8 @@ def _backoff(state: State, reading: StarvationReading, *, visible: bool) -> Plan
     Plan
         Observation only, even when the stop would otherwise be authorized.
     """
+    if _can_retire(state, reading):
+        state = dc.replace(state, roots_since=None)
     if state.phase == "stopping" and state.roots_since is not None:
         return Plan(_stop(state, reading, visible=visible).state)
     return Plan(state)
@@ -170,7 +182,7 @@ def failure(state: State, now: float, reason: str) -> State:
     return dc.replace(
         state,
         attempts=attempts,
-        last_fault=ascii(reason[:400])[1:-1],
+        last_fault=reason[:400],
         next_action=now + delay,
     )
 
@@ -186,19 +198,44 @@ def complete(plan: Plan, result: Result, now: float) -> State:
     state = plan.state
     match result:
         case Pending():
-            return dc.replace(
-                state, last_fault=ascii(result.reason[:400])[1:-1], next_action=now
-            )
+            return dc.replace(state, last_fault=result.reason[:400], next_action=now)
         case Failed():
-            failed = failure(state, now, result.reason)
-            if (
-                plan.operation in {"restart", "retire"}
-                and failed.attempts >= RECOVERY_FAILURE_LIMIT
-            ):
-                return _finish(failed, now)
-            return failed
+            return complete_failed(plan, failure(state, now, result.reason), now)
         case Accepted():
             return _accepted(plan, now)
+
+
+def complete_failed(plan: Plan, failed: State, now: float) -> State:
+    """Apply one precomputed failed state to its operation plan.
+
+    Returns
+    -------
+    State
+        The failed state, or its terminal cooldown state at the retry limit.
+    """
+    if (
+        plan.operation in {"restart", "retire"}
+        and failed.attempts >= RECOVERY_FAILURE_LIMIT
+    ):
+        return _finish(failed, now)
+    return failed
+
+
+def completed_state(
+    plan: Plan, result: Result, now: float
+) -> tuple[State, State | None]:
+    """Return the next state and the failed attempt used for reporting.
+
+    Returns
+    -------
+    tuple[State, State | None]
+        The published state and, for failed feedback, its retry state before
+        any terminal cooldown is applied.
+    """
+    if isinstance(result, Failed):
+        failed = failure(plan.state, now, result.reason)
+        return complete_failed(plan, failed, now), failed
+    return complete(plan, result, now), None
 
 
 def _accepted(plan: Plan, now: float) -> State:

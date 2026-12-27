@@ -7,7 +7,9 @@ import pytest
 from cache_recovery_helpers import gauges
 from cache_recovery_machines import scripted_machine
 
+from buildlimits import cache_recovery, recovery_outlook
 from buildlimits import recovery_policy as policy
+from buildlimits.recovery_starvation import StarvationReading
 from buildlimits.systemd import SystemdError
 
 
@@ -75,3 +77,33 @@ def test_retirement_replay_includes_compensation(
     assert first == _retirement(tmp_path, restore_fails=restore_fails), "stable replay"
     assert first.attempts == (2 if restore_fails else 1), "count each failure"
     assert first.phase == "quiescing", "failed retirement preserves the hold"
+
+
+def test_outlook_status_and_pending_queries_do_not_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All read-only projections leave state and effect ports untouched."""
+    scene = scripted_machine(tmp_path, [gauges()], roots=1)
+    machine = scene.machine
+    effect_calls: list[object] = []
+    machine.metrics = mock.Mock()
+    machine.hold_cache = lambda seconds: effect_calls.append(("hold", seconds))
+    machine.release_cache = lambda: effect_calls.append(("release",))
+    journal = mock.Mock()
+    monkeypatch.setattr(cache_recovery, "log", journal)
+    state = machine.state
+    reading = StarvationReading(
+        "sccache", "starved", 0.0, 0.0, gauges(), "live_work", False, 0.0
+    )
+
+    view = recovery_outlook.project(state, reading)
+    status = recovery_outlook.describe(state, view, reading.now)
+
+    assert machine.pending(reading.now) is view.pending, (
+        "driver delegates to the same view"
+    )
+    assert machine.describe(reading.now) == status, "status is a pure projection"
+    assert machine.state == state, "queries preserve the transaction snapshot"
+    assert not effect_calls, "queries do not hold or release cache composition"
+    machine.metrics.emit.assert_not_called()
+    journal.assert_not_called()
