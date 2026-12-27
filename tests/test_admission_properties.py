@@ -30,6 +30,7 @@ class ModelGroup:
 
     request: int
     cached: bool
+    token: bytes
     leader_alive: bool = True
     emptied: bool = False
 
@@ -67,6 +68,11 @@ class AdmissionMachine(RuleBasedStateMachine):
                     self.token_requested = True
                 case ReturnToken(token=token):
                     assert token not in self.pool, "a token was returned twice"
+                    assert all(
+                        group.emptied
+                        for group in self.groups.values()
+                        if group.token == token
+                    ), "no occupied group may return its token"
                     self.pool.append(token)
                 case Launch(request_id=request_id, group_id=group_id, cached=cached):
                     if not self.admission.healthy:
@@ -74,7 +80,9 @@ class AdmissionMachine(RuleBasedStateMachine):
                     assert not cached or self.cache_permitted, (
                         "delivery uses current permission"
                     )
-                    self.groups[group_id] = ModelGroup(request_id, cached)
+                    self.groups[group_id] = ModelGroup(
+                        request_id, cached, self.admission.groups[group_id].token
+                    )
                 case (
                     NotifyFinished(request_id=request_id)
                     | Refuse(request_id=request_id)
@@ -116,6 +124,14 @@ class AdmissionMachine(RuleBasedStateMachine):
                 self.pool.pop(0), cache_permitted=self.cache_permitted
             )
         )
+
+    @precondition(lambda self: self.token_requested and self.pool)
+    @rule()
+    def observation_fails(self) -> None:
+        """Close admission and return the late grant when observation fails."""
+        self.health_fails()
+        self.token_requested = False
+        self.apply(self.admission.token_arrived(self.pool.pop(0), cache_permitted=None))
 
     @rule()
     def stop(self) -> None:
@@ -214,9 +230,7 @@ class AdmissionMachine(RuleBasedStateMachine):
         """Check that a token comes back only after its scope empties."""
         for group_id, group in self.groups.items():
             if group_id not in self.admission.groups:
-                assert group.emptied or group_id not in self.returned_after_empty, (
-                    "a token returns only after its scope has emptied"
-                )
+                assert group.emptied, "a token returns only after its scope has emptied"
 
     @invariant()
     def server_work_is_covered_by_tokens(self) -> None:

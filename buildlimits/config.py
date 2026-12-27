@@ -38,12 +38,8 @@ CACHE_RECOVERY_POLICIES = ("manual", "starved")
 CACHE_OUTCOMES = ("off", "record")
 _CACHE_MODE_ERROR = f"cache_mode must be one of {', '.join(CACHE_MODES)}"
 
-# An admitted kache group must run against a daemon the supervisor has already
-# seen answering. kache resolves a default socket from the environment, and the
-# supervisor's environment is not the requesting build's: a probe that names no
-# socket can verify one daemon while the group's own lookup selects another and
-# starts a second one inside the group's scope. Requiring the socket to be
-# written down makes the probed daemon the one every group runs against.
+# Environment-based resolution could start a second daemon inside the build
+# scope. Pin the socket so every group uses the daemon the supervisor probed.
 _KACHE_SOCKET_ERROR = "kache_socket must be set when cache_mode is 'kache'"
 
 
@@ -197,9 +193,7 @@ class SupervisorConfig:
         default_factory=lambda: runtime_dir() / "cache-recovery"
     )
     kache_executable: str = "kache"
-    # None is valid only outside kache mode, where the key is inert. Kache mode
-    # requires a socket, because an admitted group must never reach a daemon
-    # that kache resolved for itself; see ``_KACHE_SOCKET_ERROR``.
+    # Required only in kache mode. See _KACHE_SOCKET_ERROR.
     kache_socket: Path | None = None
     # None means "kache's own store"; health cannot check it, so a host that
     # moves the store between filesystems must name it here.
@@ -246,6 +240,12 @@ def load(path: Path | None, *, header_floor: int | None = None) -> SupervisorCon
 
 def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:
     """Build a configuration from parsed TOML.
+
+    This boundary checks explicit keys, types and mutually exclusive fields.
+    It applies the legacy-file backend default before constructing settings.
+    ``validate`` then checks ranges on the resulting settings, regardless of
+    whether their source was TOML, CLI options or direct construction.
+    Fileless ``load(None)`` instead preserves the local dataclass default.
 
     Returns
     -------
