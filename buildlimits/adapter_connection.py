@@ -108,7 +108,7 @@ def connect(
                 msg = f"the build-limits supervisor is unavailable at {path}: {error}"
                 raise AdapterError(msg) from error
             heartbeat.writer.report(
-                heartbeat.tick(waiting_for="the build-limits supervisor")
+                heartbeat.take_due_line(waiting_for="the build-limits supervisor")
             )
             dialler.sleep(min(remaining, 1.0, max(0.05, heartbeat.timeout())))
             continue

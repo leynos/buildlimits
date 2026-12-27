@@ -70,16 +70,21 @@ def test_progress_failure_restores_handlers(
     error, stage, known_handler, progress_events
 ) -> None:
     """Transport failure and interruption propagate after restoring handlers."""
+    from functools import partial
     from unittest import mock
 
-    from buildlimits.adapter_signals import observe_progress
-    from buildlimits.heartbeat import Heartbeat
+    from buildlimits.adapter_lifecycle import observe_progress
+    from buildlimits.heartbeat import Heartbeat, report_transition
 
     summary = mock.Mock()
-    with pytest.raises(error), observe_progress(Heartbeat("probe", 1.0), summary):
+    observe = partial(report_transition, Heartbeat("probe", 1.0))
+    with pytest.raises(error), observe_progress(observe, summary.interrupted):
         raise error
     assert [event.stage for event in progress_events] == [stage], "one terminal event"
     assert all(signal.getsignal(number) is known_handler for number in SIGNALS), (
         "handlers restored"
     )
-    summary.finish.assert_not_called()
+    if stage == "cancelled":
+        summary.interrupted.assert_called_once_with("keyboard")
+    else:
+        summary.interrupted.assert_not_called()

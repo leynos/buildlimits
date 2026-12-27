@@ -63,9 +63,10 @@ token, lease or admission socket. In-memory capture needs no worker. No
 observer callback, journal record or subprocess is registered. Keep errors and
 ordinary compiler streams on their original paths.
 
-Use `adapter_signals.observe_progress` only around an admitted adapter's retry
-loop. It couples cancellation and failure reporting to signal handler
-restoration and metric finalization. Nested tools bypass this scope.
+Use `adapter_lifecycle.observe_progress` around the adapter's admission retry
+loop. It observes cancellation and failure while `adapter_signals` restores
+handlers. The adapter finalizes metrics on exit from this scope. Nested tools
+bypass it.
 
 Record each physical busy or restart refusal. Limit its human notice to one per
 kind per invocation. Backoff wakes at pulse deadlines without making early

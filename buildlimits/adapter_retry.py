@@ -1,7 +1,14 @@
-"""Retry admission refusals while preserving the invocation's deadline."""
+"""Retry compiler admission within one invocation's time budget.
+
+adapter.run calls retry_request to handle descriptor pressure and supervisor
+restarts. Retries preserve elapsed waiting time and the original deadline
+unless a queued restart renews the window. An injected pause splits backoff
+at pulse deadlines without starting a new request.
+"""
 
 import contextlib
 import dataclasses
+import functools
 import typing as typ
 
 from buildlimits.adapter_connection import AdapterError
@@ -10,7 +17,7 @@ from buildlimits.adapter_invocation import (
     BusyError,
     RestartingError,
 )
-from buildlimits.heartbeat import report_transition
+from buildlimits.heartbeat import paced_sleep, report_transition
 from buildlimits.tracing import JournalTracer
 
 if typ.TYPE_CHECKING:
@@ -29,7 +36,8 @@ class _RetryState:
     """Keep one invocation's deadline and backoff state together."""
 
     attempt: AdmissionAttempt
-    heartbeat: Heartbeat
+    clock: cabc.Callable[[], float]
+    sleep_backoff: cabc.Callable[[float], None]
     retry: RetryWait
     window: float = dataclasses.field(init=False)
     busy_delay: float = 0.05
@@ -37,7 +45,7 @@ class _RetryState:
 
     def __post_init__(self) -> None:
         """Capture the initial unavailable window once for restart retries."""
-        self.window = self.attempt.deadline - self.heartbeat.clock()
+        self.window = self.attempt.deadline - self.clock()
 
     def before_request(self) -> str | None:
         """Check deadline exhaustion and observe a retry after busy pressure.
@@ -48,7 +56,7 @@ class _RetryState:
             A bounded busy-deadline message when another request must not start.
         """
         previous = self.last_busy_refusal
-        if previous is not None and self.heartbeat.clock() >= self.attempt.deadline:
+        if previous is not None and self.clock() >= self.attempt.deadline:
             message = (
                 "compile admission remains busy: "
                 "descriptor pressure retry deadline expired; "
@@ -107,9 +115,7 @@ class _RetryState:
         bool
             Whether the deadline permits another physical request.
         """
-        self.heartbeat.ahead = None
-        report_transition(self.heartbeat, "restarting")
-        now = self.heartbeat.clock()
+        now = self.clock()
         if error.recorded:
             self.attempt.deadline = max(self.attempt.deadline, now + self.window)
         remaining = self.attempt.deadline - now
@@ -117,32 +123,20 @@ class _RetryState:
             self.attempt.summary.outcome = "refused"
             return False
         nap = RESTART_RETRY_SECONDS * self.retry.jitter(0.5, 1.0)
-        self._pause(min(remaining, nap))
+        self.sleep_backoff(min(remaining, nap))
         return True
 
     def after_busy(self, error: BusyError) -> None:
         """Wait once after descriptor pressure and increase capped backoff."""
-        self.heartbeat.ahead = None
-        report_transition(self.heartbeat, "busy")
         self.last_busy_refusal = error
-        remaining = self.attempt.deadline - self.heartbeat.clock()
+        remaining = self.attempt.deadline - self.clock()
         if remaining <= 0:
             return
         with self._finish_restart_after_wait_failure():
-            self._pause(min(remaining, self.busy_delay * self.retry.jitter(0.5, 1.0)))
+            self.sleep_backoff(
+                min(remaining, self.busy_delay * self.retry.jitter(0.5, 1.0))
+            )
         self.busy_delay = min(5.0, self.busy_delay * 2)
-
-    def _pause(self, delay: float) -> None:
-        """Split backoff at pulse deadlines without starting another request."""
-        beat = self.heartbeat
-        end = beat.clock() + delay
-        while delay > 0:
-            beat.writer.report(beat.tick())
-            chunk = min(delay, beat.timeout())
-            if chunk > 0:
-                self.retry.clock.sleep(chunk)
-            delay = min(delay - chunk, end - beat.clock())
-        beat.writer.report(beat.tick())
 
     @contextlib.contextmanager
     def _finish_restart_after_wait_failure(
@@ -203,7 +197,8 @@ def retry_request(
     KeyboardInterrupt
         If the caller interrupts admission or its retry wait.
     """
-    state = _RetryState(attempt, heartbeat, retry)
+    sleep_backoff = functools.partial(paced_sleep, heartbeat, retry.clock.sleep)
+    state = _RetryState(attempt, heartbeat.clock, sleep_backoff, retry)
     while True:
         busy_deadline_message = state.before_request()
         if busy_deadline_message is not None:
@@ -211,6 +206,7 @@ def retry_request(
         try:
             result = request()
         except RestartingError as error:
+            report_transition(heartbeat, "restarting")
             if not state.after_restart(error):
                 raise
             continue
@@ -218,6 +214,7 @@ def retry_request(
             attempt.finish_restart("cancelled", failure_category="cancelled")
             raise
         except BusyError as error:
+            report_transition(heartbeat, "busy")
             state.after_busy(error)
             continue
         except Exception:

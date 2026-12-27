@@ -3028,23 +3028,37 @@ the configuration cannot be read.
 ## Compiler progress observations
 
 Follow [ADR 023](adrs/adr-0023-compiler-progress.md) for the shared convention.
-The adapter's existing reply and retry loops feed `Heartbeat`. Only its
-`ProgressEvent` values reach the pure renderer in `adapter_progress`. Keep that
-boundary local to compiler adapters. Reuse the same event vocabulary for new
-observations and keep admission, metrics and descriptor handling independent.
-The renderer returns either one human diagnostic or silence. The output path
-drops pulses under backpressure and queues at most three one-time notices
-behind the active write. Exercise the overlap with the standalone wrapper in
-`tests/test_adapter_progress.py`, real-supervisor resource lifetime under a
-stalled sink in `tests/test_progress_transport.py`, and reply ordering in
-`tests/test_adapter_restart.py`.
+The adapter wraps only its admission retry loop in
+`adapter_lifecycle.observe_progress`. Nested tools bypass that scope. The
+observer reports cancellation and transport failures while
+`adapter_signals.observe_signals` restores the caller's handlers on exit.
+`adapter.run` finalizes the summary before reproducing the compiler outcome. A
+fatal signal requires immediate metric emission before signal reproduction.
 
-`Heartbeat.observe()` returns the rendered progress line for the current
-observation. `ProgressWriter` owns writes and one-time notices for a single
-invocation. Its transition operation keeps notices behind an active write and
-drops pulses when the bounded queue is full. The adapter finalizes the summary
-once when observation ends, before reproducing the compiler outcome. Keep this
-writer lifecycle separate from admission and cache accounting. Interval
-selection prefers the first positive finite value from
-`BUILD_LIMITS_HEARTBEAT_SECS` and `RUSTC_HEARTBEAT_SECS`, then uses the
-45-second default. The accepted interval is clamped from 0.1 seconds to one day.
+`heartbeat.report_transition(beat, stage, detail)` clears stale queue positions
+on refusal and offers the rendered notice to `Invocation.writer`. This single
+`ProgressWriter` in `heartbeat_writer` serves progress and terminal errors for
+one invocation. A pending write drops new pulses but retains up to three
+one-time notices. Shutdown can still discard a pending notice. Keep the pure
+`adapter_progress` renderer independent of admission and cache accounting.
+
+`heartbeat_config` selects the first finite positive interval from
+`BUILD_LIMITS_HEARTBEAT_SECS` and `RUSTC_HEARTBEAT_SECS`, then falls back to 45
+seconds. It clamps the interval to 0.1 seconds through one day.
+`Heartbeat.take_due_line()` advances the next deadline only for a due pulse.
+`heartbeat.paced_sleep` wakes at these deadlines without retrying early.
+
+Exercise reply readiness in `tests/test_adapter_progress.py`, retry ordering in
+`tests/test_adapter_restart.py` and timing and phase invariants in
+`tests/test_adapter_progress_properties.py`. The scenario in
+`tests/features/compiler_progress.feature` compares a real adapter subprocess
+with a recorded standalone pulse.
+
+### Opt-in progress checks
+
+Set `BUILDLIMITS_PROGRESS_WRAPPER` to the absolute path of a matched
+`notdeadyet` and run `python -m pytest tests/test_progress_transport.py` to
+check standalone reporting and external ownership. The separate systemd case
+skips unless `BUILD_LIMITS_HOST_ACCEPTANCE=1` and a user manager is available.
+It starts a test supervisor to check token and lease lifetime under
+backpressure. Neither check contacts a deployed service.

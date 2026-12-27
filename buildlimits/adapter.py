@@ -5,6 +5,10 @@ Cargo calls rustc as ``<adapter> <compiler> <arguments...>`` and rustdoc as
 attributes and descriptors. Compiler streams remain unchanged; heartbeats use
 stderr. Nested tools reuse admission through ``/proc/self/cgroup`` membership;
 only the supervisor creates scopes and kills survivors before restart admission.
+The retry loop observes cancellation and progress for one logical invocation.
+Pulses and one-time notices share a stderr-only writer with terminal errors.
+These observations do not change compiler output or admission accounting.
+
 Run ``python -m buildlimits.adapter <compiler> <arguments...>`` for diagnosis.
 """
 
@@ -26,11 +30,11 @@ from buildlimits.adapter_invocation import AdmissionAttempt, Invocation, Progres
 from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
 from buildlimits.adapter_invocation import refusal as _refusal
+from buildlimits.adapter_lifecycle import observe_progress
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.adapter_replies import next_reply as _next_reply
 from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce as _reproduce
-from buildlimits.adapter_signals import observe_progress
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.compiler_resolution import prepare_request_environment
 from buildlimits.framing import DescriptorSendPressureError
@@ -132,11 +136,12 @@ def run(
     summary = AdapterMetrics(clock, heartbeat.phase_started, metrics)
 
     try:
-        with observe_progress(heartbeat, summary):
+        observe = functools.partial(report_transition, heartbeat)
+        with observe_progress(observe, summary.interrupted):
             attempt = AdmissionAttempt(heartbeat.clock() + unavailable, summary)
             request = functools.partial(_request_once, invocation, heartbeat, attempt)
             exit_ = _retry_request(request, heartbeat, attempt, retry)
-            report_transition(heartbeat, "finished")
+            observe("finished")
     finally:
         summary.finish()
     return _reproduce(exit_)

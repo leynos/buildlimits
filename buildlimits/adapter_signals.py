@@ -1,19 +1,18 @@
-"""Adapter interruption handlers with invocation-local metric observation."""
+"""Install and restore invocation-local compiler adapter signal handlers.
+
+The adapter lifecycle observes interruption before signal reproduction, while
+adapter.run reproduces the compiler exit after metric finalization. Progress
+and failure reporting live in adapter_lifecycle.observe_progress.
+"""
 
 import contextlib
 import os
 import signal
 import typing as typ
 
-from buildlimits.adapter_connection import AdapterError
-from buildlimits.heartbeat import report_transition
-from buildlimits.protocol import ProtocolError
-
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.adapter_metrics import AdapterMetrics
-    from buildlimits.heartbeat import Heartbeat
     from buildlimits.protocol import Exit
 
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -88,43 +87,3 @@ def _reproduce(exit_: Exit) -> int:
     if exit_.code is None:
         return 1
     return exit_.code
-
-
-@contextlib.contextmanager
-def observe_progress(
-    heartbeat: Heartbeat, summary: AdapterMetrics
-) -> cabc.Generator[None]:
-    """Report interruption or transport failure before finalizing metrics.
-
-    Yields
-    ------
-    None
-        The admission attempt with signal observation installed.
-
-    Raises
-    ------
-    AdapterError
-        If the supervisor cannot be reached or refuses the request.
-    OSError
-        If the transport fails.
-    ProtocolError
-        If transport or framing fails.
-    KeyboardInterrupt
-        If the interpreter interrupts the invocation.
-    """
-
-    def cancel() -> None:
-        """Record local cancellation without taking over signal delivery."""
-        summary.interrupted()
-        report_transition(heartbeat, "cancelled")
-
-    try:
-        with observe_signals(cancel):
-            yield
-    except KeyboardInterrupt:
-        summary.outcome = "interrupted"
-        report_transition(heartbeat, "cancelled")
-        raise
-    except AdapterError, OSError, ProtocolError:
-        report_transition(heartbeat, "failed")
-        raise

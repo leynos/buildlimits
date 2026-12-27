@@ -65,14 +65,14 @@ def test_elapsed_time_and_missing_observations(progress_events) -> None:
     now = 4.0
     beat = Heartbeat("x\n" * 200, 10.0, clock=lambda: now)
     now = 37.5
-    line = beat.tick()
+    line = beat.take_due_line()
     assert line and "ahead" not in line and "\n" not in line and len(line) < 200, (
         "bounded single line without a fabricated rank"
     )
-    assert beat.tick() is None, "no catch-up burst"
+    assert beat.take_due_line() is None, "no catch-up burst"
     beat.admitted()
     now += 10.0
-    assert beat.tick(), "active pulse due"
+    assert beat.take_due_line(), "active pulse due"
     assert [event.seconds for event in progress_events] == [33, 10], (
         "admission resets elapsed time"
     )
@@ -201,3 +201,43 @@ def test_immediate_refusals_keep_waiting_pulses(
     assert seconds[-1] == 1, "the last pulse includes the full second of backoff"
     assert stages.count(reason) >= 2, "record every repeated refusal"
     assert capsys.readouterr().err.count("retrying admission") == 1, "one notice"
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_due_pulse_is_independent_of_reply_readiness(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, ready: bool
+) -> None:
+    """A continuously readable supervisor cannot starve the waiting pulse."""
+    import socket
+
+    from buildlimits.adapter_replies import next_reply
+    from buildlimits.protocol import Queued, encode_reply
+
+    now = 0.0
+    writes = mock.Mock()
+    monkeypatch.setattr(os, "write", writes)
+    client, peer = socket.socketpair()
+    with client, peer, (tmp_path / "stderr").open("w") as stream:
+        writer = ProgressWriter(stream)
+        beat = Heartbeat("probe", 1.0, lambda: now, writer=writer)
+        now = 2.0
+        expected = Queued(3) if ready else None
+        if expected is not None:
+            peer.sendall(encode_reply(expected))
+        assert next_reply(client, beat) == expected, "ready reply is consumed"
+        assert writer.wait(5), "the due pulse was offered before returning"
+        writes.assert_called_once_with(
+            stream.fileno(), b"[build-limits] probe: waiting for a compile slot (2s)\n"
+        )
+
+
+@pytest.mark.parametrize("failure", [OSError, ValueError, RuntimeError, AttributeError])
+def test_unavailable_writer_reports_dropped_pulse(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: type[Exception]
+) -> None:
+    """A failed writer start cannot report an accepted pulse."""
+    monkeypatch.setattr(threading.Thread, "start", mock.Mock(side_effect=failure))
+    with (tmp_path / "stderr").open("w") as stream:
+        writer = ProgressWriter(stream)
+        assert not writer.report("pulse"), "the failed offer is visible to the caller"
+        assert writer.wait(0), "failed start leaves no unstarted thread to join"

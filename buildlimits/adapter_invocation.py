@@ -1,4 +1,10 @@
-"""Bounded admission retries share one invocation deadline and metric summary."""
+"""Share admission state between the adapter and its retry loop.
+
+Invocation supplies compiler inputs and the writer for adapter.run. Progress
+records one exchange, while AdmissionAttempt retains the deadline and metrics
+across exchanges. BusyError and RestartingError tell adapter_retry which
+refusals permit another attempt.
+"""
 
 import dataclasses
 import os

@@ -1,4 +1,9 @@
-"""One silent, identifier-free summary for a non-nested adapter invocation."""
+"""Measure a non-nested adapter invocation without recording identifiers.
+
+The adapter supplies the invocation clock and owns normal finalization.
+A fatal signal may bypass that path, so the lifecycle observer can request
+immediate emission before the adapter reproduces the signal.
+"""
 
 import contextlib
 import typing as typ
@@ -78,10 +83,11 @@ class AdapterMetrics:
         if self.admitted is None:
             self.admitted = timestamp
 
-    def interrupted(self) -> None:
+    def interrupted(self, source: typ.Literal["signal", "keyboard"] = "signal") -> None:
         """Emit before signal reproduction can terminate this process."""
         self.outcome = "interrupted"
-        self.finish()
+        if source == "signal":
+            self.finish()
 
     def exempted(self) -> None:
         """Emit an outcome-only summary for a query that skipped admission."""

@@ -249,12 +249,12 @@ def test_signal_summary_precedes_reproduction(
     )
 
 
-def test_heartbeat_output_is_unchanged(
+def test_metrics_leave_unsupplied_queue_position_out_of_heartbeat(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     metric_sink: RecordingSink,
 ) -> None:
-    """Metrics leave both waiting and compiling heartbeat lines unchanged."""
+    """Metrics preserve both pulses with queue position omitted when unsupplied."""
     client, server = _connected_adapter(monkeypatch)
     monkeypatch.setenv("BUILD_LIMITS_HEARTBEAT_SECS", "1")
     now = [0.0]
@@ -271,7 +271,7 @@ def test_heartbeat_output_is_unchanged(
             An admission followed by completion.
         """
         now[0] += 2.0
-        adapter._stderr(heartbeat.tick())
+        adapter._stderr(heartbeat.take_due_line())
         return next(replies)
 
     monkeypatch.setattr(adapter, "_next_reply", next_reply)
