@@ -239,34 +239,57 @@ def record_settlement(
     reset = ended - released
     completed = ended & released
     elapsed = max((now - previous[key] for key in completed), default=0.0)
-    _settle_event(ports, "settle_started", len(waiting.keys() - previous.keys()), 0.0)
+    current = len(waiting)
+    started = len(waiting.keys() - previous.keys())
     _settle_event(
-        ports,
-        "settle_restarted",
-        len(reset),
-        max((now - previous[key] for key in reset), default=0.0),
+        ports, current, _Transition("settle_started", started, 0.0, "selected")
     )
-    _settle_event(ports, "settle_released", len(completed), elapsed)
+    interrupted = max((now - previous[key] for key in reset), default=0.0)
+    reason = "failed" if decision is None else "unselected"
+    _settle_event(
+        ports, current, _Transition("settle_restarted", len(reset), interrupted, reason)
+    )
+    if decision is not None:
+        _settle_event(
+            ports,
+            current,
+            _Transition(
+                "settle_released", len(completed), elapsed, decision.release_reason
+            ),
+        )
     return elapsed
+
+
+class _Transition(typ.NamedTuple):
+    """One aggregate change shared by the settlement metric and journal."""
+
+    operation: str
+    count: int
+    elapsed: float
+    reason: str
 
 
 def _settle_event(
     ports: drain_ports.DrainCommandPorts,
-    operation: str,
-    count: int,
-    elapsed: float,
+    current: int,
+    change: _Transition,
 ) -> None:
     """Keep both sinks independent and quiet on unchanged readings."""
+    operation, count, elapsed, reason = change
     if count == 0:
         return
     with contextlib.suppress(Exception):
         ports.metrics.emit(
-            "server_drain_settle", **{operation: count}, settle_seconds=elapsed
+            "server_drain_settle",
+            **{operation: count},
+            settle_seconds=elapsed,
+            settling=current,
+            settle_reason=reason,
         )
     with contextlib.suppress(Exception):
         cache = ascii(ports.cache_name[:32])[1:-1]
         ports.journal.write(
             f"{operation} cache_name={cache} groups={count} "
-            f"elapsed_seconds={elapsed:.3f}",
+            f"elapsed_seconds={elapsed:.3f} settling={current} reason={reason}",
             priority=Priority.INFO,
         )
