@@ -22,6 +22,7 @@ presentation, retry and state would put one state machine in three modules
 with no caller boundary between them.
 """
 
+import contextlib
 import dataclasses as dc
 import typing as typ
 
@@ -213,6 +214,7 @@ def release_drained_tokens(
         )
     except CacheError as error:
         # An unknown load is not a low one, so it ends every settle period.
+        drain_metrics.record_settlement(ports, state.settling_since, now=now)
         state.settling_since = {}
         drain_metrics.record_load_state(
             ports.metrics,
@@ -230,13 +232,15 @@ def release_drained_tokens(
             ),
         )
         return []
-    return _apply_decision(state, decision, ports)
+    return _apply_decision(state, decision, ports, now=now)
 
 
 def _apply_decision(
     state: DrainState,
     decision: DrainDecision,
     ports: DrainCommandPorts,
+    *,
+    now: float,
 ) -> list[Effect]:
     """Apply a decision's release, metrics, journal and retention state.
 
@@ -256,6 +260,8 @@ def _apply_decision(
         The reading and the groups it selects.
     ports : DrainCommandPorts
         The narrow collaborators the command may use.
+    now : float
+        Monotonic instant of the reading.
 
     Returns
     -------
@@ -269,21 +275,14 @@ def _apply_decision(
         unknown=False,
     )
     _retire_query_state(state)
+    elapsed = drain_metrics.record_settlement(
+        ports, state.settling_since, now=now, decision=decision
+    )
     state.settling_since = decision.settling
     effects = ports.ledger.release_drained(decision.releases)
     released = sum(isinstance(effect, ReturnToken) for effect in effects)
     if released:
-        ports.metrics.emit(
-            "server_drain_released",
-            **gauge_fields(ports.ledger.counts()),
-            released=released,
-        )
-        _journal_release(
-            decision,
-            released,
-            journal=ports.journal,
-            cache_name=ports.cache_name,
-        )
+        _report_release(decision, released, ports, elapsed=elapsed)
         # Whatever stays held starts a fresh stale proof rather than
         # inheriting the age of a group this reading released.
         ports.drain_age.reset()
@@ -342,24 +341,35 @@ def _record_retention(
         # Routine on a busy host: a cancelled build leaves a compiler tree for
         # seconds. Past the stale limit the recovery machine warns, either by
         # opening for it or, when none can open, with its own once-only line.
-        journal.write(f"{FAULT_PREFIXES['live_work']}{fault}", priority=Priority.INFO)
+        with contextlib.suppress(Exception):
+            journal.write(
+                f"{FAULT_PREFIXES['live_work']}{fault}", priority=Priority.INFO
+            )
 
 
-def _journal_release(
+def _report_release(
     decision: DrainDecision,
     released: int,
+    ports: DrainCommandPorts,
     *,
-    journal: JournalPort,
-    cache_name: str,
+    elapsed: float,
 ) -> None:
-    """Record the attribution that returned the tokens, not a false proof."""
-    line = drain_guidance.release_line(
-        decision.reading,
-        owners=decision.owners,
-        released=released,
-        cache_name=cache_name,
-    )
-    journal.write(line, priority=Priority.NOTICE)
+    """Keep both observations independent of the pending token returns."""
+    with contextlib.suppress(Exception):
+        ports.metrics.emit(
+            "server_drain_released",
+            **gauge_fields(ports.ledger.counts()),
+            released=released,
+            settle_seconds=elapsed,
+        )
+    with contextlib.suppress(Exception):
+        line = drain_guidance.release_line(
+            decision.reading,
+            owners=decision.owners,
+            released=released,
+            cache_name=ports.cache_name,
+        )
+        ports.journal.write(line, priority=Priority.NOTICE)
 
 
 def _clear_drain_fault(state: DrainState) -> None:

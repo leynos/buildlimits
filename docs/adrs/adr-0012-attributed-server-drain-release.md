@@ -381,6 +381,16 @@ strict proof that no accepted request can start work, so a settle period would
 only delay `build-limits-recover` and the automatic transaction without adding
 evidence.
 
+The command compares consecutive selection sets through
+`drain_metrics.record_settlement`. Each changed operation produces one info
+line and a `server_drain_settle` event through the existing journal and metrics
+ports. The fixed increments `settle_started`, `settle_restarted` and
+`settle_released` count groups entering a wait, losing evidence or leaving a
+wait on release. Counting interrupted waits immediately avoids keeping group
+identities after a failed reading. `settle_seconds` is the longest wait in that
+batch, also recorded on `server_drain_released`. Unchanged readings add no
+records. The pure selection rule has no telemetry dependency.
+
 While held tokens are only settling, the drain command neither records a
 retention nor clears the standing fault. Recording one would install a
 live-work fault with a root count that may be zero, which is the starvation

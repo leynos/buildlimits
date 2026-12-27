@@ -1956,6 +1956,15 @@ five seconds, and it does not cover a running group that has no compile of its
 own for longer than that: there, attribution can still return the ended group's
 token early, as it could before.
 
+Look for the info lines `settle_started`, `settle_restarted` and
+`settle_released`. Each gives the cache name, number of groups and longest
+elapsed wait in seconds. A restart is counted when a reading fails or drops a
+group, even if the group never starts another wait. The `server_drain_settle`
+metric carries the matching group count under that operation name and the
+duration in `settle_seconds`. Sum the counts for each operation over the
+interval of interest. Unchanged polls emit nothing. `server_drain_released`
+also gives `settle_seconds`, zero for an immediate release without a prior wait.
+
 Elapsed time, idle CPU and a missing compiler process are never proof of
 completion. A visible count is not a proof of completion either: it retains
 enough tokens to cover the visible roots beyond what the cached groups still
