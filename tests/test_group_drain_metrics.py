@@ -237,7 +237,14 @@ def test_scope_adapter_uses_shimmed_cgroup_files(tmp_path: Path) -> None:
 def test_retry_and_cleanup_share_the_original_owner(
     supervisor: Supervisor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Retry once before grace, then release the original child at shutdown."""
+    """Retry once before grace, then release the original child at shutdown.
+
+    This exercises the public Groups retry and cleanup methods with the real
+    Scopes adapter. Only cgroups.terminate is replaced because it is the
+    final Linux signalling boundary. Recording the path there verifies that
+    retries retain the original registered scope and child ownership without
+    sending a signal to a host process.
+    """
     groups = supervisor.groups
     signals: list[Path] = []
     closed: list[str] = []
