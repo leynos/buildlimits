@@ -53,7 +53,6 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
     now = supervisor.clock()
     counts = admission.counts()
     recovery = supervisor.recovery.describe(now)
-    strays = _stray_kache_processes(supervisor)
     drain_action = drain_status.recovery_action(
         supervisor.server.drain,
         is_pending=supervisor.server.automatic_recovery_pending,
@@ -81,10 +80,7 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
         "device": str(supervisor.settings.device),
         "cache_mode": supervisor.settings.cache_mode,
         "caching": admission.cached,
-        # A fault, not a token holder: a stray cache process outside every
-        # admitted scope is reported and nothing else. Always present, so a
-        # reader can distinguish "no strays" from "not guarded".
-        "stray_kache_processes": strays,
+        **_stray_status(supervisor),
         # Recovery never takes a waiting request's place, so the queue is
         # reported exactly as admission holds it.
         "cache_recovery": recovery,
@@ -230,26 +226,31 @@ def _group_documents(supervisor: Supervisor, now: float) -> list[dict[str, objec
     return groups
 
 
-def _stray_kache_processes(supervisor: Supervisor) -> list[int]:
-    """Read the current stray cache processes, when this mode can have any.
+def _stray_status(supervisor: Supervisor) -> dict[str, list[int]]:
+    """Sample uncovered processes without changing token accounting.
 
-    Only an in-scope cache runs inside an admitted group, so only it can leave
-    a process behind there; every other mode reports an empty list without
-    touching ``/proc`` or the slice. The read is taken here rather than reused
-    from the last poll because status is an operator asking *now*.
+    A status request needs a fresh observation, independent of the last
+    poll. Only the kache observer owns the legacy field, which older
+    clients expect even when no observer is selected.
 
     Returns
     -------
-    list[int]
-        The uncovered kache process identifiers, empty when the mode is not
-        guarded or the guard found none.
+    dict[str, list[int]]
+        The legacy list and, for other observers, a neutral process list.
     """
     groups = supervisor.groups
-    if groups.guard is None:
-        return []
-    return list(
-        groups.guard.observe(groups.slice_dir, cache_guard.admitted_scopes(groups))
-    )
+    guard = groups.guard
+    fields: dict[str, list[int]] = {"stray_kache_processes": []}
+    if guard is not None:
+        key = (
+            "stray_kache_processes"
+            if guard.backend_name == "kache"
+            else "stray_cache_processes"
+        )
+        fields[key] = list(
+            guard.observe(groups.slice_dir, cache_guard.admitted_scopes(groups))
+        )
+    return fields
 
 
 def _descriptor_metrics(supervisor: Supervisor) -> dict[str, int | None]:

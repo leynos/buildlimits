@@ -15,11 +15,13 @@ class ContainmentObserver:
     """Observe uncovered processes without authorizing any token return.
 
     Both callbacks share the selected adapter's observation state. Only
-    refresh may update the journal baseline.
+    refresh may update the journal baseline. The optional backend name
+    identifies observations with a product-specific status contract.
     """
 
     observe: cabc.Callable[[Path | None, cabc.Iterable[Path]], tuple[int, ...]]
     refresh: cabc.Callable[[Path | None, cabc.Iterable[Path]], None]
+    backend_name: str | None = None
 
 
 def refresh_guard(groups: Groups) -> None:
