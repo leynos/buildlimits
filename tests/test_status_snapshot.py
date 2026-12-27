@@ -328,14 +328,18 @@ def test_generated_repeated_projections_do_not_share_mutable_containers(
                 admitted=0.0,
             ),
         ),
+        cache=dc.replace(_idle_snapshot().cache, strays=(1234,)),
         diagnostics=dc.replace(
             _idle_snapshot().diagnostics,
-            outcomes={"values": outcome_values},
-            retention={"rows": len(outcome_values)},
+            outcomes={"values": outcome_values, "nested": {"rows": [1]}},
+            retention={"rows": len(outcome_values), "nested": {"pids": [1234]}},
         ),
     )
     first = status_snapshot.project(sample)
     second = status_snapshot.project(sample)
+    assert _mutable_container_ids(first).isdisjoint(_mutable_container_ids(second)), (
+        "every nested mutable container belongs to one projection"
+    )
     first_queue = typ.cast("list[dict[str, object]]", first["queued"])
     first_groups = typ.cast("list[dict[str, object]]", first["groups"])
     first_descriptors = typ.cast("dict[str, int | None]", first["descriptors"])
@@ -358,7 +362,7 @@ def test_generated_repeated_projections_do_not_share_mutable_containers(
     assert second["descriptors"], "descriptor map is independent"
     assert second_recovery["phase"] == State().phase, "recovery mapping is rebuilt"
     assert second_outcomes["values"] == outcome_values, "outcomes are deep copied"
-    assert second_retention == {"rows": len(outcome_values)}, "retention is deep copied"
+    assert second_retention == sample.diagnostics.retention, "retention is deep copied"
 
 
 def test_fractional_visible_root_wait_uses_the_captured_instant() -> None:
@@ -372,3 +376,18 @@ def test_fractional_visible_root_wait_uses_the_captured_instant() -> None:
     assert document["roots_waited"] == pytest.approx(1.125), (
         "round root wait to milliseconds"
     )
+
+
+def _mutable_container_ids(value: object) -> set[int]:
+    """Collect every mutable container, including nested diagnostic payloads."""
+    match value:
+        case dict():
+            children = value.values()
+        case list():
+            children = value
+        case _:
+            return set()
+    identities = {id(value)}
+    for child in children:
+        identities.update(_mutable_container_ids(child))
+    return identities
