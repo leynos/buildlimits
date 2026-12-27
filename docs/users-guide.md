@@ -100,6 +100,7 @@ In `~/.config/systemd/user/`, create `buildlimits.slice` and
 `Description=` line naming the slice. In the same directory create
 `buildlimits-supervisor.service` with these contents.
 
+<!-- tested-example: buildlimits-local-service -->
 ```ini
 [Unit]
 Description=Buildlimits compile admission
@@ -125,6 +126,7 @@ WantedBy=default.target
 
 Reload the manager, inspect the effective unit and start the supervisor.
 
+<!-- tested-example: buildlimits-local-activate -->
 ```bash
 systemctl --user daemon-reload
 systemctl --user cat buildlimits-supervisor.service
@@ -136,6 +138,7 @@ Check for `healthy` set to true, `pool_backend` set to `local`, a null `device`
 and capacity 2. Only then point Cargo at the adapters in
 `~/.cargo/config.toml`, preserving any unrelated settings.
 
+<!-- tested-example: buildlimits-local-cargo -->
 ```toml
 [build]
 rustc-wrapper = "build-limits-rustc"
@@ -151,6 +154,7 @@ machine is busy, and runs as soon as one is free.
 
 For two concurrent compiler groups on a standalone host, use this file.
 
+<!-- tested-example: buildlimits-local-pool -->
 ```toml
 pool_backend = "local"
 slots = 2
@@ -2386,6 +2390,7 @@ state is written at info (6).
 | `health_changed`        | `health` = `unhealthy`                                                                                  | warning  | Admission is blocked by an unhealthy state.                                       |
 | `cache_reachability`    | `reachable` = `0`                                                                                       | warning  | The cache became unreachable and builds compile directly.                         |
 | `pool_failure`          | always                                                                                                  | warning  | The token pool failed to read, return or poll a token.                            |
+| `observation_failure`   | always                                                                                                  | warning  | An observation raised an exception. Control effects continue.                     |
 | `internal_error`        | always                                                                                                  | err      | The control loop failed and the supervisor is draining.                           |
 | `oom_rank_failure`      | `oom_rank_refusals` is 1 or a multiple of 100                                                           | warning  | A compile ran with its inherited `oom_score_adj` because the ranking was refused. |
 | `accept_pressure`       | `accept_state` = `paused`                                                                               | warning  | The listener paused for descriptor pressure.                                      |

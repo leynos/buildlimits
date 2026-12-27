@@ -222,9 +222,12 @@ class Supervisor:
                 "manual", self.clock()
             )
         self.requests.descriptors.configure(slots=self.settings.slots)
+        backend = self.settings.pool_backend
+        if backend == "guildmaster":
+            backend = f"{backend} ({self.settings.device})"
         log(
             f"admitting up to {self.settings.slots} compiler group(s) from "
-            f"{self.settings.pool_backend}; cache mode {self.settings.cache_mode}"
+            f"{backend}; cache mode {self.settings.cache_mode}"
         )
         notify_ready()
         self._metric("supervisor_started", health="healthy")
@@ -307,7 +310,10 @@ class Supervisor:
         """Cancel failed requesters before dispatching newly available grants."""
         self._failed_replies()
         if self.pool is not None:
-            supervisor_polling.pool_events(self, self.pool.events())
+            delivery = supervisor_polling.PoolDelivery(
+                self.admission, self.server, self._apply, self._metric, self._unhealthy
+            )
+            supervisor_polling.pool_events(delivery, self.pool.events())
 
     def _watch_signals(self) -> None:
         """Wake the event loop on SIGCHLD through a self-pipe."""
@@ -320,8 +326,7 @@ class Supervisor:
         """Delegate scope placement to its focused workflow module."""
         supervisor_placement.launch(self, request_id, group_id, cached=cached)
 
-    # The stop API is bound rather than defined, so the policy it shares lives
-    # in ``supervisor_shutdown`` beside its sibling ``supervisor_polling``.
+    # Bind the stop API here to keep its policy in supervisor_shutdown.
     request_stop = supervisor_shutdown.request_stop
     request_graceful_stop = supervisor_shutdown.request_graceful_stop
     stop = supervisor_shutdown.stop

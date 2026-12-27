@@ -2,6 +2,7 @@
 
 import functools
 import json
+import os
 import socket
 import typing as typ
 from pathlib import Path
@@ -338,3 +339,17 @@ def test_readiness_uses_the_admission_queue_not_request_metadata() -> None:
     assert isinstance(admission, dict), "admission readiness is structured"
     assert admission["queued"] == 1, "the authoritative queue has one waiter"
     assert document["queued"] == [], "missing request metadata is not invented"
+
+
+def test_shared_status_names_the_configured_device(tmp_path: Path) -> None:
+    """The shared pool reports the configured ceiling and its actual device."""
+    device = tmp_path / "pool"
+    os.mkfifo(device)
+    supervisor = Supervisor(
+        SupervisorConfig(pool_backend="guildmaster", device=device), clock=lambda: 0.0
+    )
+    with supervisor.selector:
+        document = status.describe(supervisor)
+    assert document["device"] == str(device), "operators need the exact shared path"
+    assert document["pool_scope"] == "shared", "other supervisors can compete"
+    assert document["capacity_source"] == "configured", "the device owns capacity"

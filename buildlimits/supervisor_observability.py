@@ -8,7 +8,6 @@ writes the last interval before shutdown --- so a reader can see where records
 come from.
 """
 
-import contextlib
 import dataclasses as dc
 import typing as typ
 
@@ -100,7 +99,7 @@ def sample(supervisor: Supervisor, now: float) -> None:
     fault in the drain loop, so a persistent telemetry fault could otherwise
     affect admission.
     """
-    with contextlib.suppress(Exception):
+    with supervisor.requests.observe("gauge_sample"):
         supervisor.gauges.sample(now)
 
 
@@ -120,7 +119,9 @@ def publish_due(supervisor: Supervisor, now: float) -> Publication:
         What the attempt achieved; an escaping fault reports
         :attr:`~buildlimits.metrics_pressure.Publication.SUPPRESSED`.
     """
-    return _publish(lambda: supervisor.gauges.publish(now))
+    return _publish(
+        supervisor, "periodic_gauges", lambda: supervisor.gauges.publish(now)
+    )
 
 
 def publish_final(supervisor: Supervisor) -> Publication:
@@ -144,47 +145,59 @@ def publish_final(supervisor: Supervisor) -> Publication:
     The interval is sampled at this instant first, because a record may only
     close on a reading taken at its endpoint.
     """
-    return _publish(lambda: _final_record(supervisor))
+
+    def close_interval() -> Publication:
+        """Sample the endpoint before publishing.
+
+        Returns
+        -------
+        Publication
+            The forced publication outcome.
+        """
+        now = supervisor.clock()
+        supervisor.gauges.sample(now)
+        return supervisor.gauges.publish(now, force=True)
+
+    return _publish(supervisor, "final_gauges", close_interval)
 
 
-def _final_record(supervisor: Supervisor) -> Publication:
-    """Sample and publish inside the final telemetry exception boundary.
-
-    Returns
-    -------
-    Publication
-        The gauge transport's result when sampling and publication succeed.
-    """
-    now = supervisor.clock()
-    sample(supervisor, now)
-    return supervisor.gauges.publish(now, force=True)
-
-
-def _publish(publish: cabc.Callable[[], Publication]) -> Publication:
-    """Run one publication attempt behind the telemetry exception boundary.
-
-    Parameters
-    ----------
-    publish : Callable[[], Publication]
-        Attempt bound to the instant the caller read.
-
-    Returns
-    -------
-    Publication
-        The attempt's outcome, or ``SUPPRESSED`` when it raised.
-    """
-    with contextlib.suppress(Exception):
-        return publish()
-    return Publication.SUPPRESSED
-
-
-def before_effects(supervisor: Supervisor) -> None:
+def before_effects(supervisor: Supervisor) -> Publication:
     """Observe committed transitions without interrupting their ownership effects.
 
     Admission already changed its ledger. Even when the clock fails, effects
     such as returning a delivered grant must still run.
+
+    Returns
+    -------
+    Publication
+        The attempted publication or SUPPRESSED on observation failure.
     """
-    with contextlib.suppress(Exception):
+
+    def observe_transition() -> Publication:
+        """Sample the committed transition before any blocking effect.
+
+        Returns
+        -------
+        Publication
+            The periodic publication outcome.
+        """
         now = supervisor.clock()
         sample(supervisor, now)
-        publish_due(supervisor, now)
+        return publish_due(supervisor, now)
+
+    return _publish(supervisor, "before_effects", observe_transition)
+
+
+def _publish(
+    supervisor: Supervisor, operation: str, attempt: cabc.Callable[[], Publication]
+) -> Publication:
+    """Preserve the publication outcome across the shared diagnostic boundary.
+
+    Returns
+    -------
+    Publication
+        SUPPRESSED when an observation raised, otherwise the publisher result.
+    """
+    with supervisor.requests.observe(operation):
+        return attempt()
+    return Publication.SUPPRESSED

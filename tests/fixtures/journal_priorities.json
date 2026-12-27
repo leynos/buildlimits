@@ -10,6 +10,7 @@
   {"event": "drain_progress", "fields": {"drain_operation": "drain_probe", "drain_state": "recovered"}, "priority": "notice"},
   {"event": "health_changed", "fields": {"health": "unhealthy"}, "priority": "warning"},
   {"event": "cache_reachability", "fields": {"reachable": false}, "priority": "warning"},
+  {"event": "observation_failure", "fields": {"operation": "before_effects"}, "priority": "warning"},
   {"event": "pool_failure", "fields": {"operation": "read"}, "priority": "warning"},
   {"event": "oom_rank_failure", "fields": {"oom_rank_reason": "denied", "oom_rank_refusals": 1}, "priority": "warning"},
   {"event": "oom_rank_failure", "fields": {"oom_rank_reason": "denied", "oom_rank_refusals": 2}, "priority": "info"},
