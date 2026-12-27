@@ -37,6 +37,7 @@ covers the largest caller soft limit. See the
 Install the distribution with `uv` and preview the files for a two-slot local
 pool:
 
+<!-- tested-example: buildlimits-standalone-preview -->
 ```bash
 uv tool install --python 3.14 git+https://github.com/leynos/buildlimits
 build-limits-setup --render --slots 2
@@ -45,6 +46,7 @@ build-limits-setup --render --slots 2
 Review every preview section, including the absolute paths and ownership. If
 the preview matches the account's systemd user manager, apply it:
 
+<!-- tested-example: buildlimits-standalone-apply -->
 ```bash
 build-limits-setup --apply --slots 2
 systemctl --user daemon-reload

@@ -34,18 +34,19 @@ arguments and rustdoc invocations stay on their normal paths. The
 [query admission RFC](rfcs/rfc-0003-toolchain-query-admission-exemption.md)
 records the exact grammar and its evidence.
 
-| Command                          | Role                                                     |
-| -------------------------------- | -------------------------------------------------------- |
-| `build-limits-rustc`             | `RUSTC_WRAPPER`: runs one compiler under admission       |
-| `build-limits-rustdoc`           | `RUSTDOC`: runs the toolchain's rustdoc under admission  |
-| `build-limits-supervisor`        | The per-user admission supervisor, run as a user service |
-| `build-limits-status`            | Prints capacity, held tokens, the queue and groups       |
-| `build-limits-recover`           | Runs or inspects a managed-cache recovery transaction    |
-| `build-limits-metrics`           | Summarizes bounded compile-admission journal metrics     |
-| `build-limits-cache-replay`      | Reads the local outcome history for H2 and H3 evidence   |
-| `build-limits-outcome-archive`   | Archives or retains closed outcome history under policy  |
-| `build-limits-predict-dataset`   | Snapshots recorded outcomes for offline prediction       |
-| `build-limits-predict-benchmark` | Compares cache-hit predictors over a snapshot            |
+| Command                          | Role                                                       |
+| -------------------------------- | ---------------------------------------------------------- |
+| `build-limits-rustc`             | `RUSTC_WRAPPER`: runs one compiler under admission         |
+| `build-limits-rustdoc`           | `RUSTDOC`: runs the toolchain's rustdoc under admission    |
+| `build-limits-setup`             | Preview or install standalone user units and configuration |
+| `build-limits-supervisor`        | The per-user admission supervisor, run as a user service   |
+| `build-limits-status`            | Prints capacity, held tokens, the queue and groups         |
+| `build-limits-recover`           | Runs or inspects a managed-cache recovery transaction      |
+| `build-limits-metrics`           | Summarizes bounded compile-admission journal metrics       |
+| `build-limits-cache-replay`      | Reads the local outcome history for H2 and H3 evidence     |
+| `build-limits-outcome-archive`   | Archives or retains closed outcome history under policy    |
+| `build-limits-predict-dataset`   | Snapshots recorded outcomes for offline prediction         |
+| `build-limits-predict-benchmark` | Compares cache-hit predictors over a snapshot              |
 
 _Table 1: Installed commands._
 
