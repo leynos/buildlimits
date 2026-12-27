@@ -33,7 +33,8 @@ These are unchanged:
   `build-limits-predict-benchmark`. The six scripts the dev-env-rocky copy
   provided, and the systemd units and Cargo `rustc-wrapper` and `rustdoc`
   settings that name them, keep working; the replay, archive and prediction
-  commands are additions.
+  commands are additions. The new `build-limits-setup` command installs
+  standalone user units.
 - The `~/.config/buildlimits/supervisor.toml` file and its keys, and the
   `BUILD_LIMITS_*` environment variables, as listed under
   [Configuration](users-guide.md#configuration) in the user's guide.

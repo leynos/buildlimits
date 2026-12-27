@@ -368,6 +368,12 @@ def test_cache_contract_and_policy(home: Path) -> None:
         "buildlimits-compilers.slice buildlimits-sccache.service"
     ], "start managed cache and compiler slice"
     service_block = supervisor["Service"]
+    command = shlex.split(service_block["ExecStart"][0].replace("%%", "%"))
+    files = importlib.metadata.files("buildlimits") or ()
+    (recorded,) = (f for f in files if f.name == "build-limits-supervisor")
+    assert Path(command[0]) == Path(recorded.locate()).resolve(), (
+        "use the recorded supervisor"
+    )
     assert service_block["KillMode"] == ["mixed"], "protect placement helpers"
     assert service_block["TimeoutStopSec"] == ["infinity"], "allow graceful drain"
     assert (

@@ -1,6 +1,5 @@
 """The user's guide's tested examples must name what the code reads."""
 
-import configparser
 import datetime as dt
 import tomllib
 from pathlib import Path
@@ -316,14 +315,11 @@ def test_the_recovery_status_example_names_the_attribution_evidence() -> None:
 
 def test_local_pool_quick_start_uses_the_installed_commands() -> None:
     """Parse the standalone examples as the manager, Cargo and supervisor do."""
-    unit = configparser.ConfigParser(interpolation=None)
-    unit.read_string(_marked_example("buildlimits-local-service", "ini"))
-    command = unit["Service"]["ExecStart"].split()
-    assert Path(command[0]).name == "build-limits-supervisor", "installed entry point"
-    assert command[1:] == ["--config", "%h/.config/buildlimits/supervisor.toml"], (
-        "the unit loads the operator's configuration"
-    )
     actions = _marked_example("buildlimits-local-activate", "bash").splitlines()
+    preview = actions.index("build-limits-setup --render --slots 2")
+    install = actions.index("build-limits-setup --apply --slots 2")
+    reload_units = actions.index("systemctl --user daemon-reload")
+    assert preview < install < reload_units, "preview, install, then reload user units"
     assert "systemctl --user enable --now buildlimits-supervisor.service" in actions, (
         "activate the installed unit"
     )
