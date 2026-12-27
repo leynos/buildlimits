@@ -1,6 +1,6 @@
 """Check existing user-unit ownership before standalone publication.
 
-setup_install supplies manager search paths and selected package assets.
+setup_host supplies manager search paths and selected package assets.
 These checks only inspect fragments and drop-ins. Missing paths are allowed,
 while competing or unreadable resources block installation before writes.
 """
