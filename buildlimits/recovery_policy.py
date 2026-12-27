@@ -2,9 +2,10 @@
 
 Recovery transitions are replayable values so host effects stay in
 :mod:`buildlimits.cache_recovery`. Each poll passes an immutable
-:class:`State`, a typed :class:`Result`, and the admission and starvation
-readings to :func:`plan_tick`, which selects at most one operation. The
-:func:`complete` transition consumes feedback after that operation. The policy
+:class:`State`, a starvation reading with admission gauges, and root visibility
+to :func:`plan_tick`, which selects at most one operation. After the driver
+executes that operation, :func:`complete` consumes the plan, typed
+:class:`Result` and observation time. The policy
 reuses :mod:`buildlimits.recovery_starvation` and
 :mod:`buildlimits.recovery_roots`. The focused replay and invariant tests live
 in :mod:`tests.test_recovery_policy`.
