@@ -104,6 +104,9 @@
   `RUST_CLEANUP_LEASE_FDS`.
 - [ADR 028: recovery decisions](adrs/adr-0028-recovery-policy.md)
   defines transaction ownership, feedback and restart reconciliation.
+- [ADR 029: typed status snapshot boundary](adrs/adr-0029-typed-status-snapshot-boundary.md)
+  keeps host sampling and recovery decisions separate from JSON status
+  presentation.
 
 ## Conventions
 
