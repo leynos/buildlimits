@@ -5,7 +5,7 @@ import json
 import typing as typ
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from buildlimits import status_render, status_snapshot
@@ -216,11 +216,8 @@ def projection_timings(draw: st.DrawFn) -> ProjectionTiming:
     )
 
 
-@given(timing=projection_timings())
-def test_generated_durations_are_nonnegative_and_none_preserving(
-    timing: ProjectionTiming,
-) -> None:
-    """Projected durations clamp elapsed values and keep unknown starts null."""
+def _timed_snapshot(timing: ProjectionTiming) -> status_snapshot.Snapshot:
+    """Capture queue and compiler start times against the generated clock."""
     recovery = RecoverySnapshot(
         timing.now,
         State(
@@ -229,7 +226,7 @@ def test_generated_durations_are_nonnegative_and_none_preserving(
         ),
         Outlook(automatic=True, opens_in=timing.opens_in, pending=True),
     )
-    sample = dc.replace(
+    return dc.replace(
         _idle_snapshot(),
         recovery=recovery,
         queued=(
@@ -255,6 +252,16 @@ def test_generated_durations_are_nonnegative_and_none_preserving(
             ),
         ),
     )
+
+
+@given(timing=projection_timings())
+@example(timing=ProjectionTiming(1.0, 0.15, 0.15, 0.0005, 0.0005, None))
+def test_generated_durations_are_nonnegative_and_none_preserving(
+    timing: ProjectionTiming,
+) -> None:
+    """Projected durations clamp elapsed values and keep unknown starts null."""
+    sample = _timed_snapshot(timing)
+    recovery = sample.recovery
     document = status_snapshot.project(sample)
     recovery_document = typ.cast("dict[str, object]", document["cache_recovery"])
     queued_document = typ.cast("list[dict[str, object]]", document["queued"])[0]
@@ -267,15 +274,25 @@ def test_generated_durations_are_nonnegative_and_none_preserving(
     wait = typ.cast("float", queued_document["waiting_seconds"])
     running = group_document["running_seconds"]
     opening = typ.cast("float | None", recovery_document["opens_in"])
-    assert retry == round(max(0.0, timing.next_delta), 3) and retry >= 0, "retry clamp"
-    assert cooling == round(max(0.0, timing.cooling_delta), 3) and cooling >= 0, (
+    # Elapsed times round from the captured timestamps, which may have lost
+    # precision when the original durations were added to the clock.
+    deadline = recovery.state.next_action
+    cooldown = recovery.state.cooling
+    arrived = sample.queued[0].arrived
+    admitted = sample.groups[0].admitted
+    assert retry == round(max(0.0, deadline - timing.now), 3) and retry >= 0, (
+        "retry clamp"
+    )
+    assert cooling == round(max(0.0, cooldown - timing.now), 3) and cooling >= 0, (
         "cooldown"
     )
-    assert wait == round(timing.waiting, 1) and wait >= 0, "queue duration precision"
+    assert wait == round(timing.now - arrived, 1) and wait >= 0, (
+        "queue duration precision"
+    )
     assert (
         running is None
-        if timing.admitted is None
-        else running == round(timing.admitted, 1)
+        if admitted is None
+        else running == round(timing.now - admitted, 1)
     ), "unknown group start remains null"
     assert (
         opening is None
