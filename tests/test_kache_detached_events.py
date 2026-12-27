@@ -251,7 +251,9 @@ def test_an_emptied_kache_group_emits_no_server_drain_release(
 
     admission.submit(1, cacheable=True)
     [launch] = [
-        effect for effect in admission.token_arrived(b"+") if isinstance(effect, Launch)
+        effect
+        for effect in admission.token_arrived(b"+", cache_permitted=True)
+        if isinstance(effect, Launch)
     ]
     admission.leader_exited(launch.group_id, Exit(signal=15))
     returned = [

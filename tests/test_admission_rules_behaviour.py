@@ -62,7 +62,11 @@ def _two(world: World) -> None:
 def _token(world: World) -> None:
     """Supply one token from the pool."""
     world.next_token += 1
-    world.effects.extend(world.admission.token_arrived(bytes([64 + world.next_token])))
+    world.effects.extend(
+        world.admission.token_arrived(
+            bytes([64 + world.next_token]), cache_permitted=True
+        )
+    )
 
 
 @when("the second build is cancelled")

@@ -1,4 +1,10 @@
-"""The application contract for selector-driven capacity grants."""
+"""Token-pool port used by the supervisor admission path.
+
+Token carries an opaque grant identity, PoolFailure a terminal error, and
+PoolEvent is their union. PoolPort owns asynchronous request, wake and return
+operations. The supervisor uses this contract for LocalPool and TokenPool,
+so admission decisions depend only on observed grants and permission values.
+"""
 
 import dataclasses as dc
 import typing as typ

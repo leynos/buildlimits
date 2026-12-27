@@ -48,7 +48,9 @@ def test_a_blocked_placement_cannot_extend_the_queue_integral() -> None:
         supervisor.requests.pending[1] = crate_pending(1)
         supervisor._apply(supervisor.admission.submit(1, cacheable=False))
         scenario.clock.time = 10.0
-        supervisor._apply(supervisor.admission.token_arrived(b"a"))
+        supervisor._apply(
+            supervisor.admission.token_arrived(b"a", cache_permitted=True)
+        )
         supervisor_observability.publish_final(supervisor)
 
     gauges = [

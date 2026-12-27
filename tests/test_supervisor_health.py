@@ -19,7 +19,7 @@ def test_health_failure_preserves_successful_draining_result(
 ) -> None:
     """A successful leader stays completed when health fails during draining."""
     observed_supervisor.admission.submit(1)
-    observed_supervisor.admission.token_arrived(b"a")
+    observed_supervisor.admission.token_arrived(b"a", cache_permitted=True)
     entry = crate_pending(1, "g1", admitted=1.0)
     observed_supervisor.requests.pending[1] = entry
     observed_supervisor._apply(
@@ -54,7 +54,7 @@ def test_health_failure_marks_only_uncancelled_active_requests(
     """Queued and running requests retain their first cancellation cause."""
     observed_supervisor.admission.submit(1)
     if running:
-        observed_supervisor.admission.token_arrived(b"a")
+        observed_supervisor.admission.token_arrived(b"a", cache_permitted=True)
     entry = crate_pending(1, "g1", admitted=1.0) if running else crate_pending(1)
     entry.cancellation = cause
     observed_supervisor.requests.pending[1] = entry

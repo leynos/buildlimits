@@ -74,7 +74,9 @@ def test_admission_reply_failure_abandons_before_release(
                 return running
 
             monkeypatch.setattr(Groups, "place", place)
-            supervisor._apply(supervisor.admission.token_arrived(b"a"))
+            supervisor._apply(
+                supervisor.admission.token_arrived(b"a", cache_permitted=True)
+            )
             assert not child.released, (
                 "an acknowledgement failure cannot run the compiler"
             )

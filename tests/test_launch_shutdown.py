@@ -7,7 +7,7 @@ def test_failed_final_launch_allows_unhealthy_shutdown() -> None:
     """A safely abandoned child returns its token and permits drained shutdown."""
     admission = Admission()
     admission.submit(1)
-    admission.token_arrived(b"a")
+    admission.token_arrived(b"a", cache_permitted=True)
     admission.health_failed()
     effects = admission.launch_failed("g1")
     assert effects == [ReturnToken(b"a"), Refuse(1, "launch-failed"), Shutdown()], (

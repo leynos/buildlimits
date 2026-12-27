@@ -139,7 +139,7 @@ def test_a_clean_exit_leaves_composition_decisions_to_server_accounting() -> Non
     """The permission changes composition only; a clean cached exit still returns."""
     admission = Admission(cached=True)
     admission.submit(1, cacheable=True)
-    admission.token_arrived(b"+")
+    admission.token_arrived(b"+", cache_permitted=True)
     admission.leader_exited("g1", Exit(code=0))
 
     effects = admission.group_emptied("g1")
