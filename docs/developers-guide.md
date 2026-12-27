@@ -3045,19 +3045,22 @@ checks. The runtime graph follows static imports, re-exports and nested package
 initializers. It excludes the already loaded package root from implicit edges.
 Module-level typing imports identify `TYPE_CHECKING` guards, including aliases.
 When a parameter or local binding shadows a guard, the scanner retains that
-scope's imports. The graph flags direct calls to `read_text`, `read_bytes`,
-`write_text`, `write_bytes` and `iterdir` on an imported `pathlib.Path`
-constructor result. Lexical transformations and like-named decoder methods
-remain valid. This representative check cannot follow arbitrary values, prove
-purity or see dynamic imports. Keep these graph helpers confined to
-architectural tests.
+scope's imports. A nested function's bindings do not affect its enclosing
+scope. The graph flags direct calls to `read_text`, `read_bytes`, `write_text`,
+`write_bytes` and `iterdir` on an imported `pathlib.Path` constructor result.
+Lexical transformations and like-named decoder methods remain valid. This
+representative check cannot follow arbitrary values, prove purity or see
+dynamic imports. Keep these graph helpers confined to architectural tests.
 
 Check each import into composition, including the first crossing on a path
 through a re-export. Four existing callers of `supervisor_outcome_setup` share
 outcome values and shell wiring. Each caller has a fixed set of imports and
 permitted attributes. Passing the module itself or calling the shell's
 re-exported builders locally falls outside that set. Remove entries as callers
-move to contracts. No other composition dependency is permitted from outside.
+move to contracts. Only composition currently imports `supervisor_outcomes`
+because it re-exports `build_shell` and `start_labels`. Check imports into that
+facade as selector edges while applying the application rules to its own
+dependencies.
 
 Pair every new policy with a replay test using fixed observations and varying
 host conditions. Check the resulting decisions and effects.

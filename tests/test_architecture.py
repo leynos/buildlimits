@@ -77,10 +77,13 @@ def _selection_edges(
     graph: dict[str, set[str]], composition: set[str]
 ) -> set[tuple[str, str]]:
     """Find every crossing into composition, including the first hop of a re-export."""
+    # The outcome shell re-exports the builder and label startup. Its own
+    # outgoing dependencies still obey the application rules.
+    selectors = composition | {"buildlimits.supervisor_outcomes"}
     return {
         (source, target)
         for source in graph.keys() - composition
-        for target in graph[source] & composition
+        for target in graph[source] & selectors
     }
 
 
@@ -159,6 +162,16 @@ def test_runtime_dependencies_point_inward() -> None:
         ("from .helper import read", {"buildlimits.device"}),
         ("from . import read", {"buildlimits.device"}),
         ("from pathlib import PurePath", set()),
+        (
+            (
+                "from typing import TYPE_CHECKING as TC\n"
+                "def outer():\n"
+                "    if TC: from buildlimits import device\n"
+                "    def inner(TC):\n"
+                "        if TC: import os\n"
+            ),
+            {"os"},
+        ),
         (
             "class Decoder:\n    def read_text(self): return 'a'\nDecoder().read_text()",
             set(),
@@ -309,4 +322,28 @@ def test_assigning_the_setup_module_is_not_an_authorized_use(tmp_path: Path) -> 
     )
     assert "<bare module>" in exception_uses(source, "supervisor_outcome_setup"), (
         "a bare module reference can expose construction through an alias"
+    )
+
+
+def test_reexported_shell_builder_is_restricted_to_composition(tmp_path: Path) -> None:
+    """The application cannot construct a shell through its public facade."""
+    package = tmp_path / "buildlimits"
+    package.mkdir()
+    (package / "supervisor_outcomes.py").write_text(
+        "from buildlimits.supervisor_outcome_setup import build_shell", encoding="utf-8"
+    )
+    (package / "client.py").write_text(
+        "from buildlimits.supervisor_outcomes import build_shell as make\nmake()",
+        encoding="utf-8",
+    )
+    (package / "supervisor.py").write_text(
+        "from buildlimits import supervisor_outcomes\nsupervisor_outcomes.build_shell()",
+        encoding="utf-8",
+    )
+    crossings = _selection_edges(_graph(package), {"buildlimits.supervisor"})
+    assert ("buildlimits.client", "buildlimits.supervisor_outcomes") in crossings, (
+        "a named re-export retains its composition restriction"
+    )
+    assert not any(source == "buildlimits.supervisor" for source, _ in crossings), (
+        "the composition root can still build the shell"
     )

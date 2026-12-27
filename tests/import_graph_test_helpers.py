@@ -233,6 +233,24 @@ def _parents(names: set[str]) -> set[str]:
     return parents
 
 
+def _scope_nodes(scope: ast.AST) -> cabc.Iterator[ast.AST]:
+    """Visit bindings in one scope without entering nested scopes.
+
+    Yields
+    ------
+    ast.AST
+        A nested definition binds its name here, but owns its own parameters.
+    """
+    pending = list(ast.iter_child_nodes(scope))
+    while pending:
+        child = pending.pop()
+        yield child
+        if not isinstance(
+            child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda
+        ):
+            pending.extend(ast.iter_child_nodes(child))
+
+
 def _unshadowed(node: ast.AST, guards: set[str]) -> set[str]:
     """Conservatively retain only unshadowed typing names within this scope.
 
@@ -242,9 +260,15 @@ def _unshadowed(node: ast.AST, guards: set[str]) -> set[str]:
         Guards whose root is neither a local parameter nor a stored name.
     """
     bindings = set()
-    for child in ast.walk(node):
+    for child in _scope_nodes(node):
         match child:
-            case ast.arg(arg=name) | ast.Name(id=name, ctx=ast.Store()):
+            case (
+                ast.FunctionDef(name=name)
+                | ast.AsyncFunctionDef(name=name)
+                | ast.ClassDef(name=name)
+                | ast.arg(arg=name)
+                | ast.Name(id=name, ctx=ast.Store())
+            ):
                 bindings.add(name)
             case ast.alias(name=name, asname=alias):
                 bindings.add(alias or name.partition(".")[0])
