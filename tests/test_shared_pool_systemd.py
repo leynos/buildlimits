@@ -11,7 +11,8 @@ from systemd_harness import Harness, systemd_user_marks, wait_for
 pytestmark = systemd_user_marks("needs two independent supervisor units")
 
 
-def test_shared_reclamation() -> None:
+@pytest.mark.parametrize("legacy_owner", [False, True], ids=["explicit", "upgrade"])
+def test_shared_reclamation(*, legacy_owner: bool) -> None:
     """A second independent supervisor waits until the first loses its handle."""
     path = os.environ.get("BUILD_LIMITS_DEDICATED_GUILD")
     if not path:
@@ -28,7 +29,9 @@ def test_shared_reclamation() -> None:
         second = stack.enter_context(contextlib.closing(Harness(1)))
         for harness in (first, second):
             harness.pool = device
-            write_config(harness)
+            # A rolling upgrade must preserve one machine-wide budget even
+            # while the older configuration lacks a backend selector.
+            write_config(harness, is_legacy=legacy_owner and harness is first)
             harness.start()
         with first.compile("sleep 20") as owner:
             assert wait_for(lambda: first.status()["held"] == 1), (

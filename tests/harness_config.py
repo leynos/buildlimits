@@ -40,7 +40,7 @@ class KacheSettings:
     serving: bool = True
 
 
-def write_config(harness: Harness) -> None:
+def write_config(harness: Harness, *, is_legacy: bool = False) -> None:
     """Write owned launcher and supervisor configuration fixtures.
 
     Only the selected backend's keys are written. A key belonging to another
@@ -51,9 +51,10 @@ def write_config(harness: Harness) -> None:
     ----------
     harness : Harness
         Fixture owner whose runtime, compiler pool and unique units are used.
+    is_legacy : bool
+        Omit the backend selector as in existing managed deployments.
     """
     settings: dict[str, object] = {
-        "pool_backend": harness.pool_backend,
         "slots": harness.slots,
         "socket_path": str(harness.runtime / "supervisor.sock"),
         "lock_path": str(harness.runtime / "supervisor.lock"),
@@ -69,6 +70,8 @@ def write_config(harness: Harness) -> None:
         "recovery_marker": str(harness.runtime / "cache-recovery"),
         "cache_outcomes": harness.cache_outcomes,
     }
+    if not is_legacy:
+        settings["pool_backend"] = harness.pool_backend
     if harness.pool_backend == "guildmaster":
         settings["device"] = str(harness.pool)
     if harness.compiler_oom_score_adj is not None:
