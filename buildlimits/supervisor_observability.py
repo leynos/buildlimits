@@ -83,7 +83,7 @@ def configure(supervisor: Supervisor) -> ObservationPorts:
     return ObservationPorts(pressure=pressure, gauges=gauges)
 
 
-def sample(supervisor: Supervisor, now: float) -> None:
+def sample(supervisor: Supervisor, now: float) -> bool:
     """Fold the current supervisor sample into the open interval.
 
     Parameters
@@ -93,6 +93,12 @@ def sample(supervisor: Supervisor, now: float) -> None:
     now : float
         Monotonic seconds shared with the periodic service polls.
 
+    Returns
+    -------
+    bool
+        True if the sampler completed without raising. The publisher still
+        decides whether the endpoint was available and publication is due.
+
     Notes
     -----
     Sampling is best-effort. An escaping exception would count as a control
@@ -101,6 +107,8 @@ def sample(supervisor: Supervisor, now: float) -> None:
     """
     with supervisor.requests.observe("gauge_sample"):
         supervisor.gauges.sample(now)
+        return True
+    return False
 
 
 def publish_due(supervisor: Supervisor, now: float) -> Publication:
@@ -182,8 +190,11 @@ def before_effects(supervisor: Supervisor) -> Publication:
             The periodic publication outcome.
         """
         now = supervisor.clock()
-        sample(supervisor, now)
-        return publish_due(supervisor, now)
+        return (
+            publish_due(supervisor, now)
+            if sample(supervisor, now)
+            else Publication.SUPPRESSED
+        )
 
     return _publish(supervisor, "before_effects", observe_transition)
 
