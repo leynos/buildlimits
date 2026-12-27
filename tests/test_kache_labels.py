@@ -2,6 +2,7 @@
 
 import collections.abc as cabc
 import json
+import os
 import typing as typ
 from pathlib import Path
 
@@ -94,19 +95,20 @@ def test_a_partial_append_after_the_size_snapshot_withholds_the_label(
     stamp = format_event_time(world.now)
     event = json.dumps({"ts": stamp, "crate_name": "fixture", "result": "local_hit"})
     original_open = Path.open
+    original_fstat = os.fstat
     appended = False
 
-    def append_after_stat(path: Path, mode: str = "r") -> typ.IO[typ.Any]:
+    def append_after_snapshot(descriptor: int) -> os.stat_result:
         """Append incomplete evidence after sizing the file but before reading it."""
         nonlocal appended
-        is_reading_log = path == world.log and mode == "rb"
-        if is_reading_log and not appended:
+        status = original_fstat(descriptor)
+        if not appended:
             appended = True
-            with original_open(path, "ab") as handle:
+            with original_open(world.log, "ab") as handle:
                 handle.write(f'{event}\n{{"ts":'.encode())
-        return original_open(path, mode)
+        return status
 
-    monkeypatch.setattr(Path, "open", append_after_stat)
+    monkeypatch.setattr(os, "fstat", append_after_snapshot)
 
     assert world.end("g1") == "kache_evidence_missing", (
         "the read found an unfinished competing line"

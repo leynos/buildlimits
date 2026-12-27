@@ -12,14 +12,15 @@ a read error leaves the buffer as it was.
 import collections
 import datetime as dt
 import json
+import os
 import re
+import stat
 import typing as typ
 
 from buildlimits.kache_join import KacheEvent
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import os
     from pathlib import Path
 
 MAX_READ_BYTES = 1 << 20
@@ -157,7 +158,7 @@ class EventTail:
         )
         self.counts: dict[str, int] = dict.fromkeys(_COUNTS, 0)
         self.offset = 0
-        self._inode: int | None = None
+        self._identity: tuple[int, int] | None = None
         self._initial_boundary_unknown = False
         self.is_caught_up = True
         self.last_gap = float("-inf")
@@ -169,7 +170,7 @@ class EventTail:
             self.counts["read_errors"] += 1
             self._initial_boundary_unknown = True
             return
-        self._inode = status.st_ino
+        self._identity = (status.st_dev, status.st_ino)
         self.offset = status.st_size
 
     @property
@@ -195,31 +196,64 @@ class EventTail:
     def _refresh(self, seen_at: float) -> None:
         """Advance the cursor only through whole lines."""
         try:
-            status = self._path.stat()
+            snapshot = self._read_snapshot()
         except FileNotFoundError:
             return
         except OSError:
             self.counts["read_errors"] += 1
             return
-        self._follow(status)
-        try:
-            with self._path.open("rb") as handle:
-                handle.seek(self.offset)
-                chunk = handle.read(self._max_read)
-        except OSError:
+        if snapshot is None:
             self.counts["read_errors"] += 1
             return
+        status, path_status, chunk = snapshot
+        # Bind the bytes to the opened inode and reject a shrink during the read.
+        identity_changed = (path_status.st_dev, path_status.st_ino) != (
+            status.st_dev,
+            status.st_ino,
+        )
+        size_shrank = path_status.st_size < status.st_size
+        cursor_was_invalidated = (
+            identity_changed or size_shrank or path_status.st_size < self.offset
+        )
+        if cursor_was_invalidated:
+            self._follow(path_status, force_resync=size_shrank)
+            return
         has_partial_line = self._consume(chunk, seen_at)
-        self.is_caught_up = self.offset >= status.st_size and not has_partial_line
+        self.is_caught_up = self.offset >= path_status.st_size and not has_partial_line
 
-    def _follow(self, status: os.stat_result) -> None:
-        """Rewind when the log is new, replaced or shorter than the offset."""
-        if self._inode is None:
+    def _read_snapshot(
+        self,
+    ) -> tuple[os.stat_result, os.stat_result, bytes] | None:
+        """Read one bounded snapshot from a regular event log.
+
+        Returns
+        -------
+        tuple[os.stat_result, os.stat_result, bytes] | None
+            The opened-file status, path status after the read, and bounded bytes.
+            A non-regular path returns ``None`` without reading it.
+        """
+        # A stray FIFO at the log path must not stall the supervisor.
+        descriptor = os.open(self._path, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            status = os.fstat(descriptor)
+            if not stat.S_ISREG(status.st_mode):
+                return None
+            self._follow(status)
+            os.lseek(descriptor, self.offset, os.SEEK_SET)
+            chunk = os.read(descriptor, self._max_read)
+            path_status = self._path.stat()
+            return status, path_status, chunk
+        finally:
+            os.close(descriptor)
+
+    def _follow(self, status: os.stat_result, *, force_resync: bool = False) -> None:
+        """Rewind when identity changes or an observed truncation invalidates it."""
+        if self._identity is None:
             self.offset = 0
-        elif self._is_replaced(status):
+        elif force_resync or self._is_replaced(status):
             self.counts["resyncs"] += 1
             self.offset = 0
-        self._inode = status.st_ino
+        self._identity = (status.st_dev, status.st_ino)
 
     def _is_replaced(self, status: os.stat_result) -> bool:
         """Say whether the file at the path is no longer the one being read.
@@ -227,9 +261,12 @@ class EventTail:
         Returns
         -------
         bool
-            ``True`` for a new inode or a file shorter than the offset.
+            ``True`` for a new file identity or a file shorter than the offset.
         """
-        return status.st_ino != self._inode or status.st_size < self.offset
+        return (
+            status.st_dev,
+            status.st_ino,
+        ) != self._identity or status.st_size < self.offset
 
     def _consume(self, chunk: bytes, seen_at: float) -> bool:
         """Split whole lines and report whether an incomplete tail was read.
