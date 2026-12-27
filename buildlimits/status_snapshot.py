@@ -1,10 +1,15 @@
 """Project typed supervisor observations into status documents.
 
-This module keeps host sampling separate from pure JSON projection. The
-``status.sample`` adapter supplies one monotonic instant and typed ledger
-observations. For example, a local pool adds ``pool_backend=local`` and
-``capacity_source=enforced`` to the projected document, while a legacy pool
-with no backend omits those fields.
+The ``status.sample`` adapter captures one monotonic instant in ``Snapshot``
+using ``admission_state.Counts``, ``recovery_outlook.RecoverySnapshot`` and
+the observation values defined here. ``status.describe`` calls ``project``
+to turn that snapshot into JSON-compatible values. Each projection creates
+fresh mutable containers, including nested diagnostic values, so consumers
+cannot change the snapshot or a later document by editing a report.
+
+For example, supplied local pool observations add ``pool_backend=local`` and
+``capacity_source=enforced``, while legacy observations without a backend
+omit those fields. This module reads no host resources and changes no policy.
 """
 
 import copy
