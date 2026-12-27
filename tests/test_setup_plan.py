@@ -9,7 +9,7 @@ import io
 from pathlib import Path
 from unittest import mock
 
-from buildlimits import setup_cli, setup_options
+from buildlimits import setup_cli, setup_host, setup_manager, setup_options
 
 
 def test_preview_uses_injected_environment_and_output(tmp_path: Path) -> None:
@@ -48,3 +48,21 @@ def test_plan_uses_selected_assets_without_host_observation(tmp_path: Path) -> N
     assert list(plan.files.values()) == ["[Slice]\n"], "render only supplied assets"
     assert plan.assets == assets and plan.probe is None, "retain preview ownership"
     probe.assert_not_called()
+
+
+def test_preview_and_host_validation_do_not_activate(tmp_path: Path) -> None:
+    """Read-only validation has no path to the separately supplied command."""
+    activate = mock.Mock(side_effect=AssertionError("unexpected activation"))
+    inputs = dc.replace(
+        setup_cli.system_inputs(), home=tmp_path, env={}, activate=activate
+    )
+    assert setup_cli.main(["--render"], inputs=inputs, output=io.StringIO()) == 0, (
+        "preview remains inert"
+    )
+    probe = setup_manager.HostProbe(
+        lambda: True, lambda: True, lambda _: True, lambda _: True
+    )
+    setup_host.validate_prerequisites(setup_options.arguments([]), probe)
+    units = tmp_path / "units"
+    setup_host.validate_manager(units, (65536, [units]), inputs.assets)
+    activate.assert_not_called()

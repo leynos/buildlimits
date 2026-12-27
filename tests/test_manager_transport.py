@@ -172,7 +172,9 @@ def test_setup_waits_for_manager_registration(*, available: bool) -> None:
             "read both properties from the newly registered manager"
         )
     else:
-        with pytest.raises(setup_manager.SetupError, match="connection does not exist"):
+        with pytest.raises(
+            setup_manager.SetupError, match=r"3 attempts:.*connection does not exist"
+        ):
             setup_activation.activate_and_read_limits(
                 runner=query, prlimit=lambda *_: (1024, 65536), sleep=delays.append
             )

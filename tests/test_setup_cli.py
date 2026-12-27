@@ -4,8 +4,10 @@ Exercise preview, publication and refusal with packaged assets, files and probes
 """
 
 import collections.abc as cabc
+import dataclasses as dc
 import importlib.metadata
 import json
+import os
 import resource
 import shlex
 import subprocess
@@ -35,30 +37,43 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(root))
     monkeypatch.setenv("PATH", str(tmp_path))
-    _inject_host(monkeypatch, root)
     return root
 
 
-def _inject_host(
-    monkeypatch: pytest.MonkeyPatch, root: Path, problem: str = ""
-) -> None:
-    """Supply isolated setup probes with at most one unavailable resource."""
+def _setup_inputs(root: Path, problem: str = "") -> setup_cli.Inputs:
+    """Supply resource readers and a separate explicit activation dependency.
+
+    Returns
+    -------
+    setup_cli.Inputs
+        Isolated command inputs that never reach the real manager.
+    """
     probe = setup_manager.HostProbe(
-        has_controllers=problem != "cgroup",
-        has_manager_socket=problem != "manager",
-        activate_and_read_limits=lambda: (
-            1024 if problem == "limit" else 65536,
-            [root / "systemd/user"],
-        ),
+        has_controllers=lambda: problem != "cgroup",
+        has_manager_socket=lambda: problem != "manager",
         device_ready=lambda _: problem != "device",
         is_socket=lambda _: problem != "daemon",
     )
-    monkeypatch.setattr(setup_cli, "host_probe", lambda _: probe)
+    return dc.replace(
+        setup_cli.system_inputs(),
+        env={"HOME": str(root.parent), "XDG_CONFIG_HOME": str(root)},
+        home=root.parent,
+        probe=lambda _: probe,
+        activate=lambda: (
+            1024 if problem == "limit" else 65536,
+            [root / "systemd/user"],
+        ),
+    )
 
 
-def _expect_setup(*arguments: str, expected: int = 0) -> None:
-    """Check a setup invocation and report the failing command."""
-    assert setup_cli.main(arguments) == expected, (
+def _expect_setup(
+    *arguments: str, expected: int = 0, inputs: setup_cli.Inputs | None = None
+) -> None:
+    """Check an invocation through explicitly injected command dependencies."""
+    selected = (
+        _setup_inputs(Path(os.environ["XDG_CONFIG_HOME"])) if inputs is None else inputs
+    )
+    assert setup_cli.main(arguments, inputs=selected) == expected, (
         f"setup {arguments} expected {expected}"
     )
 
@@ -199,16 +214,6 @@ def test_manager_preflight(
         (other / "buildlimits-.service.d").mkdir()
     paths = [other] if problem == "location" else [other, units]
     monkeypatch.setenv("XDG_CONFIG_HOME", str(root))
-    probe = setup_manager.HostProbe(
-        has_controllers=True,
-        has_manager_socket=True,
-        activate_and_read_limits=lambda: setup_activation.activate_and_read_limits(
-            runner=query, prlimit=limits, sleep=lambda _: None
-        ),
-        device_ready=lambda _: True,
-        is_socket=lambda _: True,
-    )
-    monkeypatch.setattr(setup_cli, "host_probe", lambda _: probe)
 
     def query(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
         """Return the isolated manager's identity and unit search paths."""
@@ -231,11 +236,17 @@ def test_manager_preflight(
         )
         return 1024, 1024 if problem == "limit" else 65536
 
+    inputs = dc.replace(
+        _setup_inputs(root),
+        activate=lambda: setup_activation.activate_and_read_limits(
+            runner=query, prlimit=limits, sleep=lambda _: None
+        ),
+    )
     if problem == "usable":
-        _expect_setup("--apply")
+        _expect_setup("--apply", inputs=inputs)
         assert units.is_dir(), "install where the user manager loads units"
     else:
-        _expect_setup("--apply", expected=2)
+        _expect_setup("--apply", expected=2, inputs=inputs)
         _assert_untouched(root)
 
 
@@ -285,8 +296,9 @@ def test_prerequisite_failure_precedes_writes(
     """Probe failures identify the resource and refuse publication."""
     problem, arguments, diagnostic = case
     (home.parent / "kache").symlink_to(sys.executable)
-    _inject_host(monkeypatch, home, problem)
-    _expect_setup("--apply", *arguments, expected=2)
+    _expect_setup(
+        "--apply", *arguments, expected=2, inputs=_setup_inputs(home, problem)
+    )
     assert diagnostic in capsys.readouterr().err, "explain the missing prerequisite"
     _assert_untouched(home)
 

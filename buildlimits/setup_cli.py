@@ -2,7 +2,7 @@
 
 system_inputs and host_probe select the production readers. compose_plan
 accepts injected Inputs and produces a Plan without publication. main prints
-the plan or checks host ownership before exclusive installation. Activation
+the plan or checks host ownership before exclusive installation. Enabling services
 and Cargo handover remain separate operator actions.
 """
 
@@ -17,6 +17,8 @@ from importlib import metadata
 from pathlib import Path
 
 from buildlimits import (
+    setup_activation,
+    setup_host,
     setup_install,
     setup_manager,
     setup_options,
@@ -33,9 +35,22 @@ if typ.TYPE_CHECKING:
     from buildlimits.setup_manager import HostProbe
 
 
+def activate_manager() -> tuple[int, list[Path]]:
+    """Activate the manager and read limits using production command readers.
+
+    Returns
+    -------
+    tuple[int, list[Path]]
+        Hard ceiling and unit search paths after bounded cold registration.
+    """
+    return setup_activation.activate_and_read_limits(
+        runner=systemd.run, prlimit=resource.prlimit, sleep=time.sleep
+    )
+
+
 @dc.dataclass(frozen=True, slots=True)
 class Inputs:
-    """Environment and readers selected by the command boundary."""
+    """Invocation inputs, deferred observations and a separate activation command."""
 
     env: cabc.Mapping[str, str]
     home: Path
@@ -43,11 +58,12 @@ class Inputs:
     records: cabc.Callable[[str], list[metadata.PackagePath] | None]
     probe: cabc.Callable[[cabc.Mapping[str, str]], HostProbe]
     assets: Path = ASSETS
+    activate: cabc.Callable[[], tuple[int, list[Path]]] = activate_manager
 
 
 @dc.dataclass(frozen=True, slots=True)
 class Plan:
-    """Resolved destinations and sampled prerequisites for one invocation."""
+    """Resolved destinations and deferred resource readers for one invocation."""
 
     files: dict[Path, str]
     units: Path
@@ -61,7 +77,7 @@ def compose_plan(options: argparse.Namespace, inputs: Inputs) -> Plan:
     Returns
     -------
     Plan
-        Files and optional apply-only host observations.
+        Files and optional deferred apply-only host observations.
     """
     root = setup_options.config_root({**inputs.env, "HOME": str(inputs.home)})
     binary = setup_options.resolve_cache(
@@ -93,16 +109,12 @@ def host_probe(
     Returns
     -------
     HostProbe
-        Observations and an explicit apply-only manager activation command.
+        Deferred read-only resource observations.
     """
     readers: setup_manager.ProbeInputs = {
         "controllers": Path("/sys/fs/cgroup/cgroup.controllers"),
         "observe": lambda path: path.stat().st_mode,
         "access": os.access,
-        "runner": systemd.run,
-        "prlimit": resource.prlimit,
-        "sleep": time.sleep,
-        "retry_delays": (0.1, 0.3),
     }
     readers.update(overrides)
     return setup_manager.host_probe(env, **readers)
@@ -127,7 +139,7 @@ def main(
     inputs: Inputs | None = None,
     output: typ.TextIO | None = None,
 ) -> int:
-    """Preview or explicitly install files without changing manager state.
+    """Preview files or explicitly activate the manager and provision units.
 
     For example, build-limits-setup --render prints the local configuration.
 
@@ -138,9 +150,12 @@ def main(
     """
     options = setup_options.arguments(argv)
     try:
-        plan = compose_plan(options, system_inputs() if inputs is None else inputs)
+        selected = system_inputs() if inputs is None else inputs
+        plan = compose_plan(options, selected)
         if plan.probe is not None:
-            setup_install.check_host(options, plan.units, plan.probe, plan.assets)
+            setup_host.validate_prerequisites(options, plan.probe)
+            identity = selected.activate()
+            setup_host.validate_manager(plan.units, identity, plan.assets)
             setup_install.install(plan.units, plan.files)
             print(
                 "Run systemctl --user daemon-reload and verify units before enabling",

@@ -56,10 +56,21 @@ def activate_and_identify(
     -------
     tuple[int, list[str]]
         Validated identity from one complete activation attempt.
+
+    Raises
+    ------
+    bus_properties.BusCallError
+        When all attempts fail, including their total count.
     """
     for delay in retry_delays:
         try:
             return bus_properties.activate_and_identify_manager(runner)
         except bus_properties.BusCallError:
             sleep(delay)
-    return bus_properties.activate_and_identify_manager(runner)
+    try:
+        return bus_properties.activate_and_identify_manager(runner)
+    except bus_properties.BusCallError as error:
+        message = (
+            f"Manager activation failed after {len(retry_delays) + 1} attempts: {error}"
+        )
+        raise bus_properties.BusCallError(message) from error
