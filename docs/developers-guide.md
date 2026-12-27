@@ -3129,11 +3129,14 @@ and installation. This keeps user-site units tied to the package's own console
 scripts even when a global interpreter launches setup. The supervisor unit
 requires the configured file on every start to prevent an unintended switch
 from shared to local capacity. The setup-only `setup_manager` adapter uses the
-existing user bus runner for the manager's PID and unit search path. Setup
-queries the manager's unit path before asking the broker for its owner PID.
-After a restart the broker may still be registering the manager. Setup retries
-failed bus commands twice, repeating both queries together. Malformed replies
-and exhausted retries block installation. It reads the manager's hard limit with
+existing user bus runner for the manager's PID and unit search path. Its
+`HostProbe` groups setup-only cgroup, manager, device and socket checks. The
+CLI resolves the configuration root and optional cache binary before formatting
+TOML. These probes are independent of supervisor health checks. Setup queries
+the manager's unit path before asking the broker for its owner PID. After a
+restart the broker may still be registering the manager. Setup retries failed
+bus commands twice, repeating both queries together. Malformed replies and
+exhausted retries block installation. It reads the manager's hard limit with
 `prlimit` and rejects competing fragments and drop-ins before publication. The
 archive timer names its configuration explicitly so that maintenance requires a
 readable policy even during a migration. Keep the timer service in the host
@@ -3161,3 +3164,31 @@ Roll back, confirm readiness, and rehearse removal after drain. Repeat with a
 real managed cache and history timer, then with an independently provisioned
 Guildmaster device. Never qualify installation against a shared operator
 account.
+
+### Installed wheel acceptance
+
+Run the optional wheel check only in a disposable guest. Give a fresh account a
+user manager started with `XDG_CONFIG_HOME=$HOME/wheel-test`, expanding the
+absolute path before manager startup. Leave that directory absent and use the
+same setting in the test shell. The manager must search that configuration
+root. Changing the test process environment alone cannot change its unit path.
+
+Place the candidate wheel and its dependency wheels together in an offline
+wheelhouse. For example, with just one Buildlimits wheel in that directory, run
+the following from the checkout.
+
+```sh
+export XDG_CONFIG_HOME="$HOME/wheel-test"
+export BUILD_LIMITS_SETUP_WHEEL="$(echo /opt/wheels/buildlimits-*.whl)"
+make test-systemd-user
+```
+
+The target enables host acceptance. Without the wheel setting, a reachable
+manager and `systemd-analyze`, the installed wheel case skips. It requires a
+Python interpreter with `venv` and `ensurepip`. It installs into a temporary
+environment, leaves the checkout, applies the selected mode and verifies all
+units together. With sccache on the path it includes the managed cache and
+history timer. Otherwise it exercises direct compilation. It does not activate
+them. Discard the guest afterwards because the installed unit files reference a
+temporary environment. The concurrent builds, optional backends, migration and
+rollback trials above remain manual qualification.
