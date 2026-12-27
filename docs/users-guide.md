@@ -1443,7 +1443,9 @@ The status command uses the last guard poll instead of scanning for processes
 again. Before the first poll it reports that the observation is unavailable.
 Afterwards it warns that the reading may be incomplete or stale. Listed `kache`
 or `kache-engine` process IDs were outside admitted scopes at that poll. An
-empty list cannot rule out a stray process.
+empty list cannot rule out a stray process. `stray_kache_processes` reports at
+most 512 process IDs and truncates longer lists, so the list length is not a
+count of all stray processes.
 
 The status document always includes `stray_kache_processes`. When the guard is
 enabled, `stray_kache_observation_source` is `unavailable` or
