@@ -145,6 +145,17 @@ def _bindings(
     return names
 
 
+def _last_bindings(bindings: list[set[str]]) -> dict[str, int]:
+    """Index the last possible rebinding without rescanning later statements.
+
+    Returns
+    -------
+    dict[str, int]
+        The final module statement index for each bound name.
+    """
+    return {name: index for index, names in enumerate(bindings) for name in names}
+
+
 def _executable(tree: ast.Module) -> cabc.Iterator[ast.AST]:
     """Traverse the tree using its own imported guard bindings.
 
@@ -153,15 +164,21 @@ def _executable(tree: ast.Module) -> cabc.Iterator[ast.AST]:
     ast.AST
         Nodes on potentially executable paths.
     """
+    bindings = [_bound_names([statement]) for statement in tree.body]
+    last = _last_bindings(bindings)
     guards: set[str] = set()
-    for statement in tree.body:
-        # A later assignment must not invalidate an earlier type-only branch.
-        guards = _unshadowed([statement], guards)
+    for index, statement in enumerate(tree.body):
+        # Immediate branches use current bindings. A deferred function can
+        # observe any later rebinding, even if the guard is restored afterwards.
+        guards = _unshadowed(bindings[index], guards)
         guards.update(_bindings([statement], "typing", "TYPE_CHECKING"))
-        yield from _runtime_nodes(statement, guards)
+        stable = {guard for guard in guards if last[guard.partition(".")[0]] <= index}
+        yield from _runtime_nodes(statement, guards, stable)
 
 
-def _runtime_nodes(node: ast.AST, guards: set[str]) -> cabc.Iterator[ast.AST]:
+def _runtime_nodes(
+    node: ast.AST, guards: set[str], stable: set[str]
+) -> cabc.Iterator[ast.AST]:
     """Visit executable branches, including the else of a typing guard.
 
     Yields
@@ -170,7 +187,9 @@ def _runtime_nodes(node: ast.AST, guards: set[str]) -> cabc.Iterator[ast.AST]:
         Each node except those under a type-only guard.
     """
     if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-        guards = _unshadowed(ast.iter_child_nodes(node), guards)
+        guards = _unshadowed(_bound_names(ast.iter_child_nodes(node)), guards)
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+        guards = guards.intersection(stable)
     yield node
     children = (
         node.orelse
@@ -178,7 +197,7 @@ def _runtime_nodes(node: ast.AST, guards: set[str]) -> cabc.Iterator[ast.AST]:
         else ast.iter_child_nodes(node)
     )
     for child in children:
-        yield from _runtime_nodes(child, guards)
+        yield from _runtime_nodes(child, guards, stable)
 
 
 def runtime_imports(path: Path, package: str, modules: set[str]) -> set[str]:
@@ -258,13 +277,13 @@ def _scope_nodes(scope: cabc.Iterable[ast.AST]) -> cabc.Iterator[ast.AST]:
             pending.extend(ast.iter_child_nodes(child))
 
 
-def _unshadowed(scope: cabc.Iterable[ast.AST], guards: set[str]) -> set[str]:
-    """Conservatively retain only unshadowed typing names within this scope.
+def _bound_names(scope: cabc.Iterable[ast.AST]) -> set[str]:
+    """Collect names introduced in a statement or local scope.
 
     Returns
     -------
     set[str]
-        Guards whose root is neither a local parameter nor a stored name.
+        Parameters, assignments, definitions and import bindings.
     """
     bindings = set()
     for child in _scope_nodes(scope):
@@ -279,6 +298,17 @@ def _unshadowed(scope: cabc.Iterable[ast.AST], guards: set[str]) -> set[str]:
                 bindings.add(name)
             case ast.alias(name=name, asname=alias):
                 bindings.add(alias or name.partition(".")[0])
+    return bindings
+
+
+def _unshadowed(bindings: set[str], guards: set[str]) -> set[str]:
+    """Retain guards whose root is untouched by these bindings.
+
+    Returns
+    -------
+    set[str]
+        Guards still justified by the original typing import.
+    """
     return {guard for guard in guards if guard.partition(".")[0] not in bindings}
 
 

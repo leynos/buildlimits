@@ -185,6 +185,27 @@ def test_runtime_dependencies_point_inward() -> None:
         ("from pathlib import Path\nPath('a').read_text()", {"filesystem.read_text"}),
         ("from typing import TYPE_CHECKING as TC\nif TC:\n    import os", set()),
         ("import typing as t\nif t.TYPE_CHECKING:\n    import os", set()),
+        (
+            (
+                "from typing import TYPE_CHECKING as TC\n"
+                "def run():\n"
+                "    if TC: import os\n"
+                "TC = True\n"
+                "run()"
+            ),
+            {"os"},
+        ),
+        (
+            (
+                "import typing as t\n"
+                "class Controller:\n"
+                "    if t.TYPE_CHECKING: import time\n"
+                "    async def run(self):\n"
+                "        if t.TYPE_CHECKING: import os\n"
+                "import flags as t"
+            ),
+            {"os"},
+        ),
         ("if TC:\n    import os", {"os"}),
         ("from typing import TYPE_CHECKING as TC\nTC = True\nif TC: import os", {"os"}),
         (
