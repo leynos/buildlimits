@@ -9,7 +9,6 @@ import pytest
 from descriptor_helpers import open_fds
 
 from buildlimits import adapter, adapter_metrics
-from buildlimits.adapter_lifecycle import InterruptionObserver
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.journal_native import JournalSink
 from buildlimits.metrics import Metrics
@@ -255,30 +254,15 @@ def test_signal_summary_precedes_reproduction(
     )
 
 
-def test_interruption_callbacks_select_explicit_summary_actions() -> None:
-    """The lifecycle distinguishes signal finalization from keyboard cancel."""
-    actions: list[str] = []
-
-    def signal_interrupted() -> None:
-        """Record that signal handling was selected."""
-        actions.append("signal")
-
-    def keyboard_interrupted() -> None:
-        """Record that keyboard interruption was selected."""
-        actions.append("keyboard")
-
-    def signal_cancelled() -> None:
-        """Record the signal's cancellation transition after finalization."""
-        actions.append("cancelled")
-
-    observe = InterruptionObserver(
-        signal_interrupted, keyboard_interrupted, signal_cancelled
-    )
-    observe.on_signal()
-    observe("keyboard")
-
-    assert actions == ["signal", "cancelled", "keyboard"], (
-        "signal and keyboard cancellation keep their respective callback order"
+def test_keyboard_interruption_defers_summary(metric_sink: RecordingSink) -> None:
+    """Keyboard unwinding lets the caller finish its summary exactly once."""
+    summary = AdapterMetrics(lambda: 2.0, 1.0, Metrics(metric_sink, source="adapter"))
+    summary.interrupted_by_keyboard()
+    assert not metric_sink.records, "the exception must unwind before finalization"
+    summary.finish()
+    assert len(metric_sink.records) == 1, "one interrupted summary"
+    assert metric_sink.records[0]["BUILD_LIMITS_OUTCOME"] == "interrupted", (
+        "record cancellation"
     )
 
 

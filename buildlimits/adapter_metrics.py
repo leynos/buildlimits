@@ -14,15 +14,20 @@ from buildlimits.metrics import MAX_COUNTER, Metrics
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits.heartbeat_writer import LossSummary
     from buildlimits.metrics import MetricsPort
 
 
 class ProgressLoss(typ.Protocol):
-    """Expose only the dropped count needed by adapter metrics."""
+    """Expose an immutable, lock-free view of progress delivery loss."""
 
     @property
     def dropped(self) -> int:
         """Number of progress lines the writer could not deliver."""
+
+    @property
+    def loss_summary(self) -> LossSummary:
+        """Consistent total and dominant cause without taking the writer lock."""
 
 
 class AdapterMetrics:
@@ -120,22 +125,32 @@ class AdapterMetrics:
                 with contextlib.suppress(Exception):
                     now = self.clock()
                     admitted = self.admitted
-                    self.metrics.emit(
-                        "adapter_finished",
-                        outcome=self.outcome,
-                        connection_attempts=self.attempts,
-                        busy_retries=self.busy_retries,
-                        progress_dropped=(
+                    loss_summary = (
+                        None
+                        if self._progress_loss is None
+                        else self._progress_loss.loss_summary
+                    )
+                    loss_cause = (
+                        None if loss_summary is None else loss_summary.dominant_cause
+                    )
+                    fields: dict[str, object] = {
+                        "outcome": self.outcome,
+                        "connection_attempts": self.attempts,
+                        "busy_retries": self.busy_retries,
+                        "progress_dropped": (
                             0
-                            if self._progress_loss is None
-                            else min(MAX_COUNTER, self._progress_loss.dropped)
+                            if loss_summary is None
+                            else min(MAX_COUNTER, loss_summary.dropped)
                         ),
-                        restart_retries=self.restart_retries,
-                        wait_seconds=(
+                        "restart_retries": self.restart_retries,
+                        "wait_seconds": (
                             (now if admitted is None else admitted) - self.started
                         ),
-                        runtime_seconds=0.0 if admitted is None else now - admitted,
-                    )
+                        "runtime_seconds": 0.0 if admitted is None else now - admitted,
+                    }
+                    if loss_cause is not None:
+                        fields["progress_loss_cause"] = loss_cause.name.lower()
+                    self.metrics.emit("adapter_finished", **fields)
 
     @contextlib.contextmanager
     def _terminal_emission(self, outcome: str | None = None) -> cabc.Generator[bool]:

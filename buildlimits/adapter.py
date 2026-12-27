@@ -30,7 +30,7 @@ from buildlimits.adapter_invocation import AdmissionAttempt, Invocation, Progres
 from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
 from buildlimits.adapter_invocation import refusal as _refusal
-from buildlimits.adapter_lifecycle import InterruptionObserver, observe_progress
+from buildlimits.adapter_lifecycle import observe_progress
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.adapter_observation import (
     AdmissionProgress,
@@ -144,12 +144,12 @@ def run(
 
     try:
         observe = functools.partial(report_transition, heartbeat)
-        interrupt = InterruptionObserver(
-            summary.interrupted_by_signal,
-            summary.interrupted_by_keyboard,
-            functools.partial(observe, "cancelled"),
-        )
-        with observe_signals(interrupt.on_signal), observe_progress(observe, interrupt):
+        # Signal delivery can interrupt a locked writer. Never re-enter it
+        # through a caller-supplied renderer on this path.
+        with (
+            observe_signals(summary.interrupted_by_signal),
+            observe_progress(observe, summary.interrupted_by_keyboard),
+        ):
             attempt = AdmissionAttempt(
                 heartbeat.schedule.clock() + unavailable, summary
             )

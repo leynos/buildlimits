@@ -84,10 +84,18 @@ offers no line. Pending writes and any later failures remain unknown. Read the
 count without taking the writer lock so a signal can finalize metrics during
 submission. Never include a label, path or error text in this count.
 
+When losses are known, include `progress_loss_cause` in the same summary. Use
+the most frequent fixed cause, resolving ties by declaration order. Publish the
+count and cause together so an interrupt cannot read them from different
+updates. Omit the cause when no loss is known. Keep restart attempts in
+`restart_retries` so repeated refusals need no extra diagnostic writes.
+
 Use `adapter_lifecycle.observe_progress` around the adapter's admission retry
-loop. It observes cancellation and failure while `adapter_signals` restores
-handlers. The adapter finalizes metrics on exit from this scope. Nested tools
-bypass it.
+loop. It observes keyboard cancellation and failure while `adapter_signals`
+restores handlers. The adapter finalizes metrics on exit from this scope. A
+fatal signal can interrupt the writer while it holds its own lock. Finalize the
+summary directly and reproduce the signal without rendering a progress event or
+submitting another write. Nested tools bypass this scope.
 
 Record each physical busy or restart refusal. Limit its human notice to one per
 kind per invocation. Backoff wakes at pulse deadlines without making early

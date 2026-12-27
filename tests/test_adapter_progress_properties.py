@@ -17,7 +17,6 @@ from buildlimits.adapter_observation import (
     AdmissionProgress,
     ProgressPresenter,
     paced_sleep,
-    report_transition,
 )
 from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.heartbeat_config import DEFAULT_HEARTBEAT_SECONDS, heartbeat_seconds
@@ -177,7 +176,7 @@ class ProgressMachine(RuleBasedStateMachine):
     @rule(busy=st.booleans())
     def refusal(self, *, busy: bool) -> None:
         """Refusal clears rank before reporting a one-time notice."""
-        report_transition(self.beat, "busy" if busy else "restarting")
+        self.beat.record_refusal("busy" if busy else "restarting")
         self.reasons.add("descriptor headroom" if busy else "supervisor is restarting")
         self.rank = None
 

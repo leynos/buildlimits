@@ -3032,17 +3032,20 @@ the configuration cannot be read.
 Follow [ADR 023](adrs/adr-0023-compiler-progress.md) for the shared convention.
 The adapter wraps only its admission retry loop in
 `adapter_lifecycle.observe_progress`. Nested tools bypass that scope. The
-observer reports cancellation and transport failures while
+observer reports keyboard cancellation and transport failures while
 `adapter_signals.observe_signals` restores the caller's handlers on exit.
 `adapter.run` finalizes the summary before reproducing the compiler outcome. A
-fatal signal requires immediate metric emission before signal reproduction.
-`AdapterMetrics.interrupted_by_keyboard` leaves finalization to the caller
-while the exception unwinds.
+fatal signal requires immediate metric emission before signal reproduction. The
+signal handler bypasses the renderer because it can interrupt the same thread
+while the writer holds its lock. `AdapterMetrics.interrupted_by_keyboard`
+leaves finalization to the caller while the exception unwinds.
 
 `adapter_observation.AdmissionProgress` pairs one `Heartbeat` schedule with one
 `ProgressPresenter`. Call `AdmissionProgress.record_queue_position` to update
-the schedule and report the supervisor's position together. Refusal and
-admission clear the position. `Heartbeat.observe` builds a `ProgressEvent` for
+the schedule and report the supervisor's position together. The retry loop calls
+`AdmissionProgress.record_refusal` to clear the old position before presenting
+a refusal. Admission also clears the position. Reporting a transition alone
+never updates the schedule. `Heartbeat.observe` builds a `ProgressEvent` for
 the requested `Stage` without changing the queue position. `take_due_event`
 advances the schedule only when a pulse is due.
 
@@ -3069,9 +3072,13 @@ pending traffic and the last diagnostic. Shutdown may discard a pending notice.
 `LossLedger` counts failures by fixed `LossCause` categories. For example, a
 busy worker can reject a pulse before any write, while an accepted line can
 later suffer a short write. Inspect `ProgressWriter.losses` for the breakdown.
-Signal handling reads only the bounded total without taking a lock. Tests
-inject a thread starter into one writer to exercise a failed launch without
-changing thread creation elsewhere.
+The writer publishes an immutable count and dominant cause together. Signal
+handling reads this pair without taking a lock. Only positive totals include
+`progress_loss_cause` in `adapter_finished`. The first maximum in `LossCause`
+order wins ties. The fixed categories are `no_stream`, `pulse_busy`,
+`notice_queue_full`, `offer_failure`, `thread_start_failure`, `write_exception`
+and `short_write`. Tests inject a thread starter into one writer to exercise a
+failed launch without changing thread creation elsewhere.
 
 `heartbeat_config` selects the first finite positive interval from
 `BUILD_LIMITS_HEARTBEAT_SECS` and `RUSTC_HEARTBEAT_SECS`, then falls back to 45

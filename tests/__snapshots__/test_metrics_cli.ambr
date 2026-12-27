@@ -169,6 +169,8 @@
         "fields": {
           "connection_attempts": "2",
           "outcome": "completed",
+          "progress_dropped": "1",
+          "progress_loss_cause": "short_write",
           "runtime_seconds": "5.000",
           "wait_seconds": "3.000"
         },
@@ -307,6 +309,8 @@
             "fields": {
               "connection_attempts": "2",
               "outcome": "completed",
+              "progress_dropped": "1",
+              "progress_loss_cause": "short_write",
               "runtime_seconds": "5.000",
               "wait_seconds": "3.000"
             },

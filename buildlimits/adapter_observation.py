@@ -80,6 +80,11 @@ class AdmissionProgress:
         self.schedule.set_queue_position(position)
         report_transition(self, "queued")
 
+    def record_refusal(self, stage: typ.Literal["busy", "restarting"]) -> None:
+        """Leave the previous queue before reporting a supervisor refusal."""
+        self.schedule.clear_queue_position()
+        report_transition(self, stage)
+
     def pulse(self, waiting_for: str = "a compile slot") -> None:
         """Offer a due pulse without postponing a ready reply."""
         event = self.schedule.take_due_event(waiting_for)
@@ -90,9 +95,7 @@ class AdmissionProgress:
 def report_transition(
     beat: AdmissionProgress, stage: Stage, detail: str | None = None
 ) -> None:
-    """Clear stale queue position and present the transition observation."""
-    if stage in _DEDUPLICATED_NOTICE_STAGES:
-        beat.schedule.clear_queue_position()
+    """Present a transition without updating scheduling state."""
     beat.presenter.present(beat.schedule.observe(stage, detail), notice=True)
 
 
@@ -108,7 +111,7 @@ def retry_pacing(
     """
     return RetryPacing(
         functools.partial(paced_sleep, beat, sleep),
-        functools.partial(report_transition, beat),
+        beat.record_refusal,
     )
 
 

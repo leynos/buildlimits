@@ -103,7 +103,7 @@ def test_progress_lifecycle_leaves_signal_handlers_unchanged(
         "handlers restored"
     )
     if stage == "cancelled":
-        summary.interrupted.assert_called_once_with("keyboard")
+        summary.interrupted.assert_called_once_with()
     else:
         summary.interrupted.assert_not_called()
 
@@ -142,3 +142,37 @@ def test_adapter_run_installs_signal_observation_at_its_boundary(
     assert result == 0, "adapter returns the compiler result"
     retry_request.assert_called_once()
     assert len(callbacks) == 1, "adapter installs one signal callback per invocation"
+
+
+def test_signal_during_writer_start_reproduces_without_rendering() -> None:
+    """Fatal cancellation must not re-enter the writer lock through a renderer."""
+    import subprocess
+    import sys
+
+    program = """
+import os
+import signal
+import sys
+from unittest.mock import patch
+from buildlimits import adapter
+from buildlimits.heartbeat_writer import ProgressWriter
+
+def interrupt(thread):
+    assert writer._lock.locked()
+    os.kill(os.getpid(), signal.SIGTERM)
+
+def render(event):
+    print(event.stage, flush=True)
+    return "non-silent " + event.stage
+
+writer = ProgressWriter(sys.stderr, thread_starter=interrupt)
+invocation = adapter.Invocation(["rustc"], cacheable=False, writer=writer, renderer=render)
+with patch.object(adapter, "_retry_request", side_effect=lambda *_: writer.report("first")):
+    adapter.run(invocation)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", program], capture_output=True, check=False, timeout=5
+    )
+    assert result.returncode == -signal.SIGTERM, result.stderr
+    assert result.stdout == b"", "signal handling cannot call an arbitrary renderer"
+    assert result.stderr == b"", "no progress line was submitted before the signal"

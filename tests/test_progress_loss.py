@@ -1,18 +1,26 @@
 """Count progress lines the adapter could not deliver to stderr."""
 
 import collections.abc as cabc
+import dataclasses
 import socket
 import sys
 import typing as typ
 from functools import partial
+from threading import Event, Thread
 from unittest import mock
 
 import pytest
 from test_adapter_metrics import _connected_adapter
 
 from buildlimits import adapter, adapter_metrics
-from buildlimits.heartbeat_writer import LossCause, ProgressWriter
+from buildlimits.heartbeat_writer import (
+    LossCause,
+    LossLedger,
+    LossSummary,
+    ProgressWriter,
+)
 from buildlimits.metrics import Metrics
+from buildlimits.metrics_schema import VOCABULARIES
 from buildlimits.protocol import Admitted, Exit, Finished, Reply, encode_reply
 
 if typ.TYPE_CHECKING:
@@ -22,6 +30,27 @@ if typ.TYPE_CHECKING:
 def _short_write(_fd: int, payload: bytes) -> int:
     """Model a stream that accepts all but one offered byte."""
     return len(payload) - 1
+
+
+def test_loss_summary_is_immutable_and_uses_declaration_order_for_ties() -> None:
+    """Loss snapshots stay stable and select one fixed dominant cause."""
+    ledger = LossLedger()
+    initial = ledger.summary
+    ledger.record(LossCause.SHORT_WRITE)
+    ledger.record(LossCause.WRITE_EXCEPTION)
+    tied = ledger.summary
+    ledger.record(LossCause.SHORT_WRITE)
+
+    assert initial == LossSummary(0, None), "the initial snapshot is empty"
+    assert tied == LossSummary(2, LossCause.WRITE_EXCEPTION), (
+        "declaration order breaks equal-count ties"
+    )
+    assert ledger.summary == LossSummary(3, LossCause.SHORT_WRITE), (
+        "the leading cause follows observed counts"
+    )
+    assert not hasattr(tied, "__dict__"), "the snapshot is slotted"
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        setattr(tied, dataclasses.fields(tied)[0].name, 0)
 
 
 def _run_adapter_with_writer(writer: ProgressWriter, metric_sink: RecordingSink) -> int:
@@ -118,6 +147,54 @@ def test_adapter_finished_counts_progress_delivery_loss(
         assert progress_writer.losses[cause] == int(expected), (
             "the writer exposes the bounded reason for the loss"
         )
+        assert record["BUILD_LIMITS_PROGRESS_LOSS_CAUSE"] == cause.name.lower(), (
+            "the summary reports the fixed dominant cause"
+        )
+    else:
+        assert "BUILD_LIMITS_PROGRESS_LOSS_CAUSE" not in record, (
+            "zero losses omit a cause"
+        )
+
+
+def test_progress_loss_cause_uses_the_schema_vocabulary(
+    metric_sink: RecordingSink,
+) -> None:
+    """Metrics reject untrusted progress labels outside fixed categories."""
+    assert VOCABULARIES["progress_loss_cause"] == frozenset(
+        cause.name.lower() for cause in LossCause
+    ), "all writer causes have a schema-owned token"
+    metrics = Metrics(metric_sink, source="adapter")
+    metrics.emit("adapter_finished", progress_loss_cause="/private/path")
+
+    assert "BUILD_LIMITS_PROGRESS_LOSS_CAUSE" not in metric_sink.records[0], (
+        "untrusted labels never reach the journal"
+    )
+    assert metrics.dropped_fields == 1, "the invalid field is counted"
+
+
+def test_interrupted_summary_reads_loss_snapshot_without_waiting_for_writer_lock(
+    metric_sink: RecordingSink,
+) -> None:
+    """Fatal signal metrics do not wait for a loss update already holding lock."""
+    writer = ProgressWriter(None)
+    writer.report("rejected")
+    summary = adapter_metrics.AdapterMetrics(
+        lambda: 1.0, 0.0, Metrics(metric_sink, source="adapter"), progress_loss=writer
+    )
+    finished = Event()
+    worker = Thread(target=lambda: (summary.interrupted_by_signal(), finished.set()))
+    with writer._losses._lock:
+        worker.start()
+        completed_while_locked = finished.wait(1.0)
+    worker.join(timeout=5.0)
+
+    assert completed_while_locked, "summary reads the immutable snapshot directly"
+    assert not worker.is_alive(), "the finalizer thread exits"
+    record = metric_sink.records[0]
+    assert record["BUILD_LIMITS_PROGRESS_DROPPED"] == "1", "total is preserved"
+    assert record["BUILD_LIMITS_PROGRESS_LOSS_CAUSE"] == "no_stream", (
+        "the cause comes from the same immutable snapshot"
+    )
 
 
 def test_interrupted_adapter_summary_counts_rejected_progress(

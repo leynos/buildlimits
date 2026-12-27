@@ -6,6 +6,7 @@ and can be lost when the process exits, so they never hold admission open.
 """
 
 import collections
+import dataclasses
 import enum
 import os
 import time
@@ -39,6 +40,14 @@ class LossCause(enum.Enum):
     SHORT_WRITE = enum.auto()
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class LossSummary:
+    """One immutable, lock-free view of observed progress loss."""
+
+    dropped: int
+    dominant_cause: LossCause | None
+
+
 class LossLedger:
     """Count delivery failures without retaining unbounded error details."""
 
@@ -47,17 +56,27 @@ class LossLedger:
         self._lock = Lock()
         self._dropped = 0
         self._counts = dict.fromkeys(LossCause, 0)
+        self._summary = LossSummary(0, None)
 
     @property
     def dropped(self) -> int:
         """The total, read without locking during signal finalization."""
         return self._dropped
 
+    @property
+    def summary(self) -> LossSummary:
+        """The latest immutable view, available without waiting for the writer."""
+        return self._summary
+
     def record(self, cause: LossCause) -> None:
         """Record one fixed category without retaining exception details."""
         with self._lock:
             self._dropped = min(MAX_COUNTER, self._dropped + 1)
             self._counts[cause] = min(MAX_COUNTER, self._counts[cause] + 1)
+            dominant = max(LossCause, key=self._counts.__getitem__)
+            self._summary = LossSummary(
+                self._dropped, dominant if self._counts[dominant] else None
+            )
 
     def snapshot(self) -> dict[LossCause, int]:
         """Copy cause counts while keeping the signal-path total lock-free.
@@ -142,6 +161,11 @@ class ProgressWriter:
     def losses(self) -> dict[LossCause, int]:
         """Expose fixed loss categories without retaining exception messages."""
         return self._losses.snapshot()
+
+    @property
+    def loss_summary(self) -> LossSummary:
+        """Expose loss totals atomically without taking the writer lock."""
+        return self._losses.summary
 
     def _offer(
         self, stream: typ.TextIO, payload: bytes, *, notice: bool = False

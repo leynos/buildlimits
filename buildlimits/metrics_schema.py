@@ -169,6 +169,16 @@ VOCABULARIES = {
     "priority_class": frozenset({"gating", "ordinary"}),
     "health": frozenset({"healthy", "unhealthy", "stopping", "restarting"}),
     "operation": frozenset({"read", "return", "device"}),
+    # Fixed progress delivery failures; no stream identifiers or exception text.
+    "progress_loss_cause": frozenset({
+        "no_stream",
+        "pulse_busy",
+        "notice_queue_full",
+        "offer_failure",
+        "thread_start_failure",
+        "write_exception",
+        "short_write",
+    }),
     # Why a launch child's ``oom_score_adj`` could not be raised; mirrors
     # ``oom_rank.failure_reason`` so no path, pid or free-form text escapes.
     "oom_rank_reason": frozenset({"denied", "gone", "invalid", "other"}),
