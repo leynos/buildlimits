@@ -7,10 +7,13 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from journal_fixtures import journal_receiver
 
 from buildlimits import descriptor_budget, status, status_cli
 from buildlimits.config import SupervisorConfig
 from buildlimits.framing import encode_frame
+from buildlimits.journal_native import JournalSink
+from buildlimits.metrics import Metrics
 from buildlimits.protocol import (
     Queued,
     StatusReport,
@@ -20,7 +23,7 @@ from buildlimits.protocol import (
     recv_frame,
 )
 from buildlimits.status_client import StatusQueryError, query
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 
 # These tests supply the supervisor and must never reach the host's own manager.
 status_main = functools.partial(status_cli.main, units=None)
@@ -323,6 +326,39 @@ def test_an_idle_supervisor_describes_itself(
         )
         # The device path depends on configuration defaults, not on this contract.
         assert {**document, "device": "<device>"} == snapshot, "the document changed"
+
+
+def test_status_preserves_metric_drops_after_the_journal_recovers(
+    tmp_path: Path,
+) -> None:
+    """A shared journal outage remains visible in the status document."""
+    path = tmp_path / "journal.sock"
+    sink = JournalSink(path, identifier="build-limits-supervisor")
+    metrics = Metrics(sink, warn=sink.emit_warning)
+    supervisor = Supervisor(
+        SupervisorConfig(slots=3),
+        typ.cast("UserManager", object()),
+        clock=lambda: 0.0,
+        telemetry=SupervisorTelemetry(metrics=metrics, metrics_summary=metrics),
+    )
+    try:
+        assert not supervisor.metrics.emit("proxy_lookup"), "proxy record is lost"
+        assert not supervisor.metrics.emit("request_admitted"), (
+            "later record and its shared warning are lost"
+        )
+
+        with journal_receiver(path) as receiver:
+            assert supervisor.metrics.emit("gauges"), "journal transport recovers"
+            assert receiver.recv(8192), "a record reaches the recovered journal"
+            document = status.describe(supervisor)
+
+        assert document["metric_delivery"] == {
+            "dropped_records": 2,
+            "dropped_fields": 0,
+        }, "status retains both metric losses after journal recovery"
+    finally:
+        sink.close()
+        supervisor.selector.close()
 
 
 def test_readiness_uses_the_admission_queue_not_request_metadata() -> None:

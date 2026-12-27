@@ -81,15 +81,17 @@ def _supervise(settings: config.SupervisorConfig) -> int:
         return 2
     sink = JournalSink(identifier="build-limits-supervisor")
     try:
+        metrics = Metrics(sink, warn=sink.emit_warning)
         supervisor = Supervisor(
             settings,
             telemetry=SupervisorTelemetry(
-                metrics=Metrics(sink, warn=sink.emit_warning),
+                metrics=metrics,
                 tracer=JournalTracer("supervisor", sink),
                 # Resolved once here: the switch and the journal stream are
                 # start-up facts, so nothing below this line consults the
                 # environment.
                 routine_lines=journal_writer(),
+                metrics_summary=metrics,
             ),
         )
         try:

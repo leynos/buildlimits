@@ -46,6 +46,10 @@
     'health_reason': None,
     'healthy': True,
     'held': 0,
+    'metric_delivery': dict({
+      'dropped_fields': 0,
+      'dropped_records': 0,
+    }),
     'proxy_lookup': dict({
       'count': 0,
       'failures': dict({

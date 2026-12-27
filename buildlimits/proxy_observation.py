@@ -1,12 +1,14 @@
 """Validate proxy notes and count each decoded lookup once.
 
 The adapter sends bounded timing and closed resolution-failure notes through
-the compile request environment. ``requesters.Requests.receive`` feeds decoded
+the compile request environment. ``requesters.Requests.accept`` feeds decoded
 notes here before placement, so refusals and cancellations remain visible.
 ``ProxyObservations.receive`` updates supervisor-lifetime totals and returns
 the fixed fields for the one ``proxy_lookup`` metric; status reads the same
-``ProxySummary`` without counting again. The retry window keeps only recent
-valid identifiers, and malformed notes never become labels or affect admission.
+``ProxySummary`` without counting again. Only valid identifiers in the bounded
+retry window are deduplicated; missing or invalid identifiers and retries after
+eviction can count again. Malformed notes never become labels or affect
+admission.
 
 The wire names, duration ceiling and failure vocabulary come from
 ``compiler_resolution``. Counter saturation uses ``metrics_schema.MAX_COUNTER``.

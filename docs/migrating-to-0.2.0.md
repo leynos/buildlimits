@@ -130,7 +130,8 @@ What an operator may notice:
   (listed in the users' guide under "Why a request fell back"). The metrics
   report's `cache_outcomes` section gains `labelled` and `label_rate`. The
   status JSON also adds `proxy_lookup` with `count`, `total_ms`, `max_ms` and a
-  `failures` map. A separate `proxy_lookup` journal metric carries
+  `failures` map, plus `metric_delivery` with capped dropped-record and
+  dropped-field counters. A separate `proxy_lookup` journal metric carries
   `proxy_seconds` and `resolution_failure`; `request_admitted` does not repeat
   those lookup fields.
 - **Files.** The supervisor writes a small shell shim per concrete `rustc` under
