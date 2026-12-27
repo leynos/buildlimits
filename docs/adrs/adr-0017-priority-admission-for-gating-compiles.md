@@ -122,7 +122,9 @@ recorded, so the baseline can be measured before the behaviour is enabled.
 `max_bypass`, and 0 otherwise. `Priority.take` increments the bypass count of
 every skipped request and removes the selected request. `Admission` retains
 responsibility for token accounting, cache composition at token arrival
-(`cached` and `cache_allowed()`), cancellation and shutdown.
+(`cached` and the explicit `cache_permitted` observation), cancellation and
+shutdown. As [ADR 021](adr-0021-token-pools.md) describes, the shell samples
+permission when it delivers a grant. Priority selection cannot override it.
 
 The bound follows by induction. A request R's bypass count increases only when
 a promotion skips R, and a promotion is refused once R's count reaches K, so R
