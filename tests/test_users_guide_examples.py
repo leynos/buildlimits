@@ -35,7 +35,7 @@ RETENTION_EXAMPLE = "buildlimits-cache-outcomes-retention"
 RECOVERY_STATUS = "buildlimits-recovery-status"
 
 
-def _marked_example(identifier: str, language: str) -> str:
+def _marked_example(identifier: str, language: str, *, guide: Path = GUIDE) -> str:
     """Load one marked example from the shipped guide.
 
     Parameters
@@ -44,13 +44,15 @@ def _marked_example(identifier: str, language: str) -> str:
         The stable identifier in the example's marker comment.
     language : str
         The fence language the marker must be followed by.
+    guide : Path
+        The published guide containing the example.
 
     Returns
     -------
     str
         The example's body, without its fence lines.
     """
-    text = GUIDE.read_text(encoding="utf-8")
+    text = guide.read_text(encoding="utf-8")
     marker = f"<!-- tested-example: {identifier} -->"
     assert text.count(marker) == 1, (
         "each tested example is identified by exactly one marker, so a "
@@ -61,7 +63,8 @@ def _marked_example(identifier: str, language: str) -> str:
     assert text.startswith(opening, start), (
         "the marker is followed immediately by its fenced example"
     )
-    body, _fence, _rest = text[start + len(opening) :].partition("\n```")
+    body, fence, _rest = text[start + len(opening) :].partition("\n```")
+    assert fence and "<!-- tested-example:" not in body, "close the example fence"
     return body
 
 
@@ -320,8 +323,12 @@ def test_local_pool_quick_start_uses_the_installed_commands() -> None:
     install = actions.index("build-limits-setup --apply --slots 2")
     reload_units = actions.index("systemctl --user daemon-reload")
     assert preview < install < reload_units, "preview, install, then reload user units"
-    assert "systemctl --user enable --now buildlimits-supervisor.service" in actions, (
-        "activate the installed unit"
+    activate = actions.index(
+        "systemctl --user enable --now buildlimits-supervisor.service"
+    )
+    ready = actions.index("build-limits-status --ready")
+    assert reload_units < activate < ready < len(actions) - 1, (
+        "activate the loaded unit and confirm readiness before inspecting status"
     )
     assert actions[-1] == "build-limits-status --json", "check status before wrapping"
     cargo = tomllib.loads(_marked_example("buildlimits-local-cargo", "toml"))
