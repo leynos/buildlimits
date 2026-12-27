@@ -745,13 +745,13 @@ refreshes the cache's reachability.
 and one `cache_recovery.Transaction`. `CacheRecovery` owns the transaction cell
 and is its only production writer, publishing immutable `recovery_policy.State`
 snapshots through a named driver method. Tests seed snapshots through
-`replace_state_for_test`. The watch's pending probe calls the driver's read-only
-`pending(now)` query. That query uses the same `_reading` path as the driver's
-`outlook(now)` method, which passes the current state and one
-`StarvationReading` to `recovery_outlook.project`. The probe does not assemble
-a second reading or call a transition operation. The outcome quiet gate also
-reads the current state without changing it. The watch's `cache_allowed` bound
-method is installed on admission in the same composition root.
+`replace_state_for_test`. The watch and driver share `RecoveryInputs` to read
+admission counts, drain faults and root visibility. Each uses the current
+transaction snapshot and one `StarvationReading` from these inputs to call
+`recovery_outlook.project`. The watch reads the resulting pending flag without
+calling the driver or rendering status. The outcome quiet gate also reads the
+current state without changing it. The watch's `cache_allowed` bound method is
+installed on admission in the same composition root.
 
 `recovery_policy.State` and `Plan` describe one transaction snapshot and the
 single operation selected for a poll. `Accepted`, `Pending` and `Failed` are
@@ -759,8 +759,10 @@ the typed feedback variants, combined as `Result`, consumed by
 `recovery_policy.complete`. The policy reuses `recovery_starvation` and
 `recovery_roots`, while `CacheRecovery` executes the selected manager and
 barrier effects. `recovery_outlook.describe` is the pure status projection over
-a state snapshot and its `Outlook` view. The ownership and transition boundary
-is recorded in [ADR 028](adrs/adr-0028-recovery-policy.md).
+a state snapshot and its `Outlook` view. It escapes control characters in
+failed and pending diagnostics while retaining raw feedback in the snapshot.
+The ownership and transition boundary is recorded in
+[ADR 028](adrs/adr-0028-recovery-policy.md).
 
 Start-up takes a singleton lock and passes the restart barrier:
 `startup.drain_slice` terminates every scope under the compilers slice and
