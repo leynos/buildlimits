@@ -37,6 +37,13 @@ provisioning. Guildmaster failures remain terminal. The
 [operator guide](../users-guide.md#choosing-a-token-pool) describes upgrade and
 rollback, including the risk to existing fileless deployments.
 
+The `cache_permitted` observation preserves invariant Q2 in
+[RFC 0002](../rfcs/rfc-0002-cache-hit-prediction.md). The design of 3B can use
+the observation to decide whether a promotion is eligible. Under
+[ADR 017](adr-0017-priority-admission-for-gating-compiles.md), priority
+determines which request receives the token. Neither ranking nor prediction can
+grant cache permission.
+
 ## Consequences
 
 Two local supervisors enforce separate limits. Only Guildmaster can coordinate
