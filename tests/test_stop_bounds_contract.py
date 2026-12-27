@@ -7,18 +7,23 @@ change them here, deliberately. ADR 018 gives the reasoning.
 import re
 from pathlib import Path
 
-from buildlimits import adapter, stop_bounds
+from buildlimits import adapter
 from buildlimits.config import SupervisorConfig
 from buildlimits.stop_watch import StopBounds
 
 ROOT = Path(__file__).parents[1]
 DRAIN = SupervisorConfig().drain_timeout_seconds
 BOUNDS = StopBounds.from_drain_timeout(DRAIN)
+# Deployment contracts stay in tests because the domain schedule does not own
+# systemd units or adapter retry policy.
+SYSTEMD_STOP_TIMEOUT = "infinity"
+START_TIMEOUT_MARGIN_SECONDS = 60.0
+ADAPTER_RESTART_MARGIN_SECONDS = 60.0
 
 
 def test_an_adapter_outlasts_the_successors_start_up() -> None:
     """A restart gap ends when the successor is ready, so patience covers it."""
-    needed = stop_bounds.start_budget(DRAIN) + stop_bounds.ADAPTER_MARGIN_SECONDS
+    needed = DRAIN + START_TIMEOUT_MARGIN_SECONDS + ADAPTER_RESTART_MARGIN_SECONDS
     assert needed <= adapter.DEFAULT_UNAVAILABLE_SECONDS, (
         f"{adapter.DEFAULT_UNAVAILABLE_SECONDS}s must cover start-up {needed}s"
     )
@@ -44,7 +49,7 @@ def test_the_unit_stop_timeout_stays_unbounded() -> None:
     a finite systemd bound would kill a token owner with work unaccounted.
     """
     guide = (ROOT / "docs" / "users-guide.md").read_text(encoding="utf-8")
-    assert re.search(r"^TimeoutStopSec=infinity$", guide, re.MULTILINE), (
+    expected = rf"^TimeoutStopSec={re.escape(SYSTEMD_STOP_TIMEOUT)}$"
+    assert re.search(expected, guide, re.MULTILINE), (
         "the documented unit sets TimeoutStopSec=infinity"
     )
-    assert stop_bounds.SYSTEMD_STOP_TIMEOUT == "infinity", "the code states the same"

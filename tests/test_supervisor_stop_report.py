@@ -10,6 +10,7 @@ from graceful_stop_helpers import RecordingGroups, build_running
 
 from buildlimits import supervisor_stop_report
 from buildlimits.journal_priority import Priority
+from buildlimits.stop_watch import StopStage
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -163,14 +164,58 @@ def test_the_status_names_the_stage_of_the_stop(world: World) -> None:
     assert stages == ["none", "draining", "slow", "blocked"], "the stage follows time"
 
 
-def test_the_status_text_names_a_slow_or_blocked_stop() -> None:
-    """The operator command says so when a stop has outlasted its bounds."""
+def test_reading_status_does_not_claim_a_stop_report(world: World) -> None:
+    """The query shows a slow stage without emitting or scheduling its report."""
+    _begin_stop(world)
+    world.now[0] = DRAIN
+    next_report_at = world.supervisor.stop_watch._next_report_at
+
+    status = world.supervisor.status()
+
+    assert status["stop_stage"] == "slow", "status reflects the current stage"
+    assert world.lines == [], "a query does not write the report"
+    assert not [event for event, _fields in world.events if event == "stop_progress"], (
+        "a query does not emit a progress metric"
+    )
+    assert world.supervisor.stop_watch._next_report_at == next_report_at, (
+        "a query does not advance the reporting schedule"
+    )
+
+
+@pytest.mark.parametrize(
+    ("stop_stage", "expected"),
+    [
+        ("slow", "stop slow:"),
+        ("blocked", "stop blocked:"),
+        ("none", None),
+        ("draining", None),
+    ],
+)
+def test_the_status_text_names_each_reported_stop_stage(
+    stop_stage: str, expected: str | None
+) -> None:
+    """Only slow and blocked stages lead the operator report."""
     from buildlimits.status_render import render
 
-    text = render({"capacity": 1, "held": 1, "healthy": True, "stop_stage": "blocked"})
-    assert text.splitlines()[0].startswith("stop blocked:"), "the stage leads"
-    quiet = render({"capacity": 1, "held": 1, "healthy": True, "stop_stage": "none"})
-    assert "stop " not in quiet, "no stop, no line"
+    text = render({"capacity": 1, "held": 1, "healthy": True, "stop_stage": stop_stage})
+    lines = text.splitlines()
+    if expected is None:
+        assert not any(line.startswith("stop ") for line in lines), "no early stop line"
+    else:
+        assert lines[0].startswith(expected), "the stage leads"
+
+
+def test_the_report_line_names_counts_without_identifiers() -> None:
+    """The reporting boundary renders aggregate counts only."""
+    from buildlimits.admission_state import Counts
+
+    line = supervisor_stop_report.waiting_line(
+        StopStage.BLOCKED, 650.0, Counts(0, 3, 0, 1, 2, 4, 0)
+    )
+    assert line == (
+        "stop blocked: waiting 650s for 0 running, 1 draining and 2 server-drain "
+        "group(s) holding 3 token(s); see build-limits-status"
+    ), "counts only, and a pointer at the status command"
 
 
 def test_diagnostic_write_failure_preserves_graceful_ownership(
@@ -216,7 +261,7 @@ def test_unaccounted_detached_work_remains_owned_while_stop_is_blocked(
     _begin_stop(world)
     group = next(iter(world.supervisor.admission.groups.values()))
     group.state = GroupState.SERVER_DRAIN
-    supervisor_stop_report.report_due(world.supervisor, 5 * DRAIN)
+    supervisor_stop_report.emit_due_report(world.supervisor, 5 * DRAIN)
     assert world.supervisor.admission.counts().held == 1, "keep the unaccounted slot"
     assert "1 server-drain" in world.lines_at(Priority.ERR)[0], (
         "report the retained drain"

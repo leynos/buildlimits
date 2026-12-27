@@ -340,7 +340,7 @@ class Supervisor:
         supervisor_polling.poll_services(self, now)
         supervisor_observability.sample(self, now)
         supervisor_observability.publish_due(self, now)
-        supervisor_stop_report.report_due(self, now)
+        supervisor_stop_report.emit_due_report(self, now)
         if not self.admission.healthy and not self.admission.groups:
             self._shutdown()
 
