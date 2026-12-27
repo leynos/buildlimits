@@ -3058,13 +3058,15 @@ helpers confined to architectural tests.
 
 Check each import into composition, including the first crossing on a path
 through a re-export. Four existing callers of `supervisor_outcome_setup` share
-outcome values and shell wiring. Each caller has a fixed set of imports and
-permitted attributes. Passing the module itself or calling the shell's
-re-exported builders locally falls outside that set. Remove entries as callers
-move to contracts. Only composition currently imports `supervisor_outcomes`
-because it re-exports `build_shell` and `start_labels`. Check imports into that
-facade as selector edges while applying the application rules to its own
-dependencies.
+outcome values and shell wiring. The maintainers of the outcome shell own all
+four exceptions and review them when changing `supervisor_outcome_setup` or its
+callers (`group_recovery`, `outcome_resources`, `outcome_shell_status` and
+`supervisor_outcomes`). Each caller has a fixed set of imports and permitted
+attributes. Passing the module itself or calling the shell's re-exported
+builders locally falls outside that set. Remove entries as callers move to
+contracts. Only composition currently imports `supervisor_outcomes` because it
+re-exports `build_shell` and `start_labels`. Check imports into that facade as
+selector edges while applying the application rules to its own dependencies.
 
 Pair every new policy with a replay test using fixed observations and varying
 host conditions. Check the resulting decisions and effects.
