@@ -4,6 +4,7 @@ import contextlib
 import dataclasses as dc
 import socket
 import typing as typ
+from pathlib import Path
 
 import pool_helpers
 import pytest
@@ -11,10 +12,18 @@ from groups_helpers import FakeGroups
 from request_helpers import crate_pending
 from supervisor_helpers import supervisor
 
-from buildlimits import group_drain, group_recovery, supervisor_placement
+from buildlimits import (
+    cgroups,
+    group_drain,
+    group_recovery,
+    launch,
+    supervisor_placement,
+)
 from buildlimits.admission import Group
+from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Exit, Launch
 from buildlimits.group_control import PlacementInputs, Population
+from buildlimits.groups import Groups
 from buildlimits.utc_text import utc_now
 
 if typ.TYPE_CHECKING:
@@ -22,6 +31,9 @@ if typ.TYPE_CHECKING:
 
     from buildlimits import groups, pending_request, protocol
     from buildlimits import supervisor as runtime
+    from buildlimits.groups import Running
+    from buildlimits.oom_rank import OomRanker
+    from buildlimits.systemd import UserManager
 
 __all__ = ["supervisor"]
 
@@ -219,3 +231,123 @@ def test_failed_held_lifecycle_returns_ownership_once(
         assert control.abandoned == ([] if failure == "place" else ["g1"]), (
             "only a placed child needs abandonment"
         )
+
+
+@dc.dataclass(slots=True)
+class _PlacementChild:
+    """Record barrier operations without creating an operating-system child."""
+
+    order: list[str]
+    pid: int = 4_194_305
+    errors: int | None = None
+
+    def release(self) -> None:
+        """Record the first point at which the compiler could run."""
+        self.order.append("release")
+
+    def abandon(self) -> str | None:
+        """Record cleanup of a child that never reached compiler execution."""
+        self.order.append("abandon")
+
+    def close(self) -> None:
+        """Close no descriptors because the fake owns none."""
+        pass
+
+
+class _PlacementManager:
+    """Stand in for the user manager at the systemd start-scope boundary."""
+
+    def __init__(self, order: list[str], *, fail: bool) -> None:
+        """Record placement and optionally reject creation of its scope."""
+        self.order = order
+        self.fail = fail
+
+    def start_scope(self, unit: str, pid: int, slice_unit: str) -> None:
+        """Record the systemd request and optionally fail it."""
+        del unit, pid, slice_unit
+        self.order.append("place")
+        if self.fail:
+            raise OSError("scope creation failed")
+
+
+class _NoopRanker:
+    """Keep the placement test away from host OOM-control files."""
+
+    def rank(self, pid: int, score: int, *, group_id: str) -> None:
+        """Accept the held child without changing its host process score."""
+        del pid, score, group_id
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _PlacementScenario:
+    """One placement result and its expected ownership sequence."""
+
+    failure: bool
+    connected: bool
+    expected: tuple[str, ...]
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        _PlacementScenario(False, True, ("place", "release")),
+        _PlacementScenario(False, False, ("place", "abandon_held", "abandon")),
+        _PlacementScenario(True, True, ("place", "abandon")),
+    ],
+    ids=lambda scenario: (
+        "abandon-failed-placement"
+        if scenario.failure
+        else "release-after-placement"
+        if scenario.connected
+        else "abandon-disconnected-request"
+    ),
+)
+def test_real_groups_keep_placement_and_abandonment_order(
+    supervisor: runtime.Supervisor,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: _PlacementScenario,
+) -> None:
+    """The placement workflow orders systemd, release and held cleanup."""
+    order: list[str] = []
+    manager = _PlacementManager(order, fail=scenario.failure)
+    groups = Groups(
+        SupervisorConfig(cache_mode="direct"),
+        typ.cast("UserManager", manager),
+        supervisor.selector,
+        lambda: 0.0,
+    )
+    groups.slice_dir = Path("/scope")
+    groups.oom_ranker = typ.cast("OomRanker", _NoopRanker())
+    child = _PlacementChild(order)
+    monkeypatch.setattr(launch, "spawn_held", lambda _spec: child)
+    monkeypatch.setattr(cgroups, "wait_for_membership", lambda *_args: True)
+    original_abandon = Groups.abandon_held
+
+    def record_abandon_held(registry: Groups, running: object) -> None:
+        """Mark the contract call before the registry stops the child."""
+        order.append("abandon_held")
+        original_abandon(registry, typ.cast("Running", running))
+
+    monkeypatch.setattr(Groups, "abandon_held", record_abandon_held)
+    supervisor.groups = groups
+    pool = pool_helpers.attach_pool(supervisor)
+    entry = crate_pending(1)
+    supervisor.requests.pending[1] = entry
+    supervisor.admission.groups["g1"] = Group("g1", 1, b"a", cached=False)
+    client, connection = socket.socketpair()
+    with client, connection:
+        entry.conn = connection if scenario.connected else None
+        supervisor_placement.launch(
+            supervisor,
+            Launch(1, "g1", False),
+            groups,
+            PlacementInputs(utc_now, lambda: None, groups.cache_notice),
+        )
+
+    assert order == list(scenario.expected), (
+        "the held child follows the selected lifecycle"
+    )
+    if scenario.failure or not scenario.connected:
+        assert pool.returned == [b"a"], "failed ownership returns the direct token"
+    else:
+        assert not pool.returned, "a released group owns its token"
