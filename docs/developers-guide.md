@@ -688,6 +688,14 @@ emptiness, that server work never exceeds cached tokens, and that nothing
 launches while unhealthy. `tests/test_admission.py` checks that `admission`,
 `effects` and `attributes` import no wire, framing, reply or request module.
 
+`status._pool_configuration` reports the pool settings at the top level of the
+status document. For `pool_backend: local`, `pool_scope` is `supervisor`,
+`capacity_source` is `enforced` and `device` is `null`. For
+`pool_backend: guildmaster`, `pool_scope` is `shared`, `capacity_source` is
+`configured` and `device` is the configured path. The device controls the
+shared capacity, so the configured value cannot tell a caller how many slots
+other supervisors have taken.
+
 ### 5.1. Queue order and priority
 
 `admission_selection` owns who takes the next token. `choose` is a pure
