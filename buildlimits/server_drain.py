@@ -110,6 +110,11 @@ class DrainDecision:
     remaining: bool
 
     @property
+    def release_reason(self) -> str:
+        """The bounded proof behind a release on this reading."""
+        return "verified_empty" if self.reading.is_verified_empty else "settled"
+
+    @property
     def release_count(self) -> int:
         """The number of tokens the decision selects."""
         return len(self.releases)
@@ -361,6 +366,8 @@ def _report_release(
             **gauge_fields(ports.ledger.counts()),
             released=released,
             settle_seconds=elapsed,
+            settling=len(decision.settling),
+            settle_reason=decision.release_reason,
         )
     with contextlib.suppress(Exception):
         line = drain_guidance.release_line(

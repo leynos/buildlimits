@@ -391,6 +391,11 @@ identities after a failed reading. `settle_seconds` is the longest wait in that
 batch, also recorded on `server_drain_released`. Unchanged readings add no
 records. The pure selection rule has no telemetry dependency.
 
+Both records carry the post-reading `settling` gauge and a fixed
+`settle_reason`. The latter distinguishes lost selection from failed probes and
+verified empty releases from elapsed waits. A verified release without a
+previous wait needs no additional settlement event.
+
 While held tokens are only settling, the drain command neither records a
 retention nor clears the standing fault. Recording one would install a
 live-work fault with a root count that may be zero, which is the starvation

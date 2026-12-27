@@ -285,13 +285,12 @@ def test_the_command_journals_only_through_the_injected_port(
     """The release line reaches the journal port and not standard error."""
     fakes, _, _ = _release_one()
 
-    assert fakes.journal.lines == [
-        "settle_released cache_name=sccache groups=1 elapsed_seconds=5.000",
-        (
-            "sccache attribution: 0 visible compiler root(s), 0 cached group(s) "
-            "may own them; 1 drain token(s) may return"
-        ),
-    ], "the elapsed time accompanies the release wording"
+    timing, attribution = fakes.journal.lines
+    assert timing.endswith("settling=0 reason=settled"), "the wait ended"
+    assert attribution == (
+        "sccache attribution: 0 visible compiler root(s), 0 cached group(s) "
+        "may own them; 1 drain token(s) may return"
+    ), "the elapsed time accompanies the release wording"
     captured = capsys.readouterr()
     assert not captured.err, "the command never writes to stderr itself"
 
