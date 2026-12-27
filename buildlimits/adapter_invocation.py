@@ -70,6 +70,9 @@ class Invocation:
     env : Mapping[str, str]
         The environment to send and to read the adapter settings from; a
         snapshot of this process's own unless the caller computed another.
+    lease_control : int | None
+        The strict custody socket, which is not a compiler target and is sent
+        only once; ordinary invocations leave it unset.
     """
 
     argv: cabc.Sequence[str]

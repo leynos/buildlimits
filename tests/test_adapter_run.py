@@ -7,6 +7,8 @@ signal cancellation are covered in ``test_adapter.py``.
 import os
 import socket
 import typing as typ
+from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -17,18 +19,20 @@ from buildlimits.framing import ProtocolError, encode_frame
 from buildlimits.metrics import Metrics
 from buildlimits.protocol import (
     Admitted,
+    CompileRequest,
     Exit,
     Finished,
     Queued,
     Refused,
+    decode_request,
     encode_reply,
+    recv_frame,
 )
 from buildlimits.rustdoc import RustdocError
 from buildlimits.timing import Clock, RetryWait
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
 
 class _ExecedError(Exception):
@@ -97,6 +101,63 @@ def test_run_returns_the_exit_code_after_queued_and_admitted(
     assert "demo" not in str(record) and "x.rs" not in str(record), "no identifiers"
 
 
+def test_strict_run_sends_the_control_right_after_compiler_targets(
+    monkeypatch: pytest.MonkeyPatch,
+    supervisor_end: socket.socket,
+    tmp_path: Path,
+) -> None:
+    """Strict runs bypass retry and keep custody out of compiler targets."""
+    target_path = tmp_path / "target"
+    target_path.touch()
+    target = os.open(target_path, os.O_RDONLY)
+    control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
+    try:
+        monkeypatch.setattr(
+            adapter.descriptors,
+            "inheritable_descriptors",
+            lambda *, exclude: [target],
+        )
+
+        monkeypatch.setattr(
+            adapter,
+            "_retry_request",
+            mock.Mock(side_effect=AssertionError("strict requests do not retry")),
+        )
+        supervisor_end.sendall(encode_reply(Finished(exit=Exit(code=0))))
+        status = adapter.run(
+            adapter.Invocation(
+                ["rustc", "x.rs"],
+                cacheable=False,
+                env={},
+                lease_control=control.fileno(),
+            )
+        )
+
+        frame = recv_frame(supervisor_end)
+        assert frame is not None, "the strict request reaches the supervisor"
+        body, rights = frame
+        try:
+            request = decode_request(body)
+            assert isinstance(request, CompileRequest), "the adapter requests a compile"
+            assert status == 0, "the compiler result passes through"
+            assert request.leased and not request.cacheable, (
+                "the lease uses a non-cacheable strict request"
+            )
+            assert len(request.fd_targets) == 1 and len(rights) == 2, (
+                "only the compiler target and final control right are transferred"
+            )
+            assert os.path.samestat(os.fstat(rights[-1]), os.fstat(control.fileno())), (
+                "the final transferred right is the custody socket"
+            )
+        finally:
+            for fd in rights:
+                os.close(fd)
+    finally:
+        os.close(target)
+        control.close()
+        producer.close()
+
+
 @pytest.mark.parametrize(
     ("frames", "error", "message"),
     [
@@ -153,12 +214,13 @@ def _admitted_with_exec(
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda env: True)
     monkeypatch.setattr(adapter.os, "execvpe", execvpe)
 
-    def fail_run(*_a: object, **_kw: object) -> int:
-        """Fail the test if the request/reply exchange is reached."""
-        msg = "run() must not be called when already admitted"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(adapter, "run", fail_run)
+    monkeypatch.setattr(
+        adapter,
+        "run",
+        mock.Mock(
+            side_effect=AssertionError("run() must not be called when already admitted")
+        ),
+    )
 
 
 def test_main_executes_directly_when_already_admitted(

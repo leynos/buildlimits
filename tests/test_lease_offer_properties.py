@@ -38,3 +38,15 @@ def test_offer_rejects_generated_leading_zero_aliases(
 
     with pytest.raises(ValueError, match=r"^$"):
         parse_descriptor_offer(offer)
+
+
+def test_rfc_lock_limit_is_sixteen() -> None:
+    """The RFC limit stays fixed at sixteen even if implementation constants drift."""
+    accepted = tuple(range(FIRST_LEASE_DESCRIPTOR, FIRST_LEASE_DESCRIPTOR + 16))
+    rejected = tuple(range(FIRST_LEASE_DESCRIPTOR, FIRST_LEASE_DESCRIPTOR + 17))
+
+    assert parse_descriptor_offer("v1:" + ",".join(map(str, accepted))) == accepted, (
+        "sixteen lease descriptors remain the accepted boundary"
+    )
+    with pytest.raises(ValueError, match=r"^$"):
+        parse_descriptor_offer("v1:" + ",".join(map(str, rejected)))

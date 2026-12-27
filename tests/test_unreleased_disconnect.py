@@ -3,6 +3,7 @@
 import errno
 import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from descriptor_helpers import open_fds
@@ -122,11 +123,11 @@ def test_parent_spawn_failure_names_bounded_program(
         )
         groups.slice_dir = tmp_path
 
-        def fail(_spec: launch.LaunchSpec) -> HeldChild:
-            """Inject descriptor exhaustion before creating any child."""
-            raise OSError(errno.EMFILE, "injected pressure")
-
-        monkeypatch.setattr(launch, "spawn_held", fail)
+        monkeypatch.setattr(
+            launch,
+            "spawn_held",
+            mock.Mock(side_effect=OSError(errno.EMFILE, "injected pressure")),
+        )
         assert groups.place(entry, "g1", cached=False) is None, (
             "failed spawn creates no compiler group"
         )

@@ -170,12 +170,19 @@ class Groups:
             self.labels.discard(group_id)
             return None
         fds, entry.fds = entry.fds, []
+        control_fd, entry.control_fd = entry.control_fd, None
         unit = scope_unit(group_id, self.process_id)
         try:
             problem = self._place_in_scope(child, unit)
             if problem is None and entry.request.leased:
-                problem = confirm_custody(self.slice_dir / unit, fds[-1])
+                problem = (
+                    "lease control descriptor missing"
+                    if control_fd is None
+                    else confirm_custody(self.slice_dir / unit, control_fd)
+                )
         finally:
+            if control_fd is not None:
+                fds.append(control_fd)
             close_all(fds)
         if problem is not None:
             self.labels.discard(group_id)
@@ -324,26 +331,21 @@ class Groups:
 
     @staticmethod
     def launch_spec(entry: Pending, command: LaunchCommand) -> launch.LaunchSpec:
-        """Build the launch child's specification; it changes nothing.
+        """Build the launch spec with compiler targets only.
 
-        Parameters
-        ----------
-        entry : Pending
-            The admitted request; only read.
-        command : LaunchCommand
-            The composed command, from :func:`group_compose.compose_launch`.
+        The strict custody channel remains owned by placement.
 
         Returns
         -------
         launch.LaunchSpec
-            What the launch child will run.
+            Launch child configuration.
         """
         request = entry.request
         return launch.LaunchSpec(
             argv=command.argv,
             env=command.env,
             cwd=request.cwd,
-            received_fds=tuple(entry.fds[:-1] if request.leased else entry.fds),
+            received_fds=tuple(entry.fds),
             fd_targets=request.fd_targets,
             plan=entry.plan,
         )

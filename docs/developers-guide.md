@@ -947,19 +947,26 @@ frame. A frame may be at most 8 MiB and carry at most 253 descriptors. `wire`
 converts decoded values without coercion, so a boolean is never accepted as an
 integer.
 
-| Direction             | Message      | Fields                                                                               |
-| --------------------- | ------------ | ------------------------------------------------------------------------------------ |
-| adapter → supervisor  | `compile`    | `argv`, `cwd`, `env`, `umask`, `nice`, `rlimits`, `fd_targets`, `label`, `cacheable` |
-| client → supervisor   | `status`     | none                                                                                 |
-| operator → supervisor | `recover`    | none                                                                                 |
-| supervisor → adapter  | `queued`     | `position`                                                                           |
-| supervisor → adapter  | `admitted`   | `group`, `cached`, `notice`                                                          |
-| supervisor → adapter  | `finished`   | `code`, `signal`                                                                     |
-| supervisor → client   | `refused`    | `reason`, `message`                                                                  |
-| supervisor → client   | `status`     | `state`, the status document                                                         |
-| supervisor → operator | `recovering` | `state`, the recovery transaction document                                           |
+| Direction             | Message            | Fields                                                                               |
+| --------------------- | ------------------ | ------------------------------------------------------------------------------------ |
+| adapter → supervisor  | `compile`          | `argv`, `cwd`, `env`, `umask`, `nice`, `rlimits`, `fd_targets`, `label`, `cacheable` |
+| adapter → supervisor  | `compile-lease-v1` | The `compile` fields; the decoded request has `leased = true`                        |
+| client → supervisor   | `status`           | none                                                                                 |
+| operator → supervisor | `recover`          | none                                                                                 |
+| supervisor → adapter  | `queued`           | `position`                                                                           |
+| supervisor → adapter  | `admitted`         | `group`, `cached`, `notice`                                                          |
+| supervisor → adapter  | `finished`         | `code`, `signal`                                                                     |
+| supervisor → client   | `refused`          | `reason`, `message`                                                                  |
+| supervisor → client   | `status`           | `state`, the status document                                                         |
+| supervisor → operator | `recovering`       | `state`, the recovery transaction document                                           |
 
 _Table 3: Protocol messages._
+
+A `compile-lease-v1` frame carries exactly one custody right after the ordinary
+`fd_targets` rights. The supervisor separates that final right into
+`Pending.control_fd`; only `Pending.fds` reaches the launch child. Descriptor
+budgets still count the control right. Strict requests are rejected if they ask
+for caching.
 
 `framing` receives with `recvmsg`, an exact `CMSG_LEN` ancillary buffer and
 `MSG_CMSG_CLOEXEC`. One five-second deadline covers the whole frame. On
@@ -2062,8 +2069,9 @@ After the admitted-scope check, the rustc path calls
 `rustc_query.is_toolchain_query(argv, env, cwd)`. A match records the
 outcome-only exemption and execs `groups.compiler_argv(argv)` with the shared
 effective environment. An unrecognized vector goes through
-`run(Invocation(argv, cacheable, env))`. Exempt exec failures keep the ordinary
-adapter diagnostic prefix and failure status, and do not emit a second summary.
+`run(Invocation(argv, cacheable and control is None, env, control))`. Exempt
+exec failures keep the ordinary adapter diagnostic prefix and failure status,
+and do not emit a second summary.
 
 ### 10.1. The adapter's environment contract
 
@@ -2080,11 +2088,16 @@ Keep these rules when changing it:
 
 - `adapter._main` computes the effective environment once and passes it to the
   already-admitted `os.execvpe`, the exempt `os.execvpe`, and
-  `run(Invocation(argv, cacheable, env))`, so all three launch paths use the
-  same environment. `Invocation` defaults its `env` to a snapshot of
-  `os.environ`; `_request_once` copies the mapping it is given and does not read
-  `os.environ`. The query classifier receives this explicit mapping and the
-  single `cwd` snapshot; it never reads process environment implicitly.
+  `run(Invocation(argv, cacheable and control is None, env, control))`, so all
+  three launch paths use the same environment. An already-admitted invocation
+  uses `adapter_invocation.dispatch_admitted`; an eligible rustc toolchain
+  query uses `adapter_invocation.dispatch_exempt_query`. A strict control
+  descriptor forces `cacheable` to false and remains attached to the
+  `Invocation` for its single request attempt. `Invocation` defaults its `env`
+  to a snapshot of `os.environ`; `_request_once` copies the mapping it is given
+  and does not read `os.environ`. The query classifier receives this explicit
+  mapping and the single `cwd` snapshot; it never reads process environment
+  implicitly.
 - The helper must not run the compiler or rustup, because the compiler is what
   fails under the poisoned path, and it must not change `argv`.
 - The supervisor, `group_compose`, `groups.launch_spec` and `launch` stay
@@ -2097,12 +2110,31 @@ Keep these rules when changing it:
 
 ### 10.2. Lease descriptors
 
-[RFC 0004](rfcs/rfc-0004-resource-lease-handoff.md) reserves the last right of
-a strict frame for custody. `lease_offer` parses the untrusted environment
-strings and validates descriptor roles. `lease_custody` changes inheritance
-flags and confirms the scope with the producer. Keep this check inside
-placement, before the launch barrier opens. A refusal follows ordinary
-placement failure accounting. For cross-project tests set
+[RFC 0004](rfcs/rfc-0004-resource-lease-handoff.md) defines the experimental
+strict handoff. The adapter receives `BUILD_RESOURCE_LEASE_FDS=v1:7,9` with one
+to sixteen distinct lock descriptors, and `BUILD_RESOURCE_LEASE_CONTROL=v1:10`
+with one connected Unix `SOCK_SEQPACKET` control socket.
+`lease_offer.parse_descriptor_offer` checks the version, canonical decimal
+syntax and descriptor bounds; `lease_offer.validate_descriptor_roles` checks
+regular-file locks, distinct inodes and the control socket type. A legacy
+`RUST_CLEANUP_LEASE_FDS` value cannot accompany a strict offer. Invalid or
+mixed offers fail before any inheritance flags change.
+
+The protocol carries the control right last, after compiler-target rights.
+`requesters` splits it into the named `Pending.control_fd` field at receipt;
+the ordinary `Pending.fds` list contains compiler targets only. Both roles
+count against descriptor receipt and retention budgets, but the control socket
+never reaches the compiler. `lease_custody.take_control` marks accepted rights
+close-on-exec and removes both strict variables.
+`lease_custody.confirm_custody` passes the placed scope's `cgroup.events`
+descriptor to the producer, and only the exact `armed` acknowledgement permits
+barrier release. A timeout, refusal or launch failure follows ordinary
+placement failure accounting.
+
+Strict requests use `compile-lease-v1`, are non-cacheable and make one request
+attempt. The producer's custodian owns the persistent fences; Buildlimits does
+not infer their lifetime from admission tokens. Keep this check inside
+placement, before the launch barrier opens. For cross-project tests set
 `BUILD_LIMITS_LEASE_LAUNCHER` to an absolute path to the matching
 `rust-cleanup-lease` and run `make test-systemd-user`.
 

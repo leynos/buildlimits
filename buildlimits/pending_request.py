@@ -30,7 +30,11 @@ class Pending:
     request : protocol.CompileRequest
         What to run.
     fds : list[int]
-        The requester's descriptors, until the launch child has them.
+        The requester's compiler-target descriptors, until the launch child
+        has them.
+    control_fd : int | None
+        The strict lease custody channel, retained separately from compiler
+        targets until placement has accepted custody.
     plan : attributes.AttributePlan
         The attributes the compiler will receive.
     arrived : float
@@ -62,6 +66,7 @@ class Pending:
     fds: list[int]
     plan: attributes.AttributePlan
     arrived: float
+    control_fd: int | None = None
     group_id: str | None = None
     admitted: float | None = None
     exec_error: str | None = None

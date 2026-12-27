@@ -147,7 +147,7 @@ def _terminated(world: World) -> None:
 @then("the token is still held")
 def _held(world: World) -> None:
     """Check that the token is still held."""
-    assert world.admission.tokens_held() == 1, "the token is still held"
+    assert world.admission.tokens_held(), "the token is still held"
     assert not world.of(ReturnToken), "no token has been returned yet"
 
 
@@ -155,7 +155,7 @@ def _held(world: World) -> None:
 def _returned(world: World) -> None:
     """Check that the token is returned."""
     assert world.of(ReturnToken) == [ReturnToken(b"A")], "the token is returned"
-    assert world.admission.tokens_held() == 0, "no token remains held"
+    assert not world.admission.tokens_held(), "no token remains held"
 
 
 @then("the build's result is reported")

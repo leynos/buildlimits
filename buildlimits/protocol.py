@@ -89,6 +89,8 @@ class CompileRequest:
     cacheable : bool
         Whether the invocation may run through the configured cache backend.
         Rustdoc invocations are not cacheable.
+    leased : bool
+        Whether the request carries the RFC 0004 strict custody role.
     """
 
     argv: tuple[str, ...]

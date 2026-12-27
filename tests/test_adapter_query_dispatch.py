@@ -141,20 +141,14 @@ def test_unexempt_invocations_use_normal_admission(
 ) -> None:
     """The default and every classifier near miss use the admitted runner."""
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: False)
-    captured: list[adapter.Invocation] = []
-
-    def record(invocation: adapter.Invocation) -> int:
-        """Capture the request rather than opening a supervisor connection."""
-        captured.append(invocation)
-        return 17
-
-    monkeypatch.setattr(adapter, "run", record)
+    runner = mock.Mock(return_value=17)
+    monkeypatch.setattr(adapter, "run", runner)
     assert adapter._main(argv, cacheable=True, exempt_queries=exempt_queries) == 17, (
         "normal admission result passes through"
     )
-    assert len(captured) == 1 and captured[0].argv == argv, (
-        "the original argv reaches the normal runner"
-    )
+    runner.assert_called_once()
+    (invocation,) = runner.call_args.args
+    assert invocation.argv == argv, "the original argv reaches the normal runner"
 
 
 def test_exempt_exec_failure_keeps_diagnostic_and_emits_once(

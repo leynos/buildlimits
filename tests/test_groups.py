@@ -1,7 +1,10 @@
 """Tests for the operating-system side of admitted groups."""
 
+import dataclasses as dc
 import datetime as dt
+import os
 import selectors
+import socket
 import typing as typ
 from pathlib import Path
 
@@ -10,6 +13,7 @@ from groups_helpers import refuse_fork
 from request_helpers import compose_spec, launch_pending
 
 from buildlimits import cgroups, launch
+from buildlimits import groups as groups_module
 from buildlimits.cache_backend import CacheBackend, DirectCache
 from buildlimits.cache_modes import is_cache
 from buildlimits.config import SupervisorConfig
@@ -220,6 +224,70 @@ def test_placement_captures_the_admission_wall_clock(
         "the wall-clock admission time is the decision moment, not the release"
     )
     assert manager.calls, "the manager created the scope"
+
+
+def test_strict_placement_keeps_control_out_of_compiler_descriptors(
+    monkeypatch: pytest.MonkeyPatch,
+    selector: selectors.BaseSelector,
+    tmp_path: Path,
+) -> None:
+    """An armed lease retains its named control role outside compiler targets."""
+    lease_path = tmp_path / "lease"
+    lease_path.touch()
+    control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
+    spawned: list[launch.LaunchSpec] = []
+    confirmed: list[tuple[Path, int]] = []
+
+    def spawn(spec: launch.LaunchSpec) -> _Child:
+        """Record compiler descriptors and return a held launch child."""
+        spawned.append(spec)
+        return _Child()
+
+    def confirm(scope: Path, control_fd: int) -> None:
+        """Record that custody accepted the scope before the barrier opens."""
+        confirmed.append((scope, control_fd))
+
+    monkeypatch.setattr(launch, "spawn_held", spawn)
+    monkeypatch.setattr(
+        groups_module.Groups, "_place_in_scope", lambda _self, _child, _unit: None
+    )
+    monkeypatch.setattr(groups_module, "confirm_custody", confirm)
+    monkeypatch.setattr(
+        groups_module.OomRanker,
+        "rank",
+        lambda _self, _pid, _score, **_kwargs: None,
+    )
+    groups = _placing_groups(selector, object())
+    groups.slice_dir = tmp_path
+    entry = _entry(cacheable=False)
+    entry.request = dc.replace(entry.request, fd_targets=(9,), leased=True)
+
+    with control, producer, lease_path.open("rb") as lease:
+        compiler_fd = os.dup(lease.fileno())
+        control_fd = os.dup(control.fileno())
+        entry.fds = [compiler_fd]
+        entry.control_fd = control_fd
+
+        running = groups.place(entry, "g1", cached=False)
+
+        assert running is not None, (
+            "an accepted custody acknowledgement permits placement"
+        )
+        assert groups.running["g1"] is running, "the armed scope is tracked"
+        assert len(spawned) == 1, "one held compiler child is created"
+        assert spawned[0].received_fds == (compiler_fd,), (
+            "only declared compiler rights reach the launch child"
+        )
+        assert confirmed == [
+            (tmp_path / f"buildlimits-{groups.process_id}-g1.scope", control_fd)
+        ], "the separate custody right confirms the placed scope"
+        assert not entry.fds and entry.control_fd is None, (
+            "placement takes ownership of both roles"
+        )
+        with pytest.raises(OSError, match="Bad file descriptor"):
+            os.fstat(compiler_fd)
+        with pytest.raises(OSError, match="Bad file descriptor"):
+            os.fstat(control_fd)
 
 
 def test_a_child_that_cannot_start_fails_the_launch(

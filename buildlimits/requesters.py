@@ -103,7 +103,7 @@ class Requests:
             Descriptors retained by pending requests, independently of tokens.
         """
         return sum(
-            len(entry.fds) + int(entry.conn is not None)
+            len(entry.fds) + (entry.control_fd is not None) + (entry.conn is not None)
             for entry in self.pending.values()
         )
 
@@ -209,7 +209,15 @@ class Requests:
             self._rejected(plan.reason)
             return refuse_unrecorded(conn, fds, Refused(plan.reason, plan.message))
         request_id = self._next_request
-        entry = Pending(request_id, conn, request, fds, plan, arrived=self.clock())
+        entry = Pending(
+            request_id,
+            conn,
+            request,
+            fds[:-1] if request.leased else fds,
+            plan,
+            arrived=self.clock(),
+            control_fd=fds[-1] if request.leased else None,
+        )
         try:
             self._record(entry)
         except OSError, ValueError, KeyError:
@@ -219,6 +227,8 @@ class Requests:
                 fds,
                 Refused("busy", "cannot register request connection; retry admission"),
             )
+        if request.leased:
+            fds.clear()
         self._next_request += 1
         return entry
 
@@ -378,6 +388,9 @@ class Requests:
             return
         drop_recorded(self.selector, entry)
         fds, entry.fds = entry.fds, []
+        if entry.control_fd is not None:
+            fds.append(entry.control_fd)
+            entry.control_fd = None
         close_all(fds)
 
     def _reply(self, entry: Pending, reply: Reply) -> None:

@@ -28,6 +28,9 @@
   outcome archiver and segmented store, per-request cache-outcome labels (store
   format version 6, the `labelled` and `label_rate` fields and the shim and
   marker files), and what a rollback removes.
+- [Migrating to 0.3.0](migrating-to-0.3.0.md) covers the experimental RFC 0004
+  resource lease handoff, matching producer, cleaner, supervisor and adapter
+  revisions, strict cache bypass, and the fence-safe rollback sequence.
 
 ## Decisions
 

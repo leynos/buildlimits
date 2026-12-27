@@ -1,5 +1,6 @@
 """Tests for how the supervisor accepts requests and their descriptors."""
 
+import dataclasses as dc
 import os
 import selectors
 import socket
@@ -7,6 +8,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from request_helpers import compile_request
 
 from buildlimits.attributes import AttributePlan, ProcessAttributes
 from buildlimits.protocol import (
@@ -20,6 +22,7 @@ from buildlimits.protocol import (
     recv_frame,
     send_frame,
 )
+from buildlimits.request_connections import truncation_refusal
 from buildlimits.request_observation import RequestObservation
 from buildlimits.requesters import Pending, Requests, listen
 
@@ -84,6 +87,19 @@ def test_a_status_request_closes_its_descriptors(listener: socket.socket) -> Non
         )
     finally:
         client.close()
+
+
+def test_truncated_strict_offer_counts_its_control_right() -> None:
+    """The strict control descriptor contributes to proven receipt overflow."""
+    request = dc.replace(compile_request((8,)), leased=True)
+    refusal = truncation_refusal(encode_request(request)[4:], budget=2)
+
+    assert refusal.reason == "descriptors", (
+        "one compiler target plus control and connection exceeds the budget"
+    )
+    assert refusal.message == "request needs 3 descriptors; total budget is 2", (
+        "the refusal reports only bounded descriptor counts"
+    )
 
 
 def _secret_pending(

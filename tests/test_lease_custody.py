@@ -12,11 +12,36 @@ from buildlimits.adapter_connection import AdapterError
 from buildlimits.adapter_invocation import dispatch_admitted
 from buildlimits.descriptors import close_all
 from buildlimits.lease_custody import CONTROL, LEASES, confirm_custody, take_control
+from buildlimits.lease_fds import LEASE_FDS_VARIABLE
+from buildlimits.lease_offer import validate_descriptor_roles
 from buildlimits.protocol import encode_frame, recv_frame, send_frame
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
+
+
+@contextlib.contextmanager
+def _regular_lease_offer(
+    tmp_path: Path, *, control_type: int = socket.SOCK_SEQPACKET
+) -> cabc.Generator[tuple[Path, typ.BinaryIO, socket.socket, socket.socket]]:
+    """Open a regular lock and control pair for role validation.
+
+    Example
+    -------
+    The alias test opens the yielded path a second time to compare identities.
+    """
+    path = tmp_path / "lease"
+    path.touch()
+    control, producer = socket.socketpair(type=control_type)
+    with path.open("rb") as lease, control, producer:
+        yield path, lease, control, producer
+
+
+def _assert_roles_rejected(locks: tuple[int, ...], control: int) -> None:
+    """Require the role validator to refuse this descriptor combination."""
+    with pytest.raises(ValueError, match=r"^$"):
+        validate_descriptor_roles(locks, control)
 
 
 @contextlib.contextmanager
@@ -81,6 +106,93 @@ def test_offer_preserves_other_rights_and_strips_handoff(tmp_path: Path) -> None
         assert not adapter.get_inheritable(), "control channel is private"
         assert not os.get_inheritable(lease.fileno()), "no lock leaks"
         assert producer.get_inheritable(), "unrelated flags survive"
+
+
+def test_lock_offer_rejects_a_non_regular_descriptor() -> None:
+    """A socket cannot take the role of an already locked regular file."""
+    lock, unrelated = socket.socketpair(type=socket.SOCK_SEQPACKET)
+    control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
+    with lock, unrelated, control, producer:
+        with pytest.raises(ValueError, match=r"^$"):
+            validate_descriptor_roles((lock.fileno(),), control.fileno())
+
+
+def test_lock_offer_rejects_two_descriptors_for_one_inode(tmp_path: Path) -> None:
+    """Two names for one file do not count as distinct lease locks."""
+    with _regular_lease_offer(tmp_path) as (path, first, control, _producer):
+        with path.open("rb") as duplicate:
+            _assert_roles_rejected(
+                (first.fileno(), duplicate.fileno()), control.fileno()
+            )
+
+
+def test_control_offer_rejects_a_stream_socket(tmp_path: Path) -> None:
+    """The control role requires a connected Unix sequenced-packet socket."""
+    with _regular_lease_offer(tmp_path, control_type=socket.SOCK_STREAM) as (
+        _path,
+        lease,
+        control,
+        _producer,
+    ):
+        _assert_roles_rejected((lease.fileno(),), control.fileno())
+
+
+def test_offer_rejects_mixed_legacy_variables_without_changing_flags(
+    tmp_path: Path,
+) -> None:
+    """A mixed handoff fails before either offered descriptor changes flags."""
+    with _regular_lease_offer(tmp_path) as (_path, lease, control, _producer):
+        for fd in (control.fileno(), lease.fileno()):
+            os.set_inheritable(fd, True)
+        env = {
+            CONTROL: f"v1:{control.fileno()}",
+            LEASES: f"v1:{lease.fileno()}",
+            LEASE_FDS_VARIABLE: "3",
+        }
+
+        with pytest.raises(ValueError, match=r"^$"):
+            take_control(env)
+
+        assert control.get_inheritable(), "the control right was not changed"
+        assert os.get_inheritable(lease.fileno()), "the lock right was not changed"
+
+
+@pytest.mark.parametrize("missing", [LEASES, CONTROL], ids=["locks", "control"])
+def test_offer_requires_both_roles(missing: str, tmp_path: Path) -> None:
+    """An incomplete environment never starts a strict launch."""
+    with _regular_lease_offer(tmp_path) as (_path, lease, control, _producer):
+        env = {
+            CONTROL: f"v1:{control.fileno()}",
+            LEASES: f"v1:{lease.fileno()}",
+        }
+        del env[missing]
+
+        with pytest.raises(ValueError, match=r"^$"):
+            take_control(env)
+
+
+@pytest.mark.parametrize(
+    ("scope_exists", "expected"),
+    [(False, "lease custodian unavailable"), (True, "lease custody timed out")],
+    ids=["scope-unavailable", "acknowledgement-timeout"],
+)
+def test_custody_failures_return_bounded_reasons(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    scope_exists: bool,
+    expected: str,
+) -> None:
+    """An unavailable scope or missing arm reply produces a bounded refusal."""
+    scope = tmp_path / "scope"
+    if scope_exists:
+        scope.mkdir()
+        (scope / "cgroup.events").write_bytes(b"populated 1\n")
+        monkeypatch.setattr("buildlimits.lease_custody.ACK_SECONDS", 0.001)
+    control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
+    with control, producer:
+        assert confirm_custody(scope, control.fileno()) == expected, (
+            "custody failures do not expose raw operating-system errors"
+        )
 
 
 @pytest.mark.parametrize(
