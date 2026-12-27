@@ -21,6 +21,7 @@ from buildlimits import (
     recovery_guidance,
     recovery_outlook,
     recovery_starvation,
+    status_snapshot,
 )
 from buildlimits import recovery_policy as policy_core
 from buildlimits.cache_backend import (
@@ -213,9 +214,9 @@ class CacheRecovery:
         dict[str, object]
             The phase, failures, faults, retry, cooldown, roots delay and outlook.
         """
-        return recovery_outlook.RecoverySnapshot(
-            now, self.state, self.outlook(now)
-        ).document()
+        return status_snapshot.recovery_document(
+            recovery_outlook.RecoverySnapshot(now, self.state, self.outlook(now))
+        )
 
     def request(self, trigger: str, now: float) -> dict[str, object]:
         """Open one transaction, or report the running one.
