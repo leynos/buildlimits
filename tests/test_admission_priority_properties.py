@@ -14,7 +14,13 @@ from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 
 import buildlimits.admission_selection as selection_module
-from buildlimits.admission import Admission, Launch, RequestToken, ReturnToken
+from buildlimits.admission import (
+    Admission,
+    CachePermission,
+    Launch,
+    RequestToken,
+    ReturnToken,
+)
 from buildlimits.admission_selection import Priority, choose
 from buildlimits.effects import Effect, Exit
 
@@ -147,7 +153,9 @@ class PriorityMachine(RuleBasedStateMachine):
         if self.token_requested and self.pool:
             self.token_requested = False
             self.apply(
-                self.admission.token_arrived(self.pool.pop(0), cache_permitted=True)
+                self.admission.token_arrived(
+                    self.pool.pop(0), cache_permitted=CachePermission.PERMITTED
+                )
             )
 
     @rule()
@@ -234,7 +242,9 @@ def _launch_order(admission: Admission, tokens: int) -> list[int]:
     return [
         effect.request_id
         for index in range(tokens)
-        for effect in admission.token_arrived(bytes([index]), cache_permitted=True)
+        for effect in admission.token_arrived(
+            bytes([index]), cache_permitted=CachePermission.PERMITTED
+        )
         if isinstance(effect, Launch)
     ]
 

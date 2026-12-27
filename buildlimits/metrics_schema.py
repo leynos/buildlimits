@@ -23,6 +23,7 @@ EVENTS = frozenset({
     "gauges",
     "server_drain_released",
     "pool_failure",
+    "observation_failure",
     "health_changed",
     "internal_error",
     # One record per refused OOM ranking: how many compiles ran unranked.
@@ -168,7 +169,19 @@ VOCABULARIES = {
     # is on, so a before-and-after comparison can split the same field.
     "priority_class": frozenset({"gating", "ordinary"}),
     "health": frozenset({"healthy", "unhealthy", "stopping", "restarting"}),
-    "operation": frozenset({"read", "return", "device", "cache_permission"}),
+    "operation": frozenset({
+        "read",
+        "return",
+        "device",
+        "cache_permission",
+        "before_effects",
+        "final_gauges",
+        "periodic_gauges",
+        "gauge_sample",
+        "finished_line",
+        "request_finished",
+        "request_metric",
+    }),
     # Why a launch child's ``oom_score_adj`` could not be raised; mirrors
     # ``oom_rank.failure_reason`` so no path, pid or free-form text escapes.
     "oom_rank_reason": frozenset({"denied", "gone", "invalid", "other"}),

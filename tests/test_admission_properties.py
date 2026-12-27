@@ -15,6 +15,7 @@ from hypothesis.stateful import (
 
 from buildlimits.admission import (
     Admission,
+    CachePermission,
     Launch,
     NotifyFinished,
     Refuse,
@@ -106,7 +107,10 @@ class AdmissionMachine(RuleBasedStateMachine):
         self.token_requested = False
         self.cache_permitted = permitted
         self.apply(
-            self.admission.token_arrived(self.pool.pop(0), cache_permitted=permitted)
+            self.admission.token_arrived(
+                self.pool.pop(0),
+                cache_permitted=CachePermission.observed(allowed=permitted),
+            )
         )
 
     @rule(permitted=st.booleans())
@@ -121,7 +125,8 @@ class AdmissionMachine(RuleBasedStateMachine):
         self.token_requested = False
         self.apply(
             self.admission.token_arrived(
-                self.pool.pop(0), cache_permitted=self.cache_permitted
+                self.pool.pop(0),
+                cache_permitted=CachePermission.observed(allowed=self.cache_permitted),
             )
         )
 
@@ -131,7 +136,11 @@ class AdmissionMachine(RuleBasedStateMachine):
         """Close admission and return the late grant when observation fails."""
         self.health_fails()
         self.token_requested = False
-        self.apply(self.admission.token_arrived(self.pool.pop(0), cache_permitted=None))
+        self.apply(
+            self.admission.token_arrived(
+                self.pool.pop(0), cache_permitted=CachePermission.UNOBSERVED
+            )
+        )
 
     @rule()
     def stop(self) -> None:

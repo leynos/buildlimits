@@ -122,6 +122,7 @@ RULES: tuple[Rule, ...] = (
     Rule("health_changed", Priority.WARNING, "health", _tokens("unhealthy")),
     Rule("cache_reachability", Priority.WARNING, "reachable", _tokens("0")),
     Rule("pool_failure", Priority.WARNING),
+    Rule("observation_failure", Priority.WARNING),
     Rule(
         "oom_rank_failure",
         Priority.WARNING,

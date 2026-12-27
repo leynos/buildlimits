@@ -228,7 +228,7 @@ def test_the_refusal_of_a_recovery_request_names_the_mode(
 
 
 def test_closing_a_started_supervisor_releases_every_descriptor_it_owns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Close returns the selector, listener, signal pipe and pool, and is repeatable.
 
@@ -239,6 +239,9 @@ def test_closing_a_started_supervisor_releases_every_descriptor_it_owns(
     started = _started("sccache", tmp_path, monkeypatch)
     supervisor = started.supervisor
     try:
+        assert (
+            f"guildmaster ({supervisor.settings.device})" in capsys.readouterr().err
+        ), "the startup diagnostic identifies the shared device"
         listener = supervisor.listener
         pool = typ.cast("FakePool", supervisor.pool)
         assert listener is not None, "start-up opened the requester listener"

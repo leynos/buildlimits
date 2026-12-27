@@ -11,7 +11,7 @@ import os
 import typing as typ
 import uuid
 
-from buildlimits.pool_port import PoolEvent, Token
+from buildlimits.pool_port import PoolEvent, PoolFailure, Token
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -39,7 +39,8 @@ class LocalPool:
             raise ValueError(msg)
         self._grant_identity = grant_identity or _random_identity
         self._slots = slots
-        self._held: set[bytes] = set()
+        self._held: dict[bytes, bytes] = {}
+        self._generation = 0
         self._pending = False
         self._closed = False
         self.wake_fd, self._writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
@@ -70,7 +71,7 @@ class LocalPool:
         Returns
         -------
         list[PoolEvent]
-            A grant when capacity permits.
+            A grant when capacity permits, or a failure on identity collision.
         """
         if not self._pending or len(self._held) >= self._slots:
             return []
@@ -80,8 +81,13 @@ class LocalPool:
             except BlockingIOError:
                 break
         self._pending = False
-        grant = self._grant_identity()
-        self._held.add(grant)
+        identity = self._grant_identity()
+        if identity in self._held.values():
+            return [PoolFailure("duplicate active local grant identity")]
+        # Replaying a released identity must never revive an old return right.
+        self._generation += 1
+        grant = str(self._generation).encode("ascii") + b":" + identity
+        self._held[grant] = identity
         return [Token(grant)]
 
     def give_back(self, token: bytes) -> None:
@@ -95,7 +101,7 @@ class LocalPool:
         if token not in self._held:
             msg = "unknown local grant"
             raise OSError(msg)
-        self._held.remove(token)
+        del self._held[token]
         self._notify()
 
     def is_same_device(self) -> bool:

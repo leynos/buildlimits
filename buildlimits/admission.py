@@ -14,7 +14,13 @@ import collections.abc as cabc
 import dataclasses as dc
 
 from buildlimits.admission_selection import Priority
-from buildlimits.admission_state import Counts, Gauges, Group, GroupState
+from buildlimits.admission_state import (
+    CachePermission,
+    Counts,
+    Gauges,
+    Group,
+    GroupState,
+)
 from buildlimits.effects import (
     Effect,
     Exit,
@@ -32,6 +38,7 @@ from buildlimits.effects import (
 
 __all__ = [
     "Admission",
+    "CachePermission",
     "Counts",
     "Effect",
     "Group",
@@ -75,7 +82,7 @@ class Admission(Gauges):
     >>> admission = Admission()
     >>> admission.submit(1)
     [NotifyQueued(request_id=1, position=0), RequestToken()]
-    >>> admission.token_arrived(b"+", cache_permitted=True)
+    >>> admission.token_arrived(b"+", cache_permitted=CachePermission.PERMITTED)
     [Launch(request_id=1, group_id='g1', cached=False)]
     >>> admission.leader_exited("g1", Exit(code=0))
     [Terminate(group_id='g1')]
@@ -84,10 +91,6 @@ class Admission(Gauges):
     """
 
     cached: bool = False
-    # The composition root projects the backend's ``in_scope_work`` here. The
-    # default presumes detached, so a caller that composes a cached group and
-    # does not say otherwise retains its token rather than releasing it: an
-    # unattributed cache must never be the reason a token goes back early.
     cache_detached: bool = True
     capacity: int = 0
     healthy: bool = True
@@ -132,7 +135,7 @@ class Admission(Gauges):
         return effects + self._demand()
 
     def token_arrived(
-        self, token: bytes, *, cache_permitted: bool | None
+        self, token: bytes, *, cache_permitted: CachePermission
     ) -> list[Effect]:
         """Admit the next waiting request with a token read from the pool.
 
@@ -143,8 +146,8 @@ class Admission(Gauges):
         ----------
         token : bytes
             Opaque grant supplied by the pool.
-        cache_permitted : bool or None
-            False selects direct work. None returns the grant on a probe fault.
+        cache_permitted : CachePermission
+            DENIED selects direct work. UNOBSERVED returns the grant on a fault.
 
         Returns
         -------
@@ -154,13 +157,13 @@ class Admission(Gauges):
         """
         self.token_requested = False
         has_candidate = self.admitting and bool(self.queue)
-        if cache_permitted is None or not has_candidate:
+        if cache_permitted is CachePermission.UNOBSERVED or not has_candidate:
             return [ReturnToken(token)]
         request_id = self.priority.take(self.queue)
         cached = self.cacheable.pop(request_id) and self.cached
         # Read at the decision itself: a token that waited through a recovery
         # must not be composed with a server the transaction has since stopped.
-        cached = cached and cache_permitted
+        cached = cached and cache_permitted is CachePermission.PERMITTED
         group_id = f"g{self._next_group}"
         self._next_group += 1
         self.groups[group_id] = Group(

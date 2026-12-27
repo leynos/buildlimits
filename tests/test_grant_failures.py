@@ -9,6 +9,7 @@ import pytest
 from pool_helpers import FakePool
 from request_helpers import launch_pending
 
+from buildlimits.admission import CachePermission
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Terminate
 from buildlimits.pool import Token
@@ -22,6 +23,7 @@ if typ.TYPE_CHECKING:
 @pytest.mark.parametrize("waiters", [1, 3])
 def test_queued_refusal_clock_failure_does_not_lose_delivered_grant(
     waiters: int,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The supervisor, watch and request collection share one failing clock."""
     failed = False
@@ -48,6 +50,10 @@ def test_queued_refusal_clock_failure_does_not_lose_delivered_grant(
         supervisor.pool = typ.cast("PoolPort", pool)
         failed = True
         supervisor._pool_events()
+        warnings = capsys.readouterr().err
+        assert warnings.count("request_finished (OSError)") == 1, (
+            "failed refusals share a bounded clock diagnostic"
+        )
         for client in clients:
             frame = recv_frame(client)
             assert frame is not None, "every connected waiter receives a reply"
@@ -77,7 +83,9 @@ def test_termination_failure_does_not_lose_unassigned_grant(
     failed_termination = mock.Mock(side_effect=RuntimeError("termination failed"))
     with supervisor.selector:
         supervisor.admission.submit(1)
-        supervisor.admission.token_arrived(b"running", cache_permitted=True)
+        supervisor.admission.token_arrived(
+            b"running", cache_permitted=CachePermission.PERMITTED
+        )
         pool = FakePool(wake_fd=-1, scripted=[Token(b"grant")], outstanding=2)
         supervisor.pool = typ.cast("PoolPort", pool)
         monkeypatch.setattr(type(supervisor.server), "cache_allowed", unavailable)

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from harness_config import write_config
+from harness_processes import own_process
 from systemd_harness import Harness, systemd_user_marks, wait_for
 
 pytestmark = systemd_user_marks("needs two independent supervisor units")
@@ -33,15 +34,15 @@ def test_shared_reclamation(*, legacy_owner: bool) -> None:
             # while the older configuration lacks a backend selector.
             write_config(harness, is_legacy=legacy_owner and harness is first)
             harness.start()
-        with first.compile("sleep 20") as owner:
-            assert wait_for(lambda: first.status()["held"] == 1), (
-                "first supervisor holds the only slot"
-            )
-            with second.compile("true") as waiter:
-                assert wait_for(lambda: bool(second.status()["queued"])), (
-                    "second supervisor waits"
-                )
-                assert waiter.poll() is None, "no compile bypasses the held grant"
-                first.kill_supervisor()
-                assert waiter.wait(timeout=10) == 0, "the closed handle restores a slot"
-            owner.wait(timeout=30)
+        owner = own_process(stack, first.compile("sleep 20"))
+        assert wait_for(lambda: first.status()["held"] == 1), (
+            "first supervisor holds the only slot"
+        )
+        waiter = own_process(stack, second.compile("true"))
+        assert wait_for(lambda: bool(second.status()["queued"])), (
+            "second supervisor waits"
+        )
+        assert waiter.poll() is None, "no compile bypasses the held grant"
+        first.kill_supervisor()
+        assert waiter.wait(timeout=10) == 0, "the closed handle restores a slot"
+        owner.wait(timeout=30)

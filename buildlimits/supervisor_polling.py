@@ -4,13 +4,17 @@ The event loop owns the deadlines and invokes these checks in server, pool,
 then cache order. A failed check propagates through the existing drain loop.
 """
 
+import dataclasses as dc
 import typing as typ
 
+from buildlimits import admission as domain
 from buildlimits import kache_guard
 from buildlimits.pool_port import PoolFailure, Token
 from buildlimits.server_watch import ServerWatch
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from buildlimits.pool_port import PoolEvent, PoolPort
     from buildlimits.supervisor import Supervisor
 
@@ -72,34 +76,57 @@ def _poll_cache(supervisor: Supervisor, now: float) -> None:
         kache_guard.refresh_guard(supervisor.groups)
 
 
-def deliver(supervisor: Supervisor, token: bytes) -> None:
+class _PoolMetric(typ.Protocol):
+    """Record a pool failure with a bounded operation label."""
+
+    def __call__(self, event: str, *, operation: str) -> None:
+        """Count an operation failure, for example a failed pool read."""
+        ...
+
+
+@dc.dataclass(frozen=True, slots=True)
+class PoolDelivery:
+    """Only the observations and effects needed to dispatch pool events."""
+
+    admission: domain.Admission
+    server: ServerWatch
+    apply: cabc.Callable[[list[domain.Effect]], None]
+    metric: _PoolMetric
+    unhealthy: cabc.Callable[[str], None]
+
+
+def deliver(delivery: PoolDelivery, token: bytes) -> None:
     """Sample permission before dequeueing, preserving ownership on failure."""
     try:
-        permitted = ServerWatch.cache_allowed(supervisor.server)
+        permitted = ServerWatch.cache_allowed(delivery.server)
     except Exception as error:  # ruff: ignore[catch-exception-or-base-exception] - any observer failure closes admission.
         # No request owns this grant yet. Health effects may fail while
         # refusing a requester or terminating another group, so return this
         # unassigned grant even when that failure propagates to the drain loop.
-        supervisor._metric("pool_failure", operation="cache_permission")
+        delivery.metric("pool_failure", operation="cache_permission")
         try:
-            supervisor._unhealthy(
+            delivery.unhealthy(
                 "cache permission observation failed: " + type(error).__name__
             )
         finally:
-            effects = supervisor.admission.token_arrived(token, cache_permitted=None)
-            supervisor._apply(effects)
+            effects = delivery.admission.token_arrived(
+                token, cache_permitted=domain.CachePermission.UNOBSERVED
+            )
+            delivery.apply(effects)
         return
-    supervisor._apply(
-        supervisor.admission.token_arrived(token, cache_permitted=permitted)
+    delivery.apply(
+        delivery.admission.token_arrived(
+            token, cache_permitted=domain.CachePermission.observed(allowed=permitted)
+        )
     )
 
 
-def pool_events(supervisor: Supervisor, events: list[PoolEvent]) -> None:
+def pool_events(delivery: PoolDelivery, events: list[PoolEvent]) -> None:
     """Feed tokens and pool failures into admission."""
     for event in events:
         match event:
             case Token(value=value):
-                deliver(supervisor, value)
+                deliver(delivery, value)
             case PoolFailure(reason=reason):
-                supervisor._metric("pool_failure", operation="read")
-                supervisor._unhealthy(reason)
+                delivery.metric("pool_failure", operation="read")
+                delivery.unhealthy(reason)
