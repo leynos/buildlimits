@@ -1,5 +1,7 @@
 """An unassigned grant is conserved even if health effects cannot complete."""
 
+import contextlib
+import socket
 import typing as typ
 from unittest import mock
 
@@ -10,13 +12,17 @@ from request_helpers import launch_pending
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Terminate
 from buildlimits.pool import Token
+from buildlimits.protocol import Exit, Refused, decode_reply, recv_frame
 from buildlimits.supervisor import Supervisor
 
 if typ.TYPE_CHECKING:
     from buildlimits.pool_port import PoolPort
 
 
-def test_queued_refusal_clock_failure_does_not_lose_delivered_grant() -> None:
+@pytest.mark.parametrize("waiters", [1, 3])
+def test_queued_refusal_clock_failure_does_not_lose_delivered_grant(
+    waiters: int,
+) -> None:
     """The supervisor, watch and request collection share one failing clock."""
     failed = False
 
@@ -27,14 +33,27 @@ def test_queued_refusal_clock_failure_does_not_lose_delivered_grant() -> None:
         return 0.0
 
     supervisor = Supervisor(SupervisorConfig(), clock=clock)
-    with supervisor.selector:
-        supervisor.admission.submit(1)
-        supervisor.requests.pending[1] = launch_pending(("rustc", "fixture.rs"))
+    with supervisor.selector, contextlib.ExitStack() as stack:
+        clients = []
+        for request_id in range(1, waiters + 1):
+            entry = launch_pending(("rustc", "fixture.rs"))
+            entry.request_id = request_id
+            client, server = socket.socketpair()
+            clients.append(stack.enter_context(client))
+            entry.conn = stack.enter_context(server)
+            client.settimeout(1)
+            supervisor.requests.pending[request_id] = entry
+            supervisor.admission.submit(request_id)
         pool = FakePool(wake_fd=-1, scripted=[Token(b"grant")], outstanding=1)
         supervisor.pool = typ.cast("PoolPort", pool)
         failed = True
-        with pytest.raises(OSError, match="shared clock"):
-            supervisor._pool_events()
+        supervisor._pool_events()
+        for client in clients:
+            frame = recv_frame(client)
+            assert frame is not None, "every connected waiter receives a reply"
+            assert isinstance(decode_reply(frame[0]), Refused), "terminal refusal"
+        assert supervisor.exit_status == 1, "unhealthy shutdown can finish"
+        assert not supervisor.admission.queue, "no waiter is stranded"
         assert pool.returned == [b"grant"], "the unlaunched grant is returned once"
         assert not supervisor.admission.groups, "no compiler was launched"
         assert not supervisor.admission.token_requested, (
@@ -69,3 +88,25 @@ def test_termination_failure_does_not_lose_unassigned_grant(
         assert supervisor.admission.groups["g1"].token == b"running", (
             "failed termination cannot return the running group's token"
         )
+
+
+@pytest.mark.parametrize("ending", ["finish", "refuse", "cancel_queued"])
+def test_request_completion_survives_missing_diagnostic_clock(ending: str) -> None:
+    """All terminal paths reclaim ownership without manufacturing a duration."""
+    supervisor = Supervisor(SupervisorConfig(), clock=lambda: 0.0)
+
+    def unavailable() -> float:
+        """Make only the final observation source unavailable."""
+        raise OSError("diagnostic clock unavailable")
+
+    with supervisor.selector:
+        supervisor.requests.pending[1] = launch_pending(("rustc", "fixture.rs"))
+        supervisor.requests.clock = unavailable
+        match ending:
+            case "finish":
+                supervisor.requests.finish(1, Exit(code=0))
+            case "refuse":
+                supervisor.requests.refuse(1, "unhealthy")
+            case "cancel_queued":
+                supervisor.requests.cancel_queued(1)
+        assert not supervisor.requests.pending, "terminal request ownership is released"
