@@ -1,55 +1,85 @@
 """Resolve user-site commands from the injected installed distribution record.
 
-A temporary RECORD models a user installation whose console scripts live away
-from the interpreter. Preview consumes these records and failed apply is inert.
+A temporary RECORD models a user installation away from the interpreter.
+Every required executable is validated even when it is not rendered into units.
 """
 
+import dataclasses as dc
 import importlib.metadata
-import typing as typ
+import io
 from pathlib import Path
+
+import pytest
 
 from buildlimits import setup_cli
 
-if typ.TYPE_CHECKING:
-    import pytest
+COMMANDS = ("supervisor", "status", "rustc", "rustdoc", "outcome-archive")
 
 
-def test_user_site_scripts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """User scheme commands live outside the interpreter's bin directory."""
-    home = tmp_path / "config"
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
+@pytest.fixture
+def installation(tmp_path: Path) -> tuple[Path, setup_cli.Inputs]:
+    """Build recorded executable paths for an isolated user installation.
+
+    Returns
+    -------
+    tuple[Path, setup_cli.Inputs]
+        Script directory and injected preview command inputs.
+    """
     base = tmp_path / ".local"
     scripts = base / "bin"
     scripts.mkdir(parents=True)
     metadata = base / "lib/python3.14/site-packages/buildlimits-1.dist-info"
     metadata.mkdir(parents=True)
-    names = ["supervisor", "status", "rustc", "rustdoc", "outcome-archive"]
     records = []
-    for name in names:
+    for name in COMMANDS:
         script = scripts / f"build-limits-{name}"
         script.touch(mode=0o700)
         records.append(f"../../../bin/{script.name},,")
     (metadata / "RECORD").write_text("\n".join(records))
     distribution = importlib.metadata.PathDistribution(metadata)
+    inputs = dc.replace(
+        setup_cli.system_inputs(records=lambda _: distribution.files),
+        env={"XDG_CONFIG_HOME": str(tmp_path / "config")},
+        home=tmp_path,
+        which=lambda _: "/tools/sccache",
+    )
+    return scripts, inputs
 
-    assert (
-        setup_cli.main(
-            ["--render"],
-            inputs=setup_cli.system_inputs(records=lambda _: distribution.files),
+
+@pytest.mark.parametrize("history", [False, True])
+def test_user_site_rendered_commands(
+    installation: tuple[Path, setup_cli.Inputs], *, history: bool
+) -> None:
+    """Render supervisor and selected archive paths from package records."""
+    scripts, inputs = installation
+    output = io.StringIO()
+    arguments = ["--render", "--sccache", "--history"] if history else ["--render"]
+    assert setup_cli.main(arguments, inputs=inputs, output=output) == 0, (
+        "render installed records"
+    )
+    commands = ["supervisor", "outcome-archive"] if history else ["supervisor"]
+    for name in commands:
+        assert str(scripts / f"build-limits-{name}") in output.getvalue(), (
+            "render the selected recorded command"
         )
-        == 0
-    ), "render installed records"
-    preview = capsys.readouterr().out
-    for name in ("supervisor",):
-        assert str(scripts / f"build-limits-{name}") in preview, "use recorded paths"
-    (scripts / "build-limits-status").unlink()
-    assert (
-        setup_cli.main(
-            ["--apply"],
-            inputs=setup_cli.system_inputs(records=lambda _: distribution.files),
-        )
-        == 2
-    ), "refuse incomplete metadata"
-    assert not home.exists(), "invalid metadata prevents publication"
+    assert not (inputs.home / "config").exists(), "preview leaves no configuration"
+
+
+@pytest.mark.parametrize("missing", COMMANDS)
+def test_every_required_recorded_command_is_validated(
+    installation: tuple[Path, setup_cli.Inputs],
+    missing: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Missing validated-only commands also prevent preview and publication."""
+    scripts, inputs = installation
+    (scripts / f"build-limits-{missing}").unlink()
+    assert setup_cli.main(["--render", "--sccache", "--history"], inputs=inputs) == 2, (
+        "refuse each unusable recorded command"
+    )
+    assert f"build-limits-{missing}" in capsys.readouterr().err, (
+        "identify the failing command"
+    )
+    assert not (inputs.home / "config").exists(), (
+        "invalid metadata prevents publication"
+    )

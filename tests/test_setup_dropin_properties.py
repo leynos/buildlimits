@@ -45,3 +45,25 @@ def test_every_hyphenated_dropin_scope_blocks_installation(
                 setup_conflicts.check_units([units], units, assets)
             (dropin / "policy.conf").unlink()
             dropin.rmdir()
+
+
+@pytest.mark.parametrize(
+    "name", ["slice.d", "service.d", "timer.d", "buildlimits-supervisor.service.d"]
+)
+def test_only_empty_general_dropin_directories_are_allowed(
+    tmp_path: Path, name: str
+) -> None:
+    """Empty type-wide directories are harmless, unit-specific ownership is not."""
+    units = tmp_path / "units"
+    assets = tmp_path / "assets"
+    units.mkdir()
+    assets.mkdir()
+    (assets / "buildlimits-supervisor.service").touch()
+    (assets / "buildlimits.slice").touch()
+    (assets / "buildlimits-outcome-archive.timer").touch()
+    (units / name).mkdir()
+    if name == "buildlimits-supervisor.service.d":
+        with pytest.raises(setup_contract.SetupError, match="conflicting"):
+            setup_conflicts.check_units([units], units, assets)
+    else:
+        setup_conflicts.check_units([units], units, assets)
