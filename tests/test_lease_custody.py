@@ -4,21 +4,32 @@ import contextlib
 import fcntl
 import os
 import socket
+import tempfile
 import typing as typ
+from pathlib import Path
 
 import pytest
+from descriptor_helpers import open_fds
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from buildlimits.adapter_connection import AdapterError
 from buildlimits.adapter_invocation import dispatch_admitted
 from buildlimits.descriptors import close_all
-from buildlimits.lease_custody import CONTROL, LEASES, confirm_custody, take_control
+from buildlimits.lease_custody import (
+    CONTROL,
+    LEASES,
+    CustodyRefusal,
+    arm_custody,
+    mark_handoff_close_on_exec,
+    parse_handoff,
+)
 from buildlimits.lease_fds import LEASE_FDS_VARIABLE
-from buildlimits.lease_offer import validate_descriptor_roles
+from buildlimits.lease_offer import inspect_descriptor_roles
 from buildlimits.protocol import encode_frame, recv_frame, send_frame
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
 
 @contextlib.contextmanager
@@ -41,7 +52,7 @@ def _regular_lease_offer(
 def _assert_roles_rejected(locks: tuple[int, ...], control: int) -> None:
     """Require the role validator to refuse this descriptor combination."""
     with pytest.raises(ValueError, match=r"^$"):
-        validate_descriptor_roles(locks, control)
+        inspect_descriptor_roles(locks, control)
 
 
 @contextlib.contextmanager
@@ -94,18 +105,34 @@ def test_last_holder_controls_cleanup_after_supervisor_loss(
         fcntl.flock(released, exclusive)
 
 
-def test_offer_preserves_other_rights_and_strips_handoff(tmp_path: Path) -> None:
-    """Only the offered lock and control socket leave the compiler target set."""
+def test_offer_parse_is_read_only_until_inheritance_is_marked(
+    tmp_path: Path,
+) -> None:
+    """Validation preserves the mapping and flags until the explicit marking step."""
     adapter, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
     with adapter, producer, (tmp_path / "lock").open("wb") as lease:
         for fd in (adapter.fileno(), producer.fileno(), lease.fileno()):
             os.set_inheritable(fd, True)
         env = {CONTROL: f"v1:{adapter.fileno()}", LEASES: f"v1:{lease.fileno()}"}
-        assert take_control(env) == adapter.fileno(), "one hold-only control right"
-        assert not env, "nested adapters must never see stale numbers"
+        handoff = parse_handoff(env)
+        assert handoff is not None, "one typed hold-only handoff is returned"
+        assert handoff.control == adapter.fileno(), "the control role is explicit"
+        assert handoff.locks == (lease.fileno(),), "lock roles stay separate"
+        assert env == {
+            CONTROL: f"v1:{adapter.fileno()}",
+            LEASES: f"v1:{lease.fileno()}",
+        }, "parsing does not mutate the caller's mapping"
+        assert adapter.get_inheritable(), "parsing does not change control flags"
+        assert os.get_inheritable(lease.fileno()), "parsing does not change lock flags"
+
+        mark_handoff_close_on_exec(handoff)
+
         assert not adapter.get_inheritable(), "control channel is private"
         assert not os.get_inheritable(lease.fileno()), "no lock leaks"
         assert producer.get_inheritable(), "unrelated flags survive"
+        assert env[CONTROL] == f"v1:{adapter.fileno()}", (
+            "the adapter entry point owns environment removal"
+        )
 
 
 def test_lock_offer_rejects_a_non_regular_descriptor() -> None:
@@ -114,7 +141,7 @@ def test_lock_offer_rejects_a_non_regular_descriptor() -> None:
     control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
     with lock, unrelated, control, producer:
         with pytest.raises(ValueError, match=r"^$"):
-            validate_descriptor_roles((lock.fileno(),), control.fileno())
+            inspect_descriptor_roles((lock.fileno(),), control.fileno())
 
 
 def test_lock_offer_rejects_two_descriptors_for_one_inode(tmp_path: Path) -> None:
@@ -151,7 +178,7 @@ def test_offer_rejects_mixed_legacy_variables_without_changing_flags(
         }
 
         with pytest.raises(ValueError, match=r"^$"):
-            take_control(env)
+            parse_handoff(env)
 
         assert control.get_inheritable(), "the control right was not changed"
         assert os.get_inheritable(lease.fileno()), "the lock right was not changed"
@@ -168,29 +195,30 @@ def test_offer_requires_both_roles(missing: str, tmp_path: Path) -> None:
         del env[missing]
 
         with pytest.raises(ValueError, match=r"^$"):
-            take_control(env)
+            parse_handoff(env)
 
 
 @pytest.mark.parametrize(
     ("scope_exists", "expected"),
-    [(False, "lease custodian unavailable"), (True, "lease custody timed out")],
+    [
+        (False, CustodyRefusal.UNAVAILABLE),
+        (True, CustodyRefusal.TIMED_OUT),
+    ],
     ids=["scope-unavailable", "acknowledgement-timeout"],
 )
 def test_custody_failures_return_bounded_reasons(
-    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     scope_exists: bool,
-    expected: str,
+    expected: CustodyRefusal,
 ) -> None:
     """An unavailable scope or missing arm reply produces a bounded refusal."""
     scope = tmp_path / "scope"
     if scope_exists:
         scope.mkdir()
         (scope / "cgroup.events").write_bytes(b"populated 1\n")
-        monkeypatch.setattr("buildlimits.lease_custody.ACK_SECONDS", 0.001)
     control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
     with control, producer:
-        assert confirm_custody(scope, control.fileno()) == expected, (
+        assert arm_custody(scope, control.fileno(), ack_seconds=0.001) is expected, (
             "custody failures do not expose raw operating-system errors"
         )
 
@@ -206,7 +234,7 @@ def test_bad_offer_changes_no_flags(offer: str) -> None:
         adapter.set_inheritable(True)
         env = {CONTROL: f"v1:{adapter.fileno()}", LEASES: offer}
         with pytest.raises((ValueError, OSError)):
-            take_control(env)
+            parse_handoff(env)
         assert adapter.get_inheritable(), "validation precedes changes"
 
 
@@ -218,8 +246,10 @@ def test_custodian_receives_the_placed_scope(tmp_path: Path, reply: bytes) -> No
     adapter, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
     with adapter, producer:
         producer.sendall(reply)
-        result = confirm_custody(tmp_path, adapter.fileno())
+        result = arm_custody(tmp_path, adapter.fileno())
         assert (result is None) == (reply == b"armed"), "only armed permits launch"
+        if reply != b"armed":
+            assert result is CustodyRefusal.REFUSED, "unexpected replies are bounded"
         packet, rights, _, _ = socket.recv_fds(producer, 4, 1, socket.MSG_CMSG_CLOEXEC)
         try:
             assert packet == b"arm", "bounded request to arm protection"
@@ -227,6 +257,50 @@ def test_custodian_receives_the_placed_scope(tmp_path: Path, reply: bytes) -> No
             assert os.path.samestat(os.fstat(held), events.stat()), "scope identity"
         finally:
             close_all(rights)
+
+
+def test_descriptor_role_inspection_preserves_flags_and_descriptors(
+    tmp_path: Path,
+) -> None:
+    """Kernel role inspection closes its duplicate and leaves flags untouched."""
+    with _regular_lease_offer(tmp_path) as (_path, lease, control, _producer):
+        os.set_inheritable(lease.fileno(), True)
+        os.set_inheritable(control.fileno(), True)
+        before = open_fds()
+        inspect_descriptor_roles((lease.fileno(),), control.fileno())
+        assert open_fds() == before, "inspection leaves no duplicate descriptor"
+        assert os.get_inheritable(lease.fileno()), "lock inheritance is unchanged"
+        assert control.get_inheritable(), "control inheritance is unchanged"
+
+
+@given(
+    indices=st.lists(st.integers(min_value=0, max_value=15), min_size=1, max_size=16)
+)
+@settings(max_examples=40, deadline=None, database=None)
+def test_descriptor_role_inspection_accepts_distinct_files_and_rejects_aliases(
+    indices: list[int],
+) -> None:
+    """Generated descriptor lists preserve one-inode-per-lock ownership."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        paths = [root / f"lease-{index}" for index in range(16)]
+        for path in paths:
+            path.touch()
+
+        with contextlib.ExitStack() as stack:
+            lock_fds = [stack.enter_context(path.open("rb")).fileno() for path in paths]
+            control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
+            stack.enter_context(control)
+            stack.enter_context(producer)
+            offered = tuple(os.dup(lock_fds[index]) for index in indices)
+            for fd in offered:
+                stack.callback(os.close, fd)
+
+            if len(set(indices)) == len(indices):
+                inspect_descriptor_roles(offered, control.fileno())
+            else:
+                with pytest.raises(ValueError, match=r"^$"):
+                    inspect_descriptor_roles(offered, control.fileno())
 
 
 def test_nested_strict_offer_never_executes() -> None:

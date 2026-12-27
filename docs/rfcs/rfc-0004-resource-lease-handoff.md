@@ -131,9 +131,9 @@ before rollback.
 The private user-manager test in `tests/test_lease_custody_systemd.py` accepts
 an explicitly selected companion launcher and uses real lock probes. The
 matched run used
-[Buildlimits `ec224722`](https://github.com/leynos/buildlimits/tree/ec2247223fecd22fcea28db42b1f0a846f2cc941)
+[Buildlimits `145f941`](https://github.com/leynos/buildlimits/tree/145f941be0c89fffb2dcac0cc5f8dfc094d33ff2)
 and
-[rust-cleanup `c5187560`](https://github.com/leynos/rust-cleanup/tree/c51875605b08c1e190843f6a298616415caaa92f).
+[rust-cleanup `b389ea26`](https://github.com/leynos/rust-cleanup/tree/b389ea264db80021efd4d2b40fb20cc83bb1b2ac).
 It checked ordinary completion, adapter death, supervisor death and a
 shared-cache cancellation alongside a strictly contained writer. The last case
 checks that a detached token returns while the strict writer remains protected.
@@ -144,10 +144,22 @@ prevented reclamation until verified manual recovery. The test selects its
 launcher through `BUILD_LIMITS_LEASE_LAUNCHER`; it does not enforce that
 revision pin itself. Repeat these trials whenever either pin changes.
 
-The admission model does not cover custody or fence durability. The request
-cycle in `tests/test_request_cycles.py` checks both custody refusal and a
-barrier-release failure while the error journal is unavailable. Each refused
-launch returns one token, releases its descriptors and leaves a later admission
-possible. The generated checks in `tests/test_lease_offer_properties.py` cover
-valid descriptor order, the sixteen-lock limit and canonical decimal spelling.
-Review this behavioural evidence alongside the model before release.
+Rust-cleanup reports unresolved post-arm custody as `lease-custody-pending` and
+keeps its persistent fence. Buildlimits placement spans report refusal, timeout
+and unavailable-custodian outcomes before release; they do not detect a
+custodian lost after `armed`. Manual fence recovery is allowed only after
+independent verification that the original scope reports `populated 0` or has
+been removed. Token return and supervisor restart are not drain evidence.
+
+The admission model does not cover custody or fence durability.
+`tests/test_lease_custody_state_machine.py` generates RFC lifecycle event
+orderings and checks the cleanup interlock after every transition. It is a
+contract model, not proof of the producer custodian or persistent-fence
+implementation. The request cycle in `tests/test_request_cycles.py` checks
+custody refusal and barrier-release failure while the error journal is
+unavailable; each failed launch returns its token, releases descriptors and
+leaves later admission possible. Generated descriptor-role checks in
+`tests/test_lease_custody.py` cover distinct and aliased lock lists; the offer
+grammar tests separately cover order, the sixteen-lock limit and canonical
+decimal spelling. Review these model, boundary and real-systemd results
+together before release.

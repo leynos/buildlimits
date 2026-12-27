@@ -40,6 +40,9 @@ FAILURE_CATEGORIES = frozenset({
     "statistics_query",
     "store_io",
     "salt",
+    "lease_custody_refused",
+    "lease_custody_timeout",
+    "lease_custody_unavailable",
 })
 STOP_MODES = frozenset({"none", "graceful", "immediate", "unknown"})
 MAX_TRACE_COUNT = 1_000_000

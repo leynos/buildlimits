@@ -17,6 +17,7 @@ from pathlib import Path
 
 from buildlimits import kache_guard
 from buildlimits.config import SupervisorConfig
+from buildlimits.groups import PlacementFailure
 from buildlimits.sccache import ManagedSccache
 from buildlimits.utc_text import utc_now
 
@@ -89,7 +90,9 @@ class FakeGroups:
     running: dict[str, object] = dc.field(default_factory=dict)
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
 
-    def place(self, entry: Pending, group_id: str, *, cached: bool) -> object | None:
+    def place(
+        self, entry: Pending, group_id: str, *, cached: bool
+    ) -> Running | PlacementFailure | object:
         """Report the scripted placement outcome, admitting ``entry`` on success.
 
         Parameters
@@ -105,14 +108,16 @@ class FakeGroups:
 
         Returns
         -------
-        object or None
-            The scripted placement result.
+        Running | PlacementFailure | object
+            The scripted placement result; ``None`` input is translated into a
+            typed generic placement failure for the real supervisor handler.
         """
         del cached
         # The real registry blocks here while systemd creates the scope.
         self.on_place()
-        if self.placed is not None:
-            entry.group_id = group_id
+        if self.placed is None:
+            return PlacementFailure("scripted placement failure")
+        entry.group_id = group_id
         return self.placed
 
     def cache_notice(self, entry: Pending, *, cached: bool) -> str:

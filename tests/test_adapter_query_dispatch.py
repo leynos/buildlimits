@@ -108,7 +108,7 @@ def test_admitted_scope_keeps_precedence_over_query_exemption(
     argv = ["rustc", "-vV"]
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: True)
     monkeypatch.setattr(
-        adapter_invocation,
+        adapter,
         "is_toolchain_query",
         pytest.fail,
     )

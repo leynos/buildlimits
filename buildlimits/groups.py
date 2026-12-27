@@ -1,10 +1,4 @@
-"""The operating-system side of admitted compiler groups.
-
-:class:`Groups` launches each admitted request's compiler in its own
-transient scope, reaps group leaders, terminates groups and notices when a
-scope has emptied. Admission decides when each of these happens; this module
-only performs them and reports what the operating system did.
-"""
+"""OS handling for compiler groups: launch, reap and terminate scopes."""
 
 import contextlib
 import dataclasses as dc
@@ -12,20 +6,23 @@ import os
 import selectors
 import typing as typ
 
-from buildlimits import cgroups, group_drain, group_exec, kache_guard, launch
+from buildlimits import group_drain, group_exec, kache_guard, launch
 from buildlimits.cache_backend import CacheBackend, DirectCache
-from buildlimits.cache_modes import is_cache
 from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
-from buildlimits.group_compose import compose_launch
+from buildlimits.group_compose import cache_notice, compose_launch
+from buildlimits.group_compose import launch_spec as build_launch_spec
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
-from buildlimits.lease_custody import confirm_custody
+from buildlimits.lease_custody import (
+    CustodyRefusal,
+    arm_custody,
+)
+from buildlimits.lease_custody import arm_request_custody as _arm_request_custody
 from buildlimits.oom_rank import OomRanker, warning_ranker
 from buildlimits.request_collector import scope_unit
 from buildlimits.request_labels import NO_LABELS
-from buildlimits.systemd import SystemdError
 from buildlimits.utc_text import utc_now
 
 if typ.TYPE_CHECKING:
@@ -38,8 +35,6 @@ if typ.TYPE_CHECKING:
     from buildlimits.request_labels import LabelSource
     from buildlimits.requesters import Pending
     from buildlimits.systemd import UserManager
-
-SCOPE_MOVE_TIMEOUT = 5.0
 
 
 @dc.dataclass(slots=True)
@@ -68,6 +63,14 @@ class Running:
     child: launch.HeldChild
     kill_at: float | None = None
     exec_error: str | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class PlacementFailure:
+    """A bounded refusal returned when a group could not be placed."""
+
+    message: str
+    failure_category: str = "scope_placement"
 
 
 @dc.dataclass(slots=True)
@@ -125,7 +128,9 @@ class Groups:
     labels: LabelSource = NO_LABELS
     process_id: int = dc.field(default_factory=os.getpid)
 
-    def place(self, entry: Pending, group_id: str, *, cached: bool) -> Running | None:
+    def place(
+        self, entry: Pending, group_id: str, *, cached: bool
+    ) -> Running | PlacementFailure:
         """Start a held launch child for a request and move it into a scope.
 
         The child waits at its barrier until :meth:`release`, so nothing of
@@ -142,10 +147,10 @@ class Groups:
 
         Returns
         -------
-        Running | None
-            The placed group, or ``None`` when the child or its scope could
-            not be made, in which case any child has been abandoned and the
-            caller must account for the failed launch.
+        Running | PlacementFailure
+            The placed group, or a bounded refusal when the child, scope or
+            strict custody could not be established. Any held child is already
+            abandoned when a refusal is returned.
 
         Raises
         ------
@@ -168,33 +173,31 @@ class Groups:
             with contextlib.suppress(OSError):
                 log(f"group {group_id}: {entry.exec_error}", priority=Priority.ERR)
             self.labels.discard(group_id)
-            return None
+            return PlacementFailure(entry.exec_error or "launch could not start")
         fds, entry.fds = entry.fds, []
         control_fd, entry.control_fd = entry.control_fd, None
         unit = scope_unit(group_id, self.process_id)
         try:
-            problem = self._place_in_scope(child, unit)
-            if problem is None and entry.request.leased:
-                problem = (
-                    "lease control descriptor missing"
-                    if control_fd is None
-                    else confirm_custody(self.slice_dir / unit, control_fd)
+            placement_failure = self._place_in_scope(child, unit)
+            if placement_failure is None:
+                placement_failure = self._arm_scope(
+                    entry, self.slice_dir / unit, control_fd
                 )
         finally:
             if control_fd is not None:
                 fds.append(control_fd)
             close_all(fds)
-        if problem is not None:
+        if placement_failure is not None:
             self.labels.discard(group_id)
             entry.exec_error = child.abandon()
-            # Placement must return to the token owner even without a journal.
+            # The caller records a bounded span even if this journal write fails.
             with contextlib.suppress(OSError):
                 log(
-                    f"group {group_id}: {problem}"
+                    f"group {group_id}: {placement_failure.message}"
                     + (f"; {entry.exec_error}" if entry.exec_error else ""),
                     priority=Priority.ERR,
                 )
-            return None
+            return placement_failure
         # Rank the child while it waits at its barrier, so the compiler and
         # whatever it forks inherit the score. A refusal must not cost the build
         # its compile: the ranker reports it, so the flag is not branched on.
@@ -259,6 +262,7 @@ class Groups:
                     f"{type(error).__name__}{detail}",
                     priority=Priority.ERR,
                 )
+            # supervisor_placement records launch_release on the bounded span.
             return False
         return True
 
@@ -331,69 +335,64 @@ class Groups:
 
     @staticmethod
     def launch_spec(entry: Pending, command: LaunchCommand) -> launch.LaunchSpec:
-        """Build the launch spec with compiler targets only.
-
-        The strict custody channel remains owned by placement.
+        """Build a launch spec from the composed command.
 
         Returns
         -------
         launch.LaunchSpec
-            Launch child configuration.
+            Child configuration.
         """
-        request = entry.request
-        return launch.LaunchSpec(
-            argv=command.argv,
-            env=command.env,
-            cwd=request.cwd,
-            received_fds=tuple(entry.fds),
-            fd_targets=request.fd_targets,
-            plan=entry.plan,
-        )
+        return build_launch_spec(entry, command)
 
     def cache_notice(self, entry: Pending, *, cached: bool) -> str:
-        """Explain an uncached group that the configuration meant to cache.
-
-        The line names the decision rather than diagnosing it: a group compiles
-        directly both while the server cannot be reached and while a recovery
-        holds the cache out of service, and calling the second case
-        *unreachable* would tell the operator to look for a fault that is not
-        there. What the build can act on is that this compilation is not cached.
-
-        Parameters
-        ----------
-        entry : Pending
-            The admitted request.
-        cached : bool
-            Whether the group runs through the configured cache backend.
+        """Return the cache fallback notice.
 
         Returns
         -------
         str
-            A line for the build's standard error, or an empty string.
+            Notice, or empty string.
         """
-        # Rustdoc and configured direct mode never meant to be cached, and a
-        # cached group is serving the request as asked. Only the remaining case
-        # -- a request that wanted a cache and did not get one -- has anything
-        # to tell the build.
-        wanted = entry.request.cacheable and is_cache(self.settings.cache_mode)
-        if cached or not wanted:
-            return ""
-        return self.backend.fallback_notice()
+        cache_mode = self.settings.cache_mode
+        return cache_notice(cache_mode, self.backend, entry, cached=cached)
 
-    def _place_in_scope(self, child: launch.HeldChild, unit: str) -> str | None:
-        """Move a held child into a new scope and confirm that it moved.
+    def _place_in_scope(
+        self, child: launch.HeldChild, unit: str
+    ) -> PlacementFailure | None:
+        """Move a held child into a scope and confirm membership.
 
         Returns
         -------
-        str | None
-            ``None`` once the child is inside the scope, otherwise the reason
-            it is not.
+        PlacementFailure | None
+            Failure, or ``None`` when the child joined.
         """
-        try:
-            self.manager.start_scope(unit, child.pid, self.settings.compilers_slice)
-            joined = cgroups.wait_for_membership(child.pid, unit, SCOPE_MOVE_TIMEOUT)
-        except (SystemdError, OSError) as error:
-            return str(error)
-        if not joined:
-            return f"the launch child did not join {unit}"
-        return None
+        message = group_drain.place_in_scope(self, child, unit)
+        return PlacementFailure(message) if message is not None else None
+
+    @staticmethod
+    def _arm_scope(
+        entry: Pending, scope: Path, control_fd: int | None
+    ) -> PlacementFailure | None:
+        """Convert a typed custody refusal into placement failure.
+
+        Returns
+        -------
+        PlacementFailure | None
+            Refusal, or ``None`` after ordinary or successful custody.
+        """
+        refusal = arm_request_custody(entry, scope, control_fd)
+        if refusal is None:
+            return None
+        return PlacementFailure(refusal.message, refusal.value)
+
+
+def arm_request_custody(
+    entry: Pending, scope: Path, control_fd: int | None
+) -> CustodyRefusal | None:
+    """Arm strict custody through the module's replaceable arm port.
+
+    Returns
+    -------
+    CustodyRefusal | None
+        Refusal, or ``None`` for ordinary or acknowledged custody.
+    """
+    return _arm_request_custody(entry, scope, control_fd, arm=arm_custody)

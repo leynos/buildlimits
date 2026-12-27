@@ -3,6 +3,7 @@
 import typing as typ
 
 from buildlimits import effect_dispatch, kache_guard, supervisor_shutdown
+from buildlimits.groups import PlacementFailure
 from buildlimits.journal import admitted_line
 from buildlimits.protocol import Admitted
 
@@ -36,14 +37,15 @@ def launch(
         # which a stray from an earlier group is invisible; admission is when
         # the supervisor is about to make the same promise again.
         kache_guard.refresh_guard(supervisor.groups)
-        running = supervisor.groups.place(entry, group_id, cached=cached)
-        if running is None:
+        placed = supervisor.groups.place(entry, group_id, cached=cached)
+        if isinstance(placed, PlacementFailure):
             stop_mode = placement_stop_mode(supervisor)
             supervisor_shutdown.fail_placement(supervisor, entry, group_id)
             stop_mode = placement_stop_mode(supervisor, stop_mode)
             outcome = "restarting" if stop_mode == "graceful" else "launch_failed"
-            failure_category = "scope_placement"
+            failure_category = placed.failure_category
             return
+        running = placed
         # The requester learns of admission before the compiler can write.
         notice = supervisor.groups.cache_notice(entry, cached=cached)
         effect_dispatch.record_admitted(supervisor, entry, cached=cached)

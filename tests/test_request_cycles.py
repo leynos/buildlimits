@@ -24,6 +24,31 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
+    from buildlimits.requesters import Pending
+
+
+@dc.dataclass(slots=True)
+class _RecordOwner:
+    """Share one sink for the bounded records produced by this test."""
+
+    records: list[dict[str, str]]
+
+
+class _RecordingSpan(_RecordOwner):
+    """Capture the bounded attributes that survive a broken error journal."""
+
+    def finish(self, **attributes: str) -> None:
+        """Snapshot the terminal placement attributes."""
+        self.records.append(dict(attributes))
+
+
+class _RecordingTracer(_RecordOwner):
+    """Supply the one span boundary used by placement failure accounting."""
+
+    def start(self, _operation: str) -> _RecordingSpan:
+        """Return a span that records its final bounded attributes."""
+        return _RecordingSpan(self.records)
+
 
 def _cycle(
     supervisor: Supervisor,
@@ -139,7 +164,9 @@ def test_repeated_cancel_reply_and_spawn_failures_recover(tmp_path: Path) -> Non
 
 def _strict_failures(_report: int, path: Path) -> object:
     """Reject a stream control channel in a real held-child placement."""
+    records: list[dict[str, str]] = []
     with _cycle_supervisor(path) as (supervisor, pool):
+        supervisor.tracer = typ.cast("typ.Any", _RecordingTracer(records))
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(groups, "log", broken_stream().write)
             patch.setattr(groups.Groups, "_place_in_scope", lambda *_: None)
@@ -156,15 +183,23 @@ def _strict_failures(_report: int, path: Path) -> object:
             _cycle(supervisor, "custody", leased=True)
         assert not supervisor.groups.running, "no child was released"
         assert not supervisor.requests.retained, "control rights are released"
-        return len(pool.returned)
+        categories = [record["failure_category"] for record in records]
+        return {"returned": len(pool.returned), "categories": categories}
 
 
 def test_refusal_and_release_failures_survive_diagnostic_loss(
     tmp_path: Path,
 ) -> None:
     """Custody and release faults return grants despite an unwritable journal."""
-    returned = isolated(lambda report: _strict_failures(report, tmp_path))
-    assert returned == 3, "later requests can use recovered capacity"
+    result = isolated(lambda report: _strict_failures(report, tmp_path))
+    assert isinstance(result, dict), "the child returns placement evidence"
+    assert result["returned"] == 3, "later requests can use recovered capacity"
+    assert "lease_custody_refused" in result["categories"], (
+        "the span retains the custody refusal when its journal write fails"
+    )
+    assert "launch_release" in result["categories"], (
+        "the span retains the barrier failure when its journal write fails"
+    )
 
 
 def _acknowledge_scope(
@@ -224,7 +259,7 @@ def _strict_release_failure(_report: int, path: Path) -> object:
     events: list[str] = []
     responder_errors: list[Exception] = []
     original_abandon = launch.HeldChild.abandon
-    original_confirm = groups.confirm_custody
+    original_arm = groups.arm_request_custody
 
     def place(_groups: groups.Groups, _child: launch.HeldChild, unit: str) -> None:
         """Provide a temporary events handle in place of a systemd cgroup."""
@@ -232,9 +267,11 @@ def _strict_release_failure(_report: int, path: Path) -> object:
         scope.mkdir()
         (scope / "cgroup.events").write_bytes(b"populated 1\n")
 
-    def confirm(scope: Path, control_fd: int) -> str | None:
+    def arm(
+        entry: Pending, scope: Path, control_fd: int | None
+    ) -> groups.CustodyRefusal | None:
         """Accept only the real custodian's acknowledgement of this scope."""
-        result = original_confirm(scope, control_fd)
+        result = original_arm(entry, scope, control_fd)
         assert result is None, "the custodian armed the placed scope"
         events.append("custody-acknowledged")
         return result
@@ -254,7 +291,7 @@ def _strict_release_failure(_report: int, path: Path) -> object:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(groups, "log", broken_stream().write)
             patch.setattr(groups.Groups, "_place_in_scope", place)
-            patch.setattr(groups, "confirm_custody", confirm)
+            patch.setattr(groups, "arm_request_custody", arm)
             control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
             with control, producer:
                 responder = threading.Thread(

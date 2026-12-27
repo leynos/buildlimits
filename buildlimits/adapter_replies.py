@@ -12,15 +12,29 @@ import select
 import typing as typ
 
 from buildlimits.adapter_connection import AdapterError, SupervisorClosedError
+from buildlimits.adapter_invocation import (
+    AdmissionAttempt,
+    BusyError,
+    Progress,
+    RestartingError,
+    refusal,
+)
 from buildlimits.framing import TruncatedFrameError
-from buildlimits.heartbeat import write_line
-from buildlimits.protocol import decode_reply, recv_frame
+from buildlimits.heartbeat import Heartbeat, write_line
+from buildlimits.heartbeat import write_line as stderr
+from buildlimits.protocol import (
+    Admitted,
+    Finished,
+    Queued,
+    Refused,
+    decode_reply,
+    recv_frame,
+)
 
 if typ.TYPE_CHECKING:
     import socket
 
-    from buildlimits.heartbeat import Heartbeat
-    from buildlimits.protocol import Reply
+    from buildlimits.protocol import Exit, Reply
 
 
 def next_reply(
@@ -91,3 +105,90 @@ def receive_reply(
     for fd in stray:
         os.close(fd)
     return decode_reply(body)
+
+
+def await_result(
+    conn: socket.socket,
+    heartbeat: Heartbeat,
+    attempt: AdmissionAttempt,
+    *,
+    deadline: float | None = None,
+) -> Exit:
+    """Relay progress until the supervisor reports the compiler result.
+
+    Returns
+    -------
+    Exit
+        The compiler's exit status reported by the supervisor.
+
+    Raises
+    ------
+    AdapterError
+        If the supervisor refuses the request or replies out of turn.
+    BusyError
+        If descriptor pressure refuses a request before it is recorded.
+    RestartingError
+        If the supervisor restarts before the compiler was admitted.
+    """  # ruff: ignore[extraneous-docstring-exception] - raised via refusal.
+    summary = attempt.summary
+    progress = Progress()
+    while True:
+        reply = _reply_or_restart(conn, heartbeat, deadline, progress)
+        match reply:
+            case None:
+                continue
+            case Queued(position=position):
+                deadline = None
+                progress.recorded = True
+                heartbeat.ahead = position
+            case Admitted(notice=notice):
+                deadline = None
+                progress.recorded = progress.admitted = True
+                attempt.admitted()
+                heartbeat.admitted()
+                summary.admission(heartbeat.phase_started)
+                stderr(
+                    f"[build-limits] {heartbeat.label}: {notice}" if notice else None
+                )
+            case Finished(exit=exit_):
+                summary.outcome = "completed"
+                return exit_
+            case Refused():
+                error = refusal(reply, progress)
+                if not isinstance(error, (BusyError, RestartingError)):
+                    summary.outcome = "refused"
+                raise error
+            case other:
+                msg = f"unexpected reply {other!r}"
+                raise AdapterError(msg)
+
+
+def _reply_or_restart(
+    conn: socket.socket,
+    heartbeat: Heartbeat,
+    deadline: float | None,
+    progress: Progress,
+) -> Reply | None:
+    """Treat connection loss as a retryable restart only before admission.
+
+    Before admission nothing ran, so the request is safe to resubmit; after it
+    the compiler may have, and the build must fail.
+
+    Returns
+    -------
+    Reply | None
+        The decoded reply, or ``None`` after a heartbeat interval.
+
+    Raises
+    ------
+    SupervisorClosedError
+        If the connection closes after admission.
+    """
+    try:
+        if deadline is None:
+            return next_reply(conn, heartbeat)
+        return next_reply(conn, heartbeat, deadline=deadline)
+    except SupervisorClosedError as error:
+        if progress.admitted:
+            raise
+        raise progress.restart(str(error)) from error

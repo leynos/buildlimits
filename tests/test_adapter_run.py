@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from adapter_doubles import assert_strict_request
 
 from buildlimits import adapter, adapter_metrics
 from buildlimits.adapter import AdapterError
@@ -19,12 +20,10 @@ from buildlimits.framing import ProtocolError, encode_frame
 from buildlimits.metrics import Metrics
 from buildlimits.protocol import (
     Admitted,
-    CompileRequest,
     Exit,
     Finished,
     Queued,
     Refused,
-    decode_request,
     encode_reply,
     recv_frame,
 )
@@ -124,34 +123,15 @@ def test_strict_run_sends_the_control_right_after_compiler_targets(
             mock.Mock(side_effect=AssertionError("strict requests do not retry")),
         )
         supervisor_end.sendall(encode_reply(Finished(exit=Exit(code=0))))
-        status = adapter.run(
-            adapter.Invocation(
-                ["rustc", "x.rs"],
-                cacheable=False,
-                env={},
-                lease_control=control.fileno(),
-            )
+        status = adapter.run_strict_once(
+            adapter.Invocation(["rustc", "x.rs"], cacheable=False, env={}),
+            control=control.fileno(),
         )
 
         frame = recv_frame(supervisor_end)
         assert frame is not None, "the strict request reaches the supervisor"
-        body, rights = frame
-        try:
-            request = decode_request(body)
-            assert isinstance(request, CompileRequest), "the adapter requests a compile"
-            assert status == 0, "the compiler result passes through"
-            assert request.leased and not request.cacheable, (
-                "the lease uses a non-cacheable strict request"
-            )
-            assert len(request.fd_targets) == 1 and len(rights) == 2, (
-                "only the compiler target and final control right are transferred"
-            )
-            assert os.path.samestat(os.fstat(rights[-1]), os.fstat(control.fileno())), (
-                "the final transferred right is the custody socket"
-            )
-        finally:
-            for fd in rights:
-                os.close(fd)
+        assert status == 0, "the compiler result passes through"
+        assert_strict_request(frame, (target,), control)
     finally:
         os.close(target)
         control.close()

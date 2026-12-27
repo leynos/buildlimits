@@ -7,7 +7,7 @@ import typing as typ
 import pytest
 from descriptor_helpers import open_fds
 
-from buildlimits import adapter, adapter_metrics
+from buildlimits import adapter, adapter_metrics, adapter_replies
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.journal_native import JournalSink
 from buildlimits.metrics import Metrics
@@ -140,7 +140,7 @@ def test_adapter_failure_summaries(
                 """Interrupt the reply wait as the interpreter would."""
                 raise KeyboardInterrupt
 
-            monkeypatch.setattr(adapter, "_next_reply", interrupt)
+            monkeypatch.setattr(adapter_replies, "next_reply", interrupt)
     server.shutdown(socket.SHUT_WR)
     try:
         error = KeyboardInterrupt if ending == "interrupted" else adapter.AdapterError
@@ -269,7 +269,7 @@ def test_heartbeat_output_is_unchanged(
         adapter._stderr(heartbeat.tick())
         return next(replies)
 
-    monkeypatch.setattr(adapter, "_next_reply", next_reply)
+    monkeypatch.setattr(adapter_replies, "next_reply", next_reply)
     try:
         assert (
             adapter.run(

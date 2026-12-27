@@ -72,14 +72,19 @@ def _descriptor_number(text: str) -> int:
     return number
 
 
-def validate_descriptor_roles(locks: tuple[int, ...], control: int) -> None:
-    """Require distinct regular-file lease rights and a connected control socket.
+def inspect_descriptor_roles(locks: tuple[int, ...], control: int) -> None:
+    """Inspect for distinct lock files and a connected control socket.
+
+    This function performs read-only kernel queries and closes its temporary
+    duplicate of the control descriptor before returning.
 
     Raises
     ------
     ValueError
         Unsupported or aliased descriptor roles.
-    """  # ruff: ignore[extraneous-docstring-exception] - validation is delegated.
+    OSError
+        A descriptor could not be inspected or the control peer was unavailable.
+    """  # ruff: ignore[extraneous-docstring-exception] - descriptor inspection propagates kernel OSError.
     _validate_lock_descriptors(locks)
     _validate_control_socket(control)
 
@@ -91,7 +96,9 @@ def _validate_lock_descriptors(locks: tuple[int, ...]) -> None:
     ------
     ValueError
         A descriptor is not a regular file or aliases another lease right.
-    """
+    OSError
+        A descriptor could not be inspected.
+    """  # ruff: ignore[extraneous-docstring-exception] - fstat propagates kernel OSError.
     identities = set()
     for fd in locks:
         info = os.fstat(fd)
@@ -109,7 +116,9 @@ def _validate_control_socket(control: int) -> None:
     ------
     ValueError
         The descriptor is not a connected Unix sequenced-packet socket.
-    """
+    OSError
+        The descriptor could not be inspected or its peer was unavailable.
+    """  # ruff: ignore[extraneous-docstring-exception] - fstat, dup and peer lookup propagate OSError.
     if not stat.S_ISSOCK(os.fstat(control).st_mode):
         raise ValueError
     with socket.socket(fileno=os.dup(control)) as channel:

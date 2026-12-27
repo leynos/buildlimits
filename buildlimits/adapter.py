@@ -7,6 +7,7 @@ stderr. Nested tools reuse admission through ``/proc/self/cgroup`` membership;
 only the supervisor creates scopes and kills survivors before restart admission.
 """
 
+import dataclasses as dc
 import functools
 import os
 import signal as signal
@@ -14,31 +15,31 @@ import sys
 import typing as typ
 from pathlib import Path
 
-from buildlimits import attributes, cgroups, config, descriptors
+from buildlimits import attributes, cgroups, config
+from buildlimits import descriptors as descriptors
 from buildlimits.adapter_connection import SYSTEM_DIALLER as SYSTEM_DIALLER
 from buildlimits.adapter_connection import AdapterError as AdapterError
 from buildlimits.adapter_connection import Dialler as Dialler
-from buildlimits.adapter_connection import SupervisorClosedError
 from buildlimits.adapter_connection import connect as connect
+from buildlimits.adapter_connection import send_compile_request
 from buildlimits.adapter_connection import unix_socket as unix_socket
 from buildlimits.adapter_invocation import (
     AdmissionAttempt,
     Invocation,
-    Progress,
     dispatch_admitted,
-    dispatch_exempt_query,
+    exec_exempt_query,
+    record_exempt_query,
+    should_use_cache,
 )
 from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
-from buildlimits.adapter_invocation import refusal as _refusal
 from buildlimits.adapter_metrics import AdapterMetrics
-from buildlimits.adapter_replies import next_reply as _next_reply
+from buildlimits.adapter_replies import await_result as _await_result
 from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce as _reproduce
 from buildlimits.adapter_signals import observe_signals
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.compiler_resolution import prepare_request_environment
-from buildlimits.framing import DescriptorSendPressureError
 from buildlimits.heartbeat import (
     Heartbeat,
     crate_label,
@@ -46,33 +47,50 @@ from buildlimits.heartbeat import (
     positive_seconds,
 )
 from buildlimits.heartbeat import write_line as _stderr
-from buildlimits.lease_custody import take_control
+from buildlimits.lease_custody import (
+    CONTROL,
+    LEASES,
+    mark_handoff_close_on_exec,
+    parse_handoff,
+)
 from buildlimits.lease_fds import release_and_warn as _release_leases
 from buildlimits.protocol import (
-    Admitted,
-    CompileRequest,
-    Finished,
     ProtocolError,
-    Queued,
-    Refused,
-    encode_request,
-    send_frame,
 )
+from buildlimits.rustc_query import is_toolchain_query
 from buildlimits.rustdoc import RustdocError, resolve_rustdoc
 from buildlimits.timing import SYSTEM_RETRY_WAIT, RetryWait
 from buildlimits.toolchain_env import toolchain_environment
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import socket
 
     from buildlimits.metrics import MetricsPort
-    from buildlimits.protocol import Exit, Reply
+    from buildlimits.protocol import Exit
 
 DEFAULT_UNAVAILABLE_SECONDS = 300.0
 DEFAULT_COMPILERS_SLICE = "buildlimits-compilers.slice"
 USAGE_STATUS = 2
 FAILURE_STATUS = 1
+
+
+@dc.dataclass(frozen=True, slots=True)
+class RequestContext:
+    """Values carried by one physical supervisor request attempt.
+
+    Attributes
+    ----------
+    heartbeat : Heartbeat
+        Label and clock shared by the wire exchange and progress records.
+    attempt : AdmissionAttempt
+        Deadline and terminal summary for this request.
+    custody_control : int | None
+        Separate strict custody right, outside the immutable invocation data.
+    """
+
+    heartbeat: Heartbeat
+    attempt: AdmissionAttempt
+    custody_control: int | None
 
 
 def in_admitted_scope(env: cabc.Mapping[str, str]) -> bool:
@@ -96,7 +114,7 @@ def run(
     retry: RetryWait = SYSTEM_RETRY_WAIT,
     metrics: MetricsPort | None = None,
 ) -> int:
-    """Run one compiler invocation under admission.
+    """Run an ordinary compiler invocation with bounded restart retries.
 
     Returns
     -------
@@ -111,8 +129,82 @@ def run(
     KeyboardInterrupt
         If the interpreter interrupts the invocation.
     """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from admission helpers.
+    return _run(invocation, None, retry=retry, metrics=metrics)
+
+
+def run_strict_once(
+    invocation: Invocation,
+    *,
+    control: int,
+    metrics: MetricsPort | None = None,
+) -> int:
+    """Run one strict lease invocation without retrying its custody offer.
+
+    Parameters
+    ----------
+    invocation : Invocation
+        Compiler argv, effective environment and cache policy.
+    control : int
+        The validated custody socket, transferred after compiler target rights.
+    metrics : MetricsPort | None
+        Optional output for the adapter's bounded terminal record.
+
+    Returns
+    -------
+    int
+        The compiler's exit status.
+
+    Raises
+    ------
+    AdapterError
+        If the supervisor cannot be reached or refuses the request.
+    KeyboardInterrupt
+        If the interpreter interrupts the invocation.
+    """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from admission helpers.
+    return _run(
+        invocation,
+        control,
+        retry=None,
+        metrics=metrics,
+    )
+
+
+def _run(
+    invocation: Invocation,
+    control: int | None,
+    *,
+    retry: RetryWait | None,
+    metrics: MetricsPort | None,
+) -> int:
+    """Share heartbeat and terminal accounting between both request policies.
+
+    Parameters
+    ----------
+    invocation : Invocation
+        Compiler argv, effective environment and cache policy.
+    control : int | None
+        Strict custody socket, transferred after compiler target rights.
+    retry : RetryWait | None
+        Clock and bounded backoff policy, or ``None`` for a strict one-shot
+        request selected by the caller.
+    metrics : MetricsPort | None
+        Optional output for the adapter's bounded terminal record.
+
+    Returns
+    -------
+    int
+        The compiler's exit status.
+
+    Raises
+    ------
+    AdapterError
+        If the supervisor cannot be reached or refuses the request.
+    KeyboardInterrupt
+        If the interpreter interrupts the invocation.
+    """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from request helpers.
     env = invocation.env
-    clock = retry.clock.now
+    timing = retry if retry is not None else SYSTEM_RETRY_WAIT
+    clock = timing.clock.now
     heartbeat = Heartbeat(
         crate_label(invocation.argv), heartbeat_seconds(env), clock=clock
     )
@@ -123,11 +215,12 @@ def run(
     try:
         with observe_signals(summary.interrupted):
             attempt = AdmissionAttempt(heartbeat.clock() + unavailable, summary)
-            request = functools.partial(_request_once, invocation, heartbeat, attempt)
+            context = RequestContext(heartbeat, attempt, control)
+            request = functools.partial(_request_once, invocation, context)
             exit_ = (
-                request()
-                if invocation.lease_control is not None
-                else _retry_request(request, heartbeat, attempt, retry)
+                _retry_request(request, heartbeat, attempt, retry)
+                if retry is not None
+                else request()
             )
             summary.finish()
             return _reproduce(exit_)
@@ -139,7 +232,8 @@ def run(
 
 
 def _request_once(
-    invocation: Invocation, heartbeat: Heartbeat, attempt: AdmissionAttempt
+    invocation: Invocation,
+    context: RequestContext,
 ) -> Exit:
     """Recapture caller descriptors for one bounded admission attempt.
 
@@ -153,6 +247,7 @@ def _request_once(
     AdapterError
         If descriptor capture and encoding exhaust the admission deadline.
     """
+    attempt, heartbeat = context.attempt, context.heartbeat
     deadline, summary = attempt.deadline, attempt.summary
     env = dict(invocation.env)
     try:
@@ -166,144 +261,12 @@ def _request_once(
         summary.outcome = "connect_timeout"
         raise
     with conn:
-        _send_compile_request(conn, invocation, heartbeat, attempt)
+        send_compile_request(
+            conn,
+            invocation,
+            context,
+        )
         return _await_result(conn, heartbeat, attempt, deadline=deadline)
-
-
-def _send_compile_request(
-    conn: socket.socket,
-    invocation: Invocation,
-    heartbeat: Heartbeat,
-    attempt: AdmissionAttempt,
-) -> None:
-    """Encode and send one admission request within its deadline.
-
-    Raises
-    ------
-    AdapterError
-        If the deadline expires before the request is sent.
-    BusyError
-        If descriptor transfer is refused before any bytes are queued.
-    RestartingError
-        If the supervisor connection is lost while sending the request.
-    """
-    fds = descriptors.inheritable_descriptors(exclude={conn.fileno()})
-    request = CompileRequest(
-        argv=tuple(invocation.argv),
-        cwd=str(Path.cwd()),
-        env=dict(invocation.env),
-        attributes=attributes.capture(),
-        fd_targets=tuple(fds),
-        label=heartbeat.label,
-        cacheable=invocation.cacheable,
-        leased=invocation.lease_control is not None,
-    )
-    if invocation.lease_control is not None:
-        fds.append(invocation.lease_control)
-    frame = encode_request(request)
-    remaining = attempt.deadline - heartbeat.clock()
-    if remaining <= 0:
-        msg = "compile admission request deadline expired"
-        raise AdapterError(msg)
-    conn.settimeout(remaining)
-    try:
-        send_frame(conn, frame, fds)
-    except DescriptorSendPressureError as error:
-        raise BusyError(str(error)) from error
-    except ConnectionError as error:
-        msg = f"the build-limits supervisor went away: {error}"
-        raise RestartingError(msg) from error
-    finally:
-        conn.settimeout(None)
-
-
-def _await_result(
-    conn: socket.socket,
-    heartbeat: Heartbeat,
-    attempt: AdmissionAttempt,
-    *,
-    deadline: float | None = None,
-) -> Exit:
-    """Relay progress until the supervisor reports the result.
-
-    Returns
-    -------
-    Exit
-        How the compiler ended.
-
-    Raises
-    ------
-    AdapterError
-        If the supervisor refuses the request or replies out of turn.
-    BusyError
-        If descriptor pressure refuses a request before it is recorded.
-    RestartingError
-        If the supervisor restarts before the compiler was admitted.
-    """  # ruff: ignore[extraneous-docstring-exception] - raised via _refusal's result.
-    summary = attempt.summary
-    progress = Progress()
-    while True:
-        reply = _reply_or_restart(conn, heartbeat, deadline, progress)
-        match reply:
-            case None:
-                continue
-            case Queued(position=position):
-                deadline = None
-                progress.recorded = True
-                heartbeat.ahead = position
-            case Admitted(notice=notice):
-                deadline = None
-                progress.recorded = progress.admitted = True
-                attempt.admitted()
-                heartbeat.admitted()
-                summary.admission(heartbeat.phase_started)
-                _stderr(
-                    f"[build-limits] {heartbeat.label}: {notice}" if notice else None
-                )
-            case Finished(exit=exit_):
-                summary.outcome = "completed"
-                return exit_
-            case Refused():
-                error = _refusal(reply, progress)
-                if not isinstance(error, (BusyError, RestartingError)):
-                    summary.outcome = "refused"
-                raise error
-            case other:
-                msg = f"unexpected reply {other!r}"
-                raise AdapterError(msg)
-
-
-def _reply_or_restart(
-    conn: socket.socket,
-    heartbeat: Heartbeat,
-    deadline: float | None,
-    progress: Progress,
-) -> Reply | None:
-    """Wait for one reply, treating a lost supervisor as a restart before admission.
-
-    Before admission nothing ran, so the request is safe to resubmit; after it
-    the compiler may have, and the build must fail.
-
-    Returns
-    -------
-    Reply | None
-        The reply, or ``None`` when a heartbeat fell due first.
-
-    Raises
-    ------
-    SupervisorClosedError
-        If the supervisor is lost after the compiler was admitted.
-    RestartingError
-        If the supervisor is lost before admission.
-    """  # ruff: ignore[extraneous-docstring-exception] - Progress builds it.
-    try:
-        if deadline is None:
-            return _next_reply(conn, heartbeat)
-        return _next_reply(conn, heartbeat, deadline=deadline)
-    except SupervisorClosedError as error:
-        if progress.admitted:
-            raise
-        raise progress.restart(str(error)) from error
 
 
 def _main(
@@ -328,11 +291,16 @@ def _main(
         env = toolchain_environment(argv, os.environ, cwd)
         if in_admitted_scope(env):
             dispatch_admitted(argv, env, control)
-        if exempt_queries:
-            dispatch_exempt_query(argv, env, cwd)
+        if exempt_queries and is_toolchain_query(argv, env, cwd):
+            record_exempt_query(argv, env)
+            exec_exempt_query(argv, env)
+        cacheable = should_use_cache(cacheable=cacheable, has_lease=control is not None)
         if cacheable:
             env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
-        return run(Invocation(argv, cacheable and control is None, env, control))
+        invocation = Invocation(argv, cacheable, env)
+        if control is None:
+            return run(invocation)
+        return run_strict_once(invocation, control=control)
     except (
         AdapterError,
         attributes.AttributeCaptureError,
@@ -363,11 +331,23 @@ def _entry(*, rustdoc: bool) -> int:
         Adapter exit status.
     """
     try:
-        control = take_control(os.environ)
-    except ValueError, OSError:
+        handoff = parse_handoff(os.environ)
+    except ValueError:
         _stderr("build-limits: invalid resource lease offer")
         return FAILURE_STATUS
+    except OSError:
+        _stderr("build-limits: resource lease custodian unavailable")
+        return FAILURE_STATUS
+    if handoff is not None:
+        try:
+            mark_handoff_close_on_exec(handoff)
+        except OSError:
+            _stderr("build-limits: resource lease descriptors unavailable")
+            return FAILURE_STATUS
+        os.environ.pop(LEASES, None)
+        os.environ.pop(CONTROL, None)
     _release_leases()
+    control = None if handoff is None else handoff.control
     if not rustdoc:
         return _main(
             sys.argv[1:],

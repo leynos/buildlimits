@@ -17,7 +17,7 @@ from buildlimits import groups as groups_module
 from buildlimits.cache_backend import CacheBackend, DirectCache
 from buildlimits.cache_modes import is_cache
 from buildlimits.config import SupervisorConfig
-from buildlimits.groups import Groups, Running
+from buildlimits.groups import Groups, PlacementFailure, Running
 from buildlimits.kache import Kache
 from buildlimits.sccache import ManagedSccache
 from buildlimits.systemd import SystemdError
@@ -31,6 +31,13 @@ if typ.TYPE_CHECKING:
 def _entry(*, cacheable: bool) -> Pending:
     """Build an admitted request for ``rustc``."""
     return launch_pending(("/bin/sccache", "rustc", "-vV"), cacheable=cacheable)
+
+
+def _pretend_scope_joined(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let placement tests focus on custody without a real scope move."""
+    monkeypatch.setattr(
+        groups_module.Groups, "_place_in_scope", lambda _self, _child, _unit: None
+    )
 
 
 def _groups(selector: selectors.BaseSelector, cache_mode: str = "sccache") -> Groups:
@@ -216,7 +223,7 @@ def test_placement_captures_the_admission_wall_clock(
 
     running = groups.place(entry, "g1", cached=False)
 
-    assert running is not None, "the child was placed in its scope"
+    assert isinstance(running, Running), "the child was placed in its scope"
     assert entry.admitted == pytest.approx(0.0), (
         "the monotonic admission time is unchanged"
     )
@@ -243,15 +250,13 @@ def test_strict_placement_keeps_control_out_of_compiler_descriptors(
         spawned.append(spec)
         return _Child()
 
-    def confirm(scope: Path, control_fd: int) -> None:
+    def arm(scope: Path, control_fd: int) -> None:
         """Record that custody accepted the scope before the barrier opens."""
         confirmed.append((scope, control_fd))
 
     monkeypatch.setattr(launch, "spawn_held", spawn)
-    monkeypatch.setattr(
-        groups_module.Groups, "_place_in_scope", lambda _self, _child, _unit: None
-    )
-    monkeypatch.setattr(groups_module, "confirm_custody", confirm)
+    _pretend_scope_joined(monkeypatch)
+    monkeypatch.setattr(groups_module, "arm_custody", arm)
     monkeypatch.setattr(
         groups_module.OomRanker,
         "rank",
@@ -270,7 +275,7 @@ def test_strict_placement_keeps_control_out_of_compiler_descriptors(
 
         running = groups.place(entry, "g1", cached=False)
 
-        assert running is not None, (
+        assert isinstance(running, Running), (
             "an accepted custody acknowledgement permits placement"
         )
         assert groups.running["g1"] is running, "the armed scope is tracked"
@@ -290,6 +295,32 @@ def test_strict_placement_keeps_control_out_of_compiler_descriptors(
             os.fstat(control_fd)
 
 
+def test_strict_placement_without_control_returns_a_custody_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+    selector: selectors.BaseSelector,
+    tmp_path: Path,
+) -> None:
+    """A leased request cannot release its child without the control right."""
+    child = _Child()
+    monkeypatch.setattr(launch, "spawn_held", lambda _spec: child)
+    _pretend_scope_joined(monkeypatch)
+    groups = _placing_groups(selector, object())
+    groups.slice_dir = tmp_path
+    entry = _entry(cacheable=False)
+    entry.request = dc.replace(entry.request, leased=True)
+
+    result = groups.place(entry, "g1", cached=False)
+
+    assert isinstance(result, PlacementFailure), (
+        "missing custody returns a typed refusal"
+    )
+    assert result.failure_category == "lease_custody_refused", (
+        "the refusal keeps its bounded custody category"
+    )
+    assert child.abandoned, "the held child is abandoned before placement returns"
+    assert not groups.running, "an unarmed scope is not reported as running"
+
+
 def test_a_child_that_cannot_start_fails_the_launch(
     monkeypatch: pytest.MonkeyPatch,
     selector: selectors.BaseSelector,
@@ -297,8 +328,9 @@ def test_a_child_that_cannot_start_fails_the_launch(
     """Resource exhaustion at fork fails the launch instead of escaping."""
     monkeypatch.setattr(launch, "spawn_held", refuse_fork)
     groups = _placing_groups(selector, object())
-    assert groups.place(_entry(cacheable=False), "g1", cached=False) is None, (
-        "a launch child that cannot start fails the launch"
+    result = groups.place(_entry(cacheable=False), "g1", cached=False)
+    assert isinstance(result, PlacementFailure), (
+        "a launch child that cannot start returns a typed failure"
     )
     assert not groups.running, "a failed launch is not tracked as running"
 
@@ -315,8 +347,9 @@ def test_a_scope_that_cannot_be_made_abandons_the_child(
     child = _Child()
     monkeypatch.setattr(launch, "spawn_held", lambda _spec: child)
     groups = _placing_groups(selector, _BrokenManager(error))
-    assert groups.place(_entry(cacheable=False), "g1", cached=False) is None, (
-        "a child outside its scope fails the launch"
+    result = groups.place(_entry(cacheable=False), "g1", cached=False)
+    assert isinstance(result, PlacementFailure), (
+        "a child outside its scope returns a typed failure"
     )
     assert child.abandoned, "the held child is abandoned"
     assert not groups.running, "a failed launch is not tracked as running"

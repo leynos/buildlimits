@@ -1,104 +1,135 @@
-"""Exercise the adapter's strict lease entry and invocation boundary."""
+"""Exercise strict lease offers at the adapter and supervisor socket seam."""
 
 import os
 import socket
 import typing as typ
 from pathlib import Path
-from unittest import mock
 
-from buildlimits import adapter
+import pytest
+from adapter_doubles import assert_strict_request
+
+from buildlimits import adapter, protocol
 from buildlimits.lease_custody import CONTROL, LEASES
 
 if typ.TYPE_CHECKING:
-    import pytest
+    import collections.abc as cabc
 
 
-def test_main_disables_cache_and_preserves_strict_control(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The adapter invocation carries an explicit uncached custody role."""
-    monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: False)
-    monkeypatch.setattr(
-        adapter, "prepare_request_environment", lambda _argv, env, _cwd: env
-    )
-    runner = mock.Mock(return_value=0)
-    monkeypatch.setattr(adapter, "run", runner)
-
-    assert adapter._main(["rustc", "x.rs"], cacheable=True, control=42) == 0, (
-        "the fake request completes"
-    )
-    runner.assert_called_once()
-    (invocation,) = runner.call_args.args
-    assert not invocation.cacheable and invocation.lease_control == 42, (
-        "a custody channel forces the cache off and remains explicit"
-    )
-
-
-def test_entry_passes_a_valid_offer_to_main(
+def test_entry_sends_a_strict_request_with_only_the_control_role(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Entry validation passes the private custody socket to the request path."""
-    path = tmp_path / "lease"
-    path.touch()
+    """The real entry path forwards the hold-only socket after target rights."""
+    lock_path = tmp_path / "lease.lock"
+    target_path = tmp_path / "jobserver"
+    lock_path.touch()
+    target_path.touch()
+    target = os.open(target_path, os.O_RDONLY)
+    lock = os.open(lock_path, os.O_RDONLY)
     control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
-    lease = os.open(path, os.O_RDONLY)
+    adapter_end, supervisor_end = socket.socketpair()
+    source_environment: dict[str, str] = {}
+
+    def connect(
+        _path: Path, _deadline: float, _heartbeat: object, _dialler: object
+    ) -> socket.socket:
+        """Return the controlled supervisor channel."""
+        return adapter_end
+
+    def environment(
+        _argv: list[str], env: cabc.Mapping[str, str], _cwd: str
+    ) -> dict[str, str]:
+        """Capture the environment after entry cleanup."""
+        source_environment.update(env)
+        return dict(env)
+
     try:
-        monkeypatch.delenv(CONTROL, raising=False)
-        monkeypatch.delenv(LEASES, raising=False)
+        os.set_inheritable(target, True)
         monkeypatch.setenv(CONTROL, f"v1:{control.fileno()}")
-        monkeypatch.setenv(LEASES, f"v1:{lease}")
+        monkeypatch.setenv(LEASES, f"v1:{lock}")
+        monkeypatch.delenv("RUST_CLEANUP_LEASE_FDS", raising=False)
         monkeypatch.setattr(adapter.sys, "argv", ["build-limits-rustc", "rustc"])
-        captured: dict[str, object] = {}
-
-        def fake_main(
-            argv: list[str],
-            *,
-            cacheable: bool,
-            exempt_queries: bool = False,
-            control: int | None = None,
-        ) -> int:
-            """Record the validated strict offer."""
-            captured.update(
-                argv=argv,
-                cacheable=cacheable,
-                exempt_queries=exempt_queries,
-                control=control,
-            )
-            return 0
-
-        monkeypatch.setattr(adapter, "_main", fake_main)
-
-        assert adapter.rustc_main() == 0, "the entry result passes through"
-        assert captured["argv"] == ["rustc"], "the compiler argv reaches dispatch"
-        assert captured["cacheable"] is True, "the caller's cacheable flag is preserved"
-        assert captured["exempt_queries"] is False, "the request is not a query"
-        assert captured["control"] == control.fileno(), (
-            "the validated control role reaches dispatch"
+        monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: False)
+        monkeypatch.setattr(adapter, "connect", connect)
+        monkeypatch.setattr(adapter, "toolchain_environment", environment)
+        monkeypatch.setattr(
+            adapter,
+            "prepare_request_environment",
+            pytest.fail,
         )
+        supervisor_end.sendall(
+            protocol.encode_reply(protocol.Finished(exit=protocol.Exit(code=0)))
+        )
+
+        assert adapter.rustc_main() == 0, "the supervisor's result passes through"
+
+        frame = protocol.recv_frame(supervisor_end)
+        assert frame is not None, "the request reaches the supervisor seam"
+        assert_strict_request(frame, (target,), control, hold_only_fds=(lock,))
+
+        assert CONTROL not in source_environment and LEASES not in source_environment, (
+            "nested adapters cannot reuse the consumed descriptor numbers"
+        )
+        assert not os.get_inheritable(lock), "the producer's lock copy is close-on-exec"
+        assert not control.get_inheritable(), (
+            "the private control copy is close-on-exec"
+        )
+        assert os.get_inheritable(target), "unrelated descriptor flags are preserved"
+        assert producer.fileno() >= 0, "the producer endpoint remains open"
     finally:
-        os.close(lease)
+        os.close(target)
+        os.close(lock)
         control.close()
         producer.close()
+        adapter_end.close()
+        supervisor_end.close()
 
 
-def test_entry_reports_an_invalid_offer_before_main(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "kind",
+    ["invalid", "unavailable"],
+    ids=["invalid-input", "unavailable-control-right"],
+)
+def test_entry_distinguishes_invalid_and_unavailable_offers(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    kind: str,
 ) -> None:
-    """Malformed handoff data is refused at the adapter boundary."""
+    """Fixed diagnostics distinguish malformed input from kernel unavailability."""
     monkeypatch.delenv(CONTROL, raising=False)
     monkeypatch.delenv(LEASES, raising=False)
-    monkeypatch.setenv(LEASES, "v2:3")
+    lease_fd: int | None = None
+    if kind == "invalid":
+        monkeypatch.setenv(LEASES, "v2:3")
+    else:
+        lock_path = tmp_path / "lease.lock"
+        lock_path.touch()
+        lease_fd = os.open(lock_path, os.O_RDONLY)
+        monkeypatch.setenv(LEASES, f"v1:{lease_fd}")
+        monkeypatch.setenv(CONTROL, "v1:2147483647")
     monkeypatch.setattr(adapter.sys, "argv", ["build-limits-rustc", "rustc"])
+    connected: list[bool] = []
 
-    monkeypatch.setattr(
-        adapter,
-        "_main",
-        mock.Mock(side_effect=AssertionError("invalid offers must not reach _main")),
-    )
+    def connect(*_args: object, **_kwargs: object) -> socket.socket:
+        """Record any unexpected request and fail at the seam."""
+        connected.append(True)
+        raise AssertionError("invalid offers must not reach the supervisor")
 
-    assert adapter.rustc_main() == adapter.FAILURE_STATUS, (
-        "invalid handoff data returns the adapter failure status"
-    )
-    assert capsys.readouterr().err == "build-limits: invalid resource lease offer\n", (
-        "the diagnostic stays bounded and omits descriptor numbers"
-    )
+    monkeypatch.setattr(adapter, "connect", connect)
+
+    try:
+        assert adapter.rustc_main() == adapter.FAILURE_STATUS, (
+            "an invalid or unavailable offer stops before admission"
+        )
+        expected = (
+            "build-limits: invalid resource lease offer\n"
+            if kind == "invalid"
+            else "build-limits: resource lease custodian unavailable\n"
+        )
+        assert capsys.readouterr().err == expected, (
+            "the diagnostic is fixed and bounded"
+        )
+        assert not connected, "no request was sent for a rejected offer"
+    finally:
+        if lease_fd is not None:
+            os.close(lease_fd)

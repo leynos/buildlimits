@@ -1360,6 +1360,21 @@ can forward unknown rights. Mixed offers fail. Strict requests bypass caches,
 including detached cache services, and stop on failed acknowledgement. Drain
 all producer fences before rollback. Never remove a fence based on slot counts.
 
+An invalid or mixed descriptor offer prints
+`build-limits: invalid resource lease offer`; a descriptor or control-channel
+inspection failure prints `build-limits: resource lease custodian unavailable`.
+Placement spans distinguish `lease_custody_refused`, `lease_custody_timeout` and
+`lease_custody_unavailable` from ordinary scope-creation failures.
+
+After the producer acknowledges `armed`, Buildlimits does not monitor the
+custodian's later lifetime. Rust-cleanup reports unresolved post-arm custody in
+its `lease-custody-pending` state and keeps the persistent fence in place.
+Before using rust-cleanup's manual fence recovery, verify that the original
+scope reports `populated 0` or has been removed. Keep the fence while the scope
+is populated or its state is ambiguous; token return and supervisor restart are
+not drain evidence. See [the 0.3.0 migration guide](migrating-to-0.3.0.md) for
+upgrade and rollback order.
+
 ## Choose a cache backend
 
 `cache_mode` names the cache that admitted compilers are composed with. The

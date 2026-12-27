@@ -11,16 +11,92 @@ Examples
 2.0
 """
 
+import os
 import typing as typ
 
+import pytest
+
 from buildlimits import adapter
+from buildlimits.protocol import CompileRequest, decode_request
 from buildlimits.timing import Clock, RetryWait
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import socket
 
-    import pytest
+
+def _compile_request(body: bytes) -> CompileRequest:
+    """Decode one compile frame or fail the calling test.
+
+    Returns
+    -------
+    CompileRequest
+        The decoded request.
+    """
+    request = decode_request(body)
+    if not isinstance(request, CompileRequest):
+        pytest.fail("one compile frame is sent")
+    return request
+
+
+def _check_strict_request_roles(
+    request: CompileRequest,
+    target_fds: cabc.Sequence[int],
+    control: socket.socket,
+    hold_only_fds: cabc.Iterable[int],
+) -> None:
+    """Require strict cache policy and separate hold-only descriptor roles."""
+    if not request.leased or request.cacheable:
+        pytest.fail("strict requests bypass cache composition")
+    if not set(target_fds).issubset(request.fd_targets):
+        pytest.fail("each required compiler target is named")
+    if set(request.fd_targets).intersection(hold_only_fds):
+        pytest.fail("hold-only lease descriptors are not compiler targets")
+    if control.fileno() in request.fd_targets:
+        pytest.fail("the control socket is not a compiler target")
+
+
+def _check_transferred_rights(
+    rights: list[int], request_fds: cabc.Sequence[int], control: socket.socket
+) -> None:
+    """Require ordered compiler rights followed by the custody socket."""
+    if len(rights) != len(request_fds) + 1:
+        pytest.fail("one final control right follows each compiler target")
+    for received, target_fd in zip(rights[:-1], request_fds, strict=True):
+        if not os.path.samestat(os.fstat(received), os.fstat(target_fd)):
+            pytest.fail("compiler target rights preserve their declared order")
+    if not os.path.samestat(os.fstat(rights[-1]), os.fstat(control.fileno())):
+        pytest.fail("the final transferred right is the custody socket")
+
+
+def assert_strict_request(
+    frame: tuple[bytes, list[int]],
+    target_fds: cabc.Sequence[int],
+    control: socket.socket,
+    *,
+    hold_only_fds: cabc.Iterable[int] = (),
+) -> None:
+    """Assert strict request roles and close every transferred descriptor.
+
+    Parameters
+    ----------
+    frame : tuple[bytes, list[int]]
+        Request body and received descriptor rights.
+    target_fds : Sequence[int]
+        Exact descriptors that may appear as compiler targets.
+    control : socket.socket
+        The final custody right, kept outside compiler targets.
+    hold_only_fds : Iterable[int]
+        Lease descriptors that must not become compiler targets.
+    """
+    body, rights = frame
+    try:
+        request = _compile_request(body)
+        _check_strict_request_roles(request, target_fds, control, hold_only_fds)
+        _check_transferred_rights(rights, request.fd_targets, control)
+    finally:
+        for fd in rights:
+            os.close(fd)
 
 
 def immediate_retry() -> RetryWait:

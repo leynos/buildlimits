@@ -4,51 +4,16 @@ import dataclasses
 import os
 import typing as typ
 
-from buildlimits.adapter_connection import AdapterError
+from buildlimits.adapter_connection import AdapterError, BusyError, RestartingError
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.heartbeat import Heartbeat, crate_label, heartbeat_seconds
 from buildlimits.protocol import Refused
-from buildlimits.rustc_query import is_toolchain_query
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.tracing import JournalTracer, _OtelSpan
-
-
-class BusyError(AdapterError):
-    """A request was explicitly refused before launch due to descriptor pressure."""
-
-
-class RestartingError(AdapterError):
-    """The supervisor went away before the compiler was admitted.
-
-    Nothing ran for the request: the supervisor refused it as ``restarting``,
-    or its connection ended before any admission reply. It is safe to submit the
-    request again, which is what makes a supervisor restart invisible to builds.
-
-    Attributes
-    ----------
-    recorded : bool
-        Whether the supervisor had acknowledged the request as queued. Only then
-        did the request wait, and only then is the wait not counted against the
-        window in which a supervisor may be unavailable.
-    """
-
-    recorded = False
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        failure_category: str = "supervisor_unavailable",
-        stop_mode: str = "unknown",
-    ) -> None:
-        """Retain only fixed categories for the retry span."""
-        super().__init__(message)
-        self.failure_category = failure_category
-        self.stop_mode = stop_mode
 
 
 class QueuedRestartError(RestartingError):
@@ -70,9 +35,6 @@ class Invocation:
     env : Mapping[str, str]
         The environment to send and to read the adapter settings from; a
         snapshot of this process's own unless the caller computed another.
-    lease_control : int | None
-        The strict custody socket, which is not a compiler target and is sent
-        only once; ordinary invocations leave it unset.
     """
 
     argv: cabc.Sequence[str]
@@ -80,7 +42,6 @@ class Invocation:
     env: cabc.Mapping[str, str] = dataclasses.field(
         default_factory=lambda: dict(os.environ)
     )
-    lease_control: int | None = None
 
 
 @dataclasses.dataclass(slots=True)
@@ -223,11 +184,59 @@ def dispatch_admitted(
     os.execvpe(argv[0], argv, env)  # ruff: ignore[start-process-with-no-shell] - already admitted; become the compiler.
 
 
-def dispatch_exempt_query(argv: list[str], env: dict[str, str], cwd: str) -> None:
-    """Execute a verified toolchain query directly, outside admission."""
-    if not is_toolchain_query(argv, env, cwd):
-        return
+def should_use_cache(*, cacheable: bool, has_lease: bool) -> bool:
+    """Apply the single cache policy for ordinary and strict requests.
+
+    Parameters
+    ----------
+    cacheable : bool
+        Whether the adapter entry point permits cache composition.
+    has_lease : bool
+        Whether the invocation carries a strict resource lease.
+
+    Returns
+    -------
+    bool
+        Whether the request may use a configured cache.
+
+    Examples
+    --------
+    A strict request is always direct::
+
+        assert not should_use_cache(cacheable=True, has_lease=True)
+    """
+    return cacheable and not has_lease
+
+
+def record_exempt_query(argv: list[str], env: dict[str, str]) -> None:
+    """Record one toolchain query after its caller has classified it as safe.
+
+    Parameters
+    ----------
+    argv : list[str]
+        The compiler argv used to label the exemption.
+    env : dict[str, str]
+        The effective toolchain environment for heartbeat settings.
+
+    Examples
+    --------
+    An allow-listed query contributes one exempt outcome record.
+    """
     heartbeat = Heartbeat(crate_label(argv), heartbeat_seconds(env))
     AdapterMetrics(heartbeat.clock, heartbeat.phase_started).exempted()
+
+
+def exec_exempt_query(argv: list[str], env: dict[str, str]) -> typ.NoReturn:
+    """Replace this adapter process with the already classified toolchain query.
+
+    Raises
+    ------
+    OSError
+        The requested compiler could not be executed.
+
+    Examples
+    --------
+    A verified version query replaces the adapter with the real compiler.
+    """  # ruff: ignore[extraneous-docstring-exception] - os.execvpe propagates OSError.
     compiler = compiler_argv(tuple(argv))
     os.execvpe(compiler[0], compiler, env)  # ruff: ignore[start-process-with-no-shell] - query is proven not to compile; become rustc directly.
