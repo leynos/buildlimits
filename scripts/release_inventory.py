@@ -1,6 +1,10 @@
 """Check the exact wheel and sdist payload before either is signed."""
 
+import base64
 import configparser
+import csv
+import hashlib
+import io
 import tarfile
 import tomllib
 import zipfile
@@ -50,6 +54,110 @@ def _units(entries: list[str], prefix: str) -> None:
             raise ReleaseAssetError(msg)
 
 
+def _wheel_headers(archive: zipfile.ZipFile, stem: str) -> None:
+    """Check that the internal tag describes the advertised pure Python wheel.
+
+    Raises
+    ------
+    ReleaseAssetError
+        If mandatory wheel headers are absent or inconsistent.
+    """
+    name = f"{stem}.dist-info/WHEEL"
+    if name not in archive.namelist():
+        msg = "missing WHEEL metadata"
+        raise ReleaseAssetError(msg)
+    headers = BytesParser().parsebytes(archive.read(name))
+    expected = {
+        "Wheel-Version": "1.0",
+        "Root-Is-Purelib": "true",
+        "Tag": "py3-none-any",
+    }
+    if headers.defects or any(
+        headers.get_all(key) != [value] for key, value in expected.items()
+    ):
+        msg = "WHEEL headers disagree with the pure Python release"
+        raise ReleaseAssetError(msg)
+
+
+def _wheel_record(archive: zipfile.ZipFile, stem: str) -> None:
+    """Compare every archived file against the build backend's SHA-256 manifest.
+
+    Raises
+    ------
+    ReleaseAssetError
+        If RECORD omits, repeats or misrepresents a file.
+    """
+    record = f"{stem}.dist-info/RECORD"
+    files = _record_members(archive, record)
+    expected = [[record, "", ""]]
+    expected.extend(_record_row(archive, name) for name in files)
+    rows = _read_record(archive, record)
+    if rows != sorted(expected):
+        msg = "wheel RECORD differs from archive contents"
+        raise ReleaseAssetError(msg)
+
+
+def _record_members(archive: zipfile.ZipFile, record: str) -> set[str]:
+    """Collect the files that require digest entries.
+
+    Returns
+    -------
+    set[str]
+        All members except directories and RECORD itself.
+
+    Raises
+    ------
+    ReleaseAssetError
+        If member names collide or the manifest is absent.
+    """
+    files = [entry.filename for entry in archive.infolist() if not entry.is_dir()]
+    if record not in files or len(files) != len(set(files)):
+        msg = "missing RECORD or duplicate wheel member"
+        raise ReleaseAssetError(msg)
+    return set(files) - {record}
+
+
+def _record_row(archive: zipfile.ZipFile, name: str) -> list[str]:
+    """Reconstruct a manifest row from a wheel member.
+
+    Returns
+    -------
+    list[str]
+        Path, unpadded URL-safe SHA-256 and decimal byte length.
+    """
+    with archive.open(name) as stream:
+        checksum = hashlib.sha256()
+        while chunk := stream.read(65536):
+            checksum.update(chunk)
+        digest = checksum.digest()
+    encoded = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return [name, f"sha256={encoded}", str(archive.getinfo(name).file_size)]
+
+
+def _read_record(archive: zipfile.ZipFile, record: str) -> list[list[str]]:
+    """Read the backend's UTF-8 manifest without discarding duplicate rows.
+
+    Returns
+    -------
+    list[list[str]]
+        Sorted CSV rows.
+
+    Raises
+    ------
+    ReleaseAssetError
+        If the manifest cannot be decoded.
+    """
+    try:
+        with (
+            archive.open(record) as raw,
+            io.TextIOWrapper(raw, encoding="utf-8", newline="") as text,
+        ):
+            return sorted(csv.reader(text, strict=True))
+    except (csv.Error, UnicodeError) as error:
+        msg = "malformed wheel RECORD"
+        raise ReleaseAssetError(msg) from error
+
+
 def _qualify_wheel(
     wheel: Path, stem: str, version: str, scripts: dict[str, str]
 ) -> None:
@@ -64,6 +172,8 @@ def _qualify_wheel(
         If the input violates the release contract.
     """
     with zipfile.ZipFile(wheel) as archive:
+        _wheel_headers(archive, stem)
+        _wheel_record(archive, stem)
         _units(archive.namelist(), "")
         _metadata(archive.read(f"{stem}.dist-info/METADATA"), version)
         config = configparser.ConfigParser(interpolation=None)

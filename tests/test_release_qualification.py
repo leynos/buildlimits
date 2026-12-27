@@ -1,5 +1,7 @@
 """Check the evidence required before files may enter the trusted publisher."""
 
+import base64
+import hashlib
 import io
 import json
 import tarfile
@@ -42,6 +44,7 @@ def _build_pair(directory: Path, fault: str) -> None:
             f"{STEM}.dist-info/entry_points.txt",
             f"[console_scripts]\n{command}=buildlimits.setup_cli:main\n",
         )
+    _finish_wheel(directory / f"{STEM}-py3-none-any.whl", fault)
     with tarfile.open(directory / f"{STEM}.tar.gz", "w:gz") as source:
         for unit in source_units:
             source.add(unit, arcname=f"{STEM}/{unit}")
@@ -49,6 +52,32 @@ def _build_pair(directory: Path, fault: str) -> None:
         info = tarfile.TarInfo(f"{STEM}/PKG-INFO")
         info.size = len(metadata)
         source.addfile(info, io.BytesIO(metadata))
+
+
+def _finish_wheel(path: Path, fault: str) -> None:
+    """Write Hatchling-style wheel headers and a self-indexed file manifest."""
+    prefix = f"{STEM}.dist-info/"
+    with zipfile.ZipFile(path, "a") as archive:
+        if fault != "missing wheel":
+            tag = "py3-none-win32" if fault == "wrong tag" else "py3-none-any"
+            archive.writestr(
+                prefix + "WHEEL",
+                "Wheel-Version: 1.0\nGenerator: fixture\n"
+                f"Root-Is-Purelib: true\nTag: {tag}\n",
+            )
+        if fault == "missing record":
+            return
+        rows = []
+        for name in archive.namelist():
+            data = archive.read(name)
+            digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest())
+            rows.append(f"{name},sha256={digest.decode().rstrip('=')},{len(data)}")
+        if fault == "wrong digest":
+            rows[0] = rows[0].replace("sha256=", "sha256=bad")
+        if fault == "missing row":
+            rows.pop()
+        rows.append(f"{prefix}RECORD,,")
+        archive.writestr(prefix + "RECORD", "\n".join(rows) + "\n")
 
 
 def _units_for_archive(
@@ -68,6 +97,11 @@ def _units_for_archive(
     ("fault", "error"),
     [
         ("valid", None),
+        ("missing wheel", "WHEEL"),
+        ("wrong tag", "WHEEL"),
+        ("missing record", "RECORD"),
+        ("missing row", "RECORD"),
+        ("wrong digest", "RECORD"),
         ("source name", "metadata"),
         ("wheel version", "metadata"),
         ("command", "console scripts"),
