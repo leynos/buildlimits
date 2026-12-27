@@ -10,7 +10,13 @@ import typing as typ
 import adapter_doubles
 import pytest
 
-from buildlimits import adapter, adapter_execution, adapter_metrics, protocol
+from buildlimits import (
+    adapter,
+    adapter_execution,
+    adapter_invocation,
+    adapter_metrics,
+    protocol,
+)
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.lease_custody import CONTROL, LEASES
 from buildlimits.metrics import Metrics
@@ -109,75 +115,31 @@ def offer_test_resources(
     return tmp_path, metric_sink
 
 
-def test_entry_sends_a_strict_request_with_only_the_control_role(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+@pytest.mark.parametrize(
+    ("entrypoint", "argv"),
+    [
+        pytest.param(adapter.rustc_main, ["build-limits-rustc", "rustc"], id="rustc"),
+        pytest.param(
+            adapter.rustdoc_main,
+            ["build-limits-rustdoc", "src/lib.rs"],
+            id="rustdoc",
+        ),
+    ],
+)
+def test_entrypoints_send_a_strict_request_with_only_the_control_role(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    entrypoint: cabc.Callable[[], int],
+    argv: list[str],
 ) -> None:
-    """The real entry path forwards the hold-only socket after target rights."""
-    lock_path = tmp_path / "lease.lock"
-    target_path = tmp_path / "jobserver"
-    lock_path.touch()
-    target_path.touch()
-    target = os.open(target_path, os.O_RDONLY)
-    lock = os.open(lock_path, os.O_RDONLY)
-    control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
-    adapter_end, supervisor_end = socket.socketpair()
-    source_environment: dict[str, str] = {}
-
-    def connect(
-        _path: pathlib.Path, _deadline: float, _heartbeat: object, _dialler: object
-    ) -> socket.socket:
-        """Return the controlled supervisor channel."""
-        return adapter_end
-
-    def environment(
-        _argv: list[str], env: cabc.Mapping[str, str], _cwd: str
-    ) -> dict[str, str]:
-        """Capture the environment after entry cleanup."""
-        source_environment.update(env)
-        return dict(env)
-
-    try:
-        os.set_inheritable(target, True)
-        monkeypatch.setenv(CONTROL, f"v1:{control.fileno()}")
-        monkeypatch.setenv(LEASES, f"v1:{lock}")
-        monkeypatch.delenv("RUST_CLEANUP_LEASE_FDS", raising=False)
-        monkeypatch.setattr(adapter.sys, "argv", ["build-limits-rustc", "rustc"])
-        monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: False)
-        monkeypatch.setattr(adapter, "connect", connect)
-        monkeypatch.setattr(adapter, "toolchain_environment", environment)
-        monkeypatch.setattr(
-            adapter,
-            "prepare_request_environment",
-            pytest.fail,
-        )
-        supervisor_end.sendall(
-            protocol.encode_reply(protocol.Finished(exit=protocol.Exit(code=0)))
-        )
-
-        assert adapter.rustc_main() == 0, "the supervisor's result passes through"
-
-        frame = protocol.recv_frame(supervisor_end)
-        assert frame is not None, "the request reaches the supervisor seam"
-        adapter_doubles.assert_strict_request(
-            frame, (target,), control, hold_only_fds=(lock,)
-        )
-
-        assert CONTROL not in source_environment and LEASES not in source_environment, (
-            "nested adapters cannot reuse the consumed descriptor numbers"
-        )
-        assert not os.get_inheritable(lock), "the producer's lock copy is close-on-exec"
-        assert not control.get_inheritable(), (
-            "the private control copy is close-on-exec"
-        )
-        assert os.get_inheritable(target), "unrelated descriptor flags are preserved"
-        assert producer.fileno() >= 0, "the producer endpoint remains open"
-    finally:
-        os.close(target)
-        os.close(lock)
-        control.close()
-        producer.close()
-        adapter_end.close()
-        supervisor_end.close()
+    """Both compiler entry points forward the validated hold-only handoff."""
+    with adapter_doubles.strict_entry_exchange(
+        monkeypatch,
+        tmp_path,
+        entrypoint,
+        argv,
+    ) as exchange:
+        adapter_doubles.assert_strict_entry_exchange(exchange)
 
 
 @pytest.mark.parametrize(
@@ -222,7 +184,7 @@ def test_entry_distinguishes_invalid_and_unavailable_offers(
                 monkeypatch.setenv(CONTROL, f"v1:{control.fileno()}")
 
                 monkeypatch.setattr(
-                    adapter,
+                    adapter_invocation,
                     "mark_handoff_close_on_exec",
                     _raising_mock(OSError("descriptor flags are unavailable")),
                 )
@@ -258,6 +220,40 @@ def test_entry_distinguishes_invalid_and_unavailable_offers(
         assert str(tmp_path) not in str(metric_sink.records[0]), (
             "rejection metrics contain no paths"
         )
+
+
+@pytest.mark.parametrize("offer", ["v2:3", "v1:03"], ids=["version", "leading-zero"])
+def test_rustdoc_entry_rejects_invalid_offer_before_resolution_or_connection(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    metric_sink: RecordingSink,
+    offer: str,
+) -> None:
+    """Reject malformed rustdoc offers before resolving or connecting."""
+    _record_adapter_metrics(monkeypatch, metric_sink)
+    monkeypatch.delenv(CONTROL, raising=False)
+    monkeypatch.setenv(LEASES, offer)
+    monkeypatch.setattr(adapter.sys, "argv", ["build-limits-rustdoc", "src/lib.rs"])
+    monkeypatch.setattr(
+        adapter,
+        "resolve_rustdoc",
+        _raising_mock(AssertionError("invalid offers stop before rustdoc resolution")),
+    )
+    monkeypatch.setattr(
+        adapter,
+        "connect",
+        _raising_mock(AssertionError("invalid offers stop before supervisor connect")),
+    )
+
+    assert adapter.rustdoc_main() == adapter.FAILURE_STATUS, (
+        "malformed rustdoc offers fail before admission"
+    )
+    assert capsys.readouterr().err == "build-limits: invalid resource lease offer\n", (
+        "rustdoc reports the fixed diagnostic"
+    )
+    assert metric_sink.records[0]["BUILD_LIMITS_FAILURE_CATEGORY"] == "invalid_offer", (
+        "the rejection uses the bounded category"
+    )
 
 
 def test_nested_strict_offer_records_a_fixed_refusal_category(

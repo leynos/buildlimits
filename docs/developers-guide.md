@@ -2069,16 +2069,22 @@ the compiler may have run. `adapter_replies` reads one reply and reports a
 closed or reset connection, or a reply cut off mid-frame
 (`framing.TruncatedFrameError`), as `SupervisorClosedError`.
 
+Both compiler entry points call `adapter_invocation.preflight_handoff` before
+resolving the compiler. It returns `None` for an ordinary invocation, a
+`LeaseHandoff` after marking accepted descriptors close-on-exec, or a
+`LeasePreflightFailure` for an invalid or unavailable offer. The entry point
+records rejections and removes the two offer variables on success.
+
 `adapter._main` accepts a `MainOptions` value for dispatch and observability.
 `MainDecision` selects `ADMITTED`, `EXEMPT_QUERY` or `REQUEST_ADMISSION` before
-applying effects. `rustc_main` enables toolchain-query exemptions and
-`rustdoc_main` disables them. After the admitted-scope check, the rustc path
-calls `rustc_query.is_toolchain_query(argv, env, cwd)`. A match records the
-outcome-only exemption through `record_exempt_query`, then execs through
-`exec_exempt_query` with the shared effective environment.
+applying effects. `rustc_main` enables toolchain-query exemptions only without
+a strict offer, and `rustdoc_main` disables them. After the admitted-scope
+check, the rustc path calls `rustc_query.is_toolchain_query(argv, env, cwd)`. A
+match records the outcome-only exemption through `record_exempt_query`, then
+execs through `exec_exempt_query` with the shared effective environment.
 `MainOptions.metrics` passes the optional metrics port to the query outcome, and
-`MainOptions.clock` supplies the clock used by dispatch and nested-lease
-refusal recording.
+`MainOptions.clock` supplies the clock for exempt-query heartbeats, strict
+admission and nested-lease refusal recording.
 
 An unrecognized vector creates `Invocation(argv, cacheable, env)` after applying
 `adapter_invocation.should_use_cache`. `adapter.run` delegates to
@@ -2086,10 +2092,12 @@ An unrecognized vector creates `Invocation(argv, cacheable, env)` after applying
 attempts of the bounded retry policy. Strict requests use
 `adapter.run_strict_once`, which delegates to
 `adapter_execution.run_strict_once` and makes one request attempt with the
-custody descriptor separate from `Invocation`. The execution module shares
-heartbeat, deadline and terminal-summary setup while keeping the two policies
-explicit. Exempt exec failures keep the ordinary adapter diagnostic prefix and
-failure status, and do not emit a second summary.
+custody descriptor separate from `Invocation`. The adapter passes the control
+descriptor and optional metrics port together in `StrictExecutionOptions` only
+at the one-shot policy boundary. The execution module shares heartbeat,
+deadline and terminal-summary setup while keeping the two policies explicit.
+Exempt exec failures keep the ordinary adapter diagnostic prefix and failure
+status, and do not emit a second summary.
 
 ### 10.1. The adapter's environment contract
 

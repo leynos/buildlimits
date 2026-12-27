@@ -1,4 +1,12 @@
-"""Exchange strict custody and the placed scope over Unix descriptors."""
+"""Send the strict custody request and placed scope to the producer.
+
+Transfer the scope's cgroup.events descriptor over the control socket and
+require the exact ``armed`` reply before release. Keep descriptor transfer and
+the ``CustodyRefusal`` vocabulary here so buildlimits.lease_custody can apply
+request policy without parsing replies. The buildlimits.groups module selects
+``arm_custody`` by default. The buildlimits.group_placement module
+uses the bounded refusal to abandon a held child and report the failure.
+"""
 
 import enum
 import os

@@ -61,10 +61,12 @@ class FakeHeldChild:
     def __init__(self) -> None:
         """Start with an unreleased child."""
         self.abandoned = False
+        self.abandon_calls = 0
 
     def abandon(self) -> None:
         """Record cleanup of the held launch child."""
         self.abandoned = True
+        self.abandon_calls += 1
 
 
 class RecordingScopeManager:

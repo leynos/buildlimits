@@ -219,18 +219,48 @@ def test_custody_failures_return_bounded_reasons(
 
 
 @pytest.mark.parametrize(
-    "offer",
-    ["v1:0", "v2:3", "v1:03", "v1:3,3", "v1:99999999", "v1:" + ",".join(["5"] * 17)],
+    "case",
+    [
+        pytest.param("control-role", id="control-as-lock"),
+        pytest.param("version", id="unknown-version"),
+        pytest.param("leading-zero", id="leading-zero"),
+        pytest.param("alias", id="duplicate-lock"),
+        pytest.param("unavailable", id="unavailable-lock"),
+        pytest.param("over-budget", id="over-budget"),
+    ],
 )
-def test_bad_offer_changes_no_flags(offer: str) -> None:
-    """An invalid offer must fail before changing an unrelated descriptor."""
-    adapter, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
-    with adapter, producer:
-        adapter.set_inheritable(True)
-        env = {CONTROL: f"v1:{adapter.fileno()}", LEASES: offer}
+def test_bad_offer_changes_no_flags(case: str, tmp_path: Path) -> None:
+    """Every offered lock and control flag stays unchanged after rejection."""
+    with contextlib.ExitStack() as owner:
+        lock_fds = []
+        for index in range(3):
+            path = tmp_path / f"lease-{index}"
+            path.touch()
+            lock_fd = os.open(path, os.O_RDONLY)
+            owner.callback(os.close, lock_fd)
+            lock_fds.append(lock_fd)
+        adapter, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
+        owner.enter_context(adapter)
+        owner.enter_context(producer)
+
+        lock_offer = ",".join(map(str, lock_fds))
+        offers = {
+            "control-role": f"v1:{adapter.fileno()},{lock_offer}",
+            "version": f"v2:{lock_offer}",
+            "leading-zero": f"v1:0{lock_fds[0]},{lock_fds[1]},{lock_fds[2]}",
+            "alias": f"v1:{lock_fds[0]},{lock_fds[0]},{lock_fds[1]},{lock_fds[2]}",
+            "unavailable": f"v1:99999999,{lock_offer}",
+            "over-budget": "v1:" + ",".join(str(lock_fds[i % 3]) for i in range(17)),
+        }
+        inspected_fds = (*lock_fds, adapter.fileno())
+        for fd in inspected_fds:
+            os.set_inheritable(fd, True)
+        env = {CONTROL: f"v1:{adapter.fileno()}", LEASES: offers[case]}
         with pytest.raises((ValueError, OSError)):
             lease_custody.read_handoff(env)
-        assert adapter.get_inheritable(), "validation precedes changes"
+        assert all(os.get_inheritable(fd) for fd in inspected_fds), (
+            "rejection leaves every lease and control flag unchanged"
+        )
 
 
 @pytest.mark.parametrize("reply", [b"armed", b"refused", b"armed!"])

@@ -2,6 +2,10 @@
 
 The independent producer custodian owns the locks throughout. Only its private
 control socket crosses the admission connection, outside compiler targets.
+``read_handoff`` delegates validation to buildlimits.lease_offer before
+``mark_handoff_close_on_exec`` changes inheritance flags. After placement,
+``arm_request_custody`` selects strict requests for the arming exchange in
+buildlimits.lease_custody_transport.
 """
 
 import dataclasses as dc

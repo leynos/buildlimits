@@ -82,11 +82,20 @@ def test_query_dispatch_strips_the_caller_cache_and_preserves_driver_and_environ
     execvpe = mock.Mock(side_effect=_ExecedError)
     monkeypatch.setattr(adapter.os, "execvpe", execvpe)
     metrics = Metrics(journal, source="adapter")
+    clock_calls: list[float] = []
+
+    def clock() -> float:
+        """Record access to the caller's monotonic clock port."""
+        clock_calls.append(23.0)
+        return 23.0
+
     with pytest.raises(_ExecedError):
         adapter._main(
             [layer, "clippy-driver", "rustc", "-vV"],
             cacheable=True,
-            options=adapter.MainOptions(exempt_queries=True, metrics=metrics),
+            options=adapter.MainOptions(
+                exempt_queries=True, metrics=metrics, clock=clock
+            ),
         )
 
     command, argv, env = execvpe.call_args.args
@@ -101,6 +110,7 @@ def test_query_dispatch_strips_the_caller_cache_and_preserves_driver_and_environ
     assert journal.records[0]["BUILD_LIMITS_OUTCOME"] == "exempt", (
         "the summary records the exemption"
     )
+    assert clock_calls == [23.0], "the exempt-query summary uses the injected clock"
 
 
 @pytest.mark.parametrize(
@@ -184,6 +194,32 @@ def test_unexempt_invocations_use_normal_admission(
     runner.assert_called_once()
     (invocation,) = runner.call_args.args
     assert invocation.argv == argv, "the original argv reaches the normal runner"
+
+
+def test_main_forwards_its_clock_to_the_strict_runner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Strict entry dispatch preserves its caller's monotonic clock port."""
+    monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: False)
+    monkeypatch.setattr(adapter, "toolchain_environment", lambda _argv, _env, _cwd: {})
+
+    def clock() -> float:
+        """Return a fixed monotonic time for the strict runner."""
+        return 17.0
+
+    strict_runner = mock.Mock(return_value=0)
+    monkeypatch.setattr(adapter, "run_strict_once", strict_runner)
+
+    status = adapter._main(
+        ["rustc", "x.rs"],
+        cacheable=True,
+        options=adapter.MainOptions(control=42, clock=clock),
+    )
+
+    assert status == 0, "the strict runner result passes through"
+    assert strict_runner.call_args.kwargs["clock"] is clock, (
+        "_main passes its injected clock into strict timing"
+    )
 
 
 def test_exempt_exec_failure_keeps_diagnostic_and_emits_once(

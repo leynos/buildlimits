@@ -27,17 +27,22 @@ from buildlimits.adapter_execution import (
     DEFAULT_UNAVAILABLE_SECONDS as DEFAULT_UNAVAILABLE_SECONDS,
 )
 from buildlimits.adapter_execution import RequestContext as RequestContext
+from buildlimits.adapter_execution import (
+    StrictExecutionOptions as StrictExecutionOptions,
+)
 from buildlimits.adapter_execution import run as _run_with_retry_policy
 from buildlimits.adapter_execution import run_strict_once as _run_strict_once_policy
 from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import (
     Invocation,
+    LeasePreflightFailure,
     dispatch_admitted,
     exec_exempt_query,
     record_exempt_query,
     should_use_cache,
 )
 from buildlimits.adapter_invocation import RestartingError as RestartingError
+from buildlimits.adapter_invocation import preflight_handoff as _preflight_handoff
 from buildlimits.adapter_metrics import (
     note_nested_lease_refusal,
     record_rejection,
@@ -47,12 +52,7 @@ from buildlimits.adapter_signals import _reproduce as _reproduce
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.compiler_resolution import prepare_request_environment
 from buildlimits.heartbeat import write_line as _stderr
-from buildlimits.lease_custody import (
-    CONTROL,
-    LEASES,
-    mark_handoff_close_on_exec,
-    read_handoff,
-)
+from buildlimits.lease_custody import CONTROL, LEASES
 from buildlimits.lease_fds import release_and_warn as _release_leases
 from buildlimits.protocol import (
     ProtocolError,
@@ -140,6 +140,7 @@ def run_strict_once(
     *,
     control: int,
     metrics: MetricsPort | None = None,
+    clock: cabc.Callable[[], float] = SYSTEM_RETRY_WAIT.clock.now,
 ) -> int:
     """Run one strict lease invocation without retrying its custody offer.
 
@@ -151,6 +152,8 @@ def run_strict_once(
         The validated custody socket, transferred after compiler target rights.
     metrics : MetricsPort | None
         Optional output for the adapter's bounded terminal record.
+    clock : Callable[[], float]
+        Monotonic clock used by the one-shot request and terminal summary.
 
     Returns
     -------
@@ -168,9 +171,9 @@ def run_strict_once(
     """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from admission helpers.
     return _run_strict_once_policy(
         invocation,
-        control=control,
-        metrics=metrics,
+        options=StrictExecutionOptions(control=control, metrics=metrics),
         request_once=_request_once,
+        clock=clock,
     )
 
 
@@ -248,7 +251,10 @@ def _main(
         if options.control is None:
             return run(invocation, metrics=options.metrics)
         return run_strict_once(
-            invocation, control=options.control, metrics=options.metrics
+            invocation,
+            control=options.control,
+            metrics=options.metrics,
+            clock=options.clock,
         )
     except (
         AdapterError,
@@ -272,7 +278,7 @@ def _perform_dispatch(
             note_nested_lease_refusal(options.clock, options.control)
             dispatch_admitted(argv, env, options.control)
         case MainDecision.EXEMPT_QUERY:
-            record_exempt_query(argv, env, metrics=options.metrics)
+            record_exempt_query(argv, env, metrics=options.metrics, clock=options.clock)
             exec_exempt_query(argv, env)
         case MainDecision.REQUEST_ADMISSION:
             return
@@ -285,23 +291,12 @@ def _main_decision(
     *,
     exempt_queries: bool,
 ) -> MainDecision:
-    """Classify an invocation before applying nested or exemption effects.
-
-    Parameters
-    ----------
-    argv : list[str]
-        Compiler arguments to classify.
-    env : Mapping[str, str]
-        Effective toolchain environment.
-    cwd : str
-        Working directory for query classification.
-    exempt_queries : bool
-        Whether safe toolchain queries may bypass admission.
+    """Choose whether this invocation reuses, bypasses or requests admission.
 
     Returns
     -------
     MainDecision
-        The admitted, exempt-query or normal-admission path.
+        The selected dispatch path.
     """
     if in_admitted_scope(env):
         return MainDecision.ADMITTED
@@ -329,23 +324,12 @@ def _entry(*, rustdoc: bool) -> int:
     int
         Adapter exit status.
     """
-    try:
-        handoff = read_handoff(os.environ)
-    except ValueError:
-        record_rejection(SYSTEM_RETRY_WAIT.clock.now, "invalid_offer")
-        _stderr("build-limits: invalid resource lease offer")
-        return FAILURE_STATUS
-    except OSError:
-        record_rejection(SYSTEM_RETRY_WAIT.clock.now, "custodian_unavailable")
-        _stderr("build-limits: resource lease custodian unavailable")
+    handoff = _preflight_handoff(os.environ)
+    if isinstance(handoff, LeasePreflightFailure):
+        record_rejection(SYSTEM_RETRY_WAIT.clock.now, handoff.value)
+        _stderr(f"build-limits: {handoff.message}")
         return FAILURE_STATUS
     if handoff is not None:
-        try:
-            mark_handoff_close_on_exec(handoff)
-        except OSError:
-            record_rejection(SYSTEM_RETRY_WAIT.clock.now, "descriptor_unavailable")
-            _stderr("build-limits: resource lease descriptors unavailable")
-            return FAILURE_STATUS
         os.environ.pop(LEASES, None)
         os.environ.pop(CONTROL, None)
     _release_leases()

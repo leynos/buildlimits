@@ -1,14 +1,17 @@
-"""Bounded admission retries share one invocation deadline and metric summary.
+"""Share adapter invocation policy, preflight and terminal reporting.
 
 ``dispatch_admitted`` executes a compiler already inside an admitted scope
 and rejects nested lease handoffs. ``should_use_cache`` keeps strict requests
-out of shared caches. ``record_exempt_query`` records one classified toolchain
-query. ``exec_exempt_query`` then replaces the adapter with that query.
+out of shared caches. ``preflight_handoff`` validates and marks offered lease
+descriptors before the entry point changes its environment.
+``record_exempt_query`` records one classified toolchain query.
+``exec_exempt_query`` then replaces the adapter with that query.
 ``adapter_connection`` defines the connection errors that reach this boundary.
 ``adapter_metrics`` owns the metric summary for the invocation.
 """
 
 import dataclasses
+import enum
 import os
 import typing as typ
 
@@ -16,13 +19,68 @@ from buildlimits.adapter_connection import AdapterError, BusyError, RestartingEr
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.heartbeat import Heartbeat, crate_label, heartbeat_seconds
+from buildlimits.lease_custody import (
+    LeaseHandoff,
+    mark_handoff_close_on_exec,
+    read_handoff,
+)
 from buildlimits.protocol import Refused
+from buildlimits.timing import SYSTEM_CLOCK
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.metrics import MetricsPort
     from buildlimits.tracing import JournalTracer, _OtelSpan
+
+
+class LeasePreflightFailure(enum.StrEnum):
+    """Fixed offer-validation failures that adapter entry points can report."""
+
+    INVALID_OFFER = "invalid_offer"
+    CUSTODIAN_UNAVAILABLE = "custodian_unavailable"
+    DESCRIPTOR_UNAVAILABLE = "descriptor_unavailable"
+
+    @property
+    def message(self) -> str:
+        """Fixed user-facing explanation for this outcome."""
+        return _LEASE_PREFLIGHT_MESSAGES[self]
+
+
+_LEASE_PREFLIGHT_MESSAGES = {
+    LeasePreflightFailure.INVALID_OFFER: "invalid resource lease offer",
+    LeasePreflightFailure.CUSTODIAN_UNAVAILABLE: "resource lease custodian unavailable",
+    LeasePreflightFailure.DESCRIPTOR_UNAVAILABLE: (
+        "resource lease descriptors unavailable"
+    ),
+}
+
+
+def preflight_handoff(
+    env: cabc.Mapping[str, str],
+) -> LeaseHandoff | LeasePreflightFailure | None:
+    """Validate a lease offer and mark accepted descriptors close-on-exec.
+
+    The caller owns environment mutation and metrics for a returned failure.
+
+    Returns
+    -------
+    LeaseHandoff | LeasePreflightFailure | None
+        Validated handoff, typed failure or no lease offer.
+    """
+    try:
+        handoff = read_handoff(env)
+    except ValueError:
+        return LeasePreflightFailure.INVALID_OFFER
+    except OSError:
+        return LeasePreflightFailure.CUSTODIAN_UNAVAILABLE
+    if handoff is None:
+        return None
+    try:
+        mark_handoff_close_on_exec(handoff)
+    except OSError:
+        return LeasePreflightFailure.DESCRIPTOR_UNAVAILABLE
+    return handoff
 
 
 class QueuedRestartError(RestartingError):
@@ -222,6 +280,7 @@ def record_exempt_query(
     env: dict[str, str],
     *,
     metrics: MetricsPort | None = None,
+    clock: cabc.Callable[[], float] = SYSTEM_CLOCK.now,
 ) -> None:
     """Record one toolchain query after its caller has classified it as safe.
 
@@ -233,12 +292,14 @@ def record_exempt_query(
         The effective toolchain environment for heartbeat settings.
     metrics : MetricsPort | None
         Optional output for the adapter's bounded terminal record.
+    clock : Callable[[], float]
+        Monotonic clock used by the exempt-query heartbeat and summary.
 
     Examples
     --------
     An allow-listed query contributes one exempt outcome record.
     """
-    heartbeat = Heartbeat(crate_label(argv), heartbeat_seconds(env))
+    heartbeat = Heartbeat(crate_label(argv), heartbeat_seconds(env), clock=clock)
     AdapterMetrics(heartbeat.clock, heartbeat.phase_started, metrics).exempted()
 
 

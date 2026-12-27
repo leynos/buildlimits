@@ -86,7 +86,7 @@ def test_groups_abandons_a_child_that_does_not_join_its_scope(
     ],
     ids=["timed-out", "unavailable"],
 )
-def test_groups_preserves_custody_failure_categories(
+def test_groups_preserves_custody_failure_and_abandons_injected_child(
     monkeypatch: pytest.MonkeyPatch,
     selector: selectors.BaseSelector,
     tmp_path: Path,
@@ -117,6 +117,7 @@ def test_groups_preserves_custody_failure_categories(
         "the typed refusal category is preserved"
     )
     assert child.abandoned, "an unacknowledged scope stays behind its barrier"
+    assert child.abandon_calls == 1, "the injected child receives one abandon call"
     assert not groups.running, "a refused scope is not tracked as running"
     assert not entry.fds and entry.control_fd is None, (
         "placement reports descriptor transfer back to the request owner"

@@ -1,4 +1,11 @@
-"""One invocation's explicit retry or strict one-shot adapter policy."""
+"""Apply ordinary retry or strict one-shot policy to one adapter invocation.
+
+Use ``run`` for bounded busy and restart retries, and ``run_strict_once`` for a
+single leased request. Both functions share one request context and terminal
+summary. ``StrictExecutionOptions`` groups the strict control right and metric
+port. ``adapter.py`` supplies the physical request callback;
+``adapter_retry`` owns ordinary retry scheduling and backoff.
+"""
 
 import dataclasses as dc
 import functools
@@ -43,6 +50,22 @@ class RequestContext:
     heartbeat: Heartbeat
     attempt: AdmissionAttempt
     custody_control: int | None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class StrictExecutionOptions:
+    """Strict-only inputs that travel together into the one-shot policy.
+
+    Attributes
+    ----------
+    control : int
+        Validated custody socket, transferred after compiler target rights.
+    metrics : MetricsPort | None
+        Optional output for the adapter's bounded terminal record.
+    """
+
+    control: int
+    metrics: MetricsPort | None
 
 
 def _request_context(
@@ -170,9 +193,9 @@ def run(
 def run_strict_once(
     invocation: Invocation,
     *,
-    control: int,
-    metrics: MetricsPort | None,
+    options: StrictExecutionOptions,
     request_once: cabc.Callable[[Invocation, RequestContext], Exit],
+    clock: cabc.Callable[[], float] = SYSTEM_RETRY_WAIT.clock.now,
 ) -> int:
     """Apply one strict request and set its terminal outcomes.
 
@@ -180,12 +203,12 @@ def run_strict_once(
     ----------
     invocation : Invocation
         Compiler argv, effective environment and cache policy.
-    control : int
-        Validated custody socket, transferred after compiler target rights.
-    metrics : MetricsPort | None
-        Optional output for the adapter's bounded terminal record.
+    options : StrictExecutionOptions
+        Control right and optional terminal summary port for this lease.
     request_once : Callable[[Invocation, RequestContext], Exit]
         Physical request boundary, supplied by the adapter entry module.
+    clock : Callable[[], float]
+        Monotonic clock used by the one-shot request and terminal summary.
 
     Returns
     -------
@@ -195,9 +218,9 @@ def run_strict_once(
     """
     context = _request_context(
         invocation,
-        clock=SYSTEM_RETRY_WAIT.clock.now,
-        metrics=metrics,
-        control=control,
+        clock=clock,
+        metrics=options.metrics,
+        control=options.control,
     )
     request = functools.partial(request_once, invocation, context)
 

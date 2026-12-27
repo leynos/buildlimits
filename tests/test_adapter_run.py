@@ -104,6 +104,7 @@ def test_strict_run_sends_the_control_right_after_compiler_targets(
     monkeypatch: pytest.MonkeyPatch,
     supervisor_end: socket.socket,
     tmp_path: Path,
+    metric_sink,
 ) -> None:
     """Strict runs bypass retry and keep custody out of compiler targets."""
     target_path = tmp_path / "target"
@@ -122,16 +123,31 @@ def test_strict_run_sends_the_control_right_after_compiler_targets(
             "_retry_request",
             mock.Mock(side_effect=AssertionError("strict requests do not retry")),
         )
+        clock_calls: list[float] = []
+
+        def clock() -> float:
+            """Return deterministic increasing monotonic timestamps."""
+            value = float(len(clock_calls) + 1)
+            clock_calls.append(value)
+            return value
+
         supervisor_end.sendall(encode_reply(Finished(exit=Exit(code=0))))
         status = adapter.run_strict_once(
             adapter.Invocation(["rustc", "x.rs"], cacheable=False, env={}),
             control=control.fileno(),
+            clock=clock,
+            metrics=Metrics(metric_sink, source="adapter"),
         )
 
         frame = recv_frame(supervisor_end)
         assert frame is not None, "the strict request reaches the supervisor"
         assert status == 0, "the compiler result passes through"
         assert_strict_request(frame, (target,), control)
+        assert clock_calls, "strict timing reads the injected clock"
+        assert (
+            metric_sink.records[0]["BUILD_LIMITS_WAIT_SECONDS"]
+            == f"{clock_calls[-1] - clock_calls[0]:.3f}"
+        ), "the terminal summary uses the same injected clock"
     finally:
         os.close(target)
         control.close()

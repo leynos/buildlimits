@@ -1,4 +1,12 @@
-"""Place held compiler children, arm custody and report typed placement results.
+"""Place held children for ``Groups.place`` and report typed outcomes.
+
+This module implements the held-child operations delegated by ``Groups.place``:
+spawning, systemd scope placement, parent-side descriptor closure, child
+abandonment and OOM ranking. It requests strict custody through
+``lease_custody.arm_request_custody``, which delegates the control-frame exchange
+to :mod:`buildlimits.lease_custody_transport`. ``Groups`` retains label, logging
+and registry updates, and applies the explicit ``PendingPlacementUpdates``
+returned here.
 
 Scope membership is checked for at most five seconds after the user manager
 accepts a transient scope. The launch child's barrier stays closed until that
@@ -269,24 +277,29 @@ def _place_spawned(
     received_fds = tuple(entry.fds)
     control_fd = entry.control_fd
     try:
-        failure = _scope_and_custody_failure(request, ports, child, control_fd)
+        failure = _place_scope_and_arm_custody(request, ports, child, control_fd)
     finally:
         close_all(received_fds)
         if control_fd is not None:
             close_all((control_fd,))
 
     if failure is not None:
-        return _abandoned_result(child, failure)
-    return _running_result(request, ports, child)
+        return _abandoned_result(failure, child.abandon())
+    ports.oom_ranker.rank(
+        child.pid,
+        ports.compiler_oom_score_adj,
+        group_id=request.group_id,
+    )
+    return _running_result(request, child)
 
 
-def _scope_and_custody_failure(
+def _place_scope_and_arm_custody(
     request: PlacementRequest,
     ports: PlacementPorts,
     child: launch.HeldChild,
     control_fd: int | None,
 ) -> PlacementFailure | None:
-    """Return a typed refusal when scope placement or custody fails.
+    """Start the scope, then send the custody frame and report a refusal.
 
     Returns
     -------
@@ -297,7 +310,9 @@ def _scope_and_custody_failure(
     --------
     A rejected membership probe returns a scope-placement failure::
 
-        failure = _scope_and_custody_failure(request, ports, child, control_fd)
+        failure = _place_scope_and_arm_custody(
+            request, ports, child, control_fd
+        )
         assert failure is None or isinstance(failure, PlacementFailure)
     """
     scope_failure = place_in_scope(
@@ -320,9 +335,9 @@ def _scope_and_custody_failure(
 
 
 def _abandoned_result(
-    child: launch.HeldChild, failure: PlacementFailure
+    failure: PlacementFailure, exec_error: str | None
 ) -> PlacementResult:
-    """Abandon a refused child and report transferred descriptor ownership.
+    """Build a refusal result from an already abandoned child.
 
     Returns
     -------
@@ -331,12 +346,11 @@ def _abandoned_result(
 
     Examples
     --------
-    An unarmed child returns a failure with updated exec diagnostics::
+    An unarmed child carries its bounded cleanup diagnostic::
 
-        result = _abandoned_result(child, failure)
+        result = _abandoned_result(failure, exec_error)
         assert result.updates.updates_exec_error
     """
-    exec_error = child.abandon()
     return PlacementResult(
         failure,
         PendingPlacementUpdates(
@@ -348,9 +362,9 @@ def _abandoned_result(
 
 
 def _running_result(
-    request: PlacementRequest, ports: PlacementPorts, child: launch.HeldChild
+    request: PlacementRequest, child: launch.HeldChild
 ) -> PlacementResult:
-    """Rank and describe the child after scope and custody both succeed.
+    """Build a running result after the child has been ranked.
 
     Returns
     -------
@@ -361,14 +375,9 @@ def _running_result(
     --------
     A confirmed scope returns a tracked running outcome::
 
-        result = _running_result(request, ports, child)
+        result = _running_result(request, child)
         assert isinstance(result.outcome, Running)
     """
-    ports.oom_ranker.rank(
-        child.pid,
-        ports.compiler_oom_score_adj,
-        group_id=request.group_id,
-    )
     running = Running(
         request.group_id,
         request.entry.request_id,
