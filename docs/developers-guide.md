@@ -381,11 +381,11 @@ Each module owns one decision. This table is the single module inventory.
 | `supervisor_accept`                                                                                                                                                           | Uses supplied read and pause callbacks with `Admission`; submits a pending entry with `preferred=entry.is_gating` and returns effects for `Supervisor` to apply                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `admission_state`                                                                                                                                                             | Group lifecycle values; the identifier-free `Counts` snapshot and the `Gauges` read-only views                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `supervisor`                                                                                                                                                                  | Event loop that carries out admission's effects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `supervisor_polling`                                                                                                                                                          | Poll cadence and ordered server, pool and cache checks; no token-release decisions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `supervisor_polling`                                                                                                                                                          | Polls services. `deliver` returns the unassigned grant if permission sampling fails                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `supervisor_signals`, `supervisor_shutdown`                                                                                                                                   | `SIGCHLD` self-pipe wake-up; graceful and immediate stop sequencing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `supervisor_outcome_setup`, `supervisor_outcomes`                                                                                                                             | Resource-free disabled shell and failure-isolated recording shell. `is_gate_due(progress, now, next_gate_at)` decides when the baseline gate may fire and replaces `supervisor_outcomes._is_gate_due`: with a baseline it is false until a launch in the attribution window has ended, and then it waits for the later of the recorder's next read and the gate time. `mint_generation()` returns a random 32-character lowercase hexadecimal token per supervisor process, path-free and host-free; `launch_payload(entry, salt, generation)` is the single constructor of a cached launch's `LaunchPayload`, including its `supervisor_generation` |
 | `supervisor_wiring`                                                                                                                                                           | Builds the cache watch and recovery machine, including their late-resolved mutual probes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `supervisor_observability`                                                                                                                                                    | Wires cached pressure, periodic gauges and drain observation into existing owners                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `supervisor_observability`                                                                                                                                                    | Wires pressure, gauges and drain observation. `before_effects` samples committed changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `effect_dispatch`                                                                                                                                                             | Effect handlers and their metric and health mappings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `requesters`, `pending_request`                                                                                                                                               | Connections, queued requests and replies; recorded request data                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `request_connections`                                                                                                                                                         | Unrecorded sockets, received rights and refusals                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -647,9 +647,9 @@ in the order the caller must carry them out:
 
 - `submit(request_id, *, cacheable=True)` queues a request.
 - `token_arrived(token, cache_permitted=permission)` admits the head of the
-  queue, or returns the token if nobody waits. `ServerWatch.cache_allowed` is
-  read at that point, so a token that waited through a recovery is never
-  composed with a stopped cache.
+  queue, or returns the token if nobody waits. `supervisor_polling.deliver`
+  samples `ServerWatch.cache_allowed` immediately before this call and passes
+  only the resulting `CachePermission` value to admission.
 - `launch_failed`, `cancel`, `leader_exited` and `group_emptied` move a group
   through `RUNNING`, `DRAINING` and, for a cached group that ended abnormally,
   `SERVER_DRAIN`.
@@ -681,11 +681,11 @@ views come from the `Gauges` mixin in `admission_state`, which keeps the
 read-only accessors out of the decision logic. Only `Admission` owns the
 outstanding token request, decides demand and builds queue notifications.
 `counts()` returns a frozen `Counts` snapshot without identifiers.
-`tests/test_admission.py` drives the core with a Hypothesis
+`tests/test_admission_properties.py` drives the core with a Hypothesis
 `RuleBasedStateMachine` against a model pool and a model server, checking token
 conservation, that waiting requests hold nothing, that tokens return only after
 emptiness, that server work never exceeds cached tokens, and that nothing
-launches while unhealthy. The same module pins the import boundary: `admission`,
+launches while unhealthy. `tests/test_admission.py` checks that `admission`,
 `effects` and `attributes` import no wire, framing, reply or request module.
 
 ### 5.1. Queue order and priority
@@ -2531,8 +2531,9 @@ stalled-query admission, H3 replay and the status line.
 
 ### 11.3. Verification beyond examples
 
-Hypothesis state machines check the admission core (`tests/test_admission.py`)
-and the recovery transaction (`tests/cache_recovery_state_machine.py`, driven by
+Hypothesis state machines check the admission core
+(`tests/test_admission_properties.py`) and the recovery transaction
+(`tests/cache_recovery_state_machine.py`, driven by
 `tests/test_cache_recovery_properties.py`). The capacity rule has its own
 property in `tests/test_server_release_properties.py`, whose generated ledgers
 pin the release count, oldest-first order, owner count, monotonicity and
@@ -3177,18 +3178,24 @@ identity. `close()` releases adapter resources after shutdown accounting.
 
 `LocalPool` supplies a budget for one supervisor through an in-memory ledger
 and nonblocking pipe. Its optional `grant_identity` callable supplies opaque
-bytes for deterministic tests, and must produce distinct identities across
-outstanding grants. Production uses random identities. `TokenPool` supplies
+bytes for deterministic tests. Duplicate active identities fail delivery. A
+generation prefix prevents stale returns after identity reuse without retaining
+released grants. Production uses random identities. `TokenPool` supplies
 Guildmaster grants through its blocking reader thread and selector wake pipe.
 Neither adapter chooses queue order or cache composition.
 
-At grant delivery, `supervisor_polling.deliver` samples cache permission and
+`supervisor_polling.PoolDelivery` supplies the admission ledger, cache watch,
+effect handler, metric emitter and health handler to the pool dispatcher. At
+grant delivery, `supervisor_polling.deliver` samples cache permission and
 passes the required `cache_permitted` keyword to `Admission.token_arrived`.
-`False` selects direct work and `None` returns an unassigned grant after an
-observation failure. A failed observer marks admission unhealthy with its
+`DENIED` selects direct work and `UNOBSERVED` returns an unassigned grant after
+an observation failure. A failed observer marks admission unhealthy with its
 exception class in the diagnostic, preserving the grant return even if refusing
 queued requests or terminating running groups fails. Permission changes during
 a pending read therefore affect the delivery decision.
+
+The [pool selector](users-guide.md#choosing-a-token-pool) is `pool_backend`.
+Legacy files select Guildmaster unless they explicitly opt into local admission.
 
 The configuration boundary has two stages. `config.from_mapping` applies the
 legacy-file backend default and checks supplied types and conflicting keys.
@@ -3200,3 +3207,10 @@ A cache-permission observation failure emits `pool_failure` with the bounded
 `operation=cache_permission`, followed by the unhealthy journal diagnostic. The
 diagnostic names the exception class and omits its potentially sensitive
 message. The existing grant-return guarantee also applies to this failure.
+
+`request_observation.ObservationGuard` protects completion records and gauge
+observations only. Each exception emits `observation_failure` with a fixed
+operation label. The first fault per operation per supervisor also writes a
+warning naming the error class. Neither channel carries the exception text. The
+guard shares the request table's warning budget and metrics port. Keep control
+effects outside it so a failed observation cannot skip a grant return.

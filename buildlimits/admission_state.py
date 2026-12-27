@@ -14,6 +14,30 @@ if typ.TYPE_CHECKING:
     from buildlimits.effects import Exit, GroupId, RequestId
 
 
+class CachePermission(enum.Enum):
+    """The result of sampling cache permission at grant delivery."""
+
+    PERMITTED = "permitted"
+    DENIED = "denied"
+    UNOBSERVED = "unobserved"
+
+    @classmethod
+    def observed(cls, *, allowed: bool) -> CachePermission:
+        """Map a successful observation to the corresponding decision.
+
+        Returns
+        -------
+        CachePermission
+            The observed permission, distinct from a failed probe.
+
+        Examples
+        --------
+        >>> CachePermission.observed(allowed=False) is CachePermission.DENIED
+        True
+        """
+        return cls.PERMITTED if allowed else cls.DENIED
+
+
 class GroupState(enum.Enum):
     """The lifecycle of an admitted compiler group."""
 

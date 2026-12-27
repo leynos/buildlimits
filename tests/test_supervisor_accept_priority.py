@@ -14,7 +14,7 @@ from pytest_bdd import given, parsers, scenarios, then, when
 from request_helpers import compile_request
 
 from buildlimits import protocol, supervisor_accept
-from buildlimits.admission import Admission
+from buildlimits.admission import Admission, CachePermission
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Launch
 from buildlimits.supervisor import Supervisor
@@ -73,7 +73,9 @@ def _submit(supervisor: Supervisor, owned: contextlib.ExitStack) -> None:
 @when("the pool supplies one token", target_fixture="launches")
 def _deliver(supervisor: Supervisor) -> list[Launch]:
     """Deliver one token at the public admission boundary."""
-    effects = supervisor.admission.token_arrived(b"a", cache_permitted=True)
+    effects = supervisor.admission.token_arrived(
+        b"a", cache_permitted=CachePermission.PERMITTED
+    )
     return [effect for effect in effects if isinstance(effect, Launch)]
 
 

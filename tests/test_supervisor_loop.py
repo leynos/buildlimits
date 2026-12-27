@@ -17,7 +17,7 @@ from pool_helpers import FakePool
 
 from buildlimits import startup
 from buildlimits import supervisor as supervisor_module
-from buildlimits.admission import Admission
+from buildlimits.admission import Admission, CachePermission
 from buildlimits.config import SupervisorConfig
 from buildlimits.metrics import Metrics
 from buildlimits.pool import PoolFailure, Token
@@ -177,7 +177,7 @@ def test_pool_events_feeds_a_token_to_admission(
     fed: list[bytes] = []
 
     def _record(
-        self: Admission, token: bytes, *, cache_permitted: bool
+        self: Admission, token: bytes, *, cache_permitted: CachePermission
     ) -> list[object]:
         """Record the token handed to admission and report no effects."""
         del self, cache_permitted
@@ -362,7 +362,10 @@ def test_permission_failure_returns_grant(
 
 @pytest.mark.parametrize("error_type", [OSError, ValueError])
 def test_persistent_observation_failure_returns_grant(
-    monkeypatch: pytest.MonkeyPatch, supervisor: Supervisor, error_type: type[Exception]
+    monkeypatch: pytest.MonkeyPatch,
+    supervisor: Supervisor,
+    error_type: type[Exception],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The shared clock can fail throughout health handling without losing a grant."""
 
@@ -377,3 +380,6 @@ def test_persistent_observation_failure_returns_grant(
     supervisor._pool_events()
     assert not supervisor.admission.healthy, "persistent clock faults close admission"
     assert pool.returned == [b"grant"], "the unlaunched grant is returned once"
+    assert f"before_effects ({error_type.__name__})" in capsys.readouterr().err, (
+        "telemetry faults identify the operation and class"
+    )

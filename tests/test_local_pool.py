@@ -11,10 +11,11 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from buildlimits import config
-from buildlimits.admission import Admission
+from buildlimits.admission import Admission, CachePermission
 from buildlimits.effects import Launch, ReturnToken
 from buildlimits.local_pool import LocalPool
 from buildlimits.pool import Token, TokenPool
+from buildlimits.pool_port import PoolFailure
 
 if typ.TYPE_CHECKING:
     from buildlimits.pool_port import PoolPort
@@ -63,7 +64,9 @@ def test_replay_grant(permitted: bool) -> None:
     for _ in range(2):
         admission = Admission(cached=True)
         admission.submit(1)
-        effects = admission.token_arrived(b"opaque", cache_permitted=permitted)
+        effects = admission.token_arrived(
+            b"opaque", cache_permitted=CachePermission.observed(allowed=permitted)
+        )
         assert effects == [Launch(1, "g1", cached=permitted)], (
             "permission alone controls composition"
         )
@@ -88,7 +91,7 @@ def test_pending_grant_survives_cancellation(backend: str, tmp_path: Path) -> No
         admission.submit(1)
         pool.request()
         first = _grant(pool)
-        admission.token_arrived(first, cache_permitted=True)
+        admission.token_arrived(first, cache_permitted=CachePermission.PERMITTED)
         admission.submit(2)
         pool.request()
         assert not select.select([pool.wake_fd], [], [], 0)[0], (
@@ -100,9 +103,9 @@ def test_pending_grant_survives_cancellation(backend: str, tmp_path: Path) -> No
         )
         pool.give_back(first)
         late = _grant(pool)
-        assert admission.token_arrived(late, cache_permitted=True) == [
-            ReturnToken(late)
-        ], "late delivery returns exactly once"
+        assert admission.token_arrived(
+            late, cache_permitted=CachePermission.PERMITTED
+        ) == [ReturnToken(late)], "late delivery returns exactly once"
         pool.give_back(late)
         assert pool.is_same_device(), "pool identity is stable"
     pool.close()
@@ -126,11 +129,59 @@ def test_local_identity_is_injected() -> None:
     """The adapter returns the identity supplied by its configured source."""
     with contextlib.closing(LocalPool(1, grant_identity=lambda: b"chosen")) as pool:
         pool.request()
-        assert _grant(pool) == b"chosen", "identity comes from the source"
-        pool.give_back(b"chosen")
+        grant = _grant(pool)
+        assert grant.endswith(b"chosen"), "identity comes from the source"
+        pool.give_back(grant)
 
 
 def test_local_configuration_rejects_a_shared_device() -> None:
     """An explicit device cannot silently become an isolated budget."""
     with pytest.raises(config.ConfigError, match="device requires"):
         config.from_mapping({"pool_backend": "local", "device": "/dev/guild"})
+
+
+def test_duplicate_identity_cannot_hide_a_held_grant() -> None:
+    """A replay collision fails closed without consuming the original grant."""
+    identities = iter([b"a", b"a", b"b"])
+    with contextlib.closing(LocalPool(2, grant_identity=identities.__next__)) as pool:
+        pool.request()
+        original = _grant(pool)
+        pool.request()
+        (failure,) = pool.events()
+        assert isinstance(failure, PoolFailure), "a duplicate must not launch"
+        pool.request()
+        later = _grant(pool)
+        assert later != original, "the fresh identity can still be issued"
+        pool.request()
+        assert not pool.events(), "two grants exhaust the budget"
+        pool.give_back(original)
+        pool.give_back(later)
+
+
+def test_stale_return_cannot_release_a_replayed_identity() -> None:
+    """A recycled identity still refers to a different delivery generation."""
+    with contextlib.closing(LocalPool(1, grant_identity=lambda: b"same")) as pool:
+        pool.request()
+        stale = _grant(pool)
+        pool.give_back(stale)
+        pool.request()
+        current = _grant(pool)
+        with pytest.raises(OSError, match="unknown"):
+            pool.give_back(stale)
+        pool.request()
+        assert not pool.events(), "the current grant remains held"
+        pool.give_back(current)
+
+
+def test_duplicate_demand_and_capacity_preserve_the_wake() -> None:
+    """An early read must not consume a wake before a grant fits."""
+    with contextlib.closing(LocalPool(1)) as pool:
+        pool.request()
+        with pytest.raises(OSError, match="duplicate demand"):
+            pool.request()
+        held = _grant(pool)
+        pool.request()
+        os.write(pool._writer, b"!")
+        assert pool.events() == [], "capacity blocks delivery even on a stale wake"
+        assert os.read(pool.wake_fd, 1) == b"!", "wake was left unread"
+        pool.give_back(held)

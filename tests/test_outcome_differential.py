@@ -25,7 +25,7 @@ from outcome_shell_test_support import (
     make_outcome_world,
 )
 
-from buildlimits.admission import Launch
+from buildlimits.admission import CachePermission, Launch
 from buildlimits.admission_state import GroupState
 from buildlimits.effects import Exit
 from buildlimits.outcome_record_format import OutcomeRecord
@@ -239,7 +239,9 @@ class DifferentialMachine(RuleBasedStateMachine):
             The launched group, or ``None`` when nothing was waiting.
         """
         effects = self._apply(
-            "token_arrived", (token,), {"cache_permitted": self.cache_available}
+            "token_arrived",
+            (token,),
+            {"cache_permitted": CachePermission.observed(allowed=self.cache_available)},
         )
         launch = next((item for item in effects if isinstance(item, Launch)), None)
         if launch is None:

@@ -1,6 +1,8 @@
 """The user's guide's tested examples must name what the code reads."""
 
+import configparser
 import datetime as dt
+import tomllib
 from pathlib import Path
 
 from outcome_retention_helpers import ROHGA_MAX_BYTES
@@ -310,3 +312,26 @@ def test_the_recovery_status_example_names_the_attribution_evidence() -> None:
     )
     assert "2 visible compiler root(s)" in lines[2], "the root count is shown"
     assert "1 cached group(s)" in lines[2], "the owners are named"
+
+
+def test_local_pool_quick_start_uses_the_installed_commands() -> None:
+    """Parse the standalone examples as the manager, Cargo and supervisor do."""
+    unit = configparser.ConfigParser(interpolation=None)
+    unit.read_string(_marked_example("buildlimits-local-service", "ini"))
+    command = unit["Service"]["ExecStart"].split()
+    assert Path(command[0]).name == "build-limits-supervisor", "installed entry point"
+    assert command[1:] == ["--config", "%h/.config/buildlimits/supervisor.toml"], (
+        "the unit loads the operator's configuration"
+    )
+    actions = _marked_example("buildlimits-local-activate", "bash").splitlines()
+    assert "systemctl --user enable --now buildlimits-supervisor.service" in actions, (
+        "activate the installed unit"
+    )
+    assert actions[-1] == "build-limits-status --json", "check status before wrapping"
+    cargo = tomllib.loads(_marked_example("buildlimits-local-cargo", "toml"))
+    assert cargo["build"]["rustc-wrapper"] == "build-limits-rustc", "compiler wrapper"
+    assert cargo["build"]["rustdoc"] == "build-limits-rustdoc", "documentation wrapper"
+    raw = tomllib.loads(_marked_example("buildlimits-local-pool", "toml"))
+    settings = config.validate(config.from_mapping(raw))
+    assert settings.pool_backend == "local", "no shared device is required"
+    assert settings.slots == 2 and settings.cache_mode == "direct", "two direct slots"

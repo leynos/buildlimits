@@ -128,6 +128,9 @@ def _completion_logging_failure(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(requesters, "finished_line", fail)
         try:
             requests.finish(entry.request_id, protocol.Exit(code=0))
+            assert "finished_line" in requests.observation_failures, (
+                "completion records the refused journal write"
+            )
             frame = protocol.recv_frame(client)
             assert frame is not None, "completion sends a terminal frame"
             body, rights = frame

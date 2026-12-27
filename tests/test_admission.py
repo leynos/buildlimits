@@ -9,6 +9,7 @@ from admission_drain_helpers import release_for
 import buildlimits.admission as admission_module
 from buildlimits.admission import (
     Admission,
+    CachePermission,
     Counts,
     GroupState,
     Launch,
@@ -31,17 +32,18 @@ def test_a_request_waits_until_a_token_arrives() -> None:
         RequestToken(),
     ], "the first request queues and asks the pool for a token"
     assert admission.submit(2) == [NotifyQueued(2, 1)], "a second request only queues"
-    effects = admission.token_arrived(b"a", cache_permitted=True)
-    assert effects[0] == Launch(1, "g1", cached=False), "the token launches the leader"
-    assert NotifyQueued(2, 0) in effects, "the remaining request moves to the front"
-    assert effects[-1] == RequestToken(), "another token is requested for the queue"
+    effects = admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED)
+    launch, promotion, demand = effects
+    assert launch == Launch(1, "g1", cached=False), "the token launches the leader"
+    assert promotion == NotifyQueued(2, 0), "the remaining request moves to the front"
+    assert demand == RequestToken(), "another token is requested for the queue"
 
 
 def test_a_token_returns_only_when_the_group_is_empty() -> None:
     """A leader's exit terminates leftovers; only emptiness returns the token."""
     admission = Admission()
     admission.submit(1)
-    admission.token_arrived(b"a", cache_permitted=True)
+    admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED)
     assert admission.leader_exited("g1", Exit(code=3)) == [Terminate("g1")], (
         "the leader's exit terminates any leftovers"
     )
@@ -58,16 +60,16 @@ def test_a_token_arriving_for_nobody_goes_straight_back() -> None:
     admission = Admission()
     admission.submit(1)
     admission.cancel(1)
-    assert admission.token_arrived(b"a", cache_permitted=True) == [ReturnToken(b"a")], (
-        "a token for a cancelled request goes straight back"
-    )
+    assert admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED) == [
+        ReturnToken(b"a")
+    ], "a token for a cancelled request goes straight back"
 
 
 def test_cancelling_a_running_group_terminates_it_and_keeps_the_token() -> None:
     """Cancellation holds the token until the killed group has drained."""
     admission = Admission()
     admission.submit(1)
-    admission.token_arrived(b"a", cache_permitted=True)
+    admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED)
     assert admission.cancel(1) == [Terminate("g1")], (
         "cancelling a running group terminates it"
     )
@@ -82,7 +84,7 @@ def test_a_failed_launch_returns_its_token_and_refuses() -> None:
     """A compiler that never started gives its token back immediately."""
     admission = Admission()
     admission.submit(1)
-    admission.token_arrived(b"a", cache_permitted=True)
+    admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED)
     assert admission.launch_failed("g1") == [
         ReturnToken(b"a"),
         Refuse(1, "launch-failed"),
@@ -94,21 +96,25 @@ def test_rustdoc_is_never_cached() -> None:
     admission = Admission(cached=True)
     admission.submit(1, cacheable=False)
     admission.submit(2)
-    assert admission.token_arrived(b"a", cache_permitted=True)[0] == Launch(
-        1, "g1", cached=False
-    ), "rustdoc launches uncached even while caching is on"
-    assert admission.token_arrived(b"b", cache_permitted=True)[0] == Launch(
-        2, "g2", cached=True
-    ), "a cacheable request still launches cached"
+    assert admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED)[
+        0
+    ] == Launch(1, "g1", cached=False), (
+        "rustdoc launches uncached even while caching is on"
+    )
+    assert admission.token_arrived(b"b", cache_permitted=CachePermission.PERMITTED)[
+        0
+    ] == Launch(2, "g2", cached=True), "a cacheable request still launches cached"
 
 
 def test_an_uncached_launch_forgets_whether_it_was_cacheable() -> None:
     """Admission keeps nothing for a request once it has launched."""
     admission = Admission(cached=False)
     admission.submit(1)
-    assert admission.token_arrived(b"a", cache_permitted=True)[0] == Launch(
-        1, "g1", cached=False
-    ), "a request launches uncached while caching is off"
+    assert admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED)[
+        0
+    ] == Launch(1, "g1", cached=False), (
+        "a request launches uncached while caching is off"
+    )
     assert not admission.cacheable, "a launched request leaves no cacheable entry"
 
 
@@ -116,7 +122,7 @@ def test_a_killed_cached_group_holds_its_token_for_the_server() -> None:
     """A cached group ended by a signal may leave a compilation in the server."""
     admission = Admission(cached=True)
     admission.submit(1)
-    admission.token_arrived(b"a", cache_permitted=True)
+    admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED)
     admission.leader_exited("g1", Exit(signal=9))
     assert admission.group_emptied("g1") == [NotifyFinished(1, Exit(signal=9))], (
         "a killed cached group reports its leader's exit"
@@ -136,7 +142,7 @@ def test_a_normally_ended_cached_group_returns_its_token_at_once() -> None:
     """A client that exited normally has received the server's reply."""
     admission = Admission(cached=True)
     admission.submit(1)
-    admission.token_arrived(b"a", cache_permitted=True)
+    admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED)
     admission.leader_exited("g1", Exit(code=0))
     assert ReturnToken(b"a") in admission.group_emptied("g1"), (
         "a normally ended cached group returns its token at once"
@@ -148,7 +154,7 @@ def test_health_failure_refuses_the_queue_and_drains_groups() -> None:
     admission = Admission()
     admission.submit(1)
     admission.submit(2)
-    admission.token_arrived(b"a", cache_permitted=True)
+    admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED)
     effects = admission.health_failed()
     assert Refuse(2, "unhealthy") in effects, "the waiting request is refused"
     assert Terminate("g1") in effects, "the running group is terminated"
@@ -199,7 +205,7 @@ def test_counts_cover_all_group_states() -> None:
     admission = Admission(cached=True, capacity=4)
     for request_id in range(3):
         admission.submit(request_id)
-        admission.token_arrived(b"a", cache_permitted=True)
+        admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED)
     admission.groups["g2"].state = GroupState.DRAINING
     admission.groups["g3"].state = GroupState.SERVER_DRAIN
     admission.submit(4)

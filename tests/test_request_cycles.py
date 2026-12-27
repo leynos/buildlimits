@@ -11,6 +11,7 @@ from pool_helpers import attach_pool
 from request_helpers import compile_request
 
 from buildlimits import launch
+from buildlimits.admission import CachePermission
 from buildlimits.config import SupervisorConfig
 from buildlimits.protocol import Queued
 from buildlimits.supervisor import Supervisor
@@ -30,7 +31,9 @@ def _cycle(supervisor: Supervisor, mode: str) -> None:
         supervisor._apply(supervisor.admission.submit(entry.request_id))
         if mode == "spawn":
             supervisor._apply(
-                supervisor.admission.token_arrived(b"+", cache_permitted=True)
+                supervisor.admission.token_arrived(
+                    b"+", cache_permitted=CachePermission.PERMITTED
+                )
             )
         else:
             client.close()

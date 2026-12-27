@@ -25,9 +25,11 @@ effect from running. A failed sample loses telemetry alone.
 
 Grant identities are opaque bytes. Only Guildmaster interprets a device byte.
 Local grants have fresh identities so returning a stale grant cannot restore
-another group's slot. The ledger grows with held work. A pending request
-reserves no capacity until delivery. Closing a supervisor leaves replacement
-admission behind the same accounting barrier in either mode.
+another group's slot. Each delivery combines a generation with an opaque
+identity. A duplicate active identity fails delivery. The ledger grows with
+held work. A pending request reserves no capacity until delivery. Closing a
+supervisor leaves replacement admission behind the same accounting barrier in
+either mode.
 
 Use local admission without a configuration file. Preserve Guildmaster for
 legacy files, including empty ones, and require explicit selection in new
