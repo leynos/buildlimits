@@ -7,6 +7,12 @@ by the `devhost.buildlimits` Ansible collection in
 installed from this standalone repository. Behaviour, configuration and console
 scripts carry over; the changes that need action are listed below.
 
+The standalone package can now create its own user units with
+`build-limits-setup`. Operators moving ownership away from the collection must
+use the handover and rollback guidance in
+[Migrating to 0.3.0](migrating-to-0.3.0.md#install-the-standalone-service). Do
+not apply standalone units over files that the collection still manages.
+
 ## What changed
 
 | Area                | dev-env-rocky copy       | buildlimits 0.1.0                      |
