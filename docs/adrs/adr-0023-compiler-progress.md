@@ -24,13 +24,22 @@ An absent position differs from zero. Omit unsupported stages entirely.
   reason and invalidate the position. Retries preserve elapsed wait time.
 - Admission ends waiting and starts an active interval. Only an accompanying
   notice produces immediate output. An independent wrapper starts its active
-  interval when it launches the command.
+  interval when it launches the command. A standalone observer may estimate
+  that instant from monotonic samples, as accepted on 2026-12-27.
 - An active pulse means the invocation is still outstanding. Preserve the
   historical words "still compiling" for compatibility. Neither actual compiler
   execution nor a cache outcome can be inferred.
 - Finished means a result arrived, including non-zero and signal results.
   Cancelled means local interruption. Failed means the adapter could not obtain
   a result. These terminal observations are silent.
+
+For standalone progress, use the last sample that confirmed the wrapper was
+still running before the compiler replaced it. If the observer missed the
+wrapper, use the first sample that confirmed the compiler was running. The
+first choice can overstate elapsed time and the second can understate it.
+Scheduling delays leave the error unbounded in either direction. This estimate
+is acceptable for a human-readable heartbeat only. Do not use it for admission,
+accounting or timeout decisions. The adapter still measures from admission.
 
 Use human-readable standard error only. Keep the active prefix
 `[rustc-heartbeat]` and the queue and retry prefix `[build-limits]`. The
