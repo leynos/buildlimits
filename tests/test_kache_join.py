@@ -71,7 +71,8 @@ def test_a_lone_request_takes_its_one_matching_event(
 def test_missing_and_ambiguous_requests_remain_awaiting() -> None:
     """The domain result carries whether a late event can still be a peer."""
     missing = resolve(_request(), (), (), _SLACK)
-    ambiguous = resolve(_request(), (_request("g2"),), (_event(),), _SLACK)
+    live_peer = AdmittedRequest("g2", "fixture", "/o2", 100.0, None)
+    ambiguous = resolve(_request(), (live_peer,), (_event(),), _SLACK)
 
     assert missing.verdict == "kache_evidence_missing", "the event did not arrive"
     assert missing.is_awaiting, "a late event can still belong to the request"
@@ -101,19 +102,32 @@ def test_a_foreign_miss_in_another_directory_is_not_this_requests_hit() -> None:
     ), "the paths contradict the request's output directory"
 
 
+def test_a_peer_cannot_account_for_a_miss_outside_its_directory() -> None:
+    """The event budget counts only peers that could own the extra miss."""
+    request = _request("g1", out="/o1")
+    peer = AdmittedRequest("g2", "fixture", "/o2", 100.0, None)
+    events = [_event("miss", out="/o1"), _event("miss", at=106.0, out="/other")]
+
+    assert _verdict(request, events, (peer,)) == "kache_ambiguous", (
+        "the peer cannot explain a second miss outside its output directory"
+    )
+
+
 def test_concurrent_requests_of_one_name_are_told_apart_only_by_a_miss() -> None:
     """Only a miss names its output directory, so a hit with a peer is ambiguous."""
     first = _request("g1", out="/o1")
-    second = _request("g2", start=102.0, end=109.0, out="/o2")
+    second = AdmittedRequest("g2", "fixture", "/o2", 102.0, None)
     events = [_event("miss", out="/o1"), _event("local_hit", at=106.0)]
     assert _verdict(first, events, (second,)) == "miss", "matched by its directory"
-    assert _verdict(second, events, (first,)) == "kache_ambiguous", "no identity"
+    assert _verdict(second, [_event("local_hit", at=106.0)], (first,)) == "hit", (
+        "after the miss is claimed, the settled peer cannot obscure the remaining hit"
+    )
 
 
 def test_a_request_with_a_peer_and_no_directory_match_is_ambiguous() -> None:
     """Two admitted requests and one anonymous event cannot be assigned."""
     first = _request("g1", out="/o1")
-    second = _request("g2", start=102.0, end=109.0, out="/o2")
+    second = AdmittedRequest("g2", "fixture", "/o2", 102.0, None)
     assert _verdict(first, [_event("local_hit")], (second,)) == "kache_ambiguous", (
         "Two admitted requests and one anonymous event cannot be assigned"
     )
@@ -140,10 +154,10 @@ def test_a_request_that_is_still_owed_an_event_is_a_peer_within_the_slack() -> N
     owed = AdmittedRequest("g0", "fixture", "/o0", 90.0, 99.8, is_awaiting=True)
     settled = AdmittedRequest("g0", "fixture", "/o0", 90.0, 99.8)
     started_next = _request(start=100.0, end=110.0)
-    assert _verdict(started_next, [_event()], (owed,)) == "kache_ambiguous", (
+    assert _verdict(started_next, [_event(at=100.5)], (owed,)) == "kache_ambiguous", (
         "an owed event keeps its request a peer"
     )
-    assert _verdict(started_next, [_event()], (settled,)) == "hit", (
+    assert _verdict(started_next, [_event(at=100.5)], (settled,)) == "hit", (
         "a settled request is not a peer"
     )
 
@@ -255,10 +269,13 @@ def test_sequential_claims_never_reuse_an_event(
         dc.replace(event, cache_key=str(index)) for index, event in enumerate(events)
     )
     claimed_keys: list[str] = []
+    settled: dict[int, AdmittedRequest] = {}
 
     for index, request in enumerate(remembered):
         peers = tuple(
-            other for peer_index, other in enumerate(remembered) if peer_index != index
+            settled.get(peer_index, dc.replace(other, ended=None))
+            for peer_index, other in enumerate(remembered)
+            if peer_index != index
         )
         resolution = resolve(request, peers, remaining, _SLACK)
         if resolution.verdict in _LABELS:
@@ -271,7 +288,7 @@ def test_sequential_claims_never_reuse_an_event(
             )
             assert event.cache_key not in claimed_keys, "An event is not claimed twice"
             claimed_keys.append(event.cache_key)
-        remembered[index] = dc.replace(request, is_awaiting=resolution.is_awaiting)
+        settled[index] = dc.replace(request, is_awaiting=resolution.is_awaiting)
         remaining = tuple(
             event for event in remaining if event not in resolution.claimed
         )

@@ -317,13 +317,18 @@ requests agree one to one:
 - **Window.** The candidate events are those with the request's crate name and
   a time inside its lifetime, widened by one second either side.
 - **Peers.** For a named event, the other admitted requests of the same crate
-  whose widened lifetimes overlap are its peers. If the candidate window
-  includes an event with no crate name, every overlapping admitted request is a
-  peer, even when its known crate name differs; the event cannot identify which
-  request wrote it.
+  whose widened lifetimes overlap are its peers while they are live or still
+  awaiting an event. A peer counts only when the candidate event also falls in
+  its widened window and, for a miss with paths, those paths match the peer's
+  output directory. If the candidate window includes an event with no crate
+  name, an overlapping live or awaiting request can be its peer even when its
+  known crate name differs, provided the event fits the peer's time window and
+  any miss paths match its output directory. A settled request no longer counts
+  as an event allowance after its event has been claimed.
 - **Bijection guard.** The events in the window may number at most one per
-  request (itself and its peers). More means a writer the supervisor did not
-  admit, and the request is `kache_ambiguous`.
+  request (itself and each live or awaiting peer that could own a candidate
+  event). More means a writer the supervisor did not admit, and the request is
+  `kache_ambiguous`.
 - **Miss.** A `miss` event names the files it rebuilt. It belongs to the
   request whose output directory those files sit in; exactly one such event is
   required. Shared directories and multiple matches are `kache_ambiguous`.
@@ -334,11 +339,13 @@ requests agree one to one:
   eligible as a rival while its widened lifetime can still contain a late
   event, so later requests cannot claim evidence that may belong to it.
 - **Claiming.** An event a request consumed is removed, so a later request
-  cannot take it. Ambiguous requests remain rivals within the slack. A log gap
-  withholds evidence for all requests whose windows span the gap. If the first
-  status lookup fails, the starting boundary is unknown; the first complete
-  refresh records a gap, and requests whose windows span it remain
-  unattributed. Later windows beyond that gap can still be resolved.
+  cannot take it. Live requests and ambiguous requests still awaiting evidence
+  remain rivals only while a candidate event can fall in their widened windows.
+  A settled peer cannot excuse an extra event. A log gap withholds evidence for
+  all requests whose windows span the gap. If the first status lookup fails,
+  the starting boundary is unknown; the first complete refresh records a gap,
+  and requests whose windows span it remain unattributed. Later windows beyond
+  that gap can still be resolved.
 - **Unavailable log or identity.** A relocated runtime directory or missing
   request arguments yield missing evidence at exit, without a counter window.
   These requests remain possible writers. Unknown crate names or output

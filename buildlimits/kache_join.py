@@ -137,6 +137,43 @@ def _in_window(request: AdmittedRequest, event: KacheEvent, slack: float) -> boo
     )
 
 
+def _event_identity_matches(peer: AdmittedRequest, event: KacheEvent) -> bool:
+    """Say whether the event's identity fields fit the peer's request.
+
+    Returns
+    -------
+    bool
+        ``True`` when the crate name and any miss paths are compatible.
+    """
+    name_matches = (
+        not event.crate_name
+        or not peer.crate_name
+        or event.crate_name == peer.crate_name
+    )
+    directory_matches = (
+        event.result != _MISS_RESULT or not event.out_paths or _is_ours(peer, event)
+    )
+    return name_matches and directory_matches
+
+
+def _could_own_peer_event(
+    peer: AdmittedRequest, event: KacheEvent, slack: float
+) -> bool:
+    """Say whether an unresolved peer could still own this unclaimed event.
+
+    Returns
+    -------
+    bool
+        ``True`` when the peer has not settled its evidence and the event's
+        name, time and (for a miss with paths) output directory fit the peer.
+    """
+    if peer.ended is not None and not peer.is_awaiting:
+        return False
+    end = float("inf") if peer.ended is None else peer.ended
+    time_matches = peer.started - slack <= event.at <= end + slack
+    return time_matches and _event_identity_matches(peer, event)
+
+
 def _has_unnamed_event(events: cabc.Sequence[KacheEvent]) -> bool:
     """Say whether any candidate event lacks a crate identity.
 
@@ -193,22 +230,21 @@ def _verdict_of(event: KacheEvent, *, is_directory_match: bool) -> Verdict:
 def _rivals(
     request: AdmittedRequest,
     peers: cabc.Sequence[AdmittedRequest],
+    window: cabc.Sequence[KacheEvent],
     slack: float,
-    *,
-    has_unnamed_event: bool,
 ) -> tuple[AdmittedRequest, ...]:
     """Find other admitted writers that could own the same evidence.
 
     Returns
     -------
     tuple[AdmittedRequest, ...]
-        Overlapping same-crate requests, plus any crate when an event has no
-        crate name and could belong to every overlapping request.
+        Overlapping requests that have not settled their evidence and whose
+        widened window can contain at least one candidate event.
     """
     return tuple(
         peer
         for peer in peers
-        if (peer.crate_name in {"", request.crate_name} or has_unnamed_event)
+        if any(_could_own_peer_event(peer, event, slack) for event in window)
         and _overlaps(request, peer, slack)
     )
 
@@ -271,13 +307,7 @@ def resolve(
     'kache_evidence_missing'
     """
     window = tuple(event for event in events if _in_window(request, event, slack))
-    has_unnamed_event = _has_unnamed_event(window)
-    rivals = _rivals(
-        request,
-        peers,
-        slack,
-        has_unnamed_event=has_unnamed_event,
-    )
+    rivals = _rivals(request, peers, window, slack)
     if _window_requires_ambiguity(window, rivals):
         return Resolution("kache_ambiguous", (), is_awaiting=True)
     ours = tuple(event for event in window if _is_ours(request, event))

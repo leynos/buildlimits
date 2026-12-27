@@ -6,8 +6,15 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from kache_label_fixtures import KacheLabelWorld, format_event_time, make_entry
+from kache_label_fixtures import (
+    KacheLabelWorld,
+    admit_pair,
+    format_event_time,
+    make_entry,
+)
 from request_helpers import launch_pending
+
+from buildlimits.kache_labels import HORIZON_SECONDS
 
 if typ.TYPE_CHECKING:
     from buildlimits.request_composer import ComposedLaunch
@@ -67,8 +74,7 @@ def test_an_unnamed_event_and_a_valid_competitor_are_ambiguous(
 ) -> None:
     """An unknown event cannot be assigned beside another possible writer."""
     world = KacheLabelWorld(tmp_path)
-    world.admit("a", "/out/a")
-    world.admit("b", "/out/b")
+    admit_pair(world)
     world.write("local_hit", name="")
     world.write("local_hit")
 
@@ -213,6 +219,45 @@ def test_overlapping_requests_without_events_remain_possible_rivals(
     )
 
 
+def test_a_sequential_missing_request_stays_a_peer_without_eviction(
+    tmp_path: Path,
+) -> None:
+    """An owed event blocks a later hit while the peer remains remembered."""
+    world = KacheLabelWorld(tmp_path)
+    world.admit("missing", "/out/missing")
+    world.log.touch()
+
+    assert world.end("missing") == "kache_evidence_missing", "no event has arrived"
+    world.now += 0.5
+    world.admit("later", "/out/later")
+    world.write("local_hit")
+
+    assert len(world.labels._requests) == 2, (
+        "the request-count cap did not evict a peer"
+    )
+    assert world.end("later") == "kache_ambiguous", (
+        "the hit could still be the missing request's late event"
+    )
+
+
+def test_an_ended_peer_expires_after_its_window_and_horizon(
+    tmp_path: Path,
+) -> None:
+    """An old awaiting peer expires when no live request can use its event."""
+    world = KacheLabelWorld(tmp_path)
+    world.admit("old", "/out/old")
+    assert world.end("old") == "kache_evidence_missing", "the old event is absent"
+
+    world.now += HORIZON_SECONDS + 2.0
+    world.admit("unrelated", "/out/unrelated", name="other")
+    world.write("local_hit", name="other")
+
+    assert world.end("unrelated") == "hit", "the unrelated window is complete"
+    assert "old" not in world.labels._requests, (
+        "no live request retained the expired peer"
+    )
+
+
 def test_a_relative_output_directory_is_resolved_against_the_request(
     tmp_path: Path,
 ) -> None:
@@ -244,8 +289,8 @@ def test_concurrent_same_name_requests_are_told_apart_only_by_a_miss(
     world.now += 0.5
     world.write("miss", out="/out/1")
     world.write("local_hit")
-    assert [world.end("g1"), world.end("g2")] == ["miss", "kache_ambiguous"], (
-        "only the miss names its request"
+    assert [world.end("g1"), world.end("g2")] == ["miss", "hit"], (
+        "the miss names the first request and the claimed event leaves one hit"
     )
 
 

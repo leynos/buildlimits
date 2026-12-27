@@ -130,3 +130,13 @@ class KacheLabelWorld:
         if result is not None:
             self.write(result, out=out if result == "miss" else None)
         return self.end(group)
+
+
+def admit_pair(world: KacheLabelWorld, *, write_misses: bool = False) -> None:
+    """Admit two overlapping requests, optionally with distinct misses."""
+    requests = (("a", "/out/a"), ("b", "/out/b"))
+    for group, out in requests:
+        world.admit(group, out)
+    if write_misses:
+        for _group, out in requests:
+            world.write("miss", out=out)

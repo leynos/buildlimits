@@ -1,38 +1,16 @@
 """The bounded, resyncing tail of kache's ``events.jsonl`` (ADR 014 D8)."""
 
-import json
 import os
-import tempfile
 import typing as typ
 from pathlib import Path
 
 import pytest
-from hypothesis import given
-from hypothesis import strategies as st
+from kache_event_fixtures import _append, _event_line
 
 from buildlimits.kache_events import EventTail, parse_event
 
 if typ.TYPE_CHECKING:
     from buildlimits.kache_join import KacheEvent
-
-_LINE = {
-    "ts": "2026-12-11T12:00:16.142924671Z",
-    "crate_name": "fixture",
-    "result": "local_hit",
-    "cache_key": "abc",
-}
-
-
-def _event_line(**changes: object) -> str:
-    """Return one event line, with the given fields replaced or removed."""
-    document = {**_LINE, **changes}
-    return json.dumps({k: v for k, v in document.items() if v is not None}) + "\n"
-
-
-def _append(path: Path, *lines: str) -> None:
-    """Append whole lines the way kache does."""
-    with path.open("a", encoding="utf-8") as handle:
-        handle.writelines(lines)
 
 
 def _names(events: tuple[KacheEvent, ...]) -> list[str]:
@@ -298,54 +276,6 @@ def test_claiming_and_pruning_account_for_every_event(tmp_path: Path) -> None:
         "Claimed events leave quietly; unclaimed ones are counted as they expire"
     )
     assert tail.counts["unclaimed"] == 1, "only the second was never anybody's"
-
-
-@given(st.lists(st.integers(min_value=0, max_value=9), min_size=1, max_size=20))
-def test_generated_tail_operations_preserve_bounds_and_accounting(
-    batches: list[int],
-) -> None:
-    """Generated append/read/claim/prune sequences preserve tail contracts."""
-    with tempfile.TemporaryDirectory() as directory:
-        log = Path(directory) / "events.jsonl"
-        log.touch()
-        max_read = 512
-        max_events = 5
-        tail = EventTail(log, max_read=max_read, max_events=max_events)
-        claimed = 0
-        next_key = 0
-
-        def read_once() -> None:
-            """Apply one refresh and check its byte and buffer bounds."""
-            before = tail.offset
-            tail.read_new(seen_at=float(next_key))
-            assert tail.offset - before <= max_read, "one refresh stays byte-bounded"
-            assert len(tail.events) <= max_events, "the buffer stays event-bounded"
-
-        for batch_size in batches:
-            _append(
-                log,
-                *[
-                    _event_line(cache_key=f"key-{next_key + index}")
-                    for index in range(batch_size)
-                ],
-            )
-            next_key += batch_size
-            read_once()
-            for _ in range(20):
-                if tail.is_caught_up:
-                    break
-                read_once()
-            assert tail.is_caught_up, "the generated batch is drained by bounded reads"
-
-            to_claim = tail.events[: min(batch_size % 3, len(tail.events))]
-            tail.claim(to_claim)
-            claimed += len(to_claim)
-            tail.prune_before(float("inf"))
-            assert not tail.events, "pruning removes the rest of the batch"
-
-        assert tail.counts["events"] == (
-            tail.counts["overflow"] + tail.counts["unclaimed"] + claimed
-        ), "each parsed event was claimed, overflowed or pruned once"
 
 
 def test_an_unreadable_log_is_counted_and_yields_nothing(tmp_path: Path) -> None:

@@ -650,8 +650,11 @@ without a per-request source. `KacheLabels` composes the command unchanged and
 uses `kache_events.EventTail` as the observation boundary. That adapter reads
 and parses bounded log data; the pure `kache_join.resolve` function applies the
 one-to-one rule behind it. A hit needs one event and no peer; a miss also needs
-one unique output-directory match. The closed reasons are
-`kache_evidence_missing`, `kache_ambiguous` and `kache_unmapped`. An event
+one unique output-directory match. Only live peers or ended peers still
+awaiting an event count in the event budget, and only when a candidate falls in
+their widened window. For a miss, the peer's output directory must also match
+the paths. A settled peer cannot account for an extra event. The closed reasons
+are `kache_evidence_missing`, `kache_ambiguous` and `kache_unmapped`. An event
 without `crate_name` is unmapped for one candidate and ambiguous when it could
 belong to any overlapping request, including one with a different known crate
 name. If the initial event-log status lookup fails, `EventTail` marks the first
