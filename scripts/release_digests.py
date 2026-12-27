@@ -1,4 +1,10 @@
-"""Compare the release inventories against canonical PyPI digests."""
+"""Compare candidate release digests with PyPI's canonical inventory.
+
+`digest_mismatches` compares named digest mappings. The two `require_*`
+functions reject local files or GitHub assets that differ from that inventory.
+They use `release_assets.PypiFile`, `ReleaseAssetError`, and `sha256_file`;
+`release_assets_cli` uses the checks before upload and final publication.
+"""
 
 import typing as typ
 
@@ -32,6 +38,15 @@ def digest_mismatches(
     -------
     list[str]
         Sorted diagnostic messages; an empty list means the digests agree.
+
+    Examples
+    --------
+    >>> filename = "buildlimits-1.0.0.tar.gz"
+    >>> canonical = {
+    ...     filename: PypiFile("a" * 64, "https://files.pythonhosted.org/source")
+    ... }
+    >>> digest_mismatches([filename], canonical, {filename: "a" * 64})
+    []
     """
     problems = []
     for name in sorted(set(expected)):
