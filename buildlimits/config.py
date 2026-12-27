@@ -193,9 +193,7 @@ class SupervisorConfig:
         default_factory=lambda: runtime_dir() / "cache-recovery"
     )
     kache_executable: str = "kache"
-    # Require an explicit socket in kache mode to prevent daemon discovery.
     kache_socket: Path | None = None
-    # Name relocated stores so health checks use the right filesystem.
     kache_cache_dir: Path | None = None
     compiler_oom_score_adj: int = oom_rank.DEFAULT_SCORE
     pool_backend: str = "local"
@@ -229,7 +227,9 @@ def load(
     >>> load(None).cache_mode
     'sccache'
     """
-    if path is None or (not required and not path.exists()):
+    if path is not None and not required:
+        path = path if path.exists() else None
+    if path is None:
         return validate(SupervisorConfig(), header_floor=header_floor)
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))

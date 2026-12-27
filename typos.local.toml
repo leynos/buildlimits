@@ -12,6 +12,8 @@ accepted = []
 
 [patterns]
 ignore = [
+  # The systemd unit verifier has a fixed executable name.
+  '\bsystemd-analyze\b',
   # Inline code spans were masked by the previous dictionary snapshot; kept
   # until the shared dictionary rules on it.
   '`[^`\n]+`',
