@@ -8,7 +8,7 @@ from cache_recovery_helpers import gauges
 from cache_recovery_machines import scripted_machine
 from supervisor_helpers import one_slot_supervisor
 
-from buildlimits import cache_recovery, recovery_outlook
+from buildlimits import cache_recovery, recovery_outlook, status_snapshot
 from buildlimits import recovery_policy as policy
 from buildlimits.cache_recovery import CacheRecovery
 from buildlimits.recovery_starvation import StarvationReading
@@ -100,7 +100,8 @@ def test_outlook_status_and_pending_queries_do_not_write(
     )
 
     view = recovery_outlook.project(state, reading)
-    status = recovery_outlook.describe(state, view, reading.now)
+    snapshot = recovery_outlook.RecoverySnapshot(reading.now, state, view)
+    status = status_snapshot.recovery_document(snapshot)
 
     assert machine.outlook(reading.now) == view, "driver delegates to the same view"
     assert machine.describe(reading.now) == status, "status is a pure projection"
