@@ -204,14 +204,13 @@ class CacheRecovery:
             self._starved(now)
             return
         self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)  # Renew even in backoff.
-        if now < self._next_action:
-            return
         if self.premise_lapsed():
-            # A failed retirement can return to stopping with a new drain.
+            # Attribution can clear the drain between scheduled retries.
             self._roots_grace.reset()
-            recovery_abandon.retire(self, now)
-            return
-        self._step(now)
+            if now >= self._next_action:
+                recovery_abandon.retire(self, now)
+        elif now >= self._next_action:
+            self._step(now)
 
     def expedite(self, now: float) -> None:
         """Make the next phase step due at ``now`` without spending an attempt."""

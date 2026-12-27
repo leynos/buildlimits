@@ -294,3 +294,15 @@ def test_failed_retirement_breaks_the_visible_root_grace(tmp_path: Path) -> None
     assert "stop" not in cache.cache.verbs, "the original deadline has lapsed"
     cache.machine.tick(renewed + GRACE_SECONDS)
     assert cache.cache.verbs.count("stop") == 1, "the fresh grace still expires"
+
+
+def test_a_lapse_during_backoff_restarts_the_grace(tmp_path: Path) -> None:
+    """A drain replaced between retries cannot inherit the first deadline."""
+    cache = scripted_machine(tmp_path, [BUSY], roots=2)
+    first = _stopping_with_a_hung_root(cache)
+    _tick_each_second(cache, first, 499)
+    cache.snapshot[0] = Counts(1, 1, 0, 1, 0, capacity=4, cached_moving=1)
+    assert tick_phase(cache, first + 500) == "stopping", "retry is not due"
+    cache.snapshot[0] = QUIET
+    _tick_each_second(cache, first + 500, 160)
+    assert "stop" not in cache.cache.verbs, "replacement needs its own grace"
