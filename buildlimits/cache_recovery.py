@@ -68,6 +68,52 @@ class Transaction:
 
 
 @dc.dataclass(slots=True)
+class RecoveryInputs:
+    """Observe admission and drain state independently of the recovery driver.
+
+    Attributes
+    ----------
+    counts : Callable[[], Counts]
+        Reads the admission gauges; this machine never advances them.
+    fault_kind : Callable[[], str | None]
+        Classifies the drain probe's last fault; a manager fault never stops the cache.
+    zero_visible_roots : Callable[[], bool]
+        Whether the probe established zero visible roots; unproven answers
+        False and releases no token.
+    cache_mode : str
+        Only ``sccache`` owns the barrier and server.
+    """
+
+    counts: cabc.Callable[[], Counts] = dc.field(kw_only=True)
+    fault_kind: cabc.Callable[[], str | None] = dc.field(kw_only=True)
+    zero_visible_roots: cabc.Callable[[], bool] = dc.field(
+        default=lambda: False, kw_only=True
+    )
+    cache_mode: str = dc.field(default="sccache", kw_only=True)
+
+    def reading(
+        self, transaction: Transaction, now: float, drain_age: float
+    ) -> StarvationReading:
+        """Read every input of the automatic trigger at one instant.
+
+        Returns
+        -------
+        StarvationReading
+            The reading the trigger acts on and status describes.
+        """
+        return recovery_starvation.StarvationReading(
+            cache_mode=self.cache_mode,
+            policy=transaction.policy,
+            cooling=transaction.state.cooling,
+            now=now,
+            counts=self.counts(),
+            fault_kind=self.fault_kind(),
+            zero_visible_roots=self.zero_visible_roots(),
+            drain_age=drain_age,
+        )
+
+
+@dc.dataclass(slots=True)
 class CacheRecovery:
     """Stop, account for, and restart the managed cache as one transaction.
 
@@ -81,18 +127,11 @@ class CacheRecovery:
     marker : Path
         The restart barrier; the unit refuses to start while the file exists,
         so no cache returns before its work is accounted.
-    counts : Callable[[], Counts]
-        Reads the admission gauges; this machine never advances them.
-    fault_kind : Callable[[], str | None]
-        Classifies the drain probe's last fault; a manager fault never stops the cache.
-    zero_visible_roots : Callable[[], bool]
-        Whether the probe established zero visible roots; unproven answers
-        False and releases no token.
+    inputs : RecoveryInputs
+        Shared admission and drain observations for the driver and watch.
     roots_are_visible : Callable[[], bool]
         Whether the probe established a visible root; unknown answers False,
         so it never starts the stop's grace.
-    cache_mode : str
-        Only ``sccache`` owns the barrier and server.
     metrics : MetricsPort
         Failure-isolated port for recovery transitions.
     hold_cache : Callable[[float], None]
@@ -110,15 +149,10 @@ class CacheRecovery:
     transaction: Transaction
     cache: DetachedCacheBackend
     marker: Path
-    counts: cabc.Callable[[], Counts] = dc.field(kw_only=True)
-    fault_kind: cabc.Callable[[], str | None] = dc.field(kw_only=True)
-    zero_visible_roots: cabc.Callable[[], bool] = dc.field(
-        default=lambda: False, kw_only=True
-    )
+    inputs: RecoveryInputs = dc.field(kw_only=True)
     roots_are_visible: cabc.Callable[[], bool] = dc.field(
         default=lambda: False, kw_only=True
     )
-    cache_mode: str = dc.field(default="sccache", kw_only=True)
     metrics: MetricsPort = dc.field(default_factory=Metrics, kw_only=True)
     hold_cache: cabc.Callable[[float], None] = dc.field(
         default=lambda _seconds: None, kw_only=True
@@ -158,18 +192,9 @@ class CacheRecovery:
             Eligibility and pending work at this instant.
         """
         return recovery_outlook.project(
-            self.state, self._reading(now, self.drain_age.elapsed(now))
+            self.state,
+            self.inputs.reading(self.transaction, now, self.drain_age.elapsed(now)),
         )
-
-    def pending(self, now: float) -> bool:
-        """Read whether automatic recovery is pending through the driver view.
-
-        Returns
-        -------
-        bool
-            Whether the policy outlook reports pending automatic recovery.
-        """
-        return self.outlook(now).pending
 
     def describe(self, now: float) -> dict[str, object]:
         """Describe the transaction for the status document at ``now``.
@@ -199,7 +224,7 @@ class CacheRecovery:
         """
         if self.state.phase != "idle":
             return self.describe(now) | {"blocked": ""}
-        reason = recovery_starvation.refusal(self.fault_kind())
+        reason = recovery_starvation.refusal(self.inputs.fault_kind())
         if not reason:
             # Held now as well as on the first tick: a group composed between
             # the two would be running when the stop is queued.
@@ -213,7 +238,9 @@ class CacheRecovery:
             self._starved(now)
             return
         self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
-        reading = self._reading(now, self.drain_age.elapsed(now))
+        reading = self.inputs.reading(
+            self.transaction, now, self.drain_age.elapsed(now)
+        )
         plan = policy_core.plan_tick(
             self.state, reading, visible=self.roots_are_visible()
         )
@@ -227,37 +254,20 @@ class CacheRecovery:
 
     def request_stop(self) -> None:
         """Ask the manager to stop the cache behind a written barrier."""
-        stop_cache(self.cache, self.fault_kind(), self.barrier)
+        stop_cache(self.cache, self.inputs.fault_kind(), self.barrier)
 
     def reclaim_after_accounting(self) -> None:
         """Retire a barrier an interrupted transaction left behind."""
         reclaim_after_accounting(
-            cache_mode=self.cache_mode, barrier=self.barrier, cache=self.cache
-        )
-
-    def _reading(self, now: float, drain_age: float) -> StarvationReading:
-        """Read every input of the automatic trigger at one instant.
-
-        Returns
-        -------
-        StarvationReading
-            The reading the trigger acts on and status describes.
-        """
-        return recovery_starvation.StarvationReading(
-            cache_mode=self.cache_mode,
-            policy=self.transaction.policy,
-            cooling=self.state.cooling,
-            now=now,
-            counts=self.counts(),
-            fault_kind=self.fault_kind(),
-            zero_visible_roots=self.zero_visible_roots(),
-            drain_age=drain_age,
+            cache_mode=self.inputs.cache_mode, barrier=self.barrier, cache=self.cache
         )
 
     def _starved(self, now: float) -> None:
         """Open the automatic transaction only for live-cache starvation."""
-        self.drain_age.record(self.counts().server_drain, now=now)
-        reading = self._reading(now, self.drain_age.elapsed(now))
+        self.drain_age.record(self.inputs.counts().server_drain, now=now)
+        reading = self.inputs.reading(
+            self.transaction, now, self.drain_age.elapsed(now)
+        )
         recovery_guidance.warn_if_stale(self.drain_age, reading)
         reason = recovery_starvation.starvation(reading)
         if reason is not None:
@@ -272,7 +282,9 @@ class CacheRecovery:
         """Open one transaction and announce it once, with the reason if known."""
         self._commit_state(policy_core.opening(self.state, trigger, now))
         self.metrics.emit(
-            "cache_recovery", **gauge_fields(self.counts()), phase=self.state.phase
+            "cache_recovery",
+            **gauge_fields(self.inputs.counts()),
+            phase=self.state.phase,
         )
         with contextlib.suppress(OSError):
             why = f" ({reason})" if reason else ""
@@ -344,7 +356,9 @@ class CacheRecovery:
             self._finished(plan, now)
         else:
             self.metrics.emit(
-                "cache_recovery", **gauge_fields(self.counts()), phase=updated.phase
+                "cache_recovery",
+                **gauge_fields(self.inputs.counts()),
+                phase=updated.phase,
             )
 
     def _restore(self, now: float) -> None:
@@ -375,7 +389,7 @@ class CacheRecovery:
             )
         self.metrics.emit(
             "cache_recovery",
-            **gauge_fields(self.counts()),
+            **gauge_fields(self.inputs.counts()),
             phase="idle",
             recovery_completions=1,
         )

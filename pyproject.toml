@@ -419,10 +419,9 @@ full_name = [
     "buildlimits.cache_recovery.CacheRecovery._execute",
     "buildlimits.cache_recovery.CacheRecovery._restart",
     "buildlimits.cache_recovery.CacheRecovery.reclaim_after_accounting",
-    "buildlimits.cache_recovery.CacheRecovery.pending",
 ]
 path = ["buildlimits/cache_recovery.py"]
-reason = "After the #143 split Skylos loses the CacheRecovery instance returned by watch_and_recovery. Supervisor.start invokes reclaim_after_accounting after orphan accounting. supervisor_polling._poll_server invokes tick, which opens via _starved or dispatches _execute, including request_stop and _restart. watch_and_recovery calls pending through its automatic_recovery_pending closure, then passes that closure to ServerWatch and drain guidance; Skylos does not resolve the closure over the returned instance. The cache recovery state-machine, reclaim, systemd, recovery-feedback, server-watch and stale-status suites exercise these paths. Recheck with df12-skylos prune on integration of https://github.com/leynos/buildlimits/issues/143."
+reason = "After the #143 split Skylos loses the CacheRecovery instance returned by watch_and_recovery. Supervisor.start invokes reclaim_after_accounting after orphan accounting. supervisor_polling._poll_server invokes tick, which opens via _starved or dispatches _execute, including request_stop and _restart. The cache recovery state-machine, reclaim, systemd, recovery-feedback, server-watch and stale-status suites exercise these paths. Recheck with df12-skylos prune on integration of https://github.com/leynos/buildlimits/issues/143."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
