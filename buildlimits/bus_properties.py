@@ -23,6 +23,10 @@ class BusQueryError(Exception):
     """The public user bus cannot establish the unit's complete property set."""
 
 
+class BusCallError(BusQueryError):
+    """The bus command failed before delivering a typed response."""
+
+
 def busctl_argv(*arguments: str) -> list[str]:
     """Build one bounded ``busctl`` query against the owner's user bus.
 
@@ -75,12 +79,12 @@ def _require_success(result: subprocess.CompletedProcess[str]) -> None:
 
     Raises
     ------
-    BusQueryError
+    BusCallError
         If the public manager command failed.
     """
     if result.returncode:
         msg = f"public user bus: {ascii(result.stderr.strip()[:240])[1:-1]}"
-        raise BusQueryError(msg)
+        raise BusCallError(msg)
 
 
 def _decoded_object(text: str) -> dict[str, object]:
@@ -362,6 +366,11 @@ def manager_identity(runner: Runner) -> tuple[int, list[str]]:
     BusQueryError
         If either property is unavailable or malformed.
     """
+    # Address the manager first. A broker PID lookup alone cannot activate
+    # a manager whose well-known name has not yet been registered.
+    paths = _value(
+        runner, "get-property", SERVICE, ROOT, f"{SERVICE}.Manager", "UnitPath"
+    )
     bus = "org.freedesktop.DBus"
     owner = _value(
         runner,
@@ -372,9 +381,6 @@ def manager_identity(runner: Runner) -> tuple[int, list[str]]:
         "GetConnectionUnixProcessID",
         "s",
         SERVICE,
-    )
-    paths = _value(
-        runner, "get-property", SERVICE, ROOT, f"{SERVICE}.Manager", "UnitPath"
     )
     match owner, paths:
         case {"type": "u", "data": [value]}, {"type": "as", "data": list() as roots}:
