@@ -1470,6 +1470,12 @@ retry and uncached-admission notices wait behind the active write, within a
 fixed queue bound. A sustained stall can still prevent delivery. Silence alone
 cannot establish that a build has stopped.
 
+The adapter's existing `adapter_finished` journal summary includes
+`BUILD_LIMITS_PROGRESS_DROPPED` for admission attempts. It counts rejected
+lines, failed writes and incomplete writes known when the summary is emitted,
+up to one trillion. It contains no crate names or paths. A zero count cannot
+guarantee delivery because a write can still be pending at exit.
+
 The first positive finite setting wins, first `BUILD_LIMITS_HEARTBEAT_SECS`,
 then `RUSTC_HEARTBEAT_SECS`, then 45 seconds. The adapter limits the interval
 to between 0.1 seconds and one day. Run the adapter without `notdeadyet`.

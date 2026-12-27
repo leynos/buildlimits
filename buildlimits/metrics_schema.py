@@ -261,6 +261,7 @@ COUNTERS = frozenset({
     "queued_peak",
     "held_peak",
     "busy_retries",
+    "progress_dropped",
     "restart_retries",
     "drain_attempts",
     "drain_failures",

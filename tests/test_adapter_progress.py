@@ -1,4 +1,4 @@
-"""Contract checks for the compiler progress observer."""
+"""Check the adapter observer and ADR 023 stderr contract at the writer boundary."""
 
 import contextlib
 import threading
@@ -8,7 +8,7 @@ from unittest import mock
 import pytest
 
 from buildlimits.adapter_observation import AdmissionProgress, report_transition
-from buildlimits.adapter_progress import render
+from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.heartbeat import Heartbeat
 from buildlimits.heartbeat_config import heartbeat_seconds
 from buildlimits.heartbeat_writer import Delivery, ProgressWriter
@@ -16,6 +16,8 @@ from buildlimits.heartbeat_writer import Delivery, ProgressWriter
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
+
+    from syrupy.assertion import SnapshotAssertion
 
     from buildlimits.adapter_progress import Stage
 
@@ -170,6 +172,7 @@ def test_a_stalled_writer_keeps_notices_bounded_and_drops_pulses(
         assert writer.report("another pulse") is Delivery.DROPPED, (
             "a pulse never joins the pending notices"
         )
+    assert writer.dropped == 2, "one excess notice and one rejected pulse"
     assert calls == [
         b"pulse\n",
         b"notice 0\n",
@@ -278,3 +281,19 @@ def test_explicit_delivery_sink(tmp_path: Path) -> None:
         writer.report("probe")
         assert writer.wait(5), "the delivery worker finished"
         sink.assert_called_once_with(stream.fileno(), b"probe\n")
+
+
+def test_progress_vocabulary(snapshot: SnapshotAssertion) -> None:
+    """Only operator-visible stages render a line, with a known queue rank."""
+    events = (
+        ProgressEvent("waiting", "demo", 45, ahead=0, detail="a compile slot"),
+        ProgressEvent("restarting", "demo", 45),
+        ProgressEvent("busy", "demo", 45),
+        ProgressEvent("admitted", "demo", 0, detail="cache unavailable"),
+        ProgressEvent("active", "demo", 45),
+    )
+    lines = {event.stage: render(event) for event in events}
+    assert "0 ahead" in (lines["waiting"] or ""), "zero is a known position"
+    assert all(lines.values()), "each visible stage produces a line"
+    assert render(ProgressEvent("finished", "demo", 45)) is None, "silent exit"
+    assert lines == snapshot, "operator-facing prefixes and notices are stable"

@@ -799,7 +799,8 @@ that hits can be foreseen into something the journal can check.
 
 **Design.** The key is derived purely from the recorded request:
 
-- the crate name, from `--crate-name` as `heartbeat.crate_label` reads it;
+- the crate name, from `--crate-name` as `heartbeat_config.crate_label` reads
+  it;
 - the origin, from `CARGO_MANIFEST_DIR` relative to `CARGO_HOME` (by default
   `~/.cargo`): `registry/src/<index>/<name>-<version>` becomes
   `registry:<name>@<version>`, `git/checkouts/<name>-<hash>/<rev>` becomes

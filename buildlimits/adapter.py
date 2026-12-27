@@ -131,7 +131,12 @@ def run(
     unavailable = positive_seconds(
         env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
     )
-    summary = AdapterMetrics(clock, heartbeat.schedule.phase_started, metrics)
+    summary = AdapterMetrics(
+        clock,
+        heartbeat.schedule.phase_started,
+        metrics,
+        progress_dropped=lambda: heartbeat.writer.dropped,
+    )
 
     try:
         observe = functools.partial(report_transition, heartbeat)

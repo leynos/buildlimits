@@ -13,6 +13,8 @@ import time
 import typing as typ
 from threading import Lock, Thread, current_thread
 
+from buildlimits.metrics_schema import MAX_COUNTER
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -43,6 +45,17 @@ class ProgressWriter:
         self._thread: Thread | None = None
         self._pending: collections.deque[tuple[typ.TextIO, bytes]] = collections.deque()
         self._lock = Lock()
+        self._dropped = 0
+
+    @property
+    def dropped(self) -> int:
+        """Known losses, readable without locking during signal finalization."""
+        return self._dropped
+
+    def _record_loss(self) -> None:
+        """Serialize concurrent submission and write failures."""
+        with self._lock:
+            self._dropped = min(MAX_COUNTER, self._dropped + 1)
 
     def _offer(
         self, stream: typ.TextIO, payload: bytes, *, notice: bool = False
@@ -71,8 +84,12 @@ class ProgressWriter:
         """Write queued notices after the current line, then release the slot."""
         worker = current_thread()
         while True:
-            with contextlib.suppress(OSError, ValueError, RuntimeError, AttributeError):
-                self._write(stream.fileno(), payload)
+            try:
+                written = self._write(stream.fileno(), payload)
+            except OSError, ValueError, RuntimeError, AttributeError:
+                written = 0
+            if written != len(payload):
+                self._record_loss()
             with self._lock:
                 if self._pending:
                     stream, payload = self._pending.popleft()
@@ -93,12 +110,14 @@ class ProgressWriter:
         Delivery
             ACCEPTED for a submitted line, DROPPED for rejection or no output.
         """
-        if line is None or self.stream is None:
+        if line is None:
             return Delivery.DROPPED
-        payload = (line + "\n").encode("utf-8", "replace")
-        with contextlib.suppress(OSError, ValueError, RuntimeError, AttributeError):
-            if self._offer(self.stream, payload, notice=notice):
-                return Delivery.ACCEPTED
+        if self.stream is not None:
+            payload = (line + "\n").encode("utf-8", "replace")
+            with contextlib.suppress(OSError, ValueError, RuntimeError, AttributeError):
+                if self._offer(self.stream, payload, notice=notice):
+                    return Delivery.ACCEPTED
+        self._record_loss()
         return Delivery.DROPPED
 
     def wait(self, timeout: float) -> bool:

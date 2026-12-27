@@ -28,6 +28,8 @@ class AdapterMetrics:
         The heartbeat's invocation start timestamp.
     metrics : MetricsPort | None
         Injected port; absent means a silent native journal emitter.
+    progress_dropped : Callable[[], int] | None
+        Read known progress losses at finalization, including on a signal.
 
     Attributes
     ----------
@@ -40,8 +42,11 @@ class AdapterMetrics:
         clock: cabc.Callable[[], float],
         started: float,
         metrics: MetricsPort | None = None,
+        *,
+        progress_dropped: cabc.Callable[[], int] | None = None,
     ) -> None:
         """Bind the clock and choose a silent adapter transport."""
+        self._progress_dropped = progress_dropped
         self.clock = clock
         self.started = started
         self._sink = (
@@ -117,6 +122,11 @@ class AdapterMetrics:
                         outcome=self.outcome,
                         connection_attempts=self.attempts,
                         busy_retries=self.busy_retries,
+                        progress_dropped=(
+                            0
+                            if self._progress_dropped is None
+                            else min(MAX_COUNTER, self._progress_dropped())
+                        ),
                         restart_retries=self.restart_retries,
                         wait_seconds=(
                             (now if admitted is None else admitted) - self.started

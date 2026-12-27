@@ -77,6 +77,13 @@ token, lease or admission socket. All stderr writes use the same worker. No
 observer callback, journal record or subprocess is registered. Keep errors and
 ordinary compiler streams on their original paths.
 
+Include `progress_dropped` in the existing `adapter_finished` summary for
+admission attempts. Count rejected progress lines, short writes and write
+errors known at finalization. Saturate at `MAX_COUNTER`. A silent transition
+offers no line. Pending writes and any later failures remain unknown. Read the
+count without taking the writer lock so a signal can finalize metrics during
+submission. Never include a label, path or error text in this count.
+
 Use `adapter_lifecycle.observe_progress` around the adapter's admission retry
 loop. It observes cancellation and failure while `adapter_signals` restores
 handlers. The adapter finalizes metrics on exit from this scope. Nested tools
