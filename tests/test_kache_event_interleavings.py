@@ -20,7 +20,7 @@ class _GeneratedTail:
         self.max_read = 256
         self.max_events = 3
         self.tail = EventTail(
-            self.log, max_read=self.max_read, max_events=self.max_events, max_line=256
+            self.log, max_read=self.max_read, max_events=self.max_events, max_line=128
         )
         self.claimed = 0
         self.next_key = 0
@@ -87,13 +87,30 @@ class _GeneratedTail:
         assert self.tail.counts["events"] == before, "a partial line is not an event"
 
     def add_malformed(self) -> None:
-        """Finish any partial record, then account for malformed input."""
-        self.finish_partial()
+        """Append a malformed record and account for it."""
         before = self.tail.counts["malformed"]
         _append(self.log, "not json\n")
         self.read_once()
         assert self.tail.counts["malformed"] == before + 1, (
             "malformed input is counted and skipped"
+        )
+
+    def add_overlong(self) -> None:
+        """Skip an overlong line, then preserve its following valid event."""
+        before_malformed = self.tail.counts["malformed"]
+        before_events = self.tail.counts["events"]
+        _append(
+            self.log,
+            "x" * 140 + "\n",
+            _event_line(cache_key=f"key-{self.next_key}"),
+        )
+        self.next_key += 1
+        self.read_once()
+        assert self.tail.counts["malformed"] == before_malformed + 1, (
+            "the overlong record is counted once"
+        )
+        assert self.tail.counts["events"] == before_events + 1, (
+            "a valid record after the overlong line is still read"
         )
 
     def truncate(self) -> None:
@@ -130,8 +147,11 @@ class _GeneratedTail:
 
     def apply(self, operation: str) -> None:
         """Apply one generated operation through the public tail surface."""
+        if operation in {"malformed", "overlong"}:
+            self.finish_partial()
         actions = {
             "malformed": self.add_malformed,
+            "overlong": self.add_overlong,
             "truncate": self.truncate,
             "rotate": self.rotate,
             "claim": self.claim_one,
@@ -157,6 +177,7 @@ class _GeneratedTail:
 @given(
     order=st.permutations((
         "malformed",
+        "overlong",
         "truncate",
         "rotate",
         "claim",

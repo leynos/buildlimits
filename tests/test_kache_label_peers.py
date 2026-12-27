@@ -59,6 +59,61 @@ def test_awaiting_peer_outside_the_event_window_is_not_an_allowance() -> None:
     assert not resolution.claimed, "ambiguous evidence remains available"
 
 
+def test_two_awaiting_peers_cannot_allow_the_same_early_event(tmp_path: Path) -> None:
+    """Two peers cannot account for one early hit and two later events."""
+    world = KacheLabelWorld(tmp_path)
+    world.now -= 1.0
+    world.admit("b", "/out/b")
+    world.admit("c", "/out/c")
+    world.now += 1.0
+    world.admit("a", "/out/a")
+    world.now += 1.0
+    world.write("local_hit")
+
+    assert world.end("b") == "kache_ambiguous", "b shares the early hit"
+    assert world.end("c") == "kache_ambiguous", "c shares the early hit"
+    world.now += 4.0
+    world.write("local_hit")
+    world.now += 1.0
+    world.write("miss", out="/out/a")
+    world.now += 4.0
+
+    assert world.end("a") == "kache_ambiguous", (
+        "b and c cannot each count the same early hit against A's surplus events"
+    )
+
+
+@given(st.lists(st.integers(min_value=0, max_value=4), min_size=2, max_size=5))
+def test_generated_peer_windows_cannot_reuse_one_early_hit(
+    end_offsets: list[int],
+) -> None:
+    """Different peer windows and directories still need distinct events."""
+    current = AdmittedRequest("current", "fixture", "/out/current", 100.0, 110.0)
+    peers = tuple(
+        AdmittedRequest(
+            f"peer-{index}",
+            "fixture",
+            f"/out/peer-{index}",
+            98.0 + offset / 10,
+            99.5 + offset / 10,
+            is_awaiting=True,
+        )
+        for index, offset in enumerate(end_offsets)
+    )
+    events = (
+        KacheEvent("fixture", "local_hit", 100.5, (), "early"),
+        KacheEvent("fixture", "local_hit", 105.0, (), "current-hit"),
+        KacheEvent("fixture", "miss", 106.0, ("/out/current/lib.rlib",), "miss"),
+    )
+
+    resolution = resolve(current, peers, events, 1.0)
+
+    assert resolution.verdict == "kache_ambiguous", (
+        "the shared early hit cannot give every awaiting peer a separate allowance"
+    )
+    assert not resolution.claimed, "an infeasible assignment consumes no event"
+
+
 @pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
 def test_distinct_directory_misses_stay_labelled_in_either_order(
     tmp_path: Path, order: tuple[str, str]

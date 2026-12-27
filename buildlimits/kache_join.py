@@ -14,6 +14,13 @@ the slack, and receives a verdict and the events it consumed.
 import dataclasses as dc
 import typing as typ
 
+from buildlimits.kache_assignment import (
+    MAX_ASSIGNMENT_WORK,
+    has_one_to_one_assignment,
+    is_ours,
+)
+from buildlimits.kache_assignment import candidate_owners as _candidate_owners
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -97,31 +104,6 @@ class Resolution:
     is_awaiting: bool = False
 
 
-def _overlaps(first: AdmittedRequest, second: AdmittedRequest, slack: float) -> bool:
-    """Say whether ``second`` could have written an event ``first`` might claim.
-
-    Two requests that were running together could each own either event. A
-    request that ended before ``first`` began is no rival unless it is still
-    awaiting its own event and ended within the slack, because a late event of
-    its could then fall in ``first``'s window.
-
-    Returns
-    -------
-    bool
-        ``True`` when ``second`` is a rival of ``first``.
-    """
-    first_end = float("inf") if first.ended is None else first.ended
-    second_end = float("inf") if second.ended is None else second.ended
-    is_concurrent = first.started <= second_end and second.started <= first_end
-    is_late = (
-        second.is_awaiting and second.started <= first.started <= second_end + slack
-    )
-    is_early = (
-        second.is_awaiting and first.started <= second.started <= first_end + slack
-    )
-    return is_concurrent or is_late or is_early
-
-
 def _in_window(request: AdmittedRequest, event: KacheEvent, slack: float) -> bool:
     """Say whether an event may name the request and is inside its time window.
 
@@ -137,43 +119,6 @@ def _in_window(request: AdmittedRequest, event: KacheEvent, slack: float) -> boo
     )
 
 
-def _event_identity_matches(peer: AdmittedRequest, event: KacheEvent) -> bool:
-    """Say whether the event's identity fields fit the peer's request.
-
-    Returns
-    -------
-    bool
-        ``True`` when the crate name and any miss paths are compatible.
-    """
-    name_matches = (
-        not event.crate_name
-        or not peer.crate_name
-        or event.crate_name == peer.crate_name
-    )
-    directory_matches = (
-        event.result != _MISS_RESULT or not event.out_paths or _is_ours(peer, event)
-    )
-    return name_matches and directory_matches
-
-
-def _could_own_peer_event(
-    peer: AdmittedRequest, event: KacheEvent, slack: float
-) -> bool:
-    """Say whether an unresolved peer could still own this unclaimed event.
-
-    Returns
-    -------
-    bool
-        ``True`` when the peer has not settled its evidence and the event's
-        name, time and (for a miss with paths) output directory fit the peer.
-    """
-    if peer.ended is not None and not peer.is_awaiting:
-        return False
-    end = float("inf") if peer.ended is None else peer.ended
-    time_matches = peer.started - slack <= event.at <= end + slack
-    return time_matches and _event_identity_matches(peer, event)
-
-
 def _has_unnamed_event(events: cabc.Sequence[KacheEvent]) -> bool:
     """Say whether any candidate event lacks a crate identity.
 
@@ -183,30 +128,6 @@ def _has_unnamed_event(events: cabc.Sequence[KacheEvent]) -> bool:
         Whether a candidate event could belong to any overlapping request.
     """
     return any(not event.crate_name for event in events)
-
-
-def _directory_of(path: str) -> str:
-    """Return the directory part of a rebuilt output path.
-
-    Returns
-    -------
-    str
-        Everything before the last slash.
-    """
-    return path.rpartition("/")[0]
-
-
-def _is_ours(request: AdmittedRequest, event: KacheEvent) -> bool:
-    """Say whether a miss event rebuilt files in this request's output directory.
-
-    Returns
-    -------
-    bool
-        ``True`` for a matching path or a rival with an unknown directory.
-    """
-    return not request.out_dir or any(
-        _directory_of(path) == request.out_dir for path in event.out_paths
-    )
 
 
 def _verdict_of(event: KacheEvent, *, is_directory_match: bool) -> Verdict:
@@ -227,26 +148,29 @@ def _verdict_of(event: KacheEvent, *, is_directory_match: bool) -> Verdict:
     return "kache_unmapped"
 
 
-def _rivals(
+def _assignable_rivals(
     request: AdmittedRequest,
     peers: cabc.Sequence[AdmittedRequest],
     window: cabc.Sequence[KacheEvent],
     slack: float,
-) -> tuple[AdmittedRequest, ...]:
-    """Find other admitted writers that could own the same evidence.
+) -> tuple[AdmittedRequest, ...] | None:
+    """Find peers after proving a distinct owner for every candidate event.
 
     Returns
     -------
-    tuple[AdmittedRequest, ...]
-        Overlapping requests that have not settled their evidence and whose
-        widened window can contain at least one candidate event.
+    tuple[AdmittedRequest, ...] | None
+        Every peer that could own any candidate event, or ``None`` when no
+        complete assignment exists within the work budget.
     """
-    return tuple(
-        peer
-        for peer in peers
-        if any(_could_own_peer_event(peer, event, slack) for event in window)
-        and _overlaps(request, peer, slack)
-    )
+    if not window:
+        return ()
+    candidate_graph = _candidate_owners(request, peers, window, slack)
+    if candidate_graph is None:
+        return None
+    candidate_owners, relevant_peer_indices, work = candidate_graph
+    if not has_one_to_one_assignment(candidate_owners, MAX_ASSIGNMENT_WORK - work):
+        return None
+    return tuple(peers[index - 1] for index in sorted(relevant_peer_indices))
 
 
 def _window_requires_ambiguity(
@@ -307,14 +231,31 @@ def resolve(
     'kache_evidence_missing'
     """
     window = tuple(event for event in events if _in_window(request, event, slack))
-    rivals = _rivals(request, peers, window, slack)
+    rivals = _assignable_rivals(request, peers, window, slack)
+    if rivals is None:
+        return Resolution("kache_ambiguous", (), is_awaiting=True)
+    return _resolve_window(request, window, rivals)
+
+
+def _resolve_window(
+    request: AdmittedRequest,
+    window: tuple[KacheEvent, ...],
+    rivals: tuple[AdmittedRequest, ...],
+) -> Resolution:
+    """Resolve an event window after all possible owners are assigned.
+
+    Returns
+    -------
+    Resolution
+        The label or closed reason and any event safely consumed.
+    """
     if _window_requires_ambiguity(window, rivals):
         return Resolution("kache_ambiguous", (), is_awaiting=True)
-    ours = tuple(event for event in window if _is_ours(request, event))
+    ours = tuple(event for event in window if is_ours(request, event))
     if len(ours) > 1:
         return Resolution("kache_ambiguous", (), is_awaiting=True)
     if ours:
-        if any(_is_ours(peer, ours[0]) for peer in rivals):
+        if any(is_ours(peer, ours[0]) for peer in rivals):
             return Resolution("kache_ambiguous", (), is_awaiting=True)
         return Resolution(_verdict_of(ours[0], is_directory_match=True), ours)
     return _anonymous(window, has_rivals=bool(rivals))

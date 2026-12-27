@@ -325,10 +325,16 @@ requests agree one to one:
   known crate name differs, provided the event fits the peer's time window and
   any miss paths match its output directory. A settled request no longer counts
   as an event allowance after its event has been claimed.
-- **Bijection guard.** The events in the window may number at most one per
-  request (itself and each live or awaiting peer that could own a candidate
-  event). More means a writer the supervisor did not admit, and the request is
-  `kache_ambiguous`.
+- **Bijection guard.** Every event in the window must have a distinct eligible
+  owner: the request itself when its identity fits, or a live or awaiting peer
+  whose widened lifetime and identity fields fit that event. Two peers cannot
+  each use the same event as their allowance. The join checks for a complete
+  assignment with the bounded iterative search in `kache_assignment`; after
+  4,194,304 candidate/owner edge visits it fails closed as `kache_ambiguous`.
+  The ceiling comes from the 4096-event buffer and 1024-request soft retention
+  limit; live requests can exceed that soft limit without increasing the join's
+  work budget. More events than eligible owners, an impossible assignment or an
+  exhausted budget means a writer the supervisor cannot account for.
 - **Miss.** A `miss` event names the files it rebuilt. It belongs to the
   request whose output directory those files sit in; exactly one such event is
   required. Shared directories and multiple matches are `kache_ambiguous`.

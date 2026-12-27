@@ -414,6 +414,7 @@ Each module owns one decision. This table is the single module inventory.
 | `cache_backend`, `cache_backends`, `cache_modes`                                   | The backend protocols, the composition root that turns a mode into adapters, and the vocabulary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `kache`, `kache_guard`, `compiler_argv`                                            | The in-scope cache's composition and health; stray-process reports; leading cache-layer removal                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `kache_events`                                                                     | Bounded read, parsing and resync of kache's `events.jsonl` ([ADR 014 D9](adrs/adr-0014-per-request-cache-outcome-labels.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `kache_assignment`                                                                 | Bounded pure assignment of candidate events to distinct request owners ([ADR 014 D9](adrs/adr-0014-per-request-cache-outcome-labels.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `kache_join`                                                                       | Pure one-to-one join of admitted requests and kache events ([ADR 014 D9](adrs/adr-0014-per-request-cache-outcome-labels.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `kache_labels`                                                                     | Composes kache requests and coordinates event-tail claims ([ADR 014 D9](adrs/adr-0014-per-request-cache-outcome-labels.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `label_sources`                                                                    | Selects the label source for each cache mode ([ADR 014 D9](adrs/adr-0014-per-request-cache-outcome-labels.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -651,15 +652,20 @@ uses `kache_events.EventTail` as the observation boundary. That adapter reads
 and parses bounded log data; the pure `kache_join.resolve` function applies the
 one-to-one rule behind it. A hit needs one event and no peer; a miss also needs
 one unique output-directory match. Only live peers or ended peers still
-awaiting an event count in the event budget, and only when a candidate falls in
-their widened window. For a miss, the peer's output directory must also match
-the paths. A settled peer cannot account for an extra event. The closed reasons
-are `kache_evidence_missing`, `kache_ambiguous` and `kache_unmapped`. An event
-without `crate_name` is unmapped for one candidate and ambiguous when it could
-belong to any overlapping request, including one with a different known crate
-name. If the initial event-log status lookup fails, `EventTail` marks the first
-complete refresh as a gap; request windows that span that unknown boundary
-remain missing evidence.
+awaiting an event can own a candidate, and only when its widened window and
+identity fields fit. The join proves that every candidate event can be assigned
+to a distinct request, so two peers cannot spend the same event as separate
+allowances. For a miss, the peer's output directory must also match the paths.
+A settled peer cannot account for an extra event. The iterative assignment
+search in `kache_assignment` stops after 4,194,304 candidate/owner edge visits
+and returns `kache_ambiguous` if the budget is exhausted. This keeps joins
+bounded even when live requests exceed the 1024-request soft retention limit.
+The closed reasons are `kache_evidence_missing`, `kache_ambiguous` and
+`kache_unmapped`. An event without `crate_name` is unmapped for one candidate
+and ambiguous when it could belong to any overlapping request, including one
+with a different known crate name. If the initial event-log status lookup fails,
+`EventTail` marks the first complete refresh as a gap; request windows that
+span that unknown boundary remain missing evidence.
 
 `KacheLabels` keeps the shared `LabelSource` lifecycle without changing kache's
 command: constructing it anchors `EventTail`, `start` has no further work, and

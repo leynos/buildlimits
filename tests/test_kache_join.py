@@ -1,12 +1,14 @@
 """The pure join between admitted kache requests and kache's event log (ADR 014)."""
 
 import dataclasses as dc
+import itertools as it
 import typing as typ
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from buildlimits.kache_assignment import has_one_to_one_assignment
 from buildlimits.kache_join import (
     AdmittedRequest,
     KacheEvent,
@@ -137,6 +139,57 @@ def test_two_events_for_one_directory_are_ambiguous() -> None:
     """Two misses that both name this directory cannot both be its request."""
     events = [_event("miss", out="/o1"), _event("miss", out="/o1", at=106.0)]
     assert _verdict(_request(), events) == "kache_ambiguous", "a duplicate writer"
+
+
+@st.composite
+def _candidate_graphs(draw: st.DrawFn) -> tuple[tuple[int, ...], ...]:
+    """Generate small event-to-owner graphs for comparison with an oracle."""
+    event_count = draw(st.integers(min_value=0, max_value=5))
+    owner_count = draw(st.integers(min_value=1, max_value=5))
+    return tuple(
+        tuple(
+            draw(
+                st.lists(
+                    st.integers(min_value=0, max_value=owner_count - 1),
+                    unique=True,
+                    max_size=owner_count,
+                )
+            )
+        )
+        for _ in range(event_count)
+    )
+
+
+def _oracle_has_one_to_one_assignment(
+    candidate_owners: tuple[tuple[int, ...], ...],
+) -> bool:
+    """Enumerate distinct owner choices for a small candidate graph."""
+    owner_count = (
+        max((max(owners, default=-1) for owners in candidate_owners), default=-1) + 1
+    )
+    return any(
+        all(owner in candidate_owners[index] for index, owner in enumerate(assignment))
+        for assignment in it.permutations(range(owner_count), len(candidate_owners))
+    )
+
+
+@given(_candidate_graphs())
+def test_assignment_matches_generated_small_graph_oracle(
+    candidate_owners: tuple[tuple[int, ...], ...],
+) -> None:
+    """The bounded matcher agrees with exhaustive distinct-owner choices."""
+    assert has_one_to_one_assignment(candidate_owners, 10_000) == (
+        _oracle_has_one_to_one_assignment(candidate_owners)
+    ), "each event needs a different eligible request"
+
+
+def test_assignment_fails_closed_when_its_edge_budget_is_exhausted() -> None:
+    """An incomplete matching search never authorizes an attribution."""
+    graph = ((0, 1), (0, 1))
+
+    assert not has_one_to_one_assignment(graph, 1), (
+        "an unfinished search is treated as no proven assignment"
+    )
 
 
 def test_a_peer_that_does_not_overlap_is_not_a_peer() -> None:
