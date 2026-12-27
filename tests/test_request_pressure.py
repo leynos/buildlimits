@@ -206,9 +206,11 @@ def _receipt_mismatch(
             client.connect(listener.getsockname())
             client.settimeout(1)
             count = 3 if policy_budget is not None else 8 if truncated else 2
+            request = compile_request(tuple(range(count)))
+            request.env["BUILD_LIMITS_PROXY_MS"] = "190"
             send_frame(
                 client,
-                encode_request(compile_request(tuple(range(count)))),
+                encode_request(request),
                 [client.fileno()] * (count if truncated else 1),
             )
             if truncated and policy_budget is None:
@@ -228,6 +230,7 @@ def _receipt_mismatch(
             result = {
                 "reason": reply.reason,
                 "receipt": observed,
+                "lookup_ms": requests.proxy.summary.total_ms,
                 "pending": len(requests.pending),
             }
         finally:
@@ -249,6 +252,7 @@ def test_policy_truncation_refuses_a_provably_oversized_complete_request(
         )
     )
     assert isinstance(result, dict), "the child reports actual ancillary truncation"
+    assert result["lookup_ms"] == 190, "the complete declaration carries timing"
     assert result["receipt"] == [[2, True]], (
         "the policy cap truncates three sent rights"
     )

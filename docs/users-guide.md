@@ -377,8 +377,10 @@ Malformed measurements are ignored. Queued, refused and cancelled requests
 contribute to status even when they never produce an admission metric. The
 supervisor remembers the 4,096 most recently seen observation identifiers so
 admission retries count once within that window. Older adapters without an
-identifier and retries after eviction can count again. At the frame size limit
-the adapter may omit timing and the identifier to preserve admission.
+identifier, retries after eviction and retries when identifier generation fails
+can count again. A complete compile frame contributes even if descriptor
+receipt is truncated. At the frame size limit the adapter may omit timing and
+the identifier to preserve admission.
 
 ### Why a request fell back
 

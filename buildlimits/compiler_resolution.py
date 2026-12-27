@@ -9,6 +9,7 @@ answer. The answer travels in the request environment, leaving ``argv`` and
 therefore every request identity untouched.
 """
 
+import contextlib
 import dataclasses as dc
 import os
 import shutil
@@ -280,7 +281,8 @@ def prepare_request_environment(
     found = resolve_compiler_may_start_proxy(argv, sent, cwd, run=run)
     if found.proxy_ms is not None or isinstance(found, Unresolved):
         # Admission retries reuse this environment, even across a reconnect.
-        sent[PROXY_ID_VARIABLE] = uuid.uuid4().hex
+        with contextlib.suppress(OSError):
+            sent[PROXY_ID_VARIABLE] = uuid.uuid4().hex
     if found.proxy_ms is not None:
         sent[PROXY_MS_VARIABLE] = str(found.proxy_ms)
     if isinstance(found, Unresolved):

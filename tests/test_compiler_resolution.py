@@ -365,3 +365,30 @@ def test_slow_proxy_reports_elapsed_time(
         (str(proxy),), {}, str(tmp_path), run=_Runner(stdout="/no/such/toolchain")
     )
     assert sent["BUILD_LIMITS_PROXY_MS"] == "3500", sent
+
+
+def test_unavailable_observation_identity_preserves_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Optional retry accounting must never prevent compiler selection."""
+    proxy = _proxy(tmp_path)
+    toolchain = _toolchain(tmp_path, "stable")
+
+    def unavailable() -> typ.Never:
+        """Simulate an unavailable source of random bytes.
+
+        Raises
+        ------
+        OSError
+            Always, before an observation identifier is available.
+        """
+        message = "random bytes unavailable"
+        raise OSError(message)
+
+    monkeypatch.setattr("uuid.uuid4", unavailable)
+    sent = _resolution().prepare_request_environment(
+        (str(proxy),), {}, str(tmp_path), run=_Runner(stdout=str(toolchain))
+    )
+    assert sent["BUILD_LIMITS_COMPILER"] == str(toolchain / "bin/rustc"), sent
+    assert "BUILD_LIMITS_PROXY_MS" in sent, "timing is independent of identity"
+    assert "BUILD_LIMITS_PROXY_ID" not in sent, "no invented retry identifier"

@@ -268,7 +268,11 @@ def answer_recover(
     _answer_once(conn, fds, lambda: RecoverReport(provider()))
 
 
-def truncation_refusal(body: bytes | None, budget: int) -> Refused:
+def truncation_refusal(
+    body: bytes | None,
+    budget: int,
+    observe: cabc.Callable[[cabc.Mapping[str, str]], None],
+) -> Refused:
     """Classify a truncated receipt from its complete declaration when available.
 
     Parameters
@@ -277,6 +281,8 @@ def truncation_refusal(body: bytes | None, budget: int) -> Refused:
         Complete bounded frame body, or None after an incomplete receipt.
     budget : int
         Known total request retention ceiling; zero permits an idle recheck.
+    observe : Callable
+        Record resolution notes only from a complete compile declaration.
 
     Returns
     -------
@@ -295,6 +301,7 @@ def truncation_refusal(body: bytes | None, budget: int) -> Refused:
         return busy
     if not isinstance(request, CompileRequest):
         return busy
+    observe(request.env)
     refusal = total_budget_refusal(len(request.fd_targets), budget)
     return busy if refusal is None else Refused(refusal.reason, refusal.message)
 

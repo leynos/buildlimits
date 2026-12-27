@@ -1460,13 +1460,15 @@ changes no row shape; it only admits the `request` attribution, and
 The adapter creates one random `BUILD_LIMITS_PROXY_ID` per timed lookup or
 resolution failure and reuses it on retries. `proxy_observation` validates
 notes and tracks the last 4,096 identifiers in recency order for this
-supervisor only. `Requests.accept` counts observations on decode, before
-descriptor pressure or queuing can prevent placement. The admission metric uses
-the same validation without updating totals. Keep identifiers out of status,
-metrics and the launched environment. They serve only to recognize
-retransmissions and confer no authority. Use `without_resolution_notes` for
-observation removal only. Each caller separately decides whether to preserve
-the compiler and marker variables.
+supervisor only. If identifier generation fails, forward the observation
+without an identifier. A truncated descriptor transfer can still carry a
+complete compile declaration. Its refusal path uses the same retry window.
+`Requests.accept` counts observations on decode, before descriptor pressure or
+queuing can prevent placement. The admission metric uses the same validation
+without updating totals. Keep identifiers out of status, metrics and the
+launched environment. They serve only to recognize retransmissions and confer
+no authority. Use `without_resolution_notes` for observation removal only. Each
+caller separately decides whether to preserve the compiler and marker variables.
 
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a

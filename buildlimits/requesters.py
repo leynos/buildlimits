@@ -165,7 +165,9 @@ class Requests:
             body, fds = frame
             request = decode_request(body)
         except DescriptorTruncationError as error:
-            refusal = truncation_refusal(error.body, self.descriptors.budget)
+            refusal = truncation_refusal(
+                error.body, self.descriptors.budget, self.proxy.receive
+            )
             self._rejected(refusal.reason)
             return refuse_unrecorded(conn, fds, refusal)
         except (ProtocolError, OSError) as error:
