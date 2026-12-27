@@ -20,8 +20,8 @@ import typing as typ
 
 from buildlimits import (
     supervisor_observability,
+    supervisor_requests,
     supervisor_signals,
-    supervisor_stop_report,
 )
 from buildlimits.admission_state import GroupState
 from buildlimits.effects import Exit
@@ -61,6 +61,18 @@ def request_graceful_stop(supervisor: Supervisor) -> None:
     supervisor._graceful_stop_requested = True
 
 
+def _begin_stop(supervisor: Supervisor) -> None:
+    """Start the watch once and announce its stage to queued requests."""
+    supervisor._stopping = True
+    now = supervisor.clock()
+    supervisor.stop_watch.begin(now)
+    stage = supervisor.stop_watch.stage(now)
+    if stage is not None:
+        supervisor_requests.notify_waiters(
+            supervisor.requests, supervisor.admission.queue, stage
+        )
+
+
 def graceful_stop(supervisor: Supervisor) -> None:
     """Let running groups finish, launch nothing more, then exit.
 
@@ -77,8 +89,7 @@ def graceful_stop(supervisor: Supervisor) -> None:
     """
     if supervisor.admission.closing or not supervisor.admission.healthy:
         return
-    supervisor._stopping = True
-    supervisor_stop_report.begin(supervisor)
+    _begin_stop(supervisor)
     with contextlib.suppress(OSError):
         log(_GRACEFUL_STOP)
     notify_status(_STATUS)
@@ -157,8 +168,7 @@ def stop(supervisor: Supervisor) -> None:
     supervisor : Supervisor
         The supervisor to drain.
     """
-    supervisor._stopping = True
-    supervisor_stop_report.begin(supervisor)
+    _begin_stop(supervisor)
     if supervisor.admission.healthy:
         log("stopping: draining every compiler group before exit")
         effects = supervisor.admission.health_failed()

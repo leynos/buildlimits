@@ -46,7 +46,7 @@ def test_mixed_failed_queue_batches_position_updates(
             "responsive waiters retain their requests"
         )
         assert not groups.terminated, "queued cleanup cancels no running compiler"
-        supervisor_stop_report.emit_due_report(supervisor, 600)
+        supervisor._tick()
         assert line.call_count == 1, "the same turn reaches the blocked report"
         assert all(
             isinstance(reply, Queued) and reply.stop_stage == "blocked"
