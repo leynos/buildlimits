@@ -306,3 +306,25 @@ def test_a_lapse_during_backoff_restarts_the_grace(tmp_path: Path) -> None:
     cache.snapshot[0] = QUIET
     _tick_each_second(cache, first + 500, 160)
     assert "stop" not in cache.cache.verbs, "replacement needs its own grace"
+
+
+@pytest.mark.parametrize("lapse", ["unknown", "zero", "moving", "manager"])
+def test_a_single_observation_breaks_grace_during_backoff(
+    tmp_path: Path, lapse: str
+) -> None:
+    """An intervening poll can break the proof without scheduling a stop."""
+    cache = scripted_machine(tmp_path, [BUSY], roots=2)
+    first = _stopping_with_a_hung_root(cache)
+    _tick_each_second(cache, first, 499)
+    cache.roots[0] = {"unknown": None, "zero": 0}.get(lapse, 2)
+    cache.snapshot[0] = BUSY if lapse == "moving" else QUIET
+    cache.kind[0] = "manager" if lapse == "manager" else "live_work"
+    cache.machine.tick(first + 500)
+    assert _waited(cache, first + 500) == 0, "one interrupted reading resets grace"
+    cache.roots[0] = 2
+    cache.snapshot[0] = QUIET
+    cache.kind[0] = "live_work"
+    _tick_each_second(cache, first + 500, 639)
+    assert not cache.cache.verbs, "the fresh grace starts on the retry at 540"
+    cache.machine.tick(first + 1140)
+    assert cache.cache.verbs == ["stop"], "a fresh uninterrupted grace expires"
