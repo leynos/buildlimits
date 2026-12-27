@@ -60,7 +60,7 @@ def test_refusal_exits_despite_stalled_stderr(tmp_path: Path, stalled: int) -> N
     assert result.returncode == adapter.FAILURE_STATUS, "bounded admission failure"
 
 
-def _exchange(conn: socket, lease: int) -> None:
+def _exchange(conn: socket, lease: int, lease_path: Path) -> None:
     """Run a bounded stand-in compiler while holding a real admission grant."""
     frame = recv_frame(conn)
     assert frame is not None, "the adapter submitted a request"
@@ -78,6 +78,7 @@ def _exchange(conn: socket, lease: int) -> None:
         ledger.submit(1)
         ledger.token_arrived(b"+")
         conn.sendall(protocol.encode_reply(protocol.Admitted("g1", False)))
+        _assert_lease_is_held(lease_path)
         result = run(COMPILER, timeout=5, check=False)
         assert ledger.counts().held == 1, "retain capacity until verified completion"
         status = protocol.Exit(code=result.returncode)
@@ -112,6 +113,7 @@ def _run_adapter(tmp_path: Path, stderr: int, prefix: tuple[str, ...]) -> None:
         socket(AF_UNIX) as listener,
         (tmp_path / "lock").open("w") as lease,
     ):
+        lease_fd = lease.fileno()
         path = str(tmp_path / "socket")
         listener.bind(path)
         listener.listen()
@@ -122,26 +124,31 @@ def _run_adapter(tmp_path: Path, stderr: int, prefix: tuple[str, ...]) -> None:
             "BUILD_LIMITS_SOCKET": path,
             "BUILD_LIMITS_HEARTBEAT_SECS": "0.1",
             "RUSTC_HEARTBEAT_OWNER": "external",
-            "RUST_CLEANUP_LEASE_FDS": str(lease.fileno()),
+            "RUST_CLEANUP_LEASE_FDS": str(lease_fd),
         }
         with Popen(
             [*prefix, executable, "-m", "buildlimits.adapter", *COMPILER],
             env=env,
             stderr=stderr,
-            pass_fds=(lease.fileno(),),
+            pass_fds=(lease_fd,),
         ) as child:
             try:
+                lease.close()
                 conn, _address = listener.accept()
                 with conn:
                     conn.settimeout(5)
-                    _exchange(conn, lease.fileno())
+                    _exchange(conn, lease_fd, tmp_path / "lock")
                 assert child.wait(timeout=5) == 7, "the compiler controls exit"
             finally:
                 if child.poll() is None:
                     child.kill()
-        with (tmp_path / "lock").open("r") as cleaner, pytest.raises(BlockingIOError):
-            fcntl.flock(cleaner, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with (tmp_path / "lock").open("r") as cleaner:
+        fcntl.flock(cleaner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _assert_lease_is_held(path: Path) -> None:
+    """Verify a separate cleaner cannot take the live adapter lock."""
+    with path.open("r") as cleaner, pytest.raises(BlockingIOError):
         fcntl.flock(cleaner, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
@@ -205,8 +212,7 @@ def test_real_supervisor_keeps_token_and_lease_during_stderr_backpressure(
         sleep(0.25)
         assert process.poll() is None, "compiler remains live with a blocked pulse"
         assert harness.status()["held"] == 1, "real supervisor retains the token"
-        with lease_path.open("r") as cleaner, pytest.raises(BlockingIOError):
-            fcntl.flock(cleaner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _assert_lease_is_held(lease_path)
         assert process.wait(timeout=10) == 0, "adapter exits after the compiler"
         assert wait_for(lambda: harness.status()["held"] == 0), harness.journal()
         assert harness.free_tokens() == 1, "the real token returns after completion"

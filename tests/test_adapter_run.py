@@ -142,12 +142,16 @@ def test_run_fails_without_a_finished_reply(
 
 
 def test_main_rejects_an_empty_argument_vector(
+    monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    progress_writer,
 ) -> None:
     """No compiler named at all is a usage error, not a build-limits failure."""
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     assert adapter._main([], cacheable=True) == adapter.USAGE_STATUS, (
         "an empty argv is a usage error"
     )
+    assert progress_writer.wait(5), "diagnostic delivered"
     assert "no compiler given" in capfd.readouterr().err, (
         "the usage error explains what is missing"
     )
@@ -195,7 +199,9 @@ def test_main_executes_directly_when_already_admitted(
 
 
 def test_main_reports_a_compiler_that_cannot_be_executed(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    progress_writer,
 ) -> None:
     """A failed direct exec inside an admitted scope is an adapter failure."""
 
@@ -204,8 +210,10 @@ def test_main_reports_a_compiler_that_cannot_be_executed(
         raise FileNotFoundError(2, "No such file or directory", cmd)
 
     _admitted_with_exec(monkeypatch, missing)
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     status = adapter._main(["rustc", "a.rs"], cacheable=True)
     assert status == adapter.FAILURE_STATUS, "the adapter fails cleanly"
+    assert progress_writer.wait(5), "diagnostic delivered"
     assert capfd.readouterr().err.startswith("build-limits: "), (
         "the failure is reported like any other adapter failure"
     )
@@ -225,6 +233,7 @@ def test_main_reports_known_failures_on_stderr(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     error: Exception,
+    progress_writer,
 ) -> None:
     """Every documented failure from run() becomes a labelled stderr line."""
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda env: False)
@@ -234,9 +243,11 @@ def test_main_reports_known_failures_on_stderr(
         raise error
 
     monkeypatch.setattr(adapter, "run", fail_run)
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     assert adapter._main(["rustc", "a.rs"], cacheable=True) == adapter.FAILURE_STATUS, (
         "a known failure yields the adapter's own failure status"
     )
+    assert progress_writer.wait(5), "diagnostic delivered"
     assert f"build-limits: {error}" in capfd.readouterr().err, (
         "the failure message is written to stderr"
     )
@@ -295,6 +306,7 @@ def test_entry_points_hand_their_compiler_to_main(
 def test_rustdoc_main_fails_when_rustdoc_cannot_be_resolved(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
+    progress_writer,
 ) -> None:
     """A rustup resolution failure is reported without reaching ``_main``."""
 
@@ -304,9 +316,11 @@ def test_rustdoc_main_fails_when_rustdoc_cannot_be_resolved(
         raise RustdocError(msg)
 
     monkeypatch.setattr(adapter, "resolve_rustdoc", fail)
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     assert adapter.rustdoc_main() == adapter.FAILURE_STATUS, (
         "resolution failure is the adapter's own failure status"
     )
+    assert progress_writer.wait(5), "diagnostic delivered"
     assert "rustup cannot resolve rustdoc" in capfd.readouterr().err, (
         "the resolution failure is explained on stderr"
     )
@@ -316,6 +330,7 @@ def test_rustdoc_main_reports_a_rustup_that_cannot_run(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     tmp_path: Path,
+    progress_writer,
 ) -> None:
     """A rustup that cannot be executed is a build-limits failure, not a crash."""
     rustup = tmp_path / "rustup"
@@ -323,7 +338,9 @@ def test_rustdoc_main_reports_a_rustup_that_cannot_run(
     monkeypatch.setenv("BUILD_LIMITS_RUSTUP", str(rustup))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(adapter.sys, "argv", ["build-limits-rustdoc", "--help"])
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     assert adapter.rustdoc_main() == adapter.FAILURE_STATUS, "the adapter fails"
+    assert progress_writer.wait(5), "diagnostic delivered"
     assert "build-limits: cannot run rustup" in capfd.readouterr().err, (
         "the failure names rustup"
     )

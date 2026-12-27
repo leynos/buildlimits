@@ -185,12 +185,16 @@ def test_a_compiler_the_adapter_starts_does_not_inherit_a_lease(
 
 
 def test_a_malformed_entry_is_warned_about_once_and_the_compile_goes_on(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    progress_writer,
 ) -> None:
     """The adapter reports unusable entries on stderr and still runs."""
     monkeypatch.setenv(VARIABLE, "junk")
     monkeypatch.setattr(adapter, "_main", lambda *_a, **_k: 0)
+    monkeypatch.setattr(lease_fds, "ProgressWriter", lambda _stream: progress_writer)
     assert adapter.rustc_main() == 0, "the compile goes on"
+    assert progress_writer.wait(5), "warning delivered"
     expected = (
         "build-limits: warning: ignoring unusable RUST_CLEANUP_LEASE_FDS "
         "entries ['junk']\n"
@@ -222,7 +226,10 @@ def test_both_entry_points_survive_an_oversized_entry(
     monkeypatch.setenv(VARIABLE, f"{oversized},{lock_fds[0]}")
     monkeypatch.setattr(adapter, "_main", lambda *_a, **_k: 0)
     monkeypatch.setattr(adapter, "resolve_rustdoc", lambda *_a: "/bin/true")
+    progress_writer = lease_fds.ProgressWriter(sys.stderr)
+    monkeypatch.setattr(lease_fds, "ProgressWriter", lambda _stream: progress_writer)
     assert getattr(adapter, entry)() == 0, "the compile goes on"
+    assert progress_writer.wait(5), "warning delivered"
     assert "ignoring unusable RUST_CLEANUP_LEASE_FDS" in capfd.readouterr().err, (
         "the oversized entry is reported"
     )

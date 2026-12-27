@@ -84,7 +84,15 @@ class AdapterMetrics:
             self.admitted = timestamp
 
     def interrupted(self, source: typ.Literal["signal", "keyboard"] = "signal") -> None:
-        """Emit before signal reproduction can terminate this process."""
+        """Record interruption before control leaves the adapter.
+
+        Parameters
+        ----------
+        source : {"signal", "keyboard"}, optional
+            "signal" requests immediate finalization before signal delivery
+            can terminate the process. "keyboard" leaves finalization to the
+            caller as the exception unwinds.
+        """
         self.outcome = "interrupted"
         if source == "signal":
             self.finish()

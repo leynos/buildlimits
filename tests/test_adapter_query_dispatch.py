@@ -158,7 +158,9 @@ def test_unexempt_invocations_use_normal_admission(
 
 
 def test_exempt_exec_failure_keeps_diagnostic_and_emits_once(
-    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    progress_writer,
 ) -> None:
     """A failed direct exec retains its error and does not emit a second summary."""
     events: list[str] = []
@@ -171,10 +173,12 @@ def test_exempt_exec_failure_keeps_diagnostic_and_emits_once(
     _forbid_admission(monkeypatch, "failed query exec must not admit")
     execvpe = mock.Mock(side_effect=FileNotFoundError(2, "No such file or directory"))
     monkeypatch.setattr(adapter.os, "execvpe", execvpe)
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     assert (
         adapter._main(["rustc", "-vV"], cacheable=True, exempt_queries=True)
         == adapter.FAILURE_STATUS
     ), "the existing exec failure status is retained"
+    assert progress_writer.wait(5), "diagnostic delivered"
     assert capfd.readouterr().err.startswith("build-limits: "), (
         "the error keeps the build-limits prefix"
     )

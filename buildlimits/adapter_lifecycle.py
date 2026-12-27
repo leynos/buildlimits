@@ -23,6 +23,15 @@ def observe_progress(
 ) -> cabc.Generator[None]:
     """Report interruption or transport failure before finalizing metrics.
 
+    Parameters
+    ----------
+    observe : Callable
+        Receives "cancelled" on interruption or "failed" on an adapter,
+        transport or protocol error.
+    interrupted : Callable
+        Receives "signal" from the signal handler or "keyboard" when the
+        interpreter raises KeyboardInterrupt, before cancellation is reported.
+
     Yields
     ------
     None

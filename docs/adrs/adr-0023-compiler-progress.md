@@ -2,11 +2,16 @@
 
 ## Status
 
-Jointly ratified for #139 on 2026-12-26 subject to review and integration
-checks. The companion adoption is tracked in
+Accepted on 2026-12-26. Use one reporter per invocation and measure elapsed
+time with a monotonic clock. Joint adoption for #139 remains subject to review
+and integration checks. The companion adoption is tracked in
 [agent-helper-scripts #347](https://github.com/leynos/agent-helper-scripts/issues/347).
 
-## Context
+## Date
+
+2026-12-26
+
+## Context and problem statement
 
 A silent compiler command may be waiting for admission, checking a cache or
 compiling. A standalone wrapper can see only the invocation. Operators
