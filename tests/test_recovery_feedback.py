@@ -6,6 +6,7 @@ from unittest import mock
 import pytest
 from cache_recovery_helpers import gauges
 from cache_recovery_machines import scripted_machine
+from supervisor_helpers import one_slot_supervisor
 
 from buildlimits import cache_recovery, recovery_outlook
 from buildlimits import recovery_policy as policy
@@ -99,11 +100,43 @@ def test_outlook_status_and_pending_queries_do_not_write(
     view = recovery_outlook.project(state, reading)
     status = recovery_outlook.describe(state, view, reading.now)
 
-    assert machine.pending(reading.now) is view.pending, (
-        "driver delegates to the same view"
-    )
+    assert machine.outlook(reading.now) == view, "driver delegates to the same view"
     assert machine.describe(reading.now) == status, "status is a pure projection"
     assert machine.state == state, "queries preserve the transaction snapshot"
     assert not effect_calls, "queries do not hold or release cache composition"
     machine.metrics.emit.assert_not_called()
     journal.assert_not_called()
+
+
+def test_watch_reads_live_snapshots_without_calling_the_driver() -> None:
+    """The watch can report work even when driver queries are unavailable."""
+    with (
+        one_slot_supervisor() as scene,
+        mock.patch.object(
+            cache_recovery.CacheRecovery,
+            "outlook",
+            side_effect=AssertionError("driver query"),
+        ),
+    ):
+        machine = scene.supervisor.recovery
+        pending = scene.supervisor.server.automatic_recovery_pending
+        machine.replace_state_for_test(policy.State("stopping"))
+        assert pending(), "the watch sees a newly running transaction"
+        exhausted = policy.State("stopping", attempts=policy.RECOVERY_FAILURE_LIMIT)
+        machine.replace_state_for_test(exhausted)
+        assert not pending(), "the watch sees exhausted attempts immediately"
+        assert machine.state is exhausted, "the watch cannot advance recovery"
+
+
+@pytest.mark.parametrize("feedback", [policy.Failed, policy.Pending])
+def test_status_escapes_recovery_feedback_once(
+    tmp_path: Path, feedback: type[policy.Failed] | type[policy.Pending]
+) -> None:
+    """Control characters cannot split or recolour a status line."""
+    machine = scripted_machine(tmp_path, [gauges()]).machine
+    assert machine.describe(0.0)["last_fault"] is None, "no fault yet"
+    reason = "cache\n\x1b[31mfailed \u2603"
+    plan = policy.Plan(policy.State("accounting"), "account")
+    machine.replace_state_for_test(policy.complete(plan, feedback(reason), 0.0))
+    assert machine.state.last_fault == reason, "retain the original observation"
+    assert machine.describe(0.0)["last_fault"] == ascii(reason)[1:-1], "safe text"

@@ -148,7 +148,9 @@ def describe(
     return {
         "phase": state.phase,
         "attempts": state.attempts,
-        "last_fault": state.last_fault,
+        "last_fault": None
+        if state.last_fault is None
+        else ascii(state.last_fault)[1:-1],
         "retry_in": round(max(0.0, state.next_action - now), 3),
         "cooling_for": round(max(0.0, state.cooling - now), 3),
         "roots_waited": round(state.roots_waited(now), 3),

@@ -35,7 +35,7 @@ from request_helpers import crate_pending
 
 from buildlimits import effect_dispatch, status, status_render
 from buildlimits.admission import Admission
-from buildlimits.cache_recovery import CacheRecovery, Transaction
+from buildlimits.cache_recovery import CacheRecovery, RecoveryInputs, Transaction
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Exit, Launch, ReturnToken
 from buildlimits.metrics import Metrics
@@ -204,11 +204,13 @@ def _machine(
         Transaction("starved"),
         ManagedSccache("cache.service", root / "sccache.sock", manager_for(state)),
         root / "cache-recovery",
-        counts=lambda: gauges(queued=1, server_drain=1),
-        fault_kind=lambda: "live_work",
-        zero_visible_roots=lambda: True,
+        inputs=RecoveryInputs(
+            counts=lambda: gauges(queued=1, server_drain=1),
+            fault_kind=lambda: "live_work",
+            zero_visible_roots=lambda: True,
+            cache_mode=cache_mode,
+        ),
         roots_are_visible=lambda: False,
-        cache_mode=cache_mode,
         metrics=metrics,
     )
 

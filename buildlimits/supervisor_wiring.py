@@ -3,8 +3,8 @@
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import drain_status, server_drain
-from buildlimits.cache_recovery import CacheRecovery, Transaction
+from buildlimits import drain_status, recovery_outlook, server_drain
+from buildlimits.cache_recovery import CacheRecovery, RecoveryInputs, Transaction
 from buildlimits.recovery_starvation import RetainedDrainAge
 from buildlimits.server_watch import ServerWatch
 
@@ -69,7 +69,7 @@ def watch_and_recovery(
     --------
     ``watch_and_recovery(Wiring(settings, manager, clock, admission, metrics,
     server, backend))`` returns a watch whose ``automatic_recovery_pending``
-    reads the recovery machine built in the same call.
+    projects the current transaction without calling the driver.
     """
     settings = wiring.settings
     server = wiring.server
@@ -77,7 +77,13 @@ def watch_and_recovery(
     drain = server_drain.DrainState()
 
     drain_age = RetainedDrainAge()
-    recovery: CacheRecovery
+    inputs = RecoveryInputs(
+        counts=wiring.admission.counts,
+        # Read live: recovery asks on every step, not once per fault.
+        fault_kind=lambda: drain.kind,
+        zero_visible_roots=lambda: drain_status.zero_visible_roots(drain),
+        cache_mode=settings.cache_mode,
+    )
 
     def automatic_recovery_pending() -> bool:
         """Report whether recovery has work it would start without demand.
@@ -85,9 +91,11 @@ def watch_and_recovery(
         Returns
         -------
         bool
-            Whether the recovery machine reports a pending automatic step.
+            Whether the snapshot and live observations imply a pending step.
         """
-        return recovery.pending(wiring.clock())
+        now = wiring.clock()
+        reading = inputs.reading(transaction, now, drain_age.elapsed(now))
+        return recovery_outlook.project(transaction.state, reading).pending
 
     watch = ServerWatch(
         server,
@@ -110,12 +118,8 @@ def watch_and_recovery(
         transaction,
         server,
         settings.recovery_marker,
-        counts=wiring.admission.counts,
-        # Read live: recovery asks on every step, not once per fault.
-        fault_kind=lambda: drain.kind,
-        zero_visible_roots=lambda: drain_status.zero_visible_roots(drain),
+        inputs=inputs,
         roots_are_visible=lambda: drain_status.roots_are_visible(drain),
-        cache_mode=settings.cache_mode,
         metrics=wiring.metrics,
         hold_cache=watch.hold_cache,
         release_cache=watch.release_cache,

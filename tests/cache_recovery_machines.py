@@ -72,9 +72,11 @@ def machine_for(
             CACHE_UNIT, tmp_path / "sccache.sock", manager_for(state)
         ),
         state.marker,
-        counts=lambda: snapshot if snapshot is not None else gauges(),
-        fault_kind=lambda: reading.kind,
-        zero_visible_roots=lambda: reading.proves_zero_roots,
+        inputs=cache_recovery.RecoveryInputs(
+            counts=lambda: snapshot if snapshot is not None else gauges(),
+            fault_kind=lambda: reading.kind,
+            zero_visible_roots=lambda: reading.proves_zero_roots,
+        ),
         roots_are_visible=lambda: reading.shows_visible_roots,
     )
     return machine, state
@@ -101,7 +103,7 @@ def metered_machine(
         The machine and the scripted cache it controls.
     """
     machine, state = machine_for(tmp_path)
-    machine.counts = lambda: snapshot[0]
+    machine.inputs.counts = lambda: snapshot[0]
     machine.metrics = metrics
     state.snapshot = snapshot
     return machine, state
@@ -180,9 +182,11 @@ def scripted_machine(
             CACHE_UNIT, tmp_path / "sccache.sock", manager_for(state)
         ),
         state.marker,
-        counts=lambda: snapshot[0],
-        fault_kind=lambda: kind_cell[0],
-        zero_visible_roots=lambda: roots_cell[0] == 0,
+        inputs=cache_recovery.RecoveryInputs(
+            counts=lambda: snapshot[0],
+            fault_kind=lambda: kind_cell[0],
+            zero_visible_roots=lambda: roots_cell[0] == 0,
+        ),
         roots_are_visible=lambda: (
             (roots_cell[0] or 0) > 0 and kind_cell[0] == "live_work"
         ),
