@@ -331,6 +331,11 @@ requests agree one to one:
   withholds evidence for all requests whose windows span the gap.
 - **Unavailable log or identity.** A relocated runtime directory or missing
   request arguments yield missing evidence at exit, without a counter window.
+  These requests remain possible writers. Unknown crate names or output
+  directories match any candidate for that field.
+- **Retention.** Keep ended peers while any live request can still use their
+  events. When the request limit forces earlier eviction, withhold labels for
+  windows that could include an evicted writer's event.
 - **Exit.** As for sccache, a failed exit is `failed` and an unknown exit is
   `exit_unknown` before the log is consulted. The sccache argv classes do not
   apply, because kache caches `bin` and incremental requests.

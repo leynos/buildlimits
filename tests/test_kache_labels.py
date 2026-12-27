@@ -277,3 +277,42 @@ def test_damaged_log_withholds_every_overlapping_request(tmp_path: Path) -> None
         assert world.end(group) == "kache_evidence_missing", "incomplete log"
     world.now += 5.0
     assert world.run_alone("c", "/c", "local_hit") == "hit", "clean window"
+
+
+@pytest.mark.parametrize("bound", ["age", "count"])
+def test_a_long_request_cannot_inherit_a_short_peers_hit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound: str
+) -> None:
+    """An evicted owner must not leave a usable anonymous hit behind."""
+    if bound == "count":
+        monkeypatch.setattr("buildlimits.kache_labels.MAX_REMEMBERED", 2)
+    world = _World(tmp_path)
+    world.admit("short", "/a")
+    world.admit("long", "/b")
+    world.write("local_hit")
+    assert world.end("short") == "kache_ambiguous", "two possible owners"
+    world.now += 40
+    world.admit("unrelated", "/c", name="other")
+    world.end("unrelated")
+    assert world.end("long") in {"kache_ambiguous", "kache_evidence_missing"}, (
+        "the short peer could have written the hit"
+    )
+
+
+@pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
+@pytest.mark.parametrize("has_runtime", [True, False])
+def test_an_unjoinable_peer_can_still_write_the_observed_log(
+    tmp_path: Path, order: tuple[str, str], *, has_runtime: bool
+) -> None:
+    """An explicit runtime or unknown crate cannot rule out a rival writer."""
+    world = _World(tmp_path)
+    request = _entry("a", "/a", "fixture", "/work").request
+    argv = request.argv if has_runtime else ("rustc", "@args")
+    env = {"KACHE_RUNTIME_DIR": str(tmp_path)} if has_runtime else {}
+    world.labels.compose_and_reserve(argv, env, "a", request.cwd)
+    world.admit("b", "/b")
+    world.write("local_hit")
+    assert {group: world.end(group) for group in order} == {
+        "a": "kache_evidence_missing",
+        "b": "kache_ambiguous",
+    }, "neither request owns the hit uniquely"

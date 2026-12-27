@@ -57,9 +57,9 @@ class AdmittedRequest:
     group_id : str
         The admission group, which is the request's identity here.
     crate_name : str
-        The ``--crate-name`` of the request.
+        The ``--crate-name`` of the request, or empty for an unknown rival.
     out_dir : str
-        The absolute ``--out-dir`` of the request.
+        The absolute ``--out-dir`` of the request, or empty if unknown.
     started : float
         When the supervisor composed the request, in seconds since the epoch.
     ended : float | None
@@ -151,9 +151,11 @@ def _is_ours(request: AdmittedRequest, event: KacheEvent) -> bool:
     Returns
     -------
     bool
-        ``True`` when any rebuilt file sits in the request's directory.
+        ``True`` for a matching path or a rival with an unknown directory.
     """
-    return any(_directory_of(path) == request.out_dir for path in event.out_paths)
+    return not request.out_dir or any(
+        _directory_of(path) == request.out_dir for path in event.out_paths
+    )
 
 
 def _verdict_of(event: KacheEvent, *, is_directory_match: bool) -> Verdict:
@@ -187,7 +189,8 @@ def _rivals(
     return tuple(
         peer
         for peer in peers
-        if peer.crate_name == request.crate_name and _overlaps(request, peer, slack)
+        if peer.crate_name in {"", request.crate_name}
+        and _overlaps(request, peer, slack)
     )
 
 
