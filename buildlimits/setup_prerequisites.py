@@ -1,8 +1,8 @@
 """Explain unmet standalone setup prerequisites from sampled host evidence.
 
-setup_manager owns bus and kernel observations. setup_install passes a
-HostProbe and the selected options here to obtain an actionable refusal.
-These decisions do not query or change the manager.
+setup_host.validate_prerequisites passes the selected options and the deferred
+HostProbe from setup_manager to host_problem. Manager activation and kernel
+limit readings belong to setup_activation and setup_limits respectively.
 """
 
 import typing as typ
