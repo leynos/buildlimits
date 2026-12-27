@@ -8,7 +8,7 @@ The real user manager remains untouched by these example tests.
 import shlex
 import typing as typ
 
-from test_setup_cli import _expect_setup, _inject_host
+from test_setup_cli import _expect_setup
 from test_users_guide_examples import GUIDE, _marked_example
 
 from buildlimits import config
@@ -42,7 +42,6 @@ def test_standalone_migration(
     )
     root = tmp_path / "config"
     monkeypatch.setenv("XDG_CONFIG_HOME", str(root))
-    _inject_host(monkeypatch, root)
     _expect_setup(*render[1:])
     output = capsys.readouterr().out
     assert not root.exists(), "review the preview before writing any file"

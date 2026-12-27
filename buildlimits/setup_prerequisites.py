@@ -20,9 +20,9 @@ def host_problem(options: argparse.Namespace, probe: HostProbe) -> str | None:
     -------
     str | None
     """
-    if not probe.has_controllers:
+    if not probe.has_controllers():
         return "Enable cgroup v2 before installing Buildlimits"
-    if not probe.has_manager_socket:
+    if not probe.has_manager_socket():
         return "Start the systemd user manager and check XDG_RUNTIME_DIR"
     return _backend_problem(options, probe)
 

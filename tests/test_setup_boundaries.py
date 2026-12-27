@@ -27,12 +27,12 @@ def test_probe_uses_runtime_manager_socket(tmp_path: Path) -> None:
         probe = setup_cli.host_probe(
             {"XDG_RUNTIME_DIR": str(tmp_path)}, controllers=controllers
         )
-        assert probe.has_manager_socket, "observe the selected private socket"
-        assert probe.has_controllers, "observe the supplied cgroup path"
+        assert probe.has_manager_socket(), "observe the selected private socket"
+        assert probe.has_controllers(), "observe the supplied cgroup path"
     private.unlink()
     assert not setup_cli.host_probe(
         {"XDG_RUNTIME_DIR": str(tmp_path)}, controllers=controllers
-    ).has_manager_socket, "an absent manager is unavailable"
+    ).has_manager_socket(), "an absent manager is unavailable"
 
 
 @pytest.mark.parametrize("mode", [stat.S_IFREG, stat.S_IFCHR])
@@ -66,7 +66,9 @@ def test_probe_distinguishes_permission_failure(tmp_path: Path) -> None:
     denied = mock.Mock(side_effect=PermissionError("permission denied"))
 
     with pytest.raises(setup_contract.SetupError, match=r"Cannot inspect.*permission"):
-        setup_cli.host_probe({"XDG_RUNTIME_DIR": str(tmp_path)}, observe=denied)
+        setup_cli.host_probe(
+            {"XDG_RUNTIME_DIR": str(tmp_path)}, observe=denied
+        ).has_controllers()
 
 
 @pytest.mark.parametrize("fault", ["missing", "duplicate", "not-executable"])
@@ -110,3 +112,12 @@ def test_missing_distribution_has_actionable_diagnostic(
         == 2
     ), "refuse missing metadata"
     assert "distribution metadata" in capsys.readouterr().err, "explain reinstallation"
+
+
+def test_host_observations_are_all_deferred(tmp_path: Path) -> None:
+    """Constructing a resource probe never reads any filesystem resource."""
+    observe = mock.Mock(return_value=stat.S_IFREG)
+    probe = setup_cli.host_probe({"XDG_RUNTIME_DIR": str(tmp_path)}, observe=observe)
+    observe.assert_not_called()
+    assert probe.has_controllers(), "sample controllers only when requested"
+    assert observe.call_count == 1, "perform one explicit observation"

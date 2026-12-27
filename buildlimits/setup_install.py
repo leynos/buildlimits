@@ -1,43 +1,14 @@
-"""Validate host ownership and publish complete standalone setup files.
+"""Publish complete standalone setup files without replacing destinations.
 
-setup_cli supplies resolved options, HostProbe observations and rendered files.
+setup_cli supplies destinations and rendered files after host validation.
 Every conflict is checked before exclusive no-replacement publication. Setup
 never activates units or changes Cargo configuration.
 """
 
-import resource
 import tempfile
-import typing as typ
 from pathlib import Path
 
-from buildlimits.setup_conflicts import check_units
-from buildlimits.setup_contract import ARCHIVE_UNIT, CACHE_UNIT, MIN_NOFILE, SetupError
-from buildlimits.setup_prerequisites import host_problem
-
-if typ.TYPE_CHECKING:
-    import argparse
-
-    from buildlimits.setup_manager import HostProbe
-
-
-def check_host(
-    options: argparse.Namespace, units: Path, probe: HostProbe, assets: Path
-) -> None:
-    """Check prerequisites before writing, including e.g. Guildmaster access.
-
-    Raises
-    ------
-    SetupError
-        If a required host resource is unavailable.
-    """
-    problem = host_problem(options, probe)
-    if problem:
-        raise SetupError(problem)
-    hard, paths = probe.activate_and_read_limits()
-    if hard != resource.RLIM_INFINITY and hard < MIN_NOFILE:
-        message = f"Raise the user manager hard LimitNOFILE to {MIN_NOFILE}"
-        raise SetupError(message)
-    check_units(paths, units, assets)
+from buildlimits.setup_contract import ARCHIVE_UNIT, CACHE_UNIT, SetupError
 
 
 def install(units: Path, files: dict[Path, str]) -> None:

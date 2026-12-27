@@ -3133,43 +3133,65 @@ effects outside it so a failed observation cannot skip a grant return.
 ## Standalone provisioning contract
 
 [ADR 026](adrs/adr-0026-standalone-provisioning.md) assigns unit ownership to
-the distribution. The setup adapter owns option checks, path resolution,
-template substitution, and exclusive file publication. The setup-only
-`setup_cli.system_inputs` selects production readers at the command boundary.
-The local `Inputs` value carries the environment, home, executable lookup,
-distribution reader, host probe and selected asset directory. `compose_plan`
-returns a `Plan` without publishing files, and `main` presents or applies it to
-the selected output stream. These values belong only to standalone setup.
-`setup_options` validates operator choices, `setup_render` produces file
-contents, and `setup_install` validates destinations before exclusive
-publication. `setup_contract` owns the shared error and packaged asset names.
-`setup_conflicts.check_units` checks existing unit ownership, while
-`setup_prerequisites` interprets sampled host facts.
-`setup_install._requires_publication` may raise on conflicts, even when a
-destination already exists. The `setup_scripts` adapter uses the installed
-distribution record for both preview and installation. This keeps user-site
-units tied to the package's own console scripts even when a global interpreter
-launches setup. The supervisor unit requires the configured file on every start
-to prevent an unintended switch from shared to local capacity. The setup-only
-`setup_manager` adapter uses the existing user bus runner for the manager's PID
-and unit search path. Its `HostProbe` groups setup-only cgroup, manager, device
-and socket checks. Its composition supplies the bus runner, process-limit
-reader and retry delay explicitly to `setup_limits.manager_limits`. The CLI
-resolves the configuration root and optional cache binary before formatting
-TOML. These probes are independent of supervisor health checks. Setup queries
-the manager's unit path before asking the broker for its owner PID. After a
-restart the broker may still be registering the manager. Setup retries failed
-bus commands twice, repeating both queries together. Malformed replies and
-exhausted retries block installation. It reads the manager's hard limit with
-`prlimit` and rejects competing fragments and drop-ins before publication. The
-archive timer names its configuration explicitly so that maintenance requires a
-readable policy even during a migration. Keep the timer service in the host
-user namespace. In a user service, `PrivateTmp=yes` can remap the root owner of
-`/home` to an unmapped ID, so archive path validation correctly refuses the
-resulting ownership. Setup shares no service lifecycle state with the
-supervisor. Keep optional backends out of the default path. The slice names
-express the parent relationship through systemd's dash hierarchy. The
-180-second start bound allows 60 seconds beyond the configured 120-second
+the distribution. All `setup_*` modules live directly under `buildlimits/` as
+standalone command adapters. They share no supervisor lifecycle state.
+
+`setup_cli.system_inputs` selects production dependencies. `Inputs` carries the
+environment, home, executable lookup, distribution reader, resource probe,
+asset directory and a separate `activate` command. `compose_plan` returns a
+`Plan` without publishing files. `main` prints a preview or explicitly runs
+prerequisite validation, activation, manager validation and publication, in
+that order. It sends output to the supplied stream. Preview never invokes
+resource observations or the activation dependency.
+
+`setup_options` validates operator choices. `setup_render` produces file
+contents from the supplied assets. `setup_contract` owns the shared error,
+asset directory and optional unit names. `setup_host.validate_prerequisites`
+queries resource availability, and `setup_host.validate_manager` checks an
+already sampled descriptor ceiling and unit path. Neither activates a manager.
+`setup_install` owns publication, with `_requires_publication` validating a
+destination before deciding whether it needs a write. It refuses conflicts
+before writing and exclusively links complete files into place.
+
+`setup_conflicts.check_units` checks fragments and inherited drop-ins.
+`setup_prerequisites` converts missing observations into actionable messages.
+`setup_manager.HostProbe` holds only read-only callables. Controller, manager
+socket, device and backend-socket observations are all deferred until invoked
+during explicit preflight. Constructing a probe reads no filesystem resource.
+The resource observations are independent of supervisor health checks.
+
+`buildlimits/setup_activation.py` owns cold-registration retry policy.
+`activate_and_read_limits` combines the explicit activation command with a
+kernel read. `activate_and_identify` runs
+`bus_properties.activate_and_identify_manager` once, then retries transport
+failures after the injected delays `(0.1, 0.3)`. The default therefore allows
+three complete attempts. Exhaustion names that count in the final diagnostic.
+`BusCallError(BusQueryError)` denotes a command failure before a typed reply
+and is the only retry signal. Malformed evidence raises `BusQueryError` without
+sleeping or retrying. Each activation attempt queries the manager's unit paths
+before asking the broker for its owner PID, preserving cold-bus registration.
+The activating bus function replaces the earlier `manager_identity` query name.
+
+`buildlimits/setup_limits.py` owns the separate kernel query.
+`manager_limits(pid, roots, prlimit)` reads the process's `RLIMIT_NOFILE` hard
+limit and preserves unit path order. It accepts no bus runner, delay or retry
+policy, and performs no bus calls.
+
+`setup_scripts.installed_scripts` resolves commands from the injected installed
+distribution record. It validates status, rustc and rustdoc as well as the
+selected supervisor and optional archive executable. Only supervisor and
+archive paths are rendered into units. This keeps user-site units tied to the
+installation that supplied the command. The supervisor unit requires its
+configuration on every start to prevent an unintended backend switch.
+`outcome_retention.STANDALONE_MAX_BYTES = 1024**3` owns the standalone history
+budget. The archive timer names its configuration explicitly so that
+maintenance requires a readable policy even during a migration. Keep the timer
+service in the host user namespace. In a user service, `PrivateTmp=yes` can
+remap the root owner of `/home` to an unmapped ID, so archive path validation
+correctly refuses the resulting ownership. Setup shares no service lifecycle
+state with the supervisor. Keep optional backends out of the default path. The
+slice names express the parent relationship through systemd's dash hierarchy.
+The 180-second start bound allows 60 seconds beyond the configured 120-second
 drain. Preserve the unlimited graceful stop, notification and mixed kill mode.
 Managed cache ordering and the negative recovery-marker condition must survive
 a supervisor restart.

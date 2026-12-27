@@ -1,11 +1,9 @@
-"""Read-only bus and kernel preflight for standalone setup.
+"""Construct deferred read-only resource observations for standalone setup.
 
-setup_cli composes the readers passed to host_probe. Its HostProbe retains
-resource observations and an explicit apply-only activation command.
-setup_activation owns cold-registration retries and setup_limits reads kernel
-descriptor ceilings. Local probes establish resource kinds.
-setup_conflicts and setup_prerequisites interpret the
-resulting evidence separately. SetupError preserves actionable failures.
+Every HostProbe observation runs when its named callable is invoked during
+preflight. Constructing the probe performs no resource reads. Activation is a
+separate apply dependency owned by setup_activation and composed by setup_cli.
+Filesystem conflicts and prerequisite messages have separate modules.
 """
 
 import dataclasses as dc
@@ -15,23 +13,19 @@ import typing as typ
 from functools import partial
 
 from buildlimits.config import runtime_dir
-from buildlimits.setup_activation import activate_and_read_limits
 from buildlimits.setup_contract import SetupError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
-    from buildlimits.systemd import Runner
-
 
 @dc.dataclass(frozen=True, slots=True)
 class HostProbe:
-    """Standalone prerequisites sampled before publishing any files."""
+    """Deferred read-only resource observations used by explicit preflight."""
 
-    has_controllers: bool
-    has_manager_socket: bool
-    activate_and_read_limits: cabc.Callable[[], tuple[int, list[Path]]]
+    has_controllers: cabc.Callable[[], bool]
+    has_manager_socket: cabc.Callable[[], bool]
     device_ready: cabc.Callable[[Path], bool]
     is_socket: cabc.Callable[[Path], bool]
 
@@ -42,16 +36,15 @@ class ProbeInputs(typ.TypedDict, total=False):
     controllers: Path
     observe: cabc.Callable[[Path], int]
     access: cabc.Callable[[Path, int], bool]
-    runner: Runner
-    prlimit: cabc.Callable[[int, int], tuple[int, int]]
-    sleep: cabc.Callable[[float], None]
-    retry_delays: cabc.Sequence[float]
 
 
 def host_probe(
     env: cabc.Mapping[str, str], **inputs: typ.Unpack[ProbeInputs]
 ) -> HostProbe:
-    """Select the local probes, e.g. the caller's user manager socket.
+    """Construct deferred resource readers without sampling them.
+
+    Controller, manager-socket, device and backend-socket observations all
+    follow the same deferred timing. Apply preflight invokes them explicitly.
 
     Returns
     -------
@@ -63,15 +56,8 @@ def host_probe(
     access = inputs["access"]
     private = runtime_dir(env).parent / "systemd/private"
     return HostProbe(
-        has_controllers=_kind(controllers, stat.S_ISREG, observe),
-        has_manager_socket=_kind(private, stat.S_ISSOCK, observe),
-        activate_and_read_limits=partial(
-            activate_and_read_limits,
-            runner=inputs["runner"],
-            prlimit=inputs["prlimit"],
-            sleep=inputs["sleep"],
-            retry_delays=inputs["retry_delays"],
-        ),
+        has_controllers=partial(_kind, controllers, stat.S_ISREG, observe),
+        has_manager_socket=partial(_kind, private, stat.S_ISSOCK, observe),
         device_ready=partial(_device_ready, observe=observe, access=access),
         is_socket=partial(_kind, kind=stat.S_ISSOCK, observe=observe),
     )
