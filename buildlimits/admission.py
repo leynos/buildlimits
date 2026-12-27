@@ -13,6 +13,7 @@ import collections
 import collections.abc as cabc
 import dataclasses as dc
 
+from buildlimits.admission_cancellation import cancel_many
 from buildlimits.admission_selection import Priority
 from buildlimits.admission_state import Counts, Gauges, Group, GroupState
 from buildlimits.effects import (
@@ -218,17 +219,7 @@ class Admission(Gauges):
             termination for a running group, which keeps its token until
             it drains.
         """
-        if request_id in self.queue:
-            self.queue.remove(request_id)
-            del self.cacheable[request_id]
-            self.priority.forget(request_id)
-            return self._positions()
-        for group in self.groups.values():
-            if group.request_id == request_id and not group.cancelled:
-                group.cancelled = True
-                if group.state is GroupState.RUNNING:
-                    return [Terminate(group.group_id)]
-        return []
+        return cancel_many(self, {request_id})
 
     def leader_exited(self, group_id: GroupId, exit_: Exit) -> list[Effect]:
         """Record that a group's leading process ended.

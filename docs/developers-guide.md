@@ -3042,3 +3042,11 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
+
+Requester failure cleanup uses `supervisor_requests.cancel_failed` only at the
+supervisor ownership boundary. `admission_cancellation.cancel_many` is a pure
+helper shared by that batch and the existing scalar `Admission.cancel` method.
+It removes known failed waiters together and publishes their surviving
+positions once per batch. These helpers introduce no independent request or
+group state. Keep ordinary disconnects on the scalar API and use batching for
+cohorts of already failed replies before processing another compiler-pool event.
