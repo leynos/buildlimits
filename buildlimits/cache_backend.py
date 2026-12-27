@@ -256,9 +256,8 @@ class DetachedCacheBackend(CacheBackend, typ.Protocol):
         Raises
         ------
         CacheError
-            If the unit, its control group or its processes cannot be read. A
-            caller must then retain every token: an unknown load is not a zero
-            load.
+            If the backend's work or service state cannot be read. Callers
+            must retain every token until they can establish the load.
         """
         ...
 
