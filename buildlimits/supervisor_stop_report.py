@@ -13,9 +13,10 @@ import typing as typ
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 from buildlimits.replies import Queued
-from buildlimits.stop_watch import StopBounds, StopStage, StopWatch, waiting_line
+from buildlimits.stop_watch import StopBounds, StopStage, StopWatch
 
 if typ.TYPE_CHECKING:
+    from buildlimits.admission_state import Counts
     from buildlimits.config import SupervisorConfig
     from buildlimits.supervisor import Supervisor
 
@@ -41,22 +42,40 @@ def begin(supervisor: Supervisor) -> None:
         notify_waiters(supervisor, stage)
 
 
-def report_due(supervisor: Supervisor, now: float) -> None:
+def emit_due_report(supervisor: Supervisor, now: float) -> None:
     """Write the stop report when the schedule says one is due.
 
     The line names counts only, never a request or group identifier.
     """
     watch = supervisor.stop_watch
-    stage = watch.report_due(now)
+    stage = watch.claim_due_stage(now)
     if stage is None:
         return
-    seconds = typ.cast("float", watch.elapsed(now))
+    seconds = watch.elapsed(now)
+    if seconds is None:
+        return
     line = waiting_line(stage, seconds, supervisor.admission.counts())
     # Losing a diagnostic destination must never change ownership or admission.
     with contextlib.suppress(OSError):
         log(line, priority=_PRIORITY[stage])
     supervisor._metric("stop_progress", stop_stage=stage.value, stop_seconds=seconds)
     notify_waiters(supervisor, stage)
+
+
+def waiting_line(stage: StopStage, seconds: float, counts: Counts) -> str:
+    """Word what a long stop is waiting for, using counts only.
+
+    Returns
+    -------
+    str
+        One line without request or group identifiers.
+    """
+    label = "stop blocked" if stage is StopStage.BLOCKED else "stop slow"
+    return (
+        f"{label}: waiting {seconds:.0f}s for {counts.running} running, "
+        f"{counts.draining} draining and {counts.server_drain} server-drain "
+        f"group(s) holding {counts.held} token(s); see build-limits-status"
+    )
 
 
 def notify_waiters(supervisor: Supervisor, stage: StopStage) -> None:

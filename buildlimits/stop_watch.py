@@ -7,12 +7,8 @@ reads the counts and writes the line.
 
 import dataclasses as dc
 import enum
-import typing as typ
 
 from buildlimits import stop_bounds
-
-if typ.TYPE_CHECKING:
-    from buildlimits.admission_state import Counts
 
 
 class StopStage(enum.Enum):
@@ -119,8 +115,8 @@ class StopWatch:
         elapsed = self.elapsed(now)
         return None if elapsed is None else self.bounds.stage_at(elapsed)
 
-    def report_due(self, now: float) -> StopStage | None:
-        """Take the report due at ``now``, scheduling the next one.
+    def claim_due_stage(self, now: float) -> StopStage | None:
+        """Claim the report due at ``now`` and schedule the next report.
 
         Returns
         -------
@@ -135,19 +131,3 @@ class StopWatch:
         self._reported_stage = stage
         self._next_report_at = now + self.bounds.interval
         return stage
-
-
-def waiting_line(stage: StopStage, seconds: float, counts: Counts) -> str:
-    """Word what a long stop is waiting for, using counts only.
-
-    Returns
-    -------
-    str
-        One line without request or group identifiers.
-    """
-    label = "stop blocked" if stage is StopStage.BLOCKED else "stop slow"
-    return (
-        f"{label}: waiting {seconds:.0f}s for {counts.running} running, "
-        f"{counts.draining} draining and {counts.server_drain} server-drain "
-        f"group(s) holding {counts.held} token(s); see build-limits-status"
-    )

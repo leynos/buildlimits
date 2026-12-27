@@ -791,14 +791,15 @@ the failed placement can emit `Shutdown`: `SIGINT` refuses queued requests as
 `stop_watch` holds the pure schedule: `StopBounds.from_drain_timeout()` derives
 the slow bound (one drain timeout), the blocked bound (five) and the report
 interval (`min(60, drain / 2)`) from the one configured drain timeout, and
-`StopWatch` keeps the start and the next report time. `stop_bounds` names the
-numbers that tie the stop to start-up and the adapters, and
-`tests/test_stop_bounds_contract.py` pins them. `supervisor_stop_report` is the
-shell: `graceful_stop()` and `stop()` call `begin()`, and each
-`Supervisor._tick()` calls `report_due()`, which writes the counts-only line at
-warning or error priority and emits `stop_progress`. The status document reads
-the stage with `stop_watch.stage()` and reports `none` outside a stop. Nothing
-here terminates a group or sets an exit status
+`StopWatch` keeps the start and the next report time. `stop_bounds` supplies
+the blocked-stage factor and maximum repeat interval.
+`tests/test_stop_bounds_contract.py` checks the schedule against the configured
+drain timeout and adapter patience. `supervisor_stop_report` is the shell:
+`graceful_stop()` and `stop()` call `begin()`, and each `Supervisor._tick()`
+calls `emit_due_report()`, which writes the counts-only line at warning or
+error priority and emits `stop_progress`. The status document reads the stage
+with `stop_watch.stage()` and reports `none` outside a stop. Nothing here
+terminates a group or sets an exit status
 ([ADR 018](adrs/adr-0018-bounded-supervisor-stop-reporting.md)).
 
 ## 7. Launching a compiler
