@@ -17,9 +17,9 @@
   to `Admission.token_arrived`. At grant delivery, the shell
   (`supervisor_polling.deliver`) samples `ServerWatch.cache_allowed` and passes
   a `CachePermission` value to the core. A failed sample closes admission and
-  returns the unassigned grant. The permission applies to both pool backends.
-  Prediction still cannot override a hold or make an ineligible request
-  cacheable.
+  returns the unassigned grant. The permission applies to both pool backends
+  under [ADR 021](../adrs/adr-0021-token-pools.md). Prediction still cannot
+  override a hold or make an ineligible request cacheable.
 - **Baseline:** `main` at `32e2105`, with sccache 0.14.0 on the host. RFC
   0001, the FizzBee model of admission and recovery, has since been accepted
   and is on `main`[^1].
