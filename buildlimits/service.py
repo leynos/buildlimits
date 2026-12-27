@@ -54,9 +54,18 @@ def main(argv: cabc.Sequence[str] | None = None) -> int:
         default=Path.home() / ".config" / "buildlimits" / "supervisor.toml",
         help="the supervisor configuration file",
     )
+    parser.add_argument(
+        "--require-config",
+        action="store_true",
+        help="refuse startup if the selected configuration is missing",
+    )
     options = parser.parse_args(argv)
     try:
-        settings = config.load(options.config, header_floor=header_floor_bytes())
+        settings = config.load(
+            options.config,
+            header_floor=header_floor_bytes(),
+            required=options.require_config,
+        )
         if settings.pool_backend == "local" and not options.config.exists():
             log(
                 "no pool configuration: local capacity is per supervisor; "

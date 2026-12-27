@@ -89,7 +89,10 @@ so a user manager can retain its reachable hard limit. A fixed lower hard limit
 would prevent the supervisor from restoring a high-limit caller's descriptor
 settings. Ask the host administrator about `loginctl enable-linger USER` if
 builds need the manager to outlive login sessions. The default preview uses
-direct execution, two local slots, and inherited out-of-memory ranking.
+direct execution, two local slots, and inherited out-of-memory ranking. Both
+preview and installation check the console scripts recorded by the installed
+Buildlimits distribution. For a user-site installation, keep the user scripts
+directory on `PATH`. Reinstall if the recorded files are missing.
 
 <!-- tested-example: buildlimits-local-activate -->
 ```bash
@@ -212,9 +215,11 @@ guarantee that another supervisor has left a slot free.
 ### Supervisor settings
 
 The supervisor reads `~/.config/buildlimits/supervisor.toml`, or the file named
-by `build-limits-supervisor --config PATH`. Every key is optional; a missing
-file yields the defaults. Unknown keys and wrongly typed values stop start-up
-with exit status 2, and nothing is half-applied.
+by `build-limits-supervisor --config PATH`. Every key is optional. The
+generated service passes `--require-config` so losing its file stops startup
+with status 2. Restore the selected policy before restarting. Without this flag
+a missing file yields the defaults. Unknown keys and wrongly typed values stop
+start-up with exit status 2, and nothing is half-applied.
 
 | Key                                     | Default                                        | Meaning                                                                                                                                                                                                                                                                                               |
 | --------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
