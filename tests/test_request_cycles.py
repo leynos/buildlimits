@@ -33,7 +33,7 @@ def _cycle(supervisor: Supervisor, mode: str, *, leased: bool = False) -> None:
         supervisor._apply(
             supervisor.admission.submit(entry.request_id, cacheable=False)
         )
-        if mode in {"spawn", "custody"}:
+        if mode in {"spawn", "custody", "release"}:
             supervisor._apply(supervisor.admission.token_arrived(b"+"))
         else:
             client.close()
@@ -112,8 +112,17 @@ def _strict_failures(_report: int, path: Path) -> object:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(groups, "log", broken_stream().write)
             patch.setattr(groups.Groups, "_place_in_scope", lambda *_: None)
-            for mode in ("cancel", "reply", "custody", "custody"):
+            for mode in ("cancel", "reply", "custody"):
                 _cycle(supervisor, mode, leased=True)
+            with pytest.MonkeyPatch.context() as release_patch:
+
+                def fail_release(_child: launch.HeldChild) -> None:
+                    """Leave the scoped child held when the barrier write fails."""
+                    raise OSError(errno.EPIPE, "injected barrier failure")
+
+                release_patch.setattr(launch.HeldChild, "release", fail_release)
+                _cycle(supervisor, "release")
+            _cycle(supervisor, "custody", leased=True)
         assert not supervisor.groups.running, "no child was released"
         assert not supervisor.requests.retained, "control rights are released"
         return len(pool.returned)
@@ -122,7 +131,9 @@ def _strict_failures(_report: int, path: Path) -> object:
         supervisor.selector.close()
 
 
-def test_custody_refusal_survives_diagnostic_loss(tmp_path: Path) -> None:
-    """Cancellation returns no grant and each refused placement returns one."""
+def test_refusal_and_release_failures_survive_diagnostic_loss(
+    tmp_path: Path,
+) -> None:
+    """Custody and release faults return grants despite an unwritable journal."""
     returned = isolated(lambda report: _strict_failures(report, tmp_path))
-    assert returned == 2, "the second refusal can still use the recovered capacity"
+    assert returned == 3, "later requests can use recovered capacity"

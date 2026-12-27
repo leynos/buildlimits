@@ -246,11 +246,12 @@ class Groups:
             self.running.pop(running.group_id, None)
             self.labels.discard(running.group_id)
             detail = f"; {running.exec_error}" if running.exec_error else ""
-            log(
-                f"group {running.group_id}: launch release failed: "
-                f"{type(error).__name__}{detail}",
-                priority=Priority.ERR,
-            )
+            with contextlib.suppress(OSError):
+                log(
+                    f"group {running.group_id}: launch release failed: "
+                    f"{type(error).__name__}{detail}",
+                    priority=Priority.ERR,
+                )
             return False
         return True
 

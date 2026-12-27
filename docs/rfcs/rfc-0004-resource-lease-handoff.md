@@ -128,19 +128,26 @@ verification of adapter support. An old adapter could forward unknown
 inheritable descriptors. Disable new strict launches and drain all custody
 before rollback.
 
-The private user-manager test in `tests/test_lease_custody_systemd.py` uses the
-[companion launcher at revision 43b017f](https://github.com/leynos/rust-cleanup/tree/43b017f58cb55fb1819d07169b6da3b1137653d5)
-and real lock probes. It checks ordinary completion, adapter death, supervisor
-death and a shared-cache cancellation alongside a strictly contained writer.
-The last case checks that a detached token returns while the strict writer
-remains protected. Matched cleaner trials with Buildlimits revision `5072e268`
-also checked nested outputs, queued protection, restart refusal and fresh
-invocation. After custodian and supervisor loss, the kernel locks were gone
-while the writer survived. The persistent fence prevented reclamation until
-verified manual recovery. Repeat these trials whenever either pin changes.
+The private user-manager test in `tests/test_lease_custody_systemd.py` accepts
+an explicitly selected companion launcher and uses real lock probes. The
+matched run used
+[Buildlimits `ec224722`](https://github.com/leynos/buildlimits/tree/ec2247223fecd22fcea28db42b1f0a846f2cc941)
+and
+[rust-cleanup `c5187560`](https://github.com/leynos/rust-cleanup/tree/c51875605b08c1e190843f6a298616415caaa92f).
+It checked ordinary completion, adapter death, supervisor death and a
+shared-cache cancellation alongside a strictly contained writer. The last case
+checks that a detached token returns while the strict writer remains protected.
+The matched cleaner trials also checked nested outputs, queued protection,
+restart refusal and fresh invocation. After custodian and supervisor loss, the
+kernel locks were gone while the writer survived. The persistent fence
+prevented reclamation until verified manual recovery. The test selects its
+launcher through `BUILD_LIMITS_LEASE_LAUNCHER`; it does not enforce that
+revision pin itself. Repeat these trials whenever either pin changes.
 
-The admission model does not cover custody, fence durability or launch failure.
-The behavioural check in `tests/test_request_cycles.py` rejects a custody
-channel after placement while the journal is unavailable. It checks that each
-refused launch returns one token, releases its descriptors and leaves the next
-admission possible. Review this evidence alongside the model before release.
+The admission model does not cover custody or fence durability. The request
+cycle in `tests/test_request_cycles.py` checks both custody refusal and a
+barrier-release failure while the error journal is unavailable. Each refused
+launch returns one token, releases its descriptors and leaves a later admission
+possible. The generated checks in `tests/test_lease_offer_properties.py` cover
+valid descriptor order, the sixteen-lock limit and canonical decimal spelling.
+Review this behavioural evidence alongside the model before release.
