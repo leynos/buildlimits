@@ -33,7 +33,7 @@ def check_host(
     problem = host_problem(options, probe)
     if problem:
         raise SetupError(problem)
-    hard, paths = probe.limits()
+    hard, paths = probe.activate_and_read_limits()
     if hard != resource.RLIM_INFINITY and hard < MIN_NOFILE:
         message = f"Raise the user manager hard LimitNOFILE to {MIN_NOFILE}"
         raise SetupError(message)
@@ -49,7 +49,7 @@ def install(units: Path, files: dict[Path, str]) -> None:
     missing = {
         path: content
         for path, content in files.items()
-        if _validate_destination(path, content)
+        if _requires_publication(path, content)
     }
     for path, content in missing.items():
         _publish_file(path, content)
@@ -79,7 +79,7 @@ def _check_optional_units(units: Path, files: dict[Path, str]) -> None:
             raise SetupError(message)
 
 
-def _validate_destination(path: Path, content: str) -> bool:
+def _requires_publication(path: Path, content: str) -> bool:
     """Validate one destination, for example accepting an identical file.
 
     Returns

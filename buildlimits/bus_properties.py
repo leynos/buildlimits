@@ -1,8 +1,8 @@
 """User-bus queries for user-manager properties and manager identity.
 
 The systemd adapter uses service_properties and control_unit for supervisor and
-status operations, falling back from unavailable private transport. setup_manager
-uses manager_identity to obtain the owner's PID and ordered unit search paths.
+status operations, falling back from unavailable private transport. Setup
+preflight uses activate_and_identify_manager for the PID and ordered unit paths.
 BusCallError means command failure before a typed response. BusQueryError also
 covers malformed evidence. Neither becomes an idle server.
 """
@@ -356,8 +356,8 @@ def _single_typed[T](
     return entry
 
 
-def manager_identity(runner: Runner) -> tuple[int, list[str]]:
-    """Read the manager PID and unit search path for standalone setup.
+def activate_and_identify_manager(runner: Runner) -> tuple[int, list[str]]:
+    """Activate and identify the manager for explicit standalone setup.
 
     Querying UnitPath can activate the user manager through the bus broker.
     Standalone setup calls this probe only during explicit apply preflight.

@@ -1,0 +1,133 @@
+# serializer version: 1
+# name: test_rendered_policy_and_unit_contract[external-kache]
+  dict({
+    'buildlimits-supervisor.service': dict({
+      'Service': dict({
+        'ExecStart': list([
+          '"<supervisor-command>" --require-config --config "<supervisor-config>"',
+        ]),
+        'KillMode': list([
+          'mixed',
+        ]),
+        'RestartPreventExitStatus': list([
+          '2',
+        ]),
+        'Type': list([
+          'notify',
+        ]),
+      }),
+      'Unit': dict({
+        'After': list([
+          'buildlimits-compilers.slice',
+        ]),
+      }),
+    }),
+    'supervisor.toml': dict({
+      'cache_mode': 'kache',
+      'compiler_oom_score_adj': 0,
+      'drain_timeout_seconds': 120,
+      'kache_executable': '<cache-command>',
+      'kache_socket': '<kache-socket>',
+      'pool_backend': 'local',
+      'slots': 2,
+    }),
+  })
+# ---
+# name: test_rendered_policy_and_unit_contract[local-direct]
+  dict({
+    'buildlimits-supervisor.service': dict({
+      'Service': dict({
+        'ExecStart': list([
+          '"<supervisor-command>" --require-config --config "<supervisor-config>"',
+        ]),
+        'KillMode': list([
+          'mixed',
+        ]),
+        'RestartPreventExitStatus': list([
+          '2',
+        ]),
+        'Type': list([
+          'notify',
+        ]),
+      }),
+      'Unit': dict({
+        'After': list([
+          'buildlimits-compilers.slice',
+        ]),
+      }),
+    }),
+    'supervisor.toml': dict({
+      'cache_mode': 'direct',
+      'compiler_oom_score_adj': 0,
+      'drain_timeout_seconds': 120,
+      'pool_backend': 'local',
+      'slots': 2,
+    }),
+  })
+# ---
+# name: test_rendered_policy_and_unit_contract[managed-sccache-history]
+  dict({
+    'buildlimits-outcome-archive.service': dict({
+      'Service': dict({
+        'ExecStart': list([
+          '"<archive-command>" run --config "<supervisor-config>"',
+        ]),
+        'Type': list([
+          'oneshot',
+        ]),
+      }),
+      'Unit': dict({
+        'After': list([
+          'buildlimits-supervisor.service',
+        ]),
+      }),
+    }),
+    'buildlimits-sccache.service': dict({
+      'Service': dict({
+        'ExecStart': list([
+          '"<cache-command>"',
+        ]),
+      }),
+      'Unit': dict({
+        'After': list([
+          'buildlimits-supervisor.service',
+        ]),
+        'ConditionPathExists': list([
+          '!%t/buildlimits/cache-recovery',
+        ]),
+      }),
+    }),
+    'buildlimits-supervisor.service': dict({
+      'Service': dict({
+        'ExecStart': list([
+          '"<supervisor-command>" --require-config --config "<supervisor-config>"',
+        ]),
+        'KillMode': list([
+          'mixed',
+        ]),
+        'RestartPreventExitStatus': list([
+          '2',
+        ]),
+        'Type': list([
+          'notify',
+        ]),
+      }),
+      'Unit': dict({
+        'After': list([
+          'buildlimits-compilers.slice',
+        ]),
+      }),
+    }),
+    'supervisor.toml': dict({
+      'cache_mode': 'sccache',
+      'cache_outcomes': 'record',
+      'cache_outcomes_max_age_days': 30,
+      'cache_outcomes_max_bytes': 1073741824,
+      'compiler_oom_score_adj': 0,
+      'drain_timeout_seconds': 120,
+      'pool_backend': 'local',
+      'sccache_executable': '<cache-command>',
+      'slots': 2,
+    }),
+  })
+# ---

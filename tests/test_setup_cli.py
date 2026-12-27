@@ -21,6 +21,7 @@ from buildlimits import (
     outcome_archive_cli,
     outcome_retention,
     service,
+    setup_activation,
     setup_cli,
     setup_manager,
     setup_options,
@@ -45,7 +46,10 @@ def _inject_host(
     probe = setup_manager.HostProbe(
         has_controllers=problem != "cgroup",
         has_manager_socket=problem != "manager",
-        limits=lambda: (1024 if problem == "limit" else 65536, [root / "systemd/user"]),
+        activate_and_read_limits=lambda: (
+            1024 if problem == "limit" else 65536,
+            [root / "systemd/user"],
+        ),
         device_ready=lambda _: problem != "device",
         is_socket=lambda _: problem != "daemon",
     )
@@ -198,7 +202,7 @@ def test_manager_preflight(
     probe = setup_manager.HostProbe(
         has_controllers=True,
         has_manager_socket=True,
-        limits=lambda: setup_manager.manager_limits(
+        activate_and_read_limits=lambda: setup_activation.activate_and_read_limits(
             runner=query, prlimit=limits, sleep=lambda _: None
         ),
         device_ready=lambda _: True,

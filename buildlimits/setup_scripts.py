@@ -46,6 +46,10 @@ def installed_scripts(
 def _command(files: list[metadata.PackagePath], name: str) -> Path:
     """Select one recorded console script, e.g. build-limits-rustc.
 
+    This leaf filesystem adapter validates the actual installed path at use
+    time. Injected records select the installation, while real temporary
+    files test executable permissions without replacing kernel observations.
+
     Returns
     -------
     Path

@@ -1947,6 +1947,12 @@ argument instead of importing the serialization size itself:
 `retention_rules(header_floor)` inserts the header rule when a floor is
 supplied and omits it otherwise, and `config.load` and `config.validate` accept
 the same keyword-only `header_floor`.
+`config.load(path, *, header_floor=None, required=False)` loads defaults for a
+missing non-None path unless `required` is true. A required missing path
+follows the existing read-and-error handling. A `None` path always loads
+defaults. The supervisor maps `--require-config` to this flag.
+`outcome_archive_cli` requires an explicitly selected `--config` for
+maintenance, while its read-only `inspect` command remains exempt.
 
 The composition edge supplies the value. `buildlimits/service.py` and
 `buildlimits/outcome_archive_cli.py` both pass `header_floor_bytes()` from the
@@ -2514,11 +2520,11 @@ different deployment on every run.
 `systemctl --user restart` against an isolated supervisor under a running
 cached build, a waiting build, a live idle cache and a token that only a
 stopped cache can release, and checks that every build finishes with its own
-status. `tests/cached_unit_files.py` renders the fixture units from
-`supervisor_unit_text` and `cache_unit_text`, and
-`tests/test_unit_file_contract.py` pins the directives the restart relies on
-against both the fixture and the user's guide. The unit-file edits a role needs
-for a new behaviour must change the guide, the fixture and that test together.
+status. `tests/cached_unit_files.py` derives `supervisor_unit_text` and
+`cache_unit_text` from packaged templates in `buildlimits/units/` through
+`_adapt_unit`. Directive edits belong in the packaged units, with corresponding
+guide updates. `tests/test_unit_file_contract.py` pins the directives that
+restart relies on against both the adapted fixture and the user's guide.
 `tests/restart_world.py` holds the world these scenarios share (and the `world`
 fixture lives in `conftest.py`).
 `tests/test_restart_during_placement_systemd.py` restarts the supervisor while
@@ -3107,7 +3113,10 @@ The configuration boundary has two stages. `config.from_mapping` applies the
 legacy-file backend default and checks supplied types and conflicting keys.
 `config.validate` checks ranges after construction for every source. Fileless
 `config.load(None)` preserves the local default, so parsing a legacy file never
-silently divides its previously shared budget.
+silently divides its previously shared budget. The `required` keyword on
+`config.load` controls file presence independently of backend selection.
+Explicit supervisor policy and archive maintenance require readable files,
+while default-only loading and archive inspection remain available.
 
 A cache-permission observation failure emits `pool_failure` with the bounded
 `operation=cache_permission`, followed by the unhealthy journal diagnostic. The
@@ -3134,36 +3143,36 @@ the selected output stream. These values belong only to standalone setup.
 `setup_options` validates operator choices, `setup_render` produces file
 contents, and `setup_install` validates destinations before exclusive
 publication. `setup_contract` owns the shared error and packaged asset names.
-`setup_conflicts` checks existing unit ownership, while `setup_prerequisites`
-interprets sampled host facts. `setup_install._validate_destination` may raise
-on conflicts, even when a destination already exists. The `setup_scripts`
-adapter uses the installed distribution record for both preview and
-installation. This keeps user-site units tied to the package's own console
-scripts even when a global interpreter launches setup. The supervisor unit
-requires the configured file on every start to prevent an unintended switch
-from shared to local capacity. The setup-only `setup_manager` adapter uses the
-existing user bus runner for the manager's PID and unit search path. Its
-`HostProbe` groups setup-only cgroup, manager, device and socket checks. Its
-composition supplies the bus runner, process-limit reader and retry delay
-explicitly to `manager_limits`. The CLI resolves the configuration root and
-optional cache binary before formatting TOML. These probes are independent of
-supervisor health checks. Setup queries the manager's unit path before asking
-the broker for its owner PID. After a restart the broker may still be
-registering the manager. Setup retries failed bus commands twice, repeating
-both queries together. Malformed replies and exhausted retries block
-installation. It reads the manager's hard limit with `prlimit` and rejects
-competing fragments and drop-ins before publication. The archive timer names
-its configuration explicitly so that maintenance requires a readable policy
-even during a migration. Keep the timer service in the host user namespace. In
-a user service, `PrivateTmp=yes` can remap the root owner of `/home` to an
-unmapped ID, so archive path validation correctly refuses the resulting
-ownership. Setup shares no service lifecycle state with the supervisor. Keep
-optional backends out of the default path. The slice names express the parent
-relationship through systemd's dash hierarchy. The 180-second start bound
-allows 60 seconds beyond the configured 120-second drain. Preserve the
-unlimited graceful stop, notification and mixed kill mode. Managed cache
-ordering and the negative recovery-marker condition must survive a supervisor
-restart.
+`setup_conflicts.check_units` checks existing unit ownership, while
+`setup_prerequisites` interprets sampled host facts.
+`setup_install._requires_publication` may raise on conflicts, even when a
+destination already exists. The `setup_scripts` adapter uses the installed
+distribution record for both preview and installation. This keeps user-site
+units tied to the package's own console scripts even when a global interpreter
+launches setup. The supervisor unit requires the configured file on every start
+to prevent an unintended switch from shared to local capacity. The setup-only
+`setup_manager` adapter uses the existing user bus runner for the manager's PID
+and unit search path. Its `HostProbe` groups setup-only cgroup, manager, device
+and socket checks. Its composition supplies the bus runner, process-limit
+reader and retry delay explicitly to `setup_limits.manager_limits`. The CLI
+resolves the configuration root and optional cache binary before formatting
+TOML. These probes are independent of supervisor health checks. Setup queries
+the manager's unit path before asking the broker for its owner PID. After a
+restart the broker may still be registering the manager. Setup retries failed
+bus commands twice, repeating both queries together. Malformed replies and
+exhausted retries block installation. It reads the manager's hard limit with
+`prlimit` and rejects competing fragments and drop-ins before publication. The
+archive timer names its configuration explicitly so that maintenance requires a
+readable policy even during a migration. Keep the timer service in the host
+user namespace. In a user service, `PrivateTmp=yes` can remap the root owner of
+`/home` to an unmapped ID, so archive path validation correctly refuses the
+resulting ownership. Setup shares no service lifecycle state with the
+supervisor. Keep optional backends out of the default path. The slice names
+express the parent relationship through systemd's dash hierarchy. The
+180-second start bound allows 60 seconds beyond the configured 120-second
+drain. Preserve the unlimited graceful stop, notification and mixed kill mode.
+Managed cache ordering and the negative recovery-marker condition must survive
+a supervisor restart.
 
 Build an sdist and wheel with `uv build`. Install the wheel into a fresh
 environment, change out of the checkout, and exercise `build-limits-setup`. Run
