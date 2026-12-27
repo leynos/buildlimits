@@ -157,11 +157,13 @@ The compiler must be concrete and named `rustc`:
   all of those. The cost is about 31 ms, paid only when `argv[0]` is a proxy.
 - The adapter times the query and answer validation with a monotonic clock.
   It sends optional whole milliseconds in `BUILD_LIMITS_PROXY_MS`, omitted if
-  necessary to fit the frame. The supervisor strips the note before launch. At
-  placement, `ProxySummary` validates the duration and closed resolution reason
-  for status and the existing `request_admitted` metric. This observation is
-  independent of shim selection and outcome recording. It adds no extra journal
-  record or network exchange. The values are untrusted observations and never
+  necessary to fit the frame. When the supervisor decodes a complete compile
+  declaration, `ProxySummary` validates and counts the duration and closed
+  resolution reason before admission. It emits one bounded `proxy_lookup`
+  metric at that boundary, including for a request later queued, refused or
+  cancelled. The `request_admitted` event does not repeat those proxy fields.
+  This observation is independent of shim selection and outcome recording. It
+  adds no network exchange. The values are untrusted observations and never
   inform admission or cache policy.
 - Anything else (`clippy-driver`, a name other than `rustc`, a resolution
   failure, a shim that cannot be installed) is not wrapped. That request falls

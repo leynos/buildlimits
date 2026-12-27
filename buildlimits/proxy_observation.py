@@ -79,8 +79,8 @@ def _sample(env: cabc.Mapping[str, str]) -> _Sample | None:
     return _Sample(elapsed, reason) if elapsed is not None else None
 
 
-def proxy_fields(env: cabc.Mapping[str, str]) -> dict[str, object]:
-    """Project admission fields without counting the lookup again.
+def _sample_fields(note: _Sample) -> dict[str, object]:
+    """Project one validated lookup into the fixed metric vocabulary.
 
     Returns
     -------
@@ -88,11 +88,10 @@ def proxy_fields(env: cabc.Mapping[str, str]) -> dict[str, object]:
         For example, a 31 ms lookup contributes ``proxy_seconds=0.031``.
     """
     fields: dict[str, object] = {}
-    if note := _sample(env):
-        if note.elapsed is not None:
-            fields["proxy_seconds"] = note.elapsed / 1000
-        if note.reason is not None:
-            fields["resolution_failure"] = note.reason
+    if note.elapsed is not None:
+        fields["proxy_seconds"] = note.elapsed / 1000
+    if note.reason is not None:
+        fields["resolution_failure"] = note.reason
     return fields
 
 
@@ -104,11 +103,18 @@ class ProxyObservations:
         self.summary = ProxySummary()
         self._recent: collections.OrderedDict[str, None] = collections.OrderedDict()
 
-    def receive(self, env: cabc.Mapping[str, str]) -> None:
-        """Count a decoded lookup once, before queueing or refusal."""
+    def receive(self, env: cabc.Mapping[str, str]) -> dict[str, object] | None:
+        """Count and return a decoded lookup once, before queueing or refusal.
+
+        Returns
+        -------
+        dict[str, object] | None
+            Fixed metric fields for the first valid observation, or ``None``
+            when the note is absent, malformed or an in-window retry.
+        """
         note = _sample(env)
         if note is None or self._repeated(env.get(PROXY_ID_VARIABLE, "")):
-            return
+            return None
         summary = self.summary
         if note.elapsed is not None:
             summary.count = min(MAX_COUNTER, summary.count + 1)
@@ -117,6 +123,7 @@ class ProxyObservations:
         if note.reason is not None:
             failures = summary.failures
             failures[note.reason] = min(MAX_COUNTER, failures.get(note.reason, 0) + 1)
+        return _sample_fields(note)
 
     def _repeated(self, identity: str) -> bool:
         """Refresh recent identifiers without retaining arbitrary request data.

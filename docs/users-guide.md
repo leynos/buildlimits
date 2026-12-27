@@ -371,16 +371,16 @@ map counts resolution failures by reason, including `no_compiler`,
 `toolchain_argument` and `proxy_check_failed` even when resolution stopped
 before a query. Missing reasons count as zero.
 
-The `request_admitted` metric carries optional `proxy_seconds` and
-`resolution_failure` fields. Older adapters may report only the reason.
-Malformed measurements are ignored. Queued, refused and cancelled requests
-contribute to status even when they never produce an admission metric. The
-supervisor remembers the 4,096 most recently seen observation identifiers so
-admission retries count once within that window. Older adapters without an
-identifier, retries after eviction and retries when identifier generation fails
-can count again. A complete compile frame contributes even if descriptor
-receipt is truncated. At the frame size limit the adapter may omit timing and
-the identifier to preserve admission.
+The bounded `proxy_lookup` metric carries optional `proxy_seconds` and
+`resolution_failure` fields. It is emitted when a compile declaration is
+decoded, so a queued, refused or cancelled request is counted without relying
+on a later admission event. Older adapters may report only the reason.
+Malformed measurements are ignored. The supervisor remembers the 4,096 most
+recently seen observation identifiers so admission retries count once within
+that window. Older adapters without an identifier, retries after eviction and
+retries when identifier generation fails can count again. A complete compile
+declaration contributes even if descriptor receipt is truncated. At the frame
+size limit the adapter may omit timing and the identifier to preserve admission.
 
 ### Why a request fell back
 

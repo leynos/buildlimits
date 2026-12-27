@@ -15,7 +15,6 @@ from buildlimits.effects import (
     Terminate,
 )
 from buildlimits.protocol import Queued
-from buildlimits.proxy_observation import proxy_fields
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -87,7 +86,6 @@ def record_admitted(supervisor: Supervisor, entry: Pending, *, cached: bool) -> 
         cache_path=entry.cache_path,
         cache_backend=supervisor.backend.name,
         priority_class=entry.priority_class.value,
-        **proxy_fields(entry.request.env),
         wait_seconds=0.0 if entry.admitted is None else entry.admitted - entry.arrived,
     )
 

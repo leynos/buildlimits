@@ -166,7 +166,7 @@ class Requests:
             request = decode_request(body)
         except DescriptorTruncationError as error:
             refusal = truncation_refusal(
-                error.body, self.descriptors.budget, self.proxy.receive
+                error.body, self.descriptors.budget, self._observe_proxy
             )
             self._rejected(refusal.reason)
             return refuse_unrecorded(conn, fds, refusal)
@@ -186,8 +186,14 @@ class Requests:
                     answer_recover(conn, fds, self.recovery)
                     return None
                 case CompileRequest():
-                    self.proxy.receive(request.env)
+                    self._observe_proxy(request.env)
                     return self._admit(conn, request, fds)
+
+    def _observe_proxy(self, env: cabc.Mapping[str, str]) -> None:
+        """Count a decoded lookup and emit its bounded metric immediately."""
+        fields = self.proxy.receive(env)
+        if fields is not None:
+            self.metrics.emit("proxy_lookup", **fields)
 
     def _admit(
         self, conn: socket.socket, request: CompileRequest, fds: list[int]

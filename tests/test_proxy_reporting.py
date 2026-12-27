@@ -57,12 +57,19 @@ def test_received_proxy_observation(
                 assert summary["failures"] == ({failure: 1} if failure else {}), summary
                 if cancelled:
                     supervisor.requests.cancel_queued(entry.request_id)
+                    [cancelled_lookup] = host.sink.of_event("proxy_lookup")
+                    assert not host.sink.of_event("request_admitted"), (
+                        "the lookup metric precedes any successful placement"
+                    )
                 else:
                     record_admitted(supervisor, entry, cached=False)
-        [metric] = host.sink.of_event("request_admitted")
+        [metric] = host.sink.of_event("proxy_lookup")
+        assert metric == cancelled_lookup, "a retry preserves the original sample"
         assert metric.get("BUILD_LIMITS_RESOLUTION_FAILURE") == failure, metric
         elapsed = float(metric["BUILD_LIMITS_PROXY_SECONDS"])
         assert elapsed == summary["total_ms"] / 1000, metric
+        [admitted] = host.sink.of_event("request_admitted")
+        assert "BUILD_LIMITS_PROXY_SECONDS" not in admitted, admitted
         if failure is None:
             assert elapsed >= 0.05, "the real proxy delay reaches the journal"
 

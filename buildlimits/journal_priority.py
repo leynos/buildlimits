@@ -188,6 +188,7 @@ ROUTINE_EVENTS = frozenset({
     "supervisor_stopped",
     "request_queued",
     "request_admitted",
+    "proxy_lookup",
     "gauges",
     "cache_load_unknown",
     "adapter_finished",

@@ -12,12 +12,13 @@ from buildlimits.protocol import decode_request, encode_request
 def test_direct_host_counts_only_timings_but_reports_all_failures() -> None:
     """An explicit toolchain fails resolution without running the proxy."""
     with one_slot_supervisor() as host:
+        observed = []
         for env in (
             {PROXY_MS_VARIABLE: "3500"},
             {PROXY_MS_VARIABLE: "10000", UNRESOLVED_VARIABLE: "proxy_unanswered"},
             {UNRESOLVED_VARIABLE: "toolchain_argument"},
         ):
-            host.supervisor.requests.proxy.receive(env)
+            observed.append(host.supervisor.requests.proxy.receive(env))
             record_admitted(
                 host.supervisor, launch_pending(("rustc",), env), cached=False
             )
@@ -30,10 +31,20 @@ def test_direct_host_counts_only_timings_but_reports_all_failures() -> None:
             "proxy_unanswered": 1,
             "toolchain_argument": 1,
         }, "failures before lookup are still reported"
-        first, second, third = host.sink.of_event("request_admitted")
-        assert first["BUILD_LIMITS_PROXY_SECONDS"] == "3.500", first
-        assert second["BUILD_LIMITS_RESOLUTION_FAILURE"] == "proxy_unanswered", second
-        assert "BUILD_LIMITS_PROXY_SECONDS" not in third, third
+        success, timeout, explicit = observed
+        assert success == {"proxy_seconds": 3.5}, "convert elapsed time to seconds"
+        assert timeout == {
+            "proxy_seconds": 10.0,
+            "resolution_failure": "proxy_unanswered",
+        }, "a timed-out lookup reports both duration and reason"
+        assert explicit == {"resolution_failure": "toolchain_argument"}, (
+            "an explicit toolchain has no lookup duration"
+        )
+        admitted = host.sink.of_event("request_admitted")
+        assert len(admitted) == 3, admitted
+        assert all("BUILD_LIMITS_PROXY_SECONDS" not in event for event in admitted), (
+            "avoid counting a lookup twice"
+        )
 
 
 @pytest.mark.parametrize(

@@ -19,6 +19,7 @@ EVENTS = frozenset({
     # still reads. The queue is described by ``gauges`` instead (ADR 009).
     "request_queued",
     "request_admitted",
+    "proxy_lookup",
     "request_finished",
     "gauges",
     "server_drain_released",

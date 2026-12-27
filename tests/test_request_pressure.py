@@ -197,6 +197,8 @@ def _receipt_mismatch(
     del report
     with selectors.DefaultSelector() as selector, listen(Path(path)) as listener:
         requests = Requests(selector, lambda: 0.0)
+        sink = RecordingSink()
+        requests.metrics = Metrics(sink)
         if policy_budget is not None:
             requests.descriptors.budget = policy_budget
         baseline = open_fds()
@@ -231,6 +233,7 @@ def _receipt_mismatch(
                 "reason": reply.reason,
                 "receipt": observed,
                 "lookup_ms": requests.proxy.summary.total_ms,
+                "lookup_metrics": sink.of_event("proxy_lookup"),
                 "pending": len(requests.pending),
             }
         finally:
@@ -253,6 +256,9 @@ def test_policy_truncation_refuses_a_provably_oversized_complete_request(
     )
     assert isinstance(result, dict), "the child reports actual ancillary truncation"
     assert result["lookup_ms"] == 190, "the complete declaration carries timing"
+    [metric] = result["lookup_metrics"]
+    assert metric["BUILD_LIMITS_PROXY_SECONDS"] == "0.190", metric
+    assert not result["pending"], "the metric does not depend on placement"
     assert result["receipt"] == [[2, True]], (
         "the policy cap truncates three sent rights"
     )
