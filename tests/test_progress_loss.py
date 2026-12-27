@@ -2,6 +2,7 @@
 
 import collections.abc as cabc
 import dataclasses
+import io
 import socket
 import sys
 import typing as typ
@@ -11,17 +12,18 @@ from unittest import mock
 
 import pytest
 from test_adapter_metrics import _connected_adapter
+from test_adapter_progress import _blocked_writer
 
 from buildlimits import adapter, adapter_metrics
 from buildlimits.heartbeat_writer import (
-    LossCause,
-    LossLedger,
-    LossSummary,
+    Delivery,
     ProgressWriter,
 )
 from buildlimits.metrics import Metrics
 from buildlimits.metrics_schema import VOCABULARIES
+from buildlimits.progress_loss import LossCause, LossLedger, LossSummary
 from buildlimits.protocol import Admitted, Exit, Finished, Reply, encode_reply
+from buildlimits.timing import Clock, RetryWait
 
 if typ.TYPE_CHECKING:
     from conftest import RecordingSink
@@ -156,6 +158,104 @@ def test_adapter_finished_counts_progress_delivery_loss(
         )
 
 
+def test_adapter_finished_reports_pulse_busy_loss(
+    monkeypatch: pytest.MonkeyPatch,
+    metric_sink: RecordingSink,
+    connected_sockets: tuple[socket.socket, socket.socket],
+    tmp_path,
+) -> None:
+    """The adapter summary identifies a pulse rejected by a held writer."""
+    now = [0.0]
+    replies = iter((Admitted("g", False), Finished(Exit(code=0))))
+
+    def next_reply(
+        _conn: socket.socket,
+        _heartbeat: adapter.AdmissionProgress,
+        **_kwargs: object,
+    ) -> Reply | None:
+        """Advance across each wait boundary so both pulse phases become due."""
+        assert _conn is connected_sockets[0], "adapter uses the connected socket"
+        now[0] += 0.2
+        return next(replies)
+
+    monkeypatch.setattr(adapter, "heartbeat_seconds", lambda _env: 0.1)
+    monkeypatch.setattr(adapter, "_next_reply", next_reply)
+    retry = RetryWait(
+        Clock(lambda: now[0], lambda _seconds: None),
+        lambda _low, high: high,
+    )
+    with _blocked_writer(tmp_path, first_line="held pulse", fails=False) as (
+        writer,
+        _release,
+        _calls,
+    ):
+        result = adapter.run(
+            adapter.Invocation(["rustc"], cacheable=True, writer=writer),
+            retry=retry,
+            metrics=Metrics(metric_sink, source="adapter"),
+        )
+
+    assert result == 0, "the compiler result passes through"
+    record = metric_sink.records[0]
+    assert int(record["BUILD_LIMITS_PROGRESS_DROPPED"]) >= 1, (
+        "a pulse rejected while the writer is occupied is counted"
+    )
+    assert record["BUILD_LIMITS_PROGRESS_LOSS_CAUSE"] == "pulse_busy", (
+        "the summary preserves the fixed pulse-busy cause"
+    )
+
+
+def _send_success(server: socket.socket) -> None:
+    """Complete an admission without adding any supervisor notices."""
+    server.sendall(encode_reply(Admitted("g", False)))
+    server.sendall(encode_reply(Finished(Exit(code=0))))
+
+
+def test_adapter_finished_reports_notice_queue_full_loss(
+    metric_sink: RecordingSink,
+    connected_sockets: tuple[socket.socket, socket.socket],
+    tmp_path,
+) -> None:
+    """A refused notice beyond the bounded queue is named in the summary."""
+    _send_success(connected_sockets[1])
+    with _blocked_writer(tmp_path, first_line="held pulse", fails=False) as (
+        writer,
+        _release,
+        _calls,
+    ):
+        for notice_number in range(3):
+            assert writer.report(f"pending notice {notice_number}", notice=True) is (
+                Delivery.ACCEPTED
+            ), "the three pending notice slots accept one notice each"
+        assert writer.report("refusal notice", notice=True) is Delivery.DROPPED, (
+            "the refusal notice exceeds the bounded queue"
+        )
+        assert _run_adapter_with_writer(writer, metric_sink) == 0, (
+            "the compiler result passes through"
+        )
+
+    record = metric_sink.records[0]
+    assert record["BUILD_LIMITS_PROGRESS_LOSS_CAUSE"] == "notice_queue_full", (
+        "the summary identifies the refused notice category"
+    )
+    assert writer.loss_summary.dominant_cause is LossCause.NOTICE_QUEUE_FULL, (
+        "the loss port keeps the same fixed cause"
+    )
+
+
+def test_offer_failure_is_counted_by_the_public_report_path() -> None:
+    """An exceptional offer is mapped to one bounded public loss category."""
+    ledger = LossLedger()
+    writer = ProgressWriter(io.StringIO(), losses=ledger)
+    with mock.patch.object(writer, "_offer", side_effect=RuntimeError("offer failed")):
+        assert writer.report("a diagnostic") is Delivery.DROPPED, (
+            "the public report call exposes the failed offer"
+        )
+    assert ledger.summary == LossSummary(1, LossCause.OFFER_FAILURE), (
+        "the exception detail is replaced by a fixed loss category"
+    )
+
+
 def test_progress_loss_cause_uses_the_schema_vocabulary(
     metric_sink: RecordingSink,
 ) -> None:
@@ -176,14 +276,18 @@ def test_interrupted_summary_reads_loss_snapshot_without_waiting_for_writer_lock
     metric_sink: RecordingSink,
 ) -> None:
     """Fatal signal metrics do not wait for a loss update already holding lock."""
-    writer = ProgressWriter(None)
+    ledger = LossLedger()
+    writer = ProgressWriter(None, losses=ledger)
     writer.report("rejected")
     summary = adapter_metrics.AdapterMetrics(
-        lambda: 1.0, 0.0, Metrics(metric_sink, source="adapter"), progress_loss=writer
+        lambda: 1.0,
+        0.0,
+        Metrics(metric_sink, source="adapter"),
+        progress_loss=lambda: writer.loss_summary,
     )
     finished = Event()
     worker = Thread(target=lambda: (summary.interrupted_by_signal(), finished.set()))
-    with writer._losses._lock:
+    with ledger._lock:
         worker.start()
         completed_while_locked = finished.wait(1.0)
     worker.join(timeout=5.0)
@@ -238,9 +342,7 @@ def test_adapter_finished_caps_progress_drops(
 ) -> None:
     """The summary bounds dropped-line counts with the shared counter ceiling."""
     monkeypatch.setattr(adapter_metrics, "MAX_COUNTER", 2)
-    _, server = connected_sockets
-    server.sendall(encode_reply(Admitted("g", False)))
-    server.sendall(encode_reply(Finished(Exit(code=0))))
+    _send_success(connected_sockets[1])
     progress_writer = ProgressWriter(None)
     for _ in range(3):
         progress_writer.report("deliberately rejected line")

@@ -192,7 +192,7 @@ def test_a_malformed_entry_is_warned_about_once_and_the_compile_goes_on(
     """The adapter reports unusable entries on stderr and still runs."""
     monkeypatch.setenv(VARIABLE, "junk")
     monkeypatch.setattr(adapter, "_main", lambda *_a, **_k: 0)
-    monkeypatch.setattr(lease_fds, "ProgressWriter", lambda _stream: progress_writer)
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     assert adapter.rustc_main() == 0, "the compile goes on"
     assert progress_writer.wait(5), "warning delivered"
     expected = (
@@ -226,8 +226,8 @@ def test_both_entry_points_survive_an_oversized_entry(
     monkeypatch.setenv(VARIABLE, f"{oversized},{lock_fds[0]}")
     monkeypatch.setattr(adapter, "_main", lambda *_a, **_k: 0)
     monkeypatch.setattr(adapter, "resolve_rustdoc", lambda *_a: "/bin/true")
-    progress_writer = lease_fds.ProgressWriter(sys.stderr)
-    monkeypatch.setattr(lease_fds, "ProgressWriter", lambda _stream: progress_writer)
+    progress_writer = adapter.ProgressWriter(sys.stderr)
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     assert getattr(adapter, entry)() == 0, "the compile goes on"
     assert progress_writer.wait(5), "warning delivered"
     assert "ignoring unusable RUST_CLEANUP_LEASE_FDS" in capfd.readouterr().err, (
@@ -328,3 +328,14 @@ def test_a_descriptor_that_reuses_a_lease_number_is_left_alone(
     nested_status = adapter.rustc_main()
     assert nested_status == 0, "the nested adapter still runs its compile"
     assert not _is_cloexec(lock_fds[0]), "a reused number was marked close-on-exec"
+
+
+def test_release_routes_warnings_to_the_injected_sink(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lease unit needs neither stderr nor a delivery worker."""
+    monkeypatch.setenv(VARIABLE, "bad")
+    messages: list[str] = []
+    lease_fds.release_and_warn(messages.append)
+    assert VARIABLE not in os.environ, "remove the lease environment before returning"
+    assert len(messages) == 1 and "bad" in messages[0], "report the invalid entry once"

@@ -15,7 +15,8 @@ from buildlimits.adapter_observation import AdmissionProgress, ProgressPresenter
 from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.heartbeat import Heartbeat
 from buildlimits.heartbeat_config import heartbeat_seconds
-from buildlimits.heartbeat_writer import Delivery, LossCause, ProgressWriter
+from buildlimits.heartbeat_writer import Delivery, ProgressWriter
+from buildlimits.progress_loss import LossCause
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

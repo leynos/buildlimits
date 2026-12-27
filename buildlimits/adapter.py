@@ -50,7 +50,7 @@ from buildlimits.heartbeat_config import (
     positive_seconds,
 )
 from buildlimits.heartbeat_writer import ProgressWriter
-from buildlimits.lease_fds import release_and_warn as _release_leases
+from buildlimits.lease_fds import release_and_warn
 from buildlimits.protocol import (
     Admitted,
     CompileRequest,
@@ -129,7 +129,7 @@ def run(
         retry.clock.now,
         heartbeat.schedule.phase_started,
         metrics,
-        progress_loss=heartbeat.presenter.writer,
+        progress_loss=heartbeat.loss_view(),
     )
 
     try:
@@ -265,16 +265,11 @@ def _await_result(
             case Queued(position=position):
                 deadline = None
                 progress.recorded = True
-                heartbeat.presenter.present(
-                    heartbeat.schedule.record_queue_event(position), notice=True
-                )
+                heartbeat.report_queue(position)
             case Admitted(notice=notice):
                 deadline = None
                 progress.recorded = progress.admitted = True
-                attempt.admitted()
-                report_transition(heartbeat, "admitted", notice)
-                heartbeat.schedule.admitted()
-                summary.admission(heartbeat.schedule.phase_started)
+                heartbeat.report_admission(attempt, notice)
             case Finished(exit=exit_):
                 summary.outcome = "completed"
                 return exit_
@@ -365,6 +360,11 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
         return run(Invocation(argv, cacheable, env, writer, on_failure=report_failure))
     except _FAILURES as error:
         return report_failure(error)
+
+
+def _release_leases() -> None:
+    """Route startup warnings before either adapter resolves its compiler."""
+    release_and_warn(ProgressWriter(sys.stderr).diagnostic)
 
 
 def rustc_main() -> int:

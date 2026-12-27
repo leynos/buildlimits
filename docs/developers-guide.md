@@ -424,6 +424,7 @@ Each module owns one decision. This table is the single module inventory.
 | `adapter_observation`                                                              | Schedule admission events, present due pulses and suppress repeated accepted notices                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `adapter_progress`                                                                 | Define progress events and render optional diagnostic lines                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `heartbeat_config`                                                                 | Select the first finite positive interval from `BUILD_LIMITS_HEARTBEAT_SECS`, `RUSTC_HEARTBEAT_SECS` or 45 seconds, clamped to 0.1 seconds through one day                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `progress_loss`                                                                    | Define fixed delivery loss causes, the injectable recorder and immutable snapshots for adapter summaries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `heartbeat_writer`                                                                 | One `ProgressWriter` per invocation allows one outstanding stderr write and exposes a bounded count of known losses to the adapter summary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `adapter_invocation`, `adapter_retry`                                              | Invocation state and deadline-preserving busy and restart retries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `lease_fds`                                                                        | Marks rust-cleanup lease descriptors close-on-exec at adapter start-up                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -3033,9 +3034,10 @@ the configuration cannot be read.
 ## Compiler progress observations
 
 Follow [ADR 023](adrs/adr-0023-compiler-progress.md) for the shared convention.
-The adapter wraps only its admission retry loop in
-`adapter_lifecycle.observe_progress`. Nested tools bypass that scope. The
-observer reports keyboard cancellation and transport failures while
+The adapter enters `adapter_lifecycle.observe_progress` before constructing the
+admission attempt. The scope includes request and pacing setup, retries and the
+finished observation. Nested tools bypass that scope. The observer reports
+keyboard cancellation and transport failures while
 `adapter_signals.observe_signals` restores the caller's handlers on exit.
 `adapter.run` finalizes the summary before reproducing the compiler outcome. A
 fatal signal requires immediate metric emission before signal reproduction. The
@@ -3044,21 +3046,26 @@ while the writer holds its lock. `AdapterMetrics.interrupted_by_keyboard`
 leaves finalization to the caller while the exception unwinds.
 
 `adapter_observation.AdmissionProgress` pairs one `Heartbeat` schedule with one
-`ProgressPresenter`. The schedule extends `Heartbeat` and returns events
-without writing. Call `Heartbeat.record_queue_event` to update the position and
-return its event. The retry callback `present_refusal` calls
-`Heartbeat.record_queue_event` to clear the position before presentation.
-Admission also clears it. `report_transition` presents the event returned by
-`Heartbeat.observe` without changing the schedule. The adapter checks for a due
-pulse after each reply read, including a ready reply. Only a due pulse advances
-the deadline in `take_due_event`.
+`ProgressPresenter`. The schedule returns events without writing. Call
+`Heartbeat.record_queue_event` to update the position and return its event. The
+retry callback `AdmissionProgress.report_queue` uses that same operation to
+clear the position before presentation. Admission also clears it.
+`report_transition` presents the event returned by `Heartbeat.observe` without
+changing the schedule. The adapter checks for a due pulse after each reply
+read, including a ready reply. Only a due pulse advances the deadline in
+`take_due_event`.
+
+Use `AdmissionProgress.report_queue` to apply and present a position together.
+`report_admission` completes any restart span, presents the elapsed waiting
+time and then starts the compiler phase and its metrics. Only the presenter
+knows whether a notice was accepted, so it owns deduplication. Rejected notices
+remain eligible for a later attempt.
 
 The presenter calls `Invocation.renderer` (normally `adapter_progress.render`)
 before suppressing repeated notices. Tests pass `progress_events.render` to
-record even silent stages without changing another invocation. A refusal
-becomes a one-time notice only when the writer accepts it. A later refusal can
-retry a dropped notice. The adapter supplies `Invocation.writer` for progress
-and terminal errors. A caller that omits it gets silent progress.
+record even silent stages without changing another invocation. The adapter
+supplies `Invocation.writer` for progress and terminal errors. A caller that
+omits it gets silent progress.
 
 The retry loop uses its own `RetryWait` clock. Its `RetryPacing` callbacks
 split pauses at heartbeat deadlines and report refusals without giving the loop
@@ -3080,6 +3087,13 @@ within the budget increments `BUILD_LIMITS_PROGRESS_DROPPED` with cause
 Library callers receive exceptions by default. Usage errors, preparation
 failures and direct execution paths have no admission summary.
 
+For admission metrics, `AdmissionProgress.loss_view` exposes the read-only
+summary. Pass a `LossRecorder` to `ProgressWriter` to substitute accounting
+without changing delivery. The default `LossLedger` shares the schema counter
+ceiling. Use a separate startup writer for lease warnings. The adapter passes
+its diagnostic callback to `lease_fds.release_and_warn` before resolving the
+compiler, when no admission summary exists.
+
 `LossLedger` counts failures by fixed `LossCause` categories. For example, a
 busy worker can reject a pulse before any write, while an accepted line can
 later suffer a short write. Inspect `ProgressWriter.losses` for the breakdown.
@@ -3087,7 +3101,7 @@ The writer publishes an immutable count and dominant cause together. Signal
 handling reads this pair without taking a lock. Only positive totals include
 `progress_loss_cause` in `adapter_finished`. The first maximum in `LossCause`
 order wins ties. The fixed categories are `no_stream`, `pulse_busy`,
-`notice_queue_full`, `offer_failure`, `thread_start_failure`, `write_exception`
+`notice_queue_full`, `offer_failure`, `thread_start_failure`, `write_exception`,
 `short_write` and `diagnostic_budget`. Tests inject a thread starter into one
 writer to exercise a failed launch without changing thread creation elsewhere.
 

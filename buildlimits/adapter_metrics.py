@@ -5,29 +5,19 @@ A fatal signal may bypass that path, so the lifecycle observer can request
 immediate emission before the adapter reproduces the signal.
 """
 
+import collections.abc as cabc
 import contextlib
 import typing as typ
 
 from buildlimits.journal_native import JournalSink
 from buildlimits.metrics import MAX_COUNTER, Metrics
+from buildlimits.progress_loss import LossSummary
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
-    from buildlimits.heartbeat_writer import LossSummary
     from buildlimits.metrics import MetricsPort
 
 
-class ProgressLoss(typ.Protocol):
-    """Expose an immutable, lock-free view of progress delivery loss."""
-
-    @property
-    def dropped(self) -> int:
-        """Number of progress lines the writer could not deliver."""
-
-    @property
-    def loss_summary(self) -> LossSummary:
-        """Consistent total and dominant cause without taking the writer lock."""
+type ProgressLoss = cabc.Callable[[], LossSummary]
 
 
 class AdapterMetrics:
@@ -42,7 +32,7 @@ class AdapterMetrics:
     metrics : MetricsPort | None
         Injected port; absent means a silent native journal emitter.
     progress_loss : ProgressLoss | None
-        Narrow view of the progress writer's dropped-line count.
+        Read the latest immutable loss snapshot at finalization.
 
     Attributes
     ----------
@@ -126,9 +116,7 @@ class AdapterMetrics:
                     now = self.clock()
                     admitted = self.admitted
                     loss_summary = (
-                        None
-                        if self._progress_loss is None
-                        else self._progress_loss.loss_summary
+                        None if self._progress_loss is None else self._progress_loss()
                     )
                     loss_cause = (
                         None if loss_summary is None else loss_summary.dominant_cause

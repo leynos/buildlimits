@@ -6,7 +6,9 @@ import typing as typ
 
 import pytest
 
+from buildlimits.adapter_connection import AdapterError
 from buildlimits.adapter_signals import SIGNALS, observe_signals
+from buildlimits.framing import ProtocolError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -64,7 +66,13 @@ def test_observe_signals_restores_handlers(
 
 
 @pytest.mark.parametrize(
-    ("error", "stage"), [(KeyboardInterrupt, "cancelled"), (OSError, "failed")]
+    ("error", "stage"),
+    [
+        pytest.param(KeyboardInterrupt, "cancelled", id="keyboard-interrupt"),
+        pytest.param(OSError, "failed", id="os-error"),
+        pytest.param(AdapterError, "failed", id="adapter-error"),
+        pytest.param(ProtocolError, "failed", id="protocol-error"),
+    ],
 )
 def test_progress_lifecycle_leaves_signal_handlers_unchanged(
     error, stage, known_handler, progress_events

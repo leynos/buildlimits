@@ -6,17 +6,18 @@ and can be lost when the process exits, so they never hold admission open.
 """
 
 import collections
-import dataclasses
 import enum
 import os
 import time
 import typing as typ
 from threading import Lock, Thread, current_thread
 
-from buildlimits.metrics_schema import MAX_COUNTER
+from buildlimits.progress_loss import LossCause, LossLedger
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from buildlimits.progress_loss import LossRecorder, LossSummary
 
 MAX_PENDING_NOTICES = 3
 
@@ -26,69 +27,6 @@ class Delivery(enum.Enum):
 
     ACCEPTED = enum.auto()
     DROPPED = enum.auto()
-
-
-class LossCause(enum.Enum):
-    """Bounded reasons why a progress line was not delivered."""
-
-    NO_STREAM = enum.auto()
-    PULSE_BUSY = enum.auto()
-    NOTICE_QUEUE_FULL = enum.auto()
-    OFFER_FAILURE = enum.auto()
-    THREAD_START_FAILURE = enum.auto()
-    WRITE_EXCEPTION = enum.auto()
-    SHORT_WRITE = enum.auto()
-    DIAGNOSTIC_BUDGET = enum.auto()
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class LossSummary:
-    """One immutable, lock-free view of observed progress loss."""
-
-    dropped: int
-    dominant_cause: LossCause | None
-
-
-class LossLedger:
-    """Count delivery failures without retaining unbounded error details."""
-
-    def __init__(self) -> None:
-        """Start with no observed delivery failures."""
-        self._lock = Lock()
-        self._dropped = 0
-        self._counts = dict.fromkeys(LossCause, 0)
-        self._summary = LossSummary(0, None)
-
-    @property
-    def dropped(self) -> int:
-        """The total, read without locking during signal finalization."""
-        return self._dropped
-
-    @property
-    def summary(self) -> LossSummary:
-        """The latest immutable view, available without waiting for the writer."""
-        return self._summary
-
-    def record(self, cause: LossCause) -> None:
-        """Record one fixed category without retaining exception details."""
-        with self._lock:
-            self._dropped = min(MAX_COUNTER, self._dropped + 1)
-            self._counts[cause] = min(MAX_COUNTER, self._counts[cause] + 1)
-            dominant = max(LossCause, key=self._counts.__getitem__)
-            self._summary = LossSummary(
-                self._dropped, dominant if self._counts[dominant] else None
-            )
-
-    def snapshot(self) -> dict[LossCause, int]:
-        """Copy cause counts while keeping the signal-path total lock-free.
-
-        Returns
-        -------
-        dict[LossCause, int]
-            An independent copy of the fixed cause counters.
-        """
-        with self._lock:
-            return self._counts.copy()
 
 
 class DiagnosticWriter(typ.Protocol):
@@ -145,6 +83,7 @@ class ProgressWriter:
         self,
         stream: typ.TextIO | None,
         *,
+        losses: LossRecorder | None = None,
         write: cabc.Callable[[int, bytes], int] = os.write,
         thread_starter: cabc.Callable[[Thread], None] = Thread.start,
     ) -> None:
@@ -155,12 +94,12 @@ class ProgressWriter:
         self._thread: Thread | None = None
         self._pending: collections.deque[tuple[typ.TextIO, bytes]] = collections.deque()
         self._lock = Lock()
-        self._losses = LossLedger()
+        self._losses: LossRecorder = losses if losses is not None else LossLedger()
 
     @property
     def dropped(self) -> int:
         """Known losses, readable without locking during signal finalization."""
-        return self._losses.dropped
+        return self._losses.summary.dropped
 
     @property
     def losses(self) -> dict[LossCause, int]:

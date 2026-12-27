@@ -17,6 +17,8 @@ from buildlimits.heartbeat_writer import Delivery, ProgressWriter
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits.adapter_invocation import AdmissionAttempt
+    from buildlimits.adapter_metrics import ProgressLoss
     from buildlimits.adapter_progress import Stage
 
 
@@ -28,6 +30,9 @@ class ProgressPresenter:
 
     Busy and restarting notices remain retryable after a rejected writer offer.
     The presenter remembers either stage only after the writer accepts it.
+    Deduplication belongs here because acceptance is a delivery result, not an
+    admission fact. Keeping that small policy here avoids exposing writer
+    outcomes to the scheduling state.
     """
 
     def __init__(
@@ -67,6 +72,28 @@ class AdmissionProgress:
         self.schedule = Heartbeat(label, interval, clock)
         self.presenter = presenter if presenter is not None else ProgressPresenter()
 
+    def loss_view(self) -> ProgressLoss:
+        """Return the invocation writer through its read-only loss contract.
+
+        Returns
+        -------
+        ProgressLoss
+            The summary source used by adapter metrics.
+        """
+        writer = self.presenter.writer
+        return lambda: writer.loss_summary
+
+    def report_queue(self, update: int | typ.Literal["busy", "restarting"]) -> None:
+        """Record and present a supervisor position or retry refusal."""
+        self.presenter.present(self.schedule.record_queue_event(update), notice=True)
+
+    def report_admission(self, attempt: AdmissionAttempt, notice: str | None) -> None:
+        """Report waiting time before starting the compiler phase and its metrics."""
+        attempt.admitted()
+        report_transition(self, "admitted", notice)
+        self.schedule.admitted()
+        attempt.summary.admission(self.schedule.phase_started)
+
     def pulse(self, waiting_for: str = "a compile slot") -> None:
         """Offer a due pulse without postponing a ready reply."""
         event = self.schedule.take_due_event(waiting_for)
@@ -93,15 +120,8 @@ def retry_pacing(
     """
     return RetryPacing(
         functools.partial(paced_sleep, beat, sleep),
-        functools.partial(present_refusal, beat),
+        beat.report_queue,
     )
-
-
-def present_refusal(
-    beat: AdmissionProgress, stage: typ.Literal["busy", "restarting"]
-) -> None:
-    """Present the refusal event returned by the admission state."""
-    beat.presenter.present(beat.schedule.record_queue_event(stage), notice=True)
 
 
 def paced_sleep(
