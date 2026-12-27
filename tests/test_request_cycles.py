@@ -1,16 +1,18 @@
 """Repeated requester faults distinguish bounded retention from descriptor leaks."""
 
+import dataclasses as dc
 import errno
 import os
 import socket
 import typing as typ
 
 import pytest
+from broken_stream import broken_stream
 from descriptor_helpers import isolated, open_fds
 from pool_helpers import attach_pool
 from request_helpers import compile_request
 
-from buildlimits import launch
+from buildlimits import groups, launch
 from buildlimits.config import SupervisorConfig
 from buildlimits.protocol import Queued
 from buildlimits.supervisor import Supervisor
@@ -19,16 +21,19 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
 
-def _cycle(supervisor: Supervisor, mode: str) -> None:
+def _cycle(supervisor: Supervisor, mode: str, *, leased: bool = False) -> None:
     """Exercise real recorded sockets through cancellation or failed launch."""
     baseline = open_fds()
     client, server = socket.socketpair()
     source = os.dup(server.fileno())
     with client, server:
-        entry = supervisor.requests._admit(server, compile_request((8,)), [source])
+        request = dc.replace(compile_request(() if leased else (8,)), leased=leased)
+        entry = supervisor.requests._admit(server, request, [source])
         assert entry is not None, "each cycle begins with recorded ownership"
-        supervisor._apply(supervisor.admission.submit(entry.request_id))
-        if mode == "spawn":
+        supervisor._apply(
+            supervisor.admission.submit(entry.request_id, cacheable=False)
+        )
+        if mode in {"spawn", "custody"}:
             supervisor._apply(supervisor.admission.token_arrived(b"+"))
         else:
             client.close()
@@ -68,6 +73,8 @@ def _repeated(_report: int, path: Path) -> object:
                 raise OSError(errno.EMFILE, "injected launch pressure")
 
             patch.setattr(launch, "spawn_held", fail)
+            patch.setattr(groups, "log", broken_stream().write)
+            _cycle(supervisor, "spawn", leased=True)
             for _round in range(12):
                 for mode in ("cancel", "reply", "spawn"):
                     _cycle(supervisor, mode)
@@ -87,10 +94,35 @@ def _repeated(_report: int, path: Path) -> object:
 
 
 def test_repeated_cancel_reply_and_spawn_failures_recover(tmp_path: Path) -> None:
-    """Thirty-six faults restore baselines and return each admitted token once."""
+    """Ordinary and strict faults restore baselines and return each admitted token once."""
     result = isolated(lambda report: _repeated(report, tmp_path))
     assert isinstance(result, dict), "the child reports fault-cycle evidence"
-    assert result["returned"] == 12, "each admitted token returns exactly once"
+    assert result["returned"] == 13, "each admitted token returns exactly once"
     assert result["held"] == 0, "no completed compiler retains admission"
     assert result["retained"] == 0, "request ownership is fully reclaimed"
     assert result["baseline"], "all cycles restore the exact descriptor baseline"
+
+
+def _strict_failures(_report: int, path: Path) -> object:
+    """Reject a stream control channel in a real held-child placement."""
+    supervisor = Supervisor(SupervisorConfig(cache_mode="direct"))
+    pool = attach_pool(supervisor)
+    supervisor.groups.slice_dir = path
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(groups, "log", broken_stream().write)
+            patch.setattr(groups.Groups, "_place_in_scope", lambda *_: None)
+            for mode in ("cancel", "reply", "custody", "custody"):
+                _cycle(supervisor, mode, leased=True)
+        assert not supervisor.groups.running, "no child was released"
+        assert not supervisor.requests.retained, "control rights are released"
+        return len(pool.returned)
+    finally:
+        supervisor.requests.close_all()
+        supervisor.selector.close()
+
+
+def test_custody_refusal_survives_diagnostic_loss(tmp_path: Path) -> None:
+    """Cancellation returns no grant and each refused placement returns one."""
+    returned = isolated(lambda report: _strict_failures(report, tmp_path))
+    assert returned == 2, "the second refusal can still use the recovered capacity"

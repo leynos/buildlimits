@@ -62,7 +62,8 @@ def test_real_custodian_blocks_cleanup_until_scope_drain(
         script = (
             "from pathlib import Path\n"
             "import time\n"
-            "Path('writing').touch()\n"
+            "import os\n"
+            "Path('writing').write_text(str(os.getpid()))\n"
             "for _ in range(600):\n"
             "    if Path('done').exists(): break\n"
             "    time.sleep(0.1)\n"
@@ -92,6 +93,10 @@ def test_real_custodian_blocks_cleanup_until_scope_drain(
                 _assert_protected(tmp_path)
                 if loss == "adapter":
                     process.kill()
+                    process.wait(timeout=30)
+                    writer = int((tmp_path / "writing").read_text())
+                    os.kill(writer, 0)
+                    _assert_protected(tmp_path)
             finally:
                 (tmp_path / "done").touch()
             code = process.wait(timeout=30)

@@ -8,6 +8,8 @@ import typing as typ
 
 import pytest
 
+from buildlimits.adapter_connection import AdapterError
+from buildlimits.adapter_invocation import dispatch_admitted
 from buildlimits.descriptors import close_all
 from buildlimits.lease_custody import CONTROL, LEASES, confirm_custody, take_control
 from buildlimits.protocol import encode_frame, recv_frame, send_frame
@@ -113,3 +115,9 @@ def test_custodian_receives_the_placed_scope(tmp_path: Path, reply: bytes) -> No
             assert os.path.samestat(os.fstat(held), events.stat()), "scope identity"
         finally:
             close_all(rights)
+
+
+def test_nested_strict_offer_never_executes() -> None:
+    """An existing admission cannot cover a fresh custody offer."""
+    with socket.socket() as control, pytest.raises(AdapterError, match="nested lease"):
+        dispatch_admitted(["/nonexistent"], {}, control.fileno())

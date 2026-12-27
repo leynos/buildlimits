@@ -23,9 +23,11 @@ its future outcome observer, and is recorded as ADR 006 on draft PR #43 rather
 than on `main`. The developer's guide remains the source of truth for the code
 the model transcribes.
 
-The separate [resource lease proposal](rfcs/rfc-0004-resource-lease-handoff.md)
-awaits agreement with rust-cleanup before changing launch or release behaviour.
-Issue #138 tracks cross-project acceptance for the standalone release.
+Buildlimits and rust-cleanup jointly ratified the
+[resource lease handoff](rfcs/rfc-0004-resource-lease-handoff.md) for
+contained, uncached writers subject to review and integration checks. Issue
+[#138](https://github.com/leynos/buildlimits/issues/138) tracks cross-project
+acceptance for the standalone release.
 
 ## 1. Model admission and recovery under explicit fairness
 

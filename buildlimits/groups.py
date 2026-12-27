@@ -165,7 +165,8 @@ class Groups:
             # The request's descriptors stay with it and close when the
             # caller refuses it.
             entry.exec_error = launch.spawn_failure(spec, error)
-            log(f"group {group_id}: {entry.exec_error}", priority=Priority.ERR)
+            with contextlib.suppress(OSError):
+                log(f"group {group_id}: {entry.exec_error}", priority=Priority.ERR)
             self.labels.discard(group_id)
             return None
         fds, entry.fds = entry.fds, []
@@ -179,11 +180,13 @@ class Groups:
         if problem is not None:
             self.labels.discard(group_id)
             entry.exec_error = child.abandon()
-            log(
-                f"group {group_id}: {problem}"
-                + (f"; {entry.exec_error}" if entry.exec_error else ""),
-                priority=Priority.ERR,
-            )
+            # Placement must return to the token owner even without a journal.
+            with contextlib.suppress(OSError):
+                log(
+                    f"group {group_id}: {problem}"
+                    + (f"; {entry.exec_error}" if entry.exec_error else ""),
+                    priority=Priority.ERR,
+                )
             return None
         # Rank the child while it waits at its barrier, so the compiler and
         # whatever it forks inherit the score. A refusal must not cost the build

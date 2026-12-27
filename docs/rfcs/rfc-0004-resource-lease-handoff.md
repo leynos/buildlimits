@@ -54,7 +54,11 @@ unknown versions, duplicate files, closed descriptors, collisions with standard
 streams or jobserver handles, or simultaneous legacy and neutral variables.
 Validate the whole set before changing flags. The producer must ensure the
 numbers still identify its files. The adapter cannot authenticate an arbitrary
-reused regular file from a number alone.
+reused regular file from a number alone. This limits the stale-reference
+criterion of issue #138. If the producer supplies a recycled number naming an
+unrelated regular file, the adapter may mark that file close-on-exec. Only
+unoffered descriptors have an unconditional flag-preservation guarantee. Never
+activate strict mode with an unverified producer.
 
 Before any spawn, mark the validated set close-on-exec and remove the variable.
 Keep the copies open through the final reply. A nested launch must establish
@@ -125,11 +129,18 @@ inheritable descriptors. Disable new strict launches and drain all custody
 before rollback.
 
 The private user-manager test in `tests/test_lease_custody_systemd.py` uses the
-[companion launcher at revision 291bf93](https://github.com/leynos/rust-cleanup/tree/291bf93e48e95b18bf067e10954a8b039695d88c)
+[companion launcher at revision 43b017f](https://github.com/leynos/rust-cleanup/tree/43b017f58cb55fb1819d07169b6da3b1137653d5)
 and real lock probes. It checks ordinary completion, adapter death, supervisor
 death and a shared-cache cancellation alongside a strictly contained writer.
 The last case checks that a detached token returns while the strict writer
-remains protected. Combined cleaner qualification, custodian crash recovery and
-model fidelity review remain release gates. The launch acknowledgement adds a
-refusal path during placement without changing the pool or the model's token
-transitions.
+remains protected. Matched cleaner trials with Buildlimits revision `5072e268`
+also checked nested outputs, queued protection, restart refusal and fresh
+invocation. After custodian and supervisor loss, the kernel locks were gone
+while the writer survived. The persistent fence prevented reclamation until
+verified manual recovery. Repeat these trials whenever either pin changes.
+
+The admission model does not cover custody, fence durability or launch failure.
+The behavioural check in `tests/test_request_cycles.py` rejects a custody
+channel after placement while the journal is unavailable. It checks that each
+refused launch returns one token, releases its descriptors and leaves the next
+admission possible. Review this evidence alongside the model before release.

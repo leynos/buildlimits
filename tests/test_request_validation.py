@@ -1,5 +1,7 @@
 """Total policy ceilings and temporary descriptor retention remain distinct."""
 
+import dataclasses as dc
+
 import pytest
 
 from buildlimits.attributes import AttributePlan, ProcessAttributes
@@ -29,12 +31,13 @@ def _request(targets: tuple[int, ...], nice: int = 0) -> CompileRequest:
     ("available", "budget", "reason"),
     [(3, 3, "descriptors"), (3, 4, "busy"), (4, 4, None), (0, 0, "busy")],
 )
+@pytest.mark.parametrize("leased", [False, True])
 def test_total_budget_and_available_headroom_have_distinct_outcomes(
-    available: int, budget: int, reason: str | None
+    available: int, budget: int, reason: str | None, *, leased: bool
 ) -> None:
     """Count the request socket at exact total and available budget boundaries."""
     result = prepare_compile(
-        _request((8, 9, 10)),
+        dc.replace(_request((8, 9) if leased else (8, 9, 10)), leased=leased),
         3,
         DescriptorHeadroom(available, budget),
         context=CompileContext(0, {"RLIMIT_NOFILE": (64, 128)}),
