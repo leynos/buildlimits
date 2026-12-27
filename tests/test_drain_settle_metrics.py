@@ -34,10 +34,21 @@ def test_settle_transitions(interrupt: SccacheError | DrainObservation) -> None:
         for event, fields in fakes.metrics.events
         if event == "server_drain_settle"
     ]
-    expected = [("started", 0), ("restarted", 2), ("started", 0), ("released", 6)]
+    reason = "failed" if isinstance(interrupt, SccacheError) else "unselected"
+    expected = [
+        ("started", 0, 1, "selected"),
+        ("restarted", 2, 0, reason),
+        ("started", 0, 1, "selected"),
+        ("released", 6, 0, "settled"),
+    ]
     assert records == [
-        {f"settle_{operation}": 1, "settle_seconds": elapsed}
-        for operation, elapsed in expected
+        {
+            f"settle_{operation}": 1,
+            "settle_seconds": elapsed,
+            "settling": current,
+            "settle_reason": cause,
+        }
+        for operation, elapsed, current, cause in expected
     ], "one increment per transition with no group labels"
     assert fakes.metrics.events[-1][1]["settle_seconds"] == pytest.approx(6.0), (
         "release explains delay"
@@ -50,8 +61,9 @@ def test_settle_transitions(interrupt: SccacheError | DrainObservation) -> None:
         if priority == Priority.INFO and line.startswith("settle_")
     ]
     assert lines == [
-        f"settle_{operation} cache_name=sccache groups=1 elapsed_seconds={elapsed}.000"
-        for operation, elapsed in expected
+        f"settle_{operation} cache_name=sccache groups=1 elapsed_seconds={elapsed}.000 "
+        f"settling={current} reason={cause}"
+        for operation, elapsed, current, cause in expected
     ], "only bounded aggregate lines reach the settle journal"
 
 
@@ -82,8 +94,36 @@ def test_settle_batch_uses_fixed_metric_fields(metrics, metric_sink) -> None:
     })
     probe = FakeProbe(DrainObservation(0, is_verified_empty=False))
     ports = dc.replace(Fakes(now=[0.0]).ports(probe, ledger), metrics=metrics)
-    release_drained_tokens(DrainState(), ports)
+    state = DrainState()
+    release_drained_tokens(state, ports)
     [record] = metric_sink.records
     assert record["BUILD_LIMITS_EVENT"] == "server_drain_settle", "fixed event"
     assert record["BUILD_LIMITS_SETTLE_STARTED"] == "2", "both groups counted"
     assert record["BUILD_LIMITS_SETTLE_SECONDS"] == "0.000", "fresh waits"
+    assert record["BUILD_LIMITS_SETTLING"] == "2", "both groups now waiting"
+    probe.outcome = DrainObservation(1, is_verified_empty=False)
+    release_drained_tokens(state, ports)
+    partial = metric_sink.records[-1]
+    assert partial["BUILD_LIMITS_SETTLING"] == "1", "one group continues waiting"
+    assert partial["BUILD_LIMITS_SETTLE_REASON"] == "unselected", "loss of coverage"
+
+
+@pytest.mark.parametrize("prior_wait", [False, True])
+def test_verified_release_reports_proof(prior_wait: bool) -> None:
+    """A stopped cache can return a token without waiting for a settled surplus."""
+    fakes = Fakes(now=[1.0])
+    state = DrainState(settling_since={"g1": 0.0} if prior_wait else {})
+    stopped = FakeProbe(DrainObservation(0, is_verified_empty=True))
+    ledger = FakeLedger({"g1": _drained("g1", b"a")})
+    effects = release_drained_tokens(state, fakes.ports(stopped, ledger))
+    assert effects == [ReturnToken(b"a")], "immediate return"
+    event, fields = fakes.metrics.events[-1]
+    assert event == "server_drain_released", "the return records its proof"
+    assert fields["settle_reason"] == "verified_empty", "no live wait required"
+    assert fields["settling"] == 0, "nothing remains settling"
+    assert fields["settle_seconds"] == pytest.approx(1.0 if prior_wait else 0.0), (
+        "actual delay"
+    )
+    assert "verified stopped and empty" in fakes.journal.lines[-1], "journal proof"
+    if prior_wait:
+        assert "reason=verified_empty" in fakes.journal.lines[-2], "wait ended early"

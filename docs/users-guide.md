@@ -1965,6 +1965,14 @@ duration in `settle_seconds`. Sum the counts for each operation over the
 interval of interest. Unchanged polls emit nothing. `server_drain_released`
 also gives `settle_seconds`, zero for an immediate release without a prior wait.
 
+On both events, `settling` gives the number of groups still waiting after the
+reading. Use the latest value, without summing it. The `settle_reason` field
+distinguishes a new wait (`selected`), a failed reading (`failed`), loss of
+selection (`unselected`), a stable surplus (`settled`) and proof that the cache
+stopped empty (`verified_empty`). The info lines show the same count and
+reason. An immediate verified release needs only the release record and its
+notice.
+
 Elapsed time, idle CPU and a missing compiler process are never proof of
 completion. A visible count is not a proof of completion either: it retains
 enough tokens to cover the visible roots beyond what the cached groups still

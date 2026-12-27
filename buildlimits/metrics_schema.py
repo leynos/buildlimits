@@ -157,6 +157,13 @@ GATE_REASONS = frozenset({
     "backing_off",
 })
 VOCABULARIES = {
+    "settle_reason": frozenset({
+        "selected",
+        "unselected",
+        "failed",
+        "settled",
+        "verified_empty",
+    }),
     "outcome": OUTCOMES,
     "reason": REASONS,
     "cancellation": frozenset({"none", "disconnect", "health"}),
@@ -256,6 +263,7 @@ COUNTERS = frozenset({
     "connection_attempts",
     "failures",
     "released",
+    "settling",
     "settle_started",
     "settle_restarted",
     "settle_released",
