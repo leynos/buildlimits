@@ -8,7 +8,7 @@ import argparse
 import typing as typ
 from pathlib import Path
 
-from buildlimits.setup_manager import SetupError
+from buildlimits.setup_contract import SetupError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

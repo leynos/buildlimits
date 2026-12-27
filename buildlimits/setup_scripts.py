@@ -14,7 +14,7 @@ if typ.TYPE_CHECKING:
     from importlib import metadata
 from pathlib import Path
 
-from buildlimits.setup_manager import SetupError
+from buildlimits.setup_contract import SetupError
 
 
 def installed_scripts(

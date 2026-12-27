@@ -1,4 +1,9 @@
-"""Drive the published standalone migration without mutating a real manager."""
+"""Protect the published standalone migration command sequence.
+
+Load the marked examples in docs/migrating-to-0.3.0.md and exercise preview,
+apply and activation ordering with isolated setup probes and command parsing.
+The real user manager remains untouched by these example tests.
+"""
 
 import shlex
 import typing as typ

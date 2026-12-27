@@ -1,7 +1,10 @@
-"""Public user-bus fallback for manager load queries.
+"""User-bus queries for user-manager properties and manager identity.
 
-The fallback returns properties only after every requested value is validated;
-a transport failure or malformed response must never become an idle server.
+The systemd adapter uses service_properties and control_unit for supervisor and
+status operations, falling back from unavailable private transport. setup_manager
+uses manager_identity to obtain the owner's PID and ordered unit search paths.
+BusCallError means command failure before a typed response. BusQueryError also
+covers malformed evidence. Neither becomes an idle server.
 """
 
 import json
@@ -355,6 +358,9 @@ def _single_typed[T](
 
 def manager_identity(runner: Runner) -> tuple[int, list[str]]:
     """Read the manager PID and unit search path for standalone setup.
+
+    Querying UnitPath can activate the user manager through the bus broker.
+    Standalone setup calls this probe only during explicit apply preflight.
 
     Returns
     -------
