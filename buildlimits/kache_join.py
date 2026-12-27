@@ -259,10 +259,10 @@ def _anonymous(window: tuple[KacheEvent, ...], *, has_rivals: bool) -> Resolutio
     Resolution
         The sole event's verdict, or the reason none can be given.
     """
-    if has_rivals:
-        return Resolution("kache_ambiguous", ())
     if not window:
         return Resolution("kache_evidence_missing", ())
+    if has_rivals:
+        return Resolution("kache_ambiguous", ())
     (only,) = window
     if only.out_paths:
         return Resolution("kache_ambiguous", ())

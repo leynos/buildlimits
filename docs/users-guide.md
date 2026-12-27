@@ -407,11 +407,11 @@ command is left exactly as the build sent it.
   nothing, so it is labelled only for a request with no concurrent peer of the
   same crate and exactly one event.
 - Otherwise the row is `unattributed` with one of three reasons:
-  `kache_evidence_missing` (an absent event or incomplete log),
-  `kache_ambiguous` (more events than admitted requests, which means another
-  kache client wrote one, or a hit that cannot be told from a concurrent
-  peer's) or `kache_unmapped` (the event is not a `hit` or `miss`, for example
-  `error`).
+  `kache_evidence_missing` (no candidate event, including an empty window with
+  concurrent peers, or an incomplete log), `kache_ambiguous` (more events than
+  admitted requests, which means another kache client wrote one, or a hit that
+  cannot be told from a concurrent peer's) or `kache_unmapped` (the event is
+  not a `hit` or `miss`, for example `error`).
 - The supervisor never writes to or deletes the log. The status line adds
   `kache log: ...` with the events nobody claimed, lines it could not read and
   log resyncs, and `build-limits-metrics` totals the same counters under

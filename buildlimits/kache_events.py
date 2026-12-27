@@ -177,8 +177,8 @@ class EventTail:
         except OSError:
             self.counts["read_errors"] += 1
             return
-        self._consume(chunk, seen_at)
-        self.is_caught_up = self.offset >= status.st_size
+        has_partial_line = self._consume(chunk, seen_at)
+        self.is_caught_up = self.offset >= status.st_size and not has_partial_line
 
     def _follow(self, status: os.stat_result) -> None:
         """Rewind when the log is new, replaced or shorter than the offset."""
@@ -199,8 +199,14 @@ class EventTail:
         """
         return status.st_ino != self._inode or status.st_size < self.offset
 
-    def _consume(self, chunk: bytes, seen_at: float) -> None:
-        """Split a chunk into whole lines and advance past exactly those."""
+    def _consume(self, chunk: bytes, seen_at: float) -> bool:
+        """Split whole lines and report whether an incomplete tail was read.
+
+        Returns
+        -------
+        bool
+            Whether the read ended in a line that has not reached a newline.
+        """
         end = chunk.rfind(b"\n") + 1
         if end == 0:
             # No newline in a whole bounded read: past the cap it is garbage,
@@ -208,10 +214,12 @@ class EventTail:
             if len(chunk) >= self._max_line:
                 self.counts["malformed"] += 1
                 self.offset += len(chunk)
-            return
+                return False
+            return bool(chunk)
         self.offset += end
         for raw in chunk[:end].splitlines():
             self._take(raw, seen_at)
+        return end < len(chunk)
 
     def _take(self, raw: bytes, seen_at: float) -> None:
         """Buffer one line as an event, or count it as malformed."""

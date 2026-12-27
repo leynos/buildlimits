@@ -326,6 +326,10 @@ requests agree one to one:
   required. Shared directories and multiple matches are `kache_ambiguous`.
 - **Hit.** A hit has no identity, so it is accepted only for a request with no
   peer and exactly one event in the window. With a peer it is `kache_ambiguous`.
+- **Empty window.** When no candidate event is available, the request is
+  `kache_evidence_missing`, even if it has peers. A missing request remains
+  eligible as a rival while its widened lifetime can still contain a late
+  event, so later requests cannot claim evidence that may belong to it.
 - **Claiming.** An event a request consumed is removed, so a later request
   cannot take it. Ambiguous requests remain rivals within the slack. A log gap
   withholds evidence for all requests whose windows span the gap.

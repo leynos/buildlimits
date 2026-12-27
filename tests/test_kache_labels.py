@@ -127,6 +127,55 @@ def test_a_lone_request_takes_its_one_event(
     )
 
 
+def test_a_partial_append_after_the_size_snapshot_withholds_the_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An incomplete competing line read after stat prevents a buffered hit."""
+    world = _World(tmp_path)
+    world.admit("g1", "/out/1")
+    world.log.touch()
+    stamp = _stamp(world.now)
+    event = json.dumps({"ts": stamp, "crate_name": "fixture", "result": "local_hit"})
+    original_open = Path.open
+    appended = False
+
+    def append_after_stat(path: Path, mode: str = "r") -> typ.IO[typ.Any]:
+        """Append incomplete evidence after sizing the file but before reading it."""
+        nonlocal appended
+        is_reading_log = path == world.log and mode == "rb"
+        if is_reading_log and not appended:
+            appended = True
+            with original_open(path, "ab") as handle:
+                handle.write(f'{event}\n{{"ts":'.encode())
+        return original_open(path, mode)
+
+    monkeypatch.setattr(Path, "open", append_after_stat)
+
+    assert world.end("g1") == "kache_evidence_missing", (
+        "the read found an unfinished competing line"
+    )
+    assert appended, "the partial record was appended between stat and read"
+
+
+def test_overlapping_requests_without_events_remain_possible_rivals(
+    tmp_path: Path,
+) -> None:
+    """Missing evidence is reported first, while both requests remain owed."""
+    world = _World(tmp_path)
+    world.admit("a", "/out/a")
+    world.admit("b", "/out/b")
+    world.log.touch()
+
+    assert world.end("a") == "kache_evidence_missing", "the empty window has no event"
+    assert world.end("b") == "kache_evidence_missing", "the peer also has no event"
+
+    world.admit("later", "/out/later")
+    world.write("local_hit")
+    assert world.end("later") == "kache_ambiguous", (
+        "both missing requests remain eligible for a later event"
+    )
+
+
 def test_a_relative_output_directory_is_resolved_against_the_request(
     tmp_path: Path,
 ) -> None:
