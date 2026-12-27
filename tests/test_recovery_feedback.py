@@ -10,7 +10,9 @@ from supervisor_helpers import one_slot_supervisor
 
 from buildlimits import cache_recovery, recovery_outlook
 from buildlimits import recovery_policy as policy
+from buildlimits.cache_recovery import CacheRecovery
 from buildlimits.recovery_starvation import StarvationReading
+from buildlimits.server_watch import ServerWatch
 from buildlimits.systemd import SystemdError
 
 
@@ -108,24 +110,43 @@ def test_outlook_status_and_pending_queries_do_not_write(
     journal.assert_not_called()
 
 
-def test_watch_reads_live_snapshots_without_calling_the_driver() -> None:
-    """The watch can report work even when driver queries are unavailable."""
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (policy.State("stopping"), True),
+        (policy.State("stopping", attempts=policy.RECOVERY_FAILURE_LIMIT), False),
+    ],
+)
+def test_watch_reads_live_snapshots_without_calling_the_driver(
+    state: policy.State, expected: bool
+) -> None:
+    """The watch reports pending work without advancing recovery or effects."""
     with (
+        mock.patch.object(ServerWatch, "hold_cache", autospec=True) as hold_cache,
+        mock.patch.object(ServerWatch, "release_cache", autospec=True) as release_cache,
         one_slot_supervisor() as scene,
-        mock.patch.object(
-            cache_recovery.CacheRecovery,
-            "outlook",
-            side_effect=AssertionError("driver query"),
-        ),
     ):
         machine = scene.supervisor.recovery
         pending = scene.supervisor.server.automatic_recovery_pending
-        machine.replace_state_for_test(policy.State("stopping"))
-        assert pending(), "the watch sees a newly running transaction"
-        exhausted = policy.State("stopping", attempts=policy.RECOVERY_FAILURE_LIMIT)
-        machine.replace_state_for_test(exhausted)
-        assert not pending(), "the watch sees exhausted attempts immediately"
-        assert machine.state is exhausted, "the watch cannot advance recovery"
+        machine.replace_state_for_test(state)
+        transaction = machine.transaction
+        snapshot = transaction.state
+        with (
+            mock.patch.object(
+                CacheRecovery, "outlook", side_effect=AssertionError("driver query")
+            ),
+            mock.patch.object(machine.metrics, "emit") as emit,
+            mock.patch.object(cache_recovery, "log") as journal,
+        ):
+            assert pending() is expected, "the watch projects the live transaction"
+        assert machine.transaction is transaction, "the watch preserves its transaction"
+        assert transaction.state is snapshot, (
+            "the watch preserves the transaction snapshot"
+        )
+        emit.assert_not_called()
+        journal.assert_not_called()
+        hold_cache.assert_not_called()
+        release_cache.assert_not_called()
 
 
 @pytest.mark.parametrize("feedback", [policy.Failed, policy.Pending])
