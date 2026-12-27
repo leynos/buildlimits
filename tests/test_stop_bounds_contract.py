@@ -42,7 +42,7 @@ def test_the_stages_are_ordered_and_repeat_within_the_first_one() -> None:
     assert 0 < BOUNDS.interval <= BOUNDS.warn_after < BOUNDS.blocked_after, BOUNDS
 
 
-def test_the_unit_stop_timeout_stays_unbounded() -> None:
+def test_the_guide_documents_an_unbounded_unit_stop_timeout() -> None:
     """The users' guide's unit contract keeps ``TimeoutStopSec=infinity``.
 
     The supervisor's stages are the bound on *reporting*, never on waiting:

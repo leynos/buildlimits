@@ -3,8 +3,9 @@
 A graceful stop waits for every running compiler group and systemd never
 bounds that wait (ADR 001, ADR 018), so the only protection against a stop
 that silently hangs is to be loud about it. The schedule lives in
-:mod:`buildlimits.stop_watch`; this module starts its clock when a stop is
-honoured and writes the line it says is due.
+:mod:`buildlimits.stop_watch`; the supervisor starts that clock on stop
+and composes the claim, rendering and publication steps here. Queue updates
+belong to the requester boundary.
 """
 
 import contextlib
@@ -12,13 +13,13 @@ import typing as typ
 
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
-from buildlimits.replies import Queued
 from buildlimits.stop_watch import StopBounds, StopStage, StopWatch
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from buildlimits.admission_state import Counts
     from buildlimits.config import SupervisorConfig
-    from buildlimits.supervisor import Supervisor
 
 _PRIORITY = {StopStage.SLOW: Priority.WARNING, StopStage.BLOCKED: Priority.ERR}
 
@@ -34,32 +35,32 @@ def new_watch(settings: SupervisorConfig) -> StopWatch:
     return StopWatch(StopBounds.from_drain_timeout(settings.drain_timeout_seconds))
 
 
-def begin(supervisor: Supervisor) -> None:
-    """Start the stop clock; a second stop request keeps the first start."""
-    supervisor.stop_watch.begin(supervisor.clock())
-    stage = supervisor.stop_watch.stage(supervisor.clock())
-    if stage is not None:
-        notify_waiters(supervisor, stage)
+def claim_due_report(watch: StopWatch, now: float) -> tuple[StopStage, float] | None:
+    """Claim the due stage and measure it at the same clock instant.
 
-
-def emit_due_report(supervisor: Supervisor, now: float) -> None:
-    """Write the stop report when the schedule says one is due.
-
-    The line names counts only, never a request or group identifier.
+    Returns
+    -------
+    tuple[StopStage, float] | None
+        Stage and elapsed seconds, or no report on a quiet tick.
     """
-    watch = supervisor.stop_watch
     stage = watch.claim_due_stage(now)
     if stage is None:
-        return
+        return None
     seconds = watch.elapsed(now)
-    if seconds is None:
-        return
-    line = waiting_line(stage, seconds, supervisor.admission.counts())
-    # Losing a diagnostic destination must never change ownership or admission.
+    return None if seconds is None else (stage, seconds)
+
+
+def publish(
+    stage: StopStage,
+    seconds: float,
+    line: str,
+    metric: cabc.Callable[..., None],
+) -> None:
+    """Publish the counts-only line and metric independently of queue progress."""
     with contextlib.suppress(OSError):
         log(line, priority=_PRIORITY[stage])
-    supervisor._metric("stop_progress", stop_stage=stage.value, stop_seconds=seconds)
-    notify_waiters(supervisor, stage)
+    with contextlib.suppress(OSError):
+        metric("stop_progress", stop_stage=stage.value, stop_seconds=seconds)
 
 
 def waiting_line(stage: StopStage, seconds: float, counts: Counts) -> str:
@@ -76,10 +77,3 @@ def waiting_line(stage: StopStage, seconds: float, counts: Counts) -> str:
         f"{counts.draining} draining and {counts.server_drain} server-drain "
         f"group(s) holding {counts.held} token(s); see build-limits-status"
     )
-
-
-def notify_waiters(supervisor: Supervisor, stage: StopStage) -> None:
-    """Keep queued adapters informed while the supervisor retains ownership."""
-    for position, request_id in enumerate(supervisor.admission.queue):
-        with contextlib.suppress(OSError):
-            supervisor.requests.notify(request_id, Queued(position, stage.value))

@@ -3,6 +3,7 @@
 import json
 import subprocess
 import typing as typ
+from unittest import mock
 
 import pytest
 from unit_manager_double import ARCHIVE, SUPERVISOR, job_row, manager, reply, unit_row
@@ -136,16 +137,14 @@ def test_an_unreachable_supervisor_still_reports_failed_units(
     assert f"failed unit {SUPERVISOR}" in capsys.readouterr().err, "named on stderr"
 
 
-def test_the_command_defaults_are_the_real_query_and_the_real_reader() -> None:
-    """The signature shows what runs; nothing is chosen from what was injected."""
-    # Defaults rather than ``inspect.signature``: the annotations name types that
-    # are only imported for the type checker.
-    defaults = status_cli.main.__defaults__
-    assert defaults is not None, "the command has defaults"
-    argv, query, units = defaults
-    assert argv is None, "the arguments default to the process's own"
-    assert query is status_cli.status_client.query, "the real query is the default"
-    assert units is unit_faults.read_units, "the real reader is the default"
+def test_the_entry_point_supplies_the_real_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The installed command wires the real manager reader and forwards exit status."""
+    command = mock.Mock(return_value=3)
+    monkeypatch.setattr(status_cli, "main", command)
+    assert status_cli.entry_point() == 3, "the command's exit status survives"
+    command.assert_called_once_with(units=unit_faults.read_units)
 
 
 def test_an_injected_query_reads_units_only_when_a_reader_is_injected(

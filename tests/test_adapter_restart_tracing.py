@@ -4,17 +4,18 @@ import dataclasses as dc
 import socket
 import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from cache_unit_fake import FakeClock
 from journal_fixtures import journal_fields, journal_receiver
 
-from buildlimits import adapter
+from buildlimits import adapter, adapter_replies
 from buildlimits.adapter_invocation import AdmissionAttempt, QueuedRestartError
 from buildlimits.adapter_retry import retry_request
 from buildlimits.heartbeat import Heartbeat
 from buildlimits.journal_native import MAX_DATAGRAM_BYTES, JournalSink
-from buildlimits.protocol import Admitted, Exit, Finished, encode_reply
+from buildlimits.protocol import Admitted, Exit, Finished, Queued, encode_reply
 from buildlimits.timing import Clock, RetryWait
 from buildlimits.tracing import JournalTracer
 
@@ -281,3 +282,42 @@ def test_a_broken_trace_transport_cannot_prevent_an_admission_retry(
         "tracing failure does not stop the next admission attempt"
     )
     sink.close()
+
+
+def test_a_queue_update_clears_the_previous_stop(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The adapter renders the stop stage only until a normal queue update."""
+    clock = FakeClock()
+    heartbeat = Heartbeat("crate", 1.0, clock=clock.timing().now)
+    attempt = AdmissionAttempt(30.0, typ.cast("AdapterMetrics", _Summary()))
+    client, supervisor = socket.socketpair()
+    with client, supervisor:
+        for reply in (
+            Queued(2, "blocked"),
+            Queued(1),
+            Admitted("g1", False),
+            Finished(DONE),
+        ):
+            supervisor.sendall(encode_reply(reply))
+        ready = ([client], [], [])
+        timeout = ([], [], [])
+        responses = iter((ready, timeout, ready, timeout, ready, ready))
+
+        def select_next(
+            *_args: object,
+        ) -> tuple[list[socket.socket], list[object], list[object]]:
+            """Advance one heartbeat between successive queue frames."""
+            result = next(responses)
+            if result is timeout:
+                clock.advance(1.0)
+            return result
+
+        monkeypatch.setattr(adapter_replies, "select", mock.Mock(select=select_next))
+        assert adapter._await_result(client, heartbeat, attempt) == DONE, (
+            "compiler exit"
+        )
+    stopped, resumed = capsys.readouterr().err.splitlines()
+    assert "supervisor stop (blocked)" in stopped, stopped
+    assert "a compile slot (1 ahead" in resumed and "stop" not in resumed, resumed
