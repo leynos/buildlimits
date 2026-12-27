@@ -76,7 +76,7 @@ class RecoveryInputs:
     fault_kind : Callable[[], str | None]
         Classifies the drain probe's last fault; a manager fault never stops the cache.
     zero_visible_roots : Callable[[], bool]
-        Only a proven absence of visible roots allows release.
+        Reports proven zero visible roots. It does not authorize token release.
     cache_mode : str
         Only ``sccache`` owns the barrier and server.
     """

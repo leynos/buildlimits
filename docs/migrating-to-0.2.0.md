@@ -110,6 +110,12 @@ than on the free text. The decision and its residual risks are recorded in
 procedure in the
 [users' guide](users-guide.md#recover-a-retained-managed-cache).
 
+When the kache guard is enabled, status adds `stray_kache_observation_source`
+and `stray_kache_observation_complete`. The first distinguishes an unavailable
+reading from the last guard poll. The second is false because the cached
+reading can be stale or incomplete. The list of process IDs stops at 512
+entries.
+
 The source distribution includes `modelcheck/` and `models/`. That is
 deliberate: the model is verification apparatus that a maintainer reads, and
 the package metadata does not change.
