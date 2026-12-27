@@ -26,13 +26,13 @@ if typ.TYPE_CHECKING:
     from buildlimits.groups import Groups
 
 
-class UndeliveredSink:
-    """Model a native journal datagram that could not be sent."""
+class ProxyUndeliveredSink:
+    """Refuse proxy lookup metrics and accept unrelated metric records."""
 
     @staticmethod
-    def emit(_record, **_options: object) -> bool:
-        """Refuse the metric without raising."""
-        return False
+    def emit(record, **_options: object) -> bool:
+        """Refuse only proxy observations without raising."""
+        return record.get("BUILD_LIMITS_EVENT") != "proxy_lookup"
 
 
 class BlockingDiagnosticStream:
@@ -197,7 +197,7 @@ def test_non_hexadecimal_identity_is_never_deduplicated() -> None:
 def test_failed_proxy_metric_diagnostic_is_suppressed() -> None:
     """A proxy metric failure cannot start a potentially blocking warning."""
     warnings: list[str] = []
-    emitter = Metrics(UndeliveredSink(), warn=warnings.append)
+    emitter = Metrics(ProxyUndeliveredSink(), warn=warnings.append)
 
     assert not emitter.emit("proxy_lookup", proxy_seconds=0.042), "send failed"
     assert emitter.dropped_records == 1, "the lost metric remains counted"
@@ -210,7 +210,8 @@ def test_failed_metric_diagnostic_cannot_block_a_later_build() -> None:
     stream = BlockingDiagnosticStream()
     stream_writer = typ.cast("typ.TextIO", stream)
     metrics = Metrics(
-        UndeliveredSink(), warn=functools.partial(journal.log, stream=stream_writer)
+        ProxyUndeliveredSink(),
+        warn=functools.partial(journal.log, stream=stream_writer),
     )
 
     def request_frame(identity: str, *, fd_targets: tuple[int, ...] = ()) -> bytes:

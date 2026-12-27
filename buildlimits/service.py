@@ -84,7 +84,7 @@ def _supervise(settings: config.SupervisorConfig) -> int:
         supervisor = Supervisor(
             settings,
             telemetry=SupervisorTelemetry(
-                metrics=Metrics(sink, warn=log),
+                metrics=Metrics(sink, warn=sink.emit_warning),
                 tracer=JournalTracer("supervisor", sink),
                 # Resolved once here: the switch and the journal stream are
                 # start-up facts, so nothing below this line consults the

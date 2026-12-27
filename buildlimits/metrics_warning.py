@@ -1,4 +1,4 @@
-"""Deliver metric diagnostics only when their sink is safe for the caller."""
+"""Deliver best-effort metric diagnostics without changing admission policy."""
 
 import contextlib
 import typing as typ
@@ -12,10 +12,8 @@ type WarningCallback = cabc.Callable[[str], None]
 def deliver_warning(
     callback: WarningCallback | None,
     message: str,
-    *,
-    suppress: bool,
 ) -> None:
-    """Deliver one metric warning when it cannot block supervisor progress.
+    """Deliver one metric warning through its injected diagnostic sink.
 
     Parameters
     ----------
@@ -23,14 +21,9 @@ def deliver_warning(
         The best-effort diagnostic sink.
     message : str
         The bounded warning text.
-    suppress : bool
-        Whether the caller runs in the event loop and shares its diagnostic
-        stream. Such a warning is dropped because a background write to that
-        stream can hold a later event-loop write behind the stream lock.
     """
-    if suppress or callback is None:
-        return
-    _write_warning(callback, message)
+    if callback is not None:
+        _write_warning(callback, message)
 
 
 def _write_warning(callback: WarningCallback, message: str) -> None:

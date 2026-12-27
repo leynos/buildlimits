@@ -1479,9 +1479,10 @@ and the launched environment. They serve only to recognize retransmissions and
 confer no authority. Use `without_resolution_notes` for observation removal
 only. Each caller separately decides whether to preserve the compiler and
 marker variables. A dropped `proxy_lookup` metric is counted, but its local
-warning is suppressed. The production callback writes to standard error, which
-the event loop also uses; moving the warning to a daemon thread could make a
-later diagnostic block admission.
+warning is suppressed without consuming the one-time warning for unrelated
+metric losses. The production callback sends that warning through the native
+journal's non-blocking datagram socket, so it cannot hold the event loop on the
+shared standard-error stream.
 
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a

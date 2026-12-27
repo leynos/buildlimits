@@ -264,6 +264,7 @@ class Metrics:
         ``supervisor`` or ``adapter``.
     warn : Callable[[str], None] | None
         Receives at most one value-free warning; absent keeps emission silent.
+        Calls are synchronous, so a supervisor supplies a non-blocking sink.
 
     Attributes
     ----------
@@ -364,14 +365,15 @@ class Metrics:
         self._warning(suppress=suppress_warning)
 
     def _warning(self, *, suppress: bool = False) -> None:
-        """Warn once, unless the sink could block event-loop progress."""
+        """Warn once, leaving suppressed diagnostics available for later loss."""
         if self._warned or self.warn is None:
+            return
+        if suppress:
             return
         self._warned = True
         deliver_warning(
             self.warn,
             "dropping compile-admission metrics outside the emission contract",
-            suppress=suppress,
         )
 
 

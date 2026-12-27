@@ -375,15 +375,15 @@ The bounded `proxy_lookup` metric carries optional `proxy_seconds` and
 `resolution_failure` fields. It is emitted when a compile declaration is
 decoded, so a queued, refused or cancelled request is counted without relying
 on a later admission event. A failed metric send does not block admission; the
-lost record is counted, and its local warning is suppressed because the
-production warning uses the standard-error stream shared with supervisor work.
-Older adapters may report only the reason. Malformed measurements are ignored.
-The supervisor remembers the 4,096 most recently seen observation identifiers
-so admission retries count once within that window. Older adapters without an
-identifier, retries after eviction and retries when identifier generation fails
-can count again. A complete compile declaration contributes even if descriptor
-receipt is truncated. At the frame size limit the adapter may omit timing and
-the identifier to preserve admission.
+lost record is counted, and its local warning is suppressed. A later unrelated
+metric loss can still produce one operator-visible warning through the
+non-blocking native journal socket. Older adapters may report only the reason.
+Malformed measurements are ignored. The supervisor remembers the 4,096 most
+recently seen observation identifiers so admission retries count once within
+that window. Older adapters without an identifier, retries after eviction and
+retries when identifier generation fails can count again. A complete compile
+declaration contributes even if descriptor receipt is truncated. At the frame
+size limit the adapter may omit timing and the identifier to preserve admission.
 
 ### Why a request fell back
 

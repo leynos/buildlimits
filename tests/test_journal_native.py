@@ -1,5 +1,6 @@
 """Exercise native journal serialization over real temporary datagram sockets."""
 
+import collections.abc as cabc
 import socket
 from pathlib import Path
 
@@ -10,28 +11,66 @@ from buildlimits.journal_native import MAX_DATAGRAM_BYTES, JournalSink
 from buildlimits.metrics import Metrics
 
 
-def test_native_datagram_has_fixed_text_fields(tmp_path: Path) -> None:
-    """The journal receives one plain ASCII datagram without binary fields."""
+@pytest.fixture
+def native_journal(
+    tmp_path: Path,
+) -> cabc.Iterator[tuple[socket.socket, JournalSink]]:
+    """Share one receiver and non-blocking supervisor sink per test."""
     path = tmp_path / "journal.sock"
     with journal_receiver(path) as receiver:
         sink = JournalSink(path, identifier="build-limits-supervisor")
         try:
-            Metrics(sink).emit("gauges", queued=2)
-            payload = receiver.recv(MAX_DATAGRAM_BYTES)
-            assert payload.decode("ascii").splitlines() == [
-                "MESSAGE=build-limits metric gauges",
-                "PRIORITY=6",
-                "SYSLOG_IDENTIFIER=build-limits-supervisor",
-                "BUILD_LIMITS_SCHEMA=1",
-                "BUILD_LIMITS_SOURCE=supervisor",
-                "BUILD_LIMITS_EVENT=gauges",
-                "BUILD_LIMITS_QUEUED=2",
-            ], "native field contract"
-            assert sink._socket is not None and not sink._socket.getblocking(), (
-                "nonblocking"
-            )
+            yield receiver, sink
         finally:
             sink.close()
+
+
+def test_native_datagram_has_fixed_text_fields(
+    native_journal: tuple[socket.socket, JournalSink],
+) -> None:
+    """The journal receives one plain ASCII datagram without binary fields."""
+    receiver, sink = native_journal
+    Metrics(sink).emit("gauges", queued=2)
+    payload = receiver.recv(MAX_DATAGRAM_BYTES)
+    assert payload.decode("ascii").splitlines() == [
+        "MESSAGE=build-limits metric gauges",
+        "PRIORITY=6",
+        "SYSLOG_IDENTIFIER=build-limits-supervisor",
+        "BUILD_LIMITS_SCHEMA=1",
+        "BUILD_LIMITS_SOURCE=supervisor",
+        "BUILD_LIMITS_EVENT=gauges",
+        "BUILD_LIMITS_QUEUED=2",
+    ], "native field contract"
+    assert sink._socket is not None and not sink._socket.getblocking(), "nonblocking"
+
+
+def test_metric_warning_uses_nonblocking_native_datagram(
+    native_journal: tuple[socket.socket, JournalSink],
+) -> None:
+    """A later metric-loss warning reaches the journal without stderr."""
+
+    class UndeliveredMetrics:
+        """Refuse metric records while the separate warning sink stays live."""
+
+        @staticmethod
+        def emit(_record: cabc.Mapping[str, str], **_options: object) -> bool:
+            """Report that the event metric was not accepted."""
+            return False
+
+    receiver, sink = native_journal
+    emitter = Metrics(UndeliveredMetrics(), warn=sink.emit_warning)
+    assert not emitter.emit("proxy_lookup"), "proxy metric is undelivered"
+    assert not emitter.emit("request_admitted"), "later metric is undelivered"
+    assert emitter.dropped_records == 2, "both losses remain counted"
+    payload = receiver.recv(MAX_DATAGRAM_BYTES).decode("ascii").splitlines()
+    assert payload == [
+        "MESSAGE=dropping compile-admission metrics outside the emission contract",
+        "PRIORITY=4",
+        "SYSLOG_IDENTIFIER=build-limits-supervisor",
+    ], "warning uses the native warning priority"
+    assert sink._socket is not None and not sink._socket.getblocking(), (
+        "warning transport is nonblocking"
+    )
 
 
 @pytest.mark.parametrize(

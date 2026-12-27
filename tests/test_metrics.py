@@ -102,6 +102,21 @@ def test_sink_and_warning_failures_are_isolated() -> None:
     assert "secret" not in warned[0], "warning never echoes rejected content"
 
 
+def test_suppressed_proxy_warning_does_not_consume_later_warning() -> None:
+    """A later unrelated metric loss still earns the safe one-time warning."""
+    sink = mock.Mock()
+    sink.emit.return_value = False
+    warnings: list[str] = []
+    emitter = Metrics(sink, warn=warnings.append)
+
+    assert not emitter.emit("proxy_lookup"), "proxy metric is undelivered"
+    assert not emitter.emit("request_admitted"), "unrelated metric is undelivered"
+
+    assert warnings == [
+        "dropping compile-admission metrics outside the emission contract"
+    ], "the suppressed proxy warning leaves later warning capacity available"
+
+
 def test_invalid_event_drops_entire_record(metric_sink) -> None:
     """A plausible-looking but unknown event is never sent."""
     emitter = Metrics(metric_sink)
