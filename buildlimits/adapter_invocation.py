@@ -11,6 +11,7 @@ import os
 import typing as typ
 
 from buildlimits.adapter_connection import AdapterError
+from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.protocol import Refused
 
 if typ.TYPE_CHECKING:
@@ -74,6 +75,8 @@ class Invocation:
         snapshot of this process's own unless the caller computed another.
     writer : ProgressWriter | None
         One sink shared by progress and any terminal error.
+    renderer : Callable
+        Convert observations into optional diagnostic lines for this invocation.
     """
 
     argv: cabc.Sequence[str]
@@ -83,6 +86,9 @@ class Invocation:
     )
     writer: heartbeat_writer.ProgressWriter | None = dataclasses.field(
         default=None, compare=False, repr=False
+    )
+    renderer: cabc.Callable[[ProgressEvent], str | None] = dataclasses.field(
+        default=render, compare=False, repr=False
     )
 
 

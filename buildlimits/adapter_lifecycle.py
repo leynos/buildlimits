@@ -9,41 +9,39 @@ import contextlib
 import typing as typ
 
 from buildlimits.adapter_connection import AdapterError
-from buildlimits.adapter_signals import observe_signals
 from buildlimits.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
-def interruption_observer(
-    on_signal: cabc.Callable[[], None],
-    on_keyboard: cabc.Callable[[], None],
-) -> cabc.Callable[[typ.Literal["signal", "keyboard"]], None]:
-    """Select the explicit summary action for a lifecycle interruption.
+class InterruptionObserver:
+    """Map signal and keyboard interruption to their lifecycle callbacks."""
 
-    Parameters
-    ----------
-    on_signal : Callable[[], None]
-        Finalizes a terminal signal summary before signal delivery.
-    on_keyboard : Callable[[], None]
-        Marks cancellation for the outer ``finally`` to finalize.
+    def __init__(
+        self,
+        on_signal: cabc.Callable[[], None],
+        on_keyboard: cabc.Callable[[], None],
+        on_signal_cancelled: cabc.Callable[[], None] | None = None,
+    ) -> None:
+        """Keep distinct finalization callbacks for the two interruption paths."""
+        self._on_signal = on_signal
+        self._on_keyboard = on_keyboard
+        self._on_signal_cancelled = on_signal_cancelled
 
-    Returns
-    -------
-    Callable[[Literal["signal", "keyboard"]], None]
-        Callback compatible with ``observe_progress``.
-    """
-
-    def observe(source: typ.Literal["signal", "keyboard"]) -> None:
-        """Dispatch the lifecycle's source label to its matching action."""
+    def __call__(self, source: typ.Literal["signal", "keyboard"]) -> None:
+        """Apply the summary action selected by the interruption source."""
         match source:
             case "signal":
-                on_signal()
+                self.on_signal()
             case "keyboard":
-                on_keyboard()
+                self._on_keyboard()
 
-    return observe
+    def on_signal(self) -> None:
+        """Finalize signal metrics before reporting the cancellation event."""
+        self._on_signal()
+        if self._on_signal_cancelled is not None:
+            self._on_signal_cancelled()
 
 
 @contextlib.contextmanager
@@ -61,12 +59,12 @@ def observe_progress(
     interrupted : Callable
         Receives "signal" before fatal delivery or "keyboard" while
         KeyboardInterrupt unwinds, before cancellation is reported. Use
-        ``interruption_observer`` to bind separate signal and keyboard actions.
+        ``InterruptionObserver`` to bind separate signal and keyboard actions.
 
     Yields
     ------
     None
-        The admission attempt with signal observation installed.
+        The admission attempt with lifecycle failure handling installed.
 
     Raises
     ------
@@ -79,15 +77,8 @@ def observe_progress(
     KeyboardInterrupt
         If the interpreter interrupts the invocation.
     """
-
-    def cancel() -> None:
-        """Record local cancellation without taking over signal delivery."""
-        interrupted("signal")
-        observe("cancelled")
-
     try:
-        with observe_signals(cancel):
-            yield
+        yield
     except KeyboardInterrupt:
         interrupted("keyboard")
         observe("cancelled")

@@ -15,6 +15,7 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, 
 
 from buildlimits.adapter_observation import (
     AdmissionProgress,
+    ProgressPresenter,
     paced_sleep,
     report_transition,
 )
@@ -133,7 +134,9 @@ def test_backoff_partition(delay: int, interval: int) -> None:
     """Binary fractions isolate missed deadlines from floating-point drift."""
     now = 0.0
     sink = RecordingWriter()
-    beat = AdmissionProgress("probe", interval / 8, clock=lambda: now, writer=sink)
+    beat = AdmissionProgress(
+        "probe", interval / 8, clock=lambda: now, presenter=ProgressPresenter(sink)
+    )
 
     def advance(seconds: float) -> None:
         """Charge only positive time up to the next pulse."""
@@ -157,7 +160,9 @@ class ProgressMachine(RuleBasedStateMachine):
         self.now = 0
         self.start = 0
         self.sink = RecordingWriter()
-        self.beat = AdmissionProgress("probe", 1, lambda: self.now, writer=self.sink)
+        self.beat = AdmissionProgress(
+            "probe", 1, lambda: self.now, presenter=ProgressPresenter(self.sink)
+        )
         self.reasons: set[str] = set()
         self.rank: int | None = None
 
@@ -166,8 +171,7 @@ class ProgressMachine(RuleBasedStateMachine):
     def queue(self, ahead: int) -> None:
         """Supply a fresh supervisor position."""
         self.rank = ahead
-        self.beat.schedule.ahead = ahead
-        report_transition(self.beat, "queued")
+        self.beat.record_queue_position(ahead)
 
     @precondition(lambda self: not self.beat.schedule.running)
     @rule(busy=st.booleans())

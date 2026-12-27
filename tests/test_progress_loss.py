@@ -11,7 +11,7 @@ import pytest
 from test_adapter_metrics import _connected_adapter
 
 from buildlimits import adapter, adapter_metrics
-from buildlimits.heartbeat_writer import ProgressWriter
+from buildlimits.heartbeat_writer import LossCause, ProgressWriter
 from buildlimits.metrics import Metrics
 from buildlimits.protocol import Admitted, Exit, Finished, Reply, encode_reply
 
@@ -47,7 +47,12 @@ def connected_sockets(
     "case",
     [
         pytest.param(
-            (partial(ProgressWriter, None), "cache unavailable", "1"),
+            (
+                partial(ProgressWriter, None),
+                "cache unavailable",
+                "1",
+                LossCause.NO_STREAM,
+            ),
             id="stream-absent",
         ),
         pytest.param(
@@ -59,6 +64,7 @@ def connected_sockets(
                 ),
                 "cache unavailable",
                 "1",
+                LossCause.WRITE_EXCEPTION,
             ),
             id="write-error",
         ),
@@ -67,20 +73,21 @@ def connected_sockets(
                 partial(ProgressWriter, sys.stderr, write=_short_write),
                 "cache unavailable",
                 "1",
+                LossCause.SHORT_WRITE,
             ),
             id="short-write",
         ),
-        pytest.param((partial(ProgressWriter, None), "", "0"), id="silent-stage"),
+        pytest.param((partial(ProgressWriter, None), "", "0", None), id="silent-stage"),
     ],
 )
 def test_adapter_finished_counts_progress_delivery_loss(
     monkeypatch: pytest.MonkeyPatch,
     metric_sink: RecordingSink,
     connected_sockets: tuple[socket.socket, socket.socket],
-    case: tuple[cabc.Callable[[], ProgressWriter], str, str],
+    case: tuple[cabc.Callable[[], ProgressWriter], str, str, LossCause | None],
 ) -> None:
     """Final summaries count undelivered lines and omit silent transitions."""
-    writer_factory, notice, expected = case
+    writer_factory, notice, expected, cause = case
     _, server = connected_sockets
     progress_writer = writer_factory()
     progress_writer.report(None)
@@ -107,6 +114,10 @@ def test_adapter_finished_counts_progress_delivery_loss(
         "the summary counts only progress lines that were not delivered"
     )
     assert progress_writer.dropped == int(expected), "the writer exposes its drop count"
+    if cause is not None:
+        assert progress_writer.losses[cause] == int(expected), (
+            "the writer exposes the bounded reason for the loss"
+        )
 
 
 def test_interrupted_adapter_summary_counts_rejected_progress(

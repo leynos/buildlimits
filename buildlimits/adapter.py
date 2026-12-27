@@ -30,16 +30,17 @@ from buildlimits.adapter_invocation import AdmissionAttempt, Invocation, Progres
 from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
 from buildlimits.adapter_invocation import refusal as _refusal
-from buildlimits.adapter_lifecycle import interruption_observer, observe_progress
+from buildlimits.adapter_lifecycle import InterruptionObserver, observe_progress
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.adapter_observation import (
     AdmissionProgress,
+    ProgressPresenter,
     report_transition,
     retry_pacing,
 )
 from buildlimits.adapter_replies import next_reply as _next_reply
 from buildlimits.adapter_retry import retry_request as _retry_request
-from buildlimits.adapter_signals import _reproduce as _reproduce
+from buildlimits.adapter_signals import _reproduce, observe_signals
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.compiler_resolution import prepare_request_environment
 from buildlimits.framing import DescriptorSendPressureError
@@ -129,7 +130,7 @@ def run(
         crate_label(invocation.argv),
         heartbeat_seconds(env),
         clock=retry.clock.now,
-        writer=invocation.writer,
+        presenter=ProgressPresenter(invocation.writer, invocation.renderer),
     )
     unavailable = positive_seconds(
         env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
@@ -143,10 +144,12 @@ def run(
 
     try:
         observe = functools.partial(report_transition, heartbeat)
-        interrupted = interruption_observer(
-            summary.interrupted_by_signal, summary.interrupted_by_keyboard
+        interrupt = InterruptionObserver(
+            summary.interrupted_by_signal,
+            summary.interrupted_by_keyboard,
+            functools.partial(observe, "cancelled"),
         )
-        with observe_progress(observe, interrupted):
+        with observe_signals(interrupt.on_signal), observe_progress(observe, interrupt):
             attempt = AdmissionAttempt(
                 heartbeat.schedule.clock() + unavailable, summary
             )
@@ -268,8 +271,7 @@ def _await_result(
             case Queued(position=position):
                 deadline = None
                 progress.recorded = True
-                heartbeat.schedule.ahead = position
-                report_transition(heartbeat, "queued")
+                heartbeat.record_queue_position(position)
             case Admitted(notice=notice):
                 deadline = None
                 progress.recorded = progress.admitted = True

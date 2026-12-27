@@ -18,6 +18,7 @@ The module also carries the collection hook that skips tests marked
 there rather than in every module that runs the checker.
 """
 
+import collections
 import contextlib
 import os
 import selectors
@@ -29,7 +30,7 @@ from cache_recovery_harness import HarnessFactory
 from fizzbee_spike import missing_opt_in_reason
 from restart_world import RestartWorld
 
-from buildlimits import adapter_observation
+from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.config import SupervisorConfig
 from buildlimits.heartbeat_writer import ProgressWriter
 from buildlimits.journal_priority import Priority
@@ -39,8 +40,6 @@ from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
-
-    from buildlimits.adapter_progress import ProgressEvent
 
 
 def pytest_collection_modifyitems(
@@ -289,31 +288,32 @@ def unflushed_disk() -> cabc.Iterator[None]:
         yield
 
 
-@pytest.fixture
-def progress_events(monkeypatch: pytest.MonkeyPatch) -> list[ProgressEvent]:
-    """Record the adapter observations before ordinary rendering.
+class RecordedProgress(collections.UserList[ProgressEvent]):
+    """Capture rendered observations before notice suppression."""
 
-    Returns
-    -------
-    list[ProgressEvent]
-        Events in observation order.
-    """
-    events: list[ProgressEvent] = []
-    render = adapter_observation.render
-
-    def capture(event: ProgressEvent) -> str | None:
-        """Keep the original output while recording progress.
+    def render(self, event: ProgressEvent) -> str | None:
+        """Record one observation and return its ordinary diagnostic line.
 
         Returns
         -------
         str | None
-            The rendered progress line, if any.
+            The rendered line, or None for a silent stage.
         """
-        events.append(event)
-        return render(event)
+        line = render(event)
+        self.append(event)
+        return line
 
-    monkeypatch.setattr(adapter_observation, "render", capture)
-    return events
+
+@pytest.fixture
+def progress_events() -> RecordedProgress:
+    """Supply a per-invocation renderer with an ordered event history.
+
+    Returns
+    -------
+    RecordedProgress
+        A fresh observation log for this test.
+    """
+    return RecordedProgress()
 
 
 @pytest.fixture

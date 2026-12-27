@@ -2213,14 +2213,14 @@ Use these before writing a new arrange step; extend one rather than copying it.
 
 | Module                                    | Provides                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `conftest.py`                             | `RecordingSink` (with `of_event`), `metric_sink`, `metrics`, `telemetry` and `socket_pair` fixtures                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `conftest.py`                             | `RecordingSink` (with `of_event`), `metric_sink`, `metrics`, `telemetry` `socket_pair`, `progress_writer` and `progress_events` fixtures                                                                                                                                                                                                                                                                                                                                                               |
 | `request_helpers.py`                      | `compile_request`, `connect_requester`, `crate_pending`, `recorded_request` and `refusal_from`                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `pool_helpers.py`                         | `FakePool` and `attach_pool`                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `descriptor_helpers.py`                   | `isolated` disposable-process runs, `open_fds`, `fill_table` and `still_open`                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `descriptor_guard.py`                     | `no_leaks`, the per-test leak guard, and `describe_descriptors`; see §11.5                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `skip_guard.py`                           | the `--fail-on-skip` option, which makes any skipped test fail the session; see §11.6                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `launch_helpers.py`                       | `plan`, `wait_reaped`, `outcome` and `clean_isolated_launch`                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `adapter_doubles.py`                      | `immediate_retry` and `script_adapter` for driving the adapter in-process                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `adapter_doubles.py`                      | `immediate_retry`, `send_admitted_exit` and `script_adapter` for driving the adapter in-process                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `toolchain_trees.py`                      | `make_toolchain` and `make_shim`: fake toolchain and rustup-proxy trees that never run a compiler                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `journal_fixtures.py`                     | `journal_lines` (the shared record renderer), `journal_runner`, `fixture_query`, `priority_cases` (metric records and the priority each is sent with, from `fixtures/journal_priorities.json`) and the native `journal_receiver`                                                                                                                                                                                                                                                                       |
 | `priority_capture.py`                     | `capture_lines(monkeypatch, *modules)`: replace each module's `log` and collect every line with its `Priority`                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -3036,14 +3036,22 @@ observer reports cancellation and transport failures while
 `adapter_signals.observe_signals` restores the caller's handlers on exit.
 `adapter.run` finalizes the summary before reproducing the compiler outcome. A
 fatal signal requires immediate metric emission before signal reproduction.
+`AdapterMetrics.interrupted_by_keyboard` leaves finalization to the caller
+while the exception unwinds.
 
 `adapter_observation.AdmissionProgress` pairs one `Heartbeat` schedule with one
-`ProgressPresenter`. The schedule owns queue position and discards it on
-refusal or admission. Its `observe` and `take_due_event` methods return facts
-without writing. The presenter renders those facts with
-`adapter_progress.render` and remembers which retry notices the writer
-accepted. The adapter supplies `Invocation.writer` for progress and terminal
-errors. A caller that omits it gets silent progress.
+`ProgressPresenter`. Call `AdmissionProgress.record_queue_position` to update
+the schedule and report the supervisor's position together. Refusal and
+admission clear the position. `Heartbeat.observe` builds a `ProgressEvent` for
+the requested `Stage` without changing the queue position. `take_due_event`
+advances the schedule only when a pulse is due.
+
+The presenter calls `Invocation.renderer` (normally `adapter_progress.render`)
+before suppressing repeated notices. Tests pass `progress_events.render` to
+record even silent stages without changing another invocation. A refusal
+becomes a one-time notice only when the writer accepts it. A later refusal can
+retry a dropped notice. The adapter supplies `Invocation.writer` for progress
+and terminal errors. A caller that omits it gets silent progress.
 
 The retry loop uses its own `RetryWait` clock. Its `RetryPacing` callbacks
 split pauses at heartbeat deadlines and report refusals without giving the loop
@@ -3055,8 +3063,15 @@ finalization.
 worker or queue accepts a line. This does not guarantee delivery. A pending
 write drops new pulses but retains up to three one-time notices. Rejected
 submissions return `Delivery.DROPPED`. Worker startup and stream failures do
-not interrupt the compiler. Terminal diagnostics share a 50 ms budget with
-pending traffic, and shutdown may discard a pending notice.
+not interrupt the compiler. `TerminalDiagnostic` shares a 50 ms budget between
+pending traffic and the last diagnostic. Shutdown may discard a pending notice.
+
+`LossLedger` counts failures by fixed `LossCause` categories. For example, a
+busy worker can reject a pulse before any write, while an accepted line can
+later suffer a short write. Inspect `ProgressWriter.losses` for the breakdown.
+Signal handling reads only the bounded total without taking a lock. Tests
+inject a thread starter into one writer to exercise a failed launch without
+changing thread creation elsewhere.
 
 `heartbeat_config` selects the first finite positive interval from
 `BUILD_LIMITS_HEARTBEAT_SECS` and `RUSTC_HEARTBEAT_SECS`, then falls back to 45

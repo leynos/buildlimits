@@ -6,7 +6,6 @@ and can be lost when the process exits, so they never hold admission open.
 """
 
 import collections
-import contextlib
 import enum
 import os
 import time
@@ -28,6 +27,91 @@ class Delivery(enum.Enum):
     DROPPED = enum.auto()
 
 
+class LossCause(enum.Enum):
+    """Bounded reasons why a progress line was not delivered."""
+
+    NO_STREAM = enum.auto()
+    PULSE_BUSY = enum.auto()
+    NOTICE_QUEUE_FULL = enum.auto()
+    OFFER_FAILURE = enum.auto()
+    THREAD_START_FAILURE = enum.auto()
+    WRITE_EXCEPTION = enum.auto()
+    SHORT_WRITE = enum.auto()
+
+
+class LossLedger:
+    """Count delivery failures without retaining unbounded error details."""
+
+    def __init__(self) -> None:
+        """Start with no observed delivery failures."""
+        self._lock = Lock()
+        self._dropped = 0
+        self._counts = dict.fromkeys(LossCause, 0)
+
+    @property
+    def dropped(self) -> int:
+        """The total, read without locking during signal finalization."""
+        return self._dropped
+
+    def record(self, cause: LossCause) -> None:
+        """Record one fixed category without retaining exception details."""
+        with self._lock:
+            self._dropped = min(MAX_COUNTER, self._dropped + 1)
+            self._counts[cause] = min(MAX_COUNTER, self._counts[cause] + 1)
+
+    def snapshot(self) -> dict[LossCause, int]:
+        """Copy cause counts while keeping the signal-path total lock-free.
+
+        Returns
+        -------
+        dict[LossCause, int]
+            An independent copy of the fixed cause counters.
+        """
+        with self._lock:
+            return self._counts.copy()
+
+
+class DiagnosticWriter(typ.Protocol):
+    """The bounded writer operations used by terminal diagnostics."""
+
+    stream: typ.TextIO | None
+
+    def report(self, line: str | None, *, notice: bool = False) -> Delivery:
+        """Offer one diagnostic line."""
+
+    def wait(self, timeout: float) -> bool:
+        """Wait for the current asynchronous write for a bounded time."""
+
+
+class TerminalDiagnostic:
+    """Apply one 50 ms budget to a terminal line and outstanding output."""
+
+    BUDGET_SECONDS = 0.05
+
+    def __init__(self, clock: cabc.Callable[[], float]) -> None:
+        """Use an injected monotonic clock for the shared output budget."""
+        self._clock = clock
+
+    def submit(self, writer: DiagnosticWriter, line: str | None) -> Delivery:
+        """Wait for prior output, then offer a terminal diagnostic.
+
+        Returns
+        -------
+        Delivery
+            Whether the writer accepted the line within the shared budget.
+        """
+        if line is None or writer.stream is None:
+            return Delivery.DROPPED
+        started = self._clock()
+        if not writer.wait(self.BUDGET_SECONDS):
+            return Delivery.DROPPED
+        result = writer.report(line)
+        if result is Delivery.ACCEPTED:
+            elapsed = self._clock() - started
+            writer.wait(max(0.0, self.BUDGET_SECONDS - elapsed))
+        return result
+
+
 # Never queue behind a stopped reader. A daemon can block in the kernel
 # without retaining the interpreter's buffered stderr lock during shutdown.
 class ProgressWriter:
@@ -38,24 +122,26 @@ class ProgressWriter:
         stream: typ.TextIO | None,
         *,
         write: cabc.Callable[[int, bytes], int] = os.write,
+        thread_starter: cabc.Callable[[Thread], None] = Thread.start,
     ) -> None:
         """Borrow one invocation stream and start with no outstanding write."""
         self.stream = stream
         self._write = write
+        self._thread_starter = thread_starter
         self._thread: Thread | None = None
         self._pending: collections.deque[tuple[typ.TextIO, bytes]] = collections.deque()
         self._lock = Lock()
-        self._dropped = 0
+        self._losses = LossLedger()
 
     @property
     def dropped(self) -> int:
         """Known losses, readable without locking during signal finalization."""
-        return self._dropped
+        return self._losses.dropped
 
-    def _record_loss(self) -> None:
-        """Serialize concurrent submission and write failures."""
-        with self._lock:
-            self._dropped = min(MAX_COUNTER, self._dropped + 1)
+    @property
+    def losses(self) -> dict[LossCause, int]:
+        """Expose fixed loss categories without retaining exception messages."""
+        return self._losses.snapshot()
 
     def _offer(
         self, stream: typ.TextIO, payload: bytes, *, notice: bool = False
@@ -69,14 +155,22 @@ class ProgressWriter:
         """
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
-                if not notice or len(self._pending) >= MAX_PENDING_NOTICES:
+                if not notice:
+                    self._losses.record(LossCause.PULSE_BUSY)
+                    return False
+                if len(self._pending) >= MAX_PENDING_NOTICES:
+                    self._losses.record(LossCause.NOTICE_QUEUE_FULL)
                     return False
                 self._pending.append((stream, payload))
                 return True
             thread = Thread(target=self._drain, args=(stream, payload), daemon=True)
             # The worker must take this lock to retire. Publish it only after
             # startup succeeds, so a failed start leaves nothing to join.
-            thread.start()
+            try:
+                self._thread_starter(thread)
+            except OSError, ValueError, RuntimeError, AttributeError:
+                self._losses.record(LossCause.THREAD_START_FAILURE)
+                return False
             self._thread = thread
             return True
 
@@ -87,9 +181,10 @@ class ProgressWriter:
             try:
                 written = self._write(stream.fileno(), payload)
             except OSError, ValueError, RuntimeError, AttributeError:
-                written = 0
-            if written != len(payload):
-                self._record_loss()
+                self._losses.record(LossCause.WRITE_EXCEPTION)
+            else:
+                if written != len(payload):
+                    self._losses.record(LossCause.SHORT_WRITE)
             with self._lock:
                 if self._pending:
                     stream, payload = self._pending.popleft()
@@ -112,12 +207,17 @@ class ProgressWriter:
         """
         if line is None:
             return Delivery.DROPPED
-        if self.stream is not None:
-            payload = (line + "\n").encode("utf-8", "replace")
-            with contextlib.suppress(OSError, ValueError, RuntimeError, AttributeError):
-                if self._offer(self.stream, payload, notice=notice):
-                    return Delivery.ACCEPTED
-        self._record_loss()
+        if self.stream is None:
+            self._losses.record(LossCause.NO_STREAM)
+            return Delivery.DROPPED
+        payload = (line + "\n").encode("utf-8", "replace")
+        try:
+            accepted = self._offer(self.stream, payload, notice=notice)
+        except OSError, ValueError, RuntimeError, AttributeError:
+            self._losses.record(LossCause.OFFER_FAILURE)
+            return Delivery.DROPPED
+        if accepted:
+            return Delivery.ACCEPTED
         return Delivery.DROPPED
 
     def wait(self, timeout: float) -> bool:
@@ -144,13 +244,4 @@ class ProgressWriter:
         Delivery
             Submission status. A timeout after acceptance cannot prove delivery.
         """
-        if line is None or self.stream is None:
-            return Delivery.DROPPED
-        budget = 0.05
-        started = clock()
-        if not self.wait(budget):
-            return Delivery.DROPPED
-        result = self.report(line)
-        if result is Delivery.ACCEPTED:
-            self.wait(max(0.0, budget - (clock() - started)))
-        return result
+        return TerminalDiagnostic(clock).submit(self, line)

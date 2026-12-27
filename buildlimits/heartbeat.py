@@ -51,22 +51,46 @@ class Heartbeat:
         self.running = False
         self.ahead: int | None = None
 
+    def set_queue_position(self, position: int) -> None:
+        """Store the position from the latest queued supervisor reply.
+
+        Examples
+        --------
+        >>> heartbeat = Heartbeat("demo", 1.0)
+        >>> heartbeat.set_queue_position(2)
+        >>> heartbeat.ahead
+        2
+        """
+        self.ahead = position
+
+    def clear_queue_position(self) -> None:
+        """Forget the invocation's previous queue membership.
+
+        Examples
+        --------
+        >>> heartbeat = Heartbeat("demo", 1.0)
+        >>> heartbeat.set_queue_position(2)
+        >>> heartbeat.clear_queue_position()
+        >>> heartbeat.ahead is None
+        True
+        """
+        self.ahead = None
+
     def observe(self, stage: Stage, detail: str | None = None) -> ProgressEvent:
-        """Record a transition and forget obsolete positions on refusal.
+        """Build a transition event without changing queue position.
 
         Returns
         -------
         ProgressEvent
             The observed phase, elapsed time and supplied queue position.
         """
-        if stage in {"busy", "restarting"}:
-            self.ahead = None
         elapsed = int(self.clock() - self.phase_started)
-        return ProgressEvent(stage, self.label, elapsed, self.ahead, detail)
+        ahead = None if stage in {"busy", "restarting"} else self.ahead
+        return ProgressEvent(stage, self.label, elapsed, ahead, detail)
 
     def admitted(self) -> None:
         """Switch from waiting lines to compiling lines."""
-        self.ahead = None
+        self.clear_queue_position()
         self.running = True
         self.phase_started = self.clock()
         self.next_due = self.phase_started + self.interval

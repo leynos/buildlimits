@@ -9,7 +9,7 @@ import pytest
 from descriptor_helpers import open_fds
 
 from buildlimits import adapter, adapter_metrics
-from buildlimits.adapter_lifecycle import interruption_observer
+from buildlimits.adapter_lifecycle import InterruptionObserver
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.journal_native import JournalSink
 from buildlimits.metrics import Metrics
@@ -151,7 +151,9 @@ def test_adapter_failure_summaries(
         error = KeyboardInterrupt if ending == "interrupted" else adapter.AdapterError
         with pytest.raises(error):
             adapter.run(
-                adapter.Invocation(["rustc"], cacheable=True),
+                adapter.Invocation(
+                    ["rustc"], cacheable=True, renderer=progress_events.render
+                ),
                 metrics=Metrics(metric_sink, source="adapter"),
             )
     finally:
@@ -253,8 +255,8 @@ def test_signal_summary_precedes_reproduction(
     )
 
 
-def test_interruption_observer_selects_explicit_summary_actions() -> None:
-    """The lifecycle selects separate signal and keyboard summary methods."""
+def test_interruption_callbacks_select_explicit_summary_actions() -> None:
+    """The lifecycle distinguishes signal finalization from keyboard cancel."""
     actions: list[str] = []
 
     def signal_interrupted() -> None:
@@ -265,11 +267,19 @@ def test_interruption_observer_selects_explicit_summary_actions() -> None:
         """Record that keyboard interruption was selected."""
         actions.append("keyboard")
 
-    observe = interruption_observer(signal_interrupted, keyboard_interrupted)
-    observe("signal")
+    def signal_cancelled() -> None:
+        """Record the signal's cancellation transition after finalization."""
+        actions.append("cancelled")
+
+    observe = InterruptionObserver(
+        signal_interrupted, keyboard_interrupted, signal_cancelled
+    )
+    observe.on_signal()
     observe("keyboard")
 
-    assert actions == ["signal", "keyboard"], "each source selects its own method"
+    assert actions == ["signal", "cancelled", "keyboard"], (
+        "signal and keyboard cancellation keep their respective callback order"
+    )
 
 
 def test_exempt_query_passes_clock_directly_to_summary(

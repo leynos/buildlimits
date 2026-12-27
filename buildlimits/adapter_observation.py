@@ -20,21 +20,35 @@ if typ.TYPE_CHECKING:
     from buildlimits.adapter_progress import ProgressEvent, Stage
 
 
-class ProgressPresenter:
-    """Render observations and remember only successfully submitted notices."""
+_DEDUPLICATED_NOTICE_STAGES = frozenset({"busy", "restarting"})
 
-    def __init__(self, writer: ProgressWriter) -> None:
+
+class ProgressPresenter:
+    """Render observations and deduplicate accepted refusal notices.
+
+    Busy and restarting notices remain retryable after a rejected writer offer.
+    The presenter remembers either stage only after the writer accepts it.
+    """
+
+    def __init__(
+        self,
+        writer: ProgressWriter | None = None,
+        renderer: cabc.Callable[[ProgressEvent], str | None] = render,
+    ) -> None:
         """Bind one invocation's diagnostic writer."""
-        self.writer = writer
+        self.writer = writer if writer is not None else ProgressWriter(None)
+        self.renderer = renderer
         self.announced: set[Stage] = set()
 
     def present(self, event: ProgressEvent, *, notice: bool = False) -> None:
         """Deliver a pulse or one-time transition without changing the schedule."""
-        line = render(event)
-        if line is None or event.stage in self.announced:
+        line = self.renderer(event)
+        if line is None:
+            return
+        if event.stage in _DEDUPLICATED_NOTICE_STAGES and event.stage in self.announced:
             return
         result = self.writer.report(line, notice=notice)
-        if result is Delivery.ACCEPTED and event.stage in {"busy", "restarting"}:
+        if result is Delivery.ACCEPTED and event.stage in _DEDUPLICATED_NOTICE_STAGES:
             self.announced.add(event.stage)
 
 
@@ -47,13 +61,24 @@ class AdmissionProgress:
         interval: float,
         clock: cabc.Callable[[], float] = time.monotonic,
         *,
-        writer: ProgressWriter | None = None,
+        presenter: ProgressPresenter | None = None,
     ) -> None:
         """Begin the waiting phase without assuming a queue position."""
         self.schedule = Heartbeat(label, interval, clock)
-        self.presenter = ProgressPresenter(
-            writer if writer is not None else ProgressWriter(None)
-        )
+        self.presenter = presenter if presenter is not None else ProgressPresenter()
+
+    def record_queue_position(self, position: int) -> None:
+        """Store and present the position from a queued reply.
+
+        Examples
+        --------
+        >>> admission = AdmissionProgress("demo", 1.0)
+        >>> admission.record_queue_position(2)
+        >>> admission.schedule.ahead
+        2
+        """
+        self.schedule.set_queue_position(position)
+        report_transition(self, "queued")
 
     def pulse(self, waiting_for: str = "a compile slot") -> None:
         """Offer a due pulse without postponing a ready reply."""
@@ -65,7 +90,9 @@ class AdmissionProgress:
 def report_transition(
     beat: AdmissionProgress, stage: Stage, detail: str | None = None
 ) -> None:
-    """Record every transition, announcing each accepted refusal reason once."""
+    """Clear stale queue position and present the transition observation."""
+    if stage in _DEDUPLICATED_NOTICE_STAGES:
+        beat.schedule.clear_queue_position()
     beat.presenter.present(beat.schedule.observe(stage, detail), notice=True)
 
 

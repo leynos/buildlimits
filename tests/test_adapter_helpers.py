@@ -14,7 +14,7 @@ def test_heartbeats_follow_the_phase() -> None:
     beat = Heartbeat("serde", 45.0, clock=lambda: now[0])
     assert beat.take_due_event() is None, "a heartbeat is silent before it is due"
     now[0] = 45.0
-    beat.ahead = 2
+    beat.set_queue_position(2)
     waiting = beat.take_due_event()
     assert waiting and (
         render(waiting)
@@ -35,7 +35,7 @@ def test_waiting_for_the_supervisor_says_so() -> None:
     now = [45.0]
     beat = Heartbeat("serde", 45.0, clock=lambda: now[0])
     beat.next_due = 0.0
-    beat.ahead = 3
+    beat.set_queue_position(3)
     event = beat.take_due_event(waiting_for="the build-limits supervisor")
     assert event, "a pulse is due"
     line = render(event)
@@ -95,11 +95,13 @@ def test_a_callers_own_cache_layer_is_removed(
 
 @pytest.mark.parametrize("stage", ["busy", "restarting"])
 def test_refusal_forgets_the_old_queue_position(stage) -> None:
-    """A refusal ends the old queue membership without resetting elapsed time."""
+    """Observation is pure until its caller explicitly leaves the old queue."""
     now = 5.0
     schedule = Heartbeat("demo", 1.0, clock=lambda: now)
-    schedule.ahead = 0
+    schedule.set_queue_position(0)
     now = 9.0
     refusal = schedule.observe(stage)
-    assert refusal.ahead is None and schedule.ahead is None, "no stale rank"
+    assert refusal.ahead is None and schedule.ahead == 0, "query preserves stored rank"
     assert refusal.seconds == 4, "the invocation is still waiting"
+    schedule.clear_queue_position()
+    assert schedule.ahead is None, "explicit transition clears stale rank"

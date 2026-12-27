@@ -66,20 +66,38 @@ def test_observe_signals_restores_handlers(
 @pytest.mark.parametrize(
     ("error", "stage"), [(KeyboardInterrupt, "cancelled"), (OSError, "failed")]
 )
-def test_progress_failure_restores_handlers(
+def test_progress_lifecycle_leaves_signal_handlers_unchanged(
     error, stage, known_handler, progress_events
 ) -> None:
-    """Transport failure and interruption propagate after restoring handlers."""
+    """Lifecycle handling leaves signal installation to the adapter boundary."""
     from functools import partial
     from unittest import mock
 
     from buildlimits.adapter_lifecycle import observe_progress
-    from buildlimits.adapter_observation import AdmissionProgress, report_transition
+    from buildlimits.adapter_observation import (
+        AdmissionProgress,
+        ProgressPresenter,
+        report_transition,
+    )
 
     summary = mock.Mock()
-    observe = partial(report_transition, AdmissionProgress("probe", 1.0))
-    with pytest.raises(error), observe_progress(observe, summary.interrupted):
-        raise error
+    observe = partial(
+        report_transition,
+        AdmissionProgress(
+            "probe", 1.0, presenter=ProgressPresenter(renderer=progress_events.render)
+        ),
+    )
+
+    def fail_during_observation() -> None:
+        """Check the active handlers before propagating the simulated failure."""
+        with observe_progress(observe, summary.interrupted):
+            assert all(
+                signal.getsignal(number) is known_handler for number in SIGNALS
+            ), "lifecycle reporting does not install process signal handlers"
+            raise error
+
+    with pytest.raises(error):
+        fail_during_observation()
     assert [event.stage for event in progress_events] == [stage], "one terminal event"
     assert all(signal.getsignal(number) is known_handler for number in SIGNALS), (
         "handlers restored"
@@ -88,3 +106,39 @@ def test_progress_failure_restores_handlers(
         summary.interrupted.assert_called_once_with("keyboard")
     else:
         summary.interrupted.assert_not_called()
+
+
+def test_adapter_run_installs_signal_observation_at_its_boundary(
+    monkeypatch: pytest.MonkeyPatch, metric_sink, progress_events
+) -> None:
+    """Run exposes signal installation around the retry lifecycle."""
+    from unittest import mock
+
+    from buildlimits import adapter
+    from buildlimits.heartbeat_writer import ProgressWriter
+    from buildlimits.metrics import Metrics
+    from buildlimits.protocol import Exit
+
+    callbacks = []
+
+    @contextlib.contextmanager
+    def observe(interrupted: cabc.Callable[[], None]) -> cabc.Generator[None]:
+        """Capture the cancellation callback passed to signal installation."""
+        callbacks.append(interrupted)
+        yield
+
+    monkeypatch.setattr(adapter, "observe_signals", observe)
+    retry_request = mock.Mock(return_value=Exit(code=0))
+    monkeypatch.setattr(adapter, "_retry_request", retry_request)
+    result = adapter.run(
+        adapter.Invocation(
+            ["rustc"],
+            cacheable=True,
+            writer=ProgressWriter(None),
+            renderer=progress_events.render,
+        ),
+        metrics=Metrics(metric_sink, source="adapter"),
+    )
+    assert result == 0, "adapter returns the compiler result"
+    retry_request.assert_called_once()
+    assert len(callbacks) == 1, "adapter installs one signal callback per invocation"

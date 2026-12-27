@@ -15,7 +15,7 @@ from buildlimits.adapter_observation import AdmissionProgress, ProgressPresenter
 from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.heartbeat import Heartbeat
 from buildlimits.heartbeat_config import heartbeat_seconds
-from buildlimits.heartbeat_writer import Delivery, ProgressWriter
+from buildlimits.heartbeat_writer import Delivery, LossCause, ProgressWriter
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -159,6 +159,42 @@ def test_one_time_notice_waits_behind_a_briefly_busy_pulse(
     assert len(calls) == 2 and expected in calls[1], "one notice is delivered"
 
 
+@pytest.mark.parametrize("stage", ["busy", "restarting"])
+def test_rejected_transition_notice_can_retry_and_then_deduplicate(
+    stage: Stage, tmp_path: Path
+) -> None:
+    """A refused notice stays retryable until one writer offer is accepted."""
+    event = ProgressEvent(stage, "crate", 0)
+    notice_line = render(event)
+    assert notice_line, "both refusal transitions render a notice"
+
+    with _blocked_writer(tmp_path, first_line="pulse", fails=False) as (
+        writer,
+        release,
+        calls,
+    ):
+        accepted = [
+            writer.report(f"queued notice {number}", notice=True) for number in range(3)
+        ]
+        assert accepted == [Delivery.ACCEPTED] * 3, "the bounded notice queue is full"
+
+        presenter = ProgressPresenter(writer)
+        presenter.present(event, notice=True)
+        assert writer.dropped == 1, "the full queue rejects the refusal notice"
+        assert stage not in presenter.announced, "rejected notice remains retryable"
+
+        release.set()
+        assert writer.wait(5), "the existing queue drains before retry"
+        presenter.present(event, notice=True)
+        assert stage in presenter.announced, "accepted retry is remembered"
+        assert writer.wait(5), "the retry is written"
+
+        presenter.present(event, notice=True)
+        assert writer.wait(5), "a duplicate offer does not retain a worker"
+        assert writer.dropped == 1, "the duplicate is suppressed before the writer"
+        assert calls.count(f"{notice_line}\n".encode()) == 1, "one notice is delivered"
+
+
 def test_a_stalled_writer_keeps_notices_bounded_and_drops_pulses(
     tmp_path: Path,
 ) -> None:
@@ -209,7 +245,11 @@ def test_immediate_refusals_keep_waiting_pulses(
     ):
         adapter.run(
             adapter.Invocation(
-                ["rustc"], cacheable=False, env=env, writer=progress_writer
+                ["rustc"],
+                cacheable=False,
+                env=env,
+                writer=progress_writer,
+                renderer=progress_events.render,
             ),
             retry=retry,
         )
@@ -239,7 +279,9 @@ def test_due_pulse_is_independent_of_reply_readiness(
     client, peer = socket.socketpair()
     with client, peer, (tmp_path / "stderr").open("w") as stream:
         writer = ProgressWriter(stream, write=writes)
-        beat = AdmissionProgress("probe", 1.0, lambda: now, writer=writer)
+        beat = AdmissionProgress(
+            "probe", 1.0, lambda: now, presenter=ProgressPresenter(writer)
+        )
         now = 2.0
         expected = Queued(3) if ready else None
         if expected is not None:
@@ -253,16 +295,20 @@ def test_due_pulse_is_independent_of_reply_readiness(
 
 @pytest.mark.parametrize("failure", [OSError, ValueError, RuntimeError, AttributeError])
 def test_unavailable_writer_reports_dropped_pulse(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: type[Exception]
+    tmp_path: Path, failure: type[Exception]
 ) -> None:
     """A failed writer start cannot report an accepted pulse."""
-    monkeypatch.setattr(threading.Thread, "start", mock.Mock(side_effect=failure))
+    start = mock.Mock(side_effect=failure)
     with (tmp_path / "stderr").open("w") as stream:
-        writer = ProgressWriter(stream)
+        writer = ProgressWriter(stream, thread_starter=start)
         assert writer.report("pulse") is Delivery.DROPPED, (
             "the failed offer is visible to the caller"
         )
         assert writer.wait(0), "failed start leaves no unstarted thread to join"
+        assert writer.losses[LossCause.THREAD_START_FAILURE] == 1, (
+            "the failed offer records its bounded cause"
+        )
+    start.assert_called_once()
 
 
 def test_observation_and_rendering_do_not_write(

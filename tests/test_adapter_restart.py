@@ -99,7 +99,12 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
             Clock(lambda: sum(delays, 0.0), delays.append), lambda _lo, hi: hi
         )
         status = adapter.run(
-            adapter.Invocation(["rustc"], cacheable=True, writer=progress_writer),
+            adapter.Invocation(
+                ["rustc"],
+                cacheable=True,
+                writer=progress_writer,
+                renderer=progress_events.render,
+            ),
             retry=retry,
         )
     assert [event.stage for event in progress_events] == [
