@@ -1,7 +1,7 @@
 """Describe compiler progress without performing I/O.
 
 Stage and ProgressEvent carry the observed phase and elapsed time. The
-heartbeat scheduler calls render to preserve the [rustc-heartbeat] and
+adapter observation boundary calls render to preserve the [rustc-heartbeat] and
 [build-limits] prefixes for compatibility, following ADR 023 in
 docs/adrs/adr-0023-compiler-progress.md.
 """

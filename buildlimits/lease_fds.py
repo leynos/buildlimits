@@ -17,9 +17,10 @@ admitted compiler.
 import contextlib
 import fcntl
 import os
+import sys
 import typing as typ
 
-from buildlimits.heartbeat import diagnostic as _stderr
+from buildlimits.heartbeat_writer import ProgressWriter
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -156,7 +157,7 @@ def release_and_warn() -> None:
     """
     ignored = release(os.environ)
     if ignored:
-        _stderr(
+        ProgressWriter(sys.stderr).diagnostic(
             "build-limits: warning: ignoring unusable RUST_CLEANUP_LEASE_FDS "
             f"entries {ignored!r}"
         )

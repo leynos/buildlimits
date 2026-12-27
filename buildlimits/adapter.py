@@ -32,21 +32,19 @@ from buildlimits.adapter_invocation import RestartingError as RestartingError
 from buildlimits.adapter_invocation import refusal as _refusal
 from buildlimits.adapter_lifecycle import observe_progress
 from buildlimits.adapter_metrics import AdapterMetrics
+from buildlimits.adapter_observation import AdmissionProgress, report_transition
 from buildlimits.adapter_replies import next_reply as _next_reply
 from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce as _reproduce
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.compiler_resolution import prepare_request_environment
 from buildlimits.framing import DescriptorSendPressureError
-from buildlimits.heartbeat import (
-    Heartbeat,
-    ProgressWriter,
+from buildlimits.heartbeat_config import (
     crate_label,
     heartbeat_seconds,
     positive_seconds,
-    report_transition,
 )
-from buildlimits.heartbeat import diagnostic as _stderr
+from buildlimits.heartbeat_writer import ProgressWriter
 from buildlimits.lease_fds import release_and_warn as _release_leases
 from buildlimits.protocol import (
     Admitted,
@@ -124,7 +122,7 @@ def run(
     """
     env = invocation.env
     clock = retry.clock.now
-    heartbeat = Heartbeat(
+    heartbeat = AdmissionProgress(
         crate_label(invocation.argv),
         heartbeat_seconds(env),
         clock=clock,
@@ -133,12 +131,14 @@ def run(
     unavailable = positive_seconds(
         env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
     )
-    summary = AdapterMetrics(clock, heartbeat.phase_started, metrics)
+    summary = AdapterMetrics(clock, heartbeat.schedule.phase_started, metrics)
 
     try:
         observe = functools.partial(report_transition, heartbeat)
         with observe_progress(observe, summary.interrupted):
-            attempt = AdmissionAttempt(heartbeat.clock() + unavailable, summary)
+            attempt = AdmissionAttempt(
+                heartbeat.schedule.clock() + unavailable, summary
+            )
             request = functools.partial(_request_once, invocation, heartbeat, attempt)
             exit_ = _retry_request(request, heartbeat, attempt, retry)
             observe("finished")
@@ -148,7 +148,7 @@ def run(
 
 
 def _request_once(
-    invocation: Invocation, heartbeat: Heartbeat, attempt: AdmissionAttempt
+    invocation: Invocation, heartbeat: AdmissionProgress, attempt: AdmissionAttempt
 ) -> Exit:
     """Recapture caller descriptors for one bounded admission attempt.
 
@@ -182,7 +182,7 @@ def _request_once(
 def _send_compile_request(
     conn: socket.socket,
     invocation: Invocation,
-    heartbeat: Heartbeat,
+    heartbeat: AdmissionProgress,
     attempt: AdmissionAttempt,
 ) -> None:
     """Encode and send one admission request within its deadline.
@@ -203,11 +203,11 @@ def _send_compile_request(
         env=dict(invocation.env),
         attributes=attributes.capture(),
         fd_targets=tuple(fds),
-        label=heartbeat.label,
+        label=heartbeat.schedule.label,
         cacheable=invocation.cacheable,
     )
     frame = encode_request(request)
-    remaining = attempt.deadline - heartbeat.clock()
+    remaining = attempt.deadline - heartbeat.schedule.clock()
     if remaining <= 0:
         msg = "compile admission request deadline expired"
         raise AdapterError(msg)
@@ -225,7 +225,7 @@ def _send_compile_request(
 
 def _await_result(
     conn: socket.socket,
-    heartbeat: Heartbeat,
+    heartbeat: AdmissionProgress,
     attempt: AdmissionAttempt,
     *,
     deadline: float | None = None,
@@ -264,7 +264,7 @@ def _await_result(
                 attempt.admitted()
                 report_transition(heartbeat, "admitted", notice)
                 heartbeat.admitted()
-                summary.admission(heartbeat.phase_started)
+                summary.admission(heartbeat.schedule.phase_started)
             case Finished(exit=exit_):
                 summary.outcome = "completed"
                 return exit_
@@ -280,7 +280,7 @@ def _await_result(
 
 def _reply_or_restart(
     conn: socket.socket,
-    heartbeat: Heartbeat,
+    heartbeat: AdmissionProgress,
     deadline: float | None,
     progress: Progress,
 ) -> Reply | None:
@@ -331,8 +331,10 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
         if in_admitted_scope(env):
             os.execvpe(argv[0], argv, env)  # ruff: ignore[start-process-with-no-shell] - already admitted; become the compiler.
         if exempt_queries and is_toolchain_query(argv, env, cwd):
-            heartbeat = Heartbeat(crate_label(argv), heartbeat_seconds(env))
-            AdapterMetrics(heartbeat.clock, heartbeat.phase_started).exempted()
+            heartbeat = AdmissionProgress(crate_label(argv), heartbeat_seconds(env))
+            AdapterMetrics(
+                heartbeat.schedule.clock, heartbeat.schedule.phase_started
+            ).exempted()
             compiler = compiler_argv(tuple(argv))
             os.execvpe(compiler[0], compiler, env)  # ruff: ignore[start-process-with-no-shell] - query is proven not to compile; become rustc directly.
         if cacheable:
@@ -375,7 +377,7 @@ def rustdoc_main() -> int:
     try:
         real = resolve_rustdoc(os.environ, str(Path.cwd()))
     except RustdocError as error:
-        _stderr(f"build-limits: {error}")
+        ProgressWriter(sys.stderr).diagnostic(f"build-limits: {error}")
         return FAILURE_STATUS
     return _main([real, *sys.argv[1:]], cacheable=False, exempt_queries=False)
 

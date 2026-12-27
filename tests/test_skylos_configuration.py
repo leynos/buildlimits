@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 EXPECTED_ENTRYPOINTS = {
+    "buildlimits.heartbeat.Heartbeat.timeout": "buildlimits/heartbeat.py",
     "buildlimits.groups.Groups.advance": "buildlimits/groups.py",
     "buildlimits.groups.Groups.remove": "buildlimits/groups.py",
     "buildlimits.recovery_clock.RunSince.reset": "buildlimits/recovery_clock.py",

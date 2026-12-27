@@ -7,17 +7,23 @@ and can be lost when the process exits, so they never hold admission open.
 
 import collections
 import contextlib
-import io
+import enum
 import os
-import sys
 import time
 import typing as typ
 from threading import Lock, Thread, current_thread
 
 if typ.TYPE_CHECKING:
-    from buildlimits.adapter_progress import Stage
+    import collections.abc as cabc
 
 MAX_PENDING_NOTICES = 3
+
+
+class Delivery(enum.Enum):
+    """The immediate result of offering a line, independent of a later write."""
+
+    ACCEPTED = enum.auto()
+    DROPPED = enum.auto()
 
 
 # Never queue behind a stopped reader. A daemon can block in the kernel
@@ -25,10 +31,15 @@ MAX_PENDING_NOTICES = 3
 class ProgressWriter:
     """Write pulses singly and retain a bounded set of one-time notices."""
 
-    def __init__(self, stream: typ.TextIO | None) -> None:
+    def __init__(
+        self,
+        stream: typ.TextIO | None,
+        *,
+        write: cabc.Callable[[int, bytes], int] = os.write,
+    ) -> None:
         """Borrow one invocation stream and start with no outstanding write."""
         self.stream = stream
-        self._announced: set[Stage] = set()
+        self._write = write
         self._thread: Thread | None = None
         self._pending: collections.deque[tuple[typ.TextIO, bytes]] = collections.deque()
         self._lock = Lock()
@@ -60,7 +71,8 @@ class ProgressWriter:
         """Write queued notices after the current line, then release the slot."""
         worker = current_thread()
         while True:
-            _deliver(stream, payload)
+            with contextlib.suppress(OSError, ValueError, RuntimeError, AttributeError):
+                self._write(stream.fileno(), payload)
             with self._lock:
                 if self._pending:
                     stream, payload = self._pending.popleft()
@@ -69,45 +81,25 @@ class ProgressWriter:
                     self._thread = None
                 return
 
-    def report(
-        self, line: str | None, *, notice: bool = False, stage: Stage | None = None
-    ) -> bool:
+    def report(self, line: str | None, *, notice: bool = False) -> Delivery:
         """Offer a line without waiting for stderr.
 
-        Returns
-        -------
-        bool
-            Whether the stream or bounded queue accepted the line.
-        """
-        if stage in self._announced:
-            return False
-        accepted = self._send(line, notice=notice)
-        if accepted and stage in {"busy", "restarting"}:
-            self._announced.add(stage)
-        return accepted
-
-    def _send(self, line: str | None, *, notice: bool) -> bool:
-        """Isolate failures of the borrowed stream from the compiler.
+        Stream access, worker startup and writes tolerate OSError, ValueError,
+        RuntimeError and AttributeError. A later write failure cannot change the
+        result returned when the worker or queue accepted the line.
 
         Returns
         -------
-        bool
-            Whether this line reached the stream or queue.
+        Delivery
+            ACCEPTED for a submitted line, DROPPED for rejection or no output.
         """
-        stream = self.stream
-        if line is None or stream is None:
-            return False
+        if line is None or self.stream is None:
+            return Delivery.DROPPED
+        payload = (line + "\n").encode("utf-8", "replace")
         with contextlib.suppress(OSError, ValueError, RuntimeError, AttributeError):
-            if isinstance(stream, io.TextIOWrapper) and isinstance(
-                stream.buffer, io.BytesIO
-            ):
-                stream.write(line + "\n")
-                stream.flush()
-                return True
-            return self._offer(
-                stream, (line + "\n").encode("utf-8", "replace"), notice=notice
-            )
-        return False
+            if self._offer(self.stream, payload, notice=notice):
+                return Delivery.ACCEPTED
+        return Delivery.DROPPED
 
     def wait(self, timeout: float) -> bool:
         """Bound the wait for any active write.
@@ -123,22 +115,23 @@ class ProgressWriter:
         worker.join(timeout=timeout)
         return not worker.is_alive()
 
-    def diagnostic(self, line: str | None) -> None:
-        """Share a 50 ms budget between pending traffic and a terminal error."""
+    def diagnostic(
+        self, line: str | None, *, clock: cabc.Callable[[], float] = time.monotonic
+    ) -> Delivery:
+        """Share a 50 ms budget between pending traffic and a terminal error.
+
+        Returns
+        -------
+        Delivery
+            Submission status. A timeout after acceptance cannot prove delivery.
+        """
         if line is None or self.stream is None:
-            return
+            return Delivery.DROPPED
         budget = 0.05
-        started = time.monotonic()
-        if self.wait(budget) and self.report(line):
-            self.wait(max(0.0, budget - (time.monotonic() - started)))
-
-
-def diagnostic(line: str | None) -> None:
-    """Deliver a standalone diagnostic before an invocation has begun."""
-    ProgressWriter(sys.stderr).diagnostic(line)
-
-
-def _deliver(stream: typ.TextIO, payload: bytes) -> None:
-    """Borrow stderr for one write without extending descriptor ownership."""
-    with contextlib.suppress(OSError, ValueError, RuntimeError, AttributeError):
-        os.write(stream.fileno(), payload)
+        started = clock()
+        if not self.wait(budget):
+            return Delivery.DROPPED
+        result = self.report(line)
+        if result is Delivery.ACCEPTED:
+            self.wait(max(0.0, budget - (clock() - started)))
+        return result

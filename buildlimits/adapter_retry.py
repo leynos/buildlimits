@@ -17,13 +17,13 @@ from buildlimits.adapter_invocation import (
     BusyError,
     RestartingError,
 )
-from buildlimits.heartbeat import paced_sleep, report_transition
+from buildlimits.adapter_observation import paced_sleep, report_transition
 from buildlimits.tracing import JournalTracer
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.heartbeat import Heartbeat
+    from buildlimits.adapter_observation import AdmissionProgress
     from buildlimits.protocol import Exit
     from buildlimits.timing import RetryWait
 
@@ -166,7 +166,7 @@ class _RetryState:
 
 def retry_request(
     request: cabc.Callable[[], Exit],
-    heartbeat: Heartbeat,
+    heartbeat: AdmissionProgress,
     attempt: AdmissionAttempt,
     retry: RetryWait,
 ) -> Exit:
@@ -176,7 +176,7 @@ def retry_request(
     ----------
     request : Callable[[], Exit]
         Recaptures descriptors and performs one admission exchange.
-    heartbeat : Heartbeat
+    heartbeat : AdmissionProgress
         Supplies the shared monotonic clock and caller-facing progress.
     attempt : AdmissionAttempt
         Invocation deadline and its terminal observer.
@@ -198,7 +198,7 @@ def retry_request(
         If the caller interrupts admission or its retry wait.
     """
     sleep_backoff = functools.partial(paced_sleep, heartbeat, retry.clock.sleep)
-    state = _RetryState(attempt, heartbeat.clock, sleep_backoff, retry)
+    state = _RetryState(attempt, heartbeat.schedule.clock, sleep_backoff, retry)
     while True:
         busy_deadline_message = state.before_request()
         if busy_deadline_message is not None:

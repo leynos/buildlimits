@@ -13,8 +13,8 @@ import pytest
 
 from buildlimits import adapter
 from buildlimits.adapter import AdapterError
+from buildlimits.adapter_observation import AdmissionProgress
 from buildlimits.adapter_signals import cancel_on_signal
-from buildlimits.heartbeat import Heartbeat
 from buildlimits.protocol import Exit
 
 if typ.TYPE_CHECKING:
@@ -92,7 +92,7 @@ def test_connect_times_out_when_the_supervisor_never_appears() -> None:
         make_socket=typ.cast("cabc.Callable[[], socket.socket]", refuse),
         sleep=lambda _seconds: None,
     )
-    heartbeat = Heartbeat("demo", 45.0, clock=lambda: 0.0)
+    heartbeat = AdmissionProgress("demo", 45.0, clock=lambda: 0.0)
     with pytest.raises(AdapterError, match="build-limits supervisor is unavailable"):
         adapter.connect(Path("/no/such/socket"), -1.0, heartbeat, dialler)
     assert all(attempt.closed for attempt in attempts), "failed sockets are closed"
@@ -115,7 +115,7 @@ def test_connect_retries_then_succeeds() -> None:
         sleep=waits.append,
         attempted=lambda: counted.append(True),
     )
-    heartbeat = Heartbeat("demo", 45.0, clock=lambda: 0.0)
+    heartbeat = AdmissionProgress("demo", 45.0, clock=lambda: 0.0)
     result = adapter.connect(Path("/no/such/socket"), 100.0, heartbeat, dialler)
     assert len(counted) == 2, "each connection attempt is counted"
     assert attempts["count"] == 2, "connect was retried once before succeeding"
@@ -143,7 +143,7 @@ def test_connect_propagates_attempt_observer_error_before_socket_creation() -> N
         sleep=lambda _seconds: events.append("sleep"),
         attempted=observe,
     )
-    heartbeat = Heartbeat("demo", 45.0, clock=lambda: 0.0)
+    heartbeat = AdmissionProgress("demo", 45.0, clock=lambda: 0.0)
     with pytest.raises(OSError, match="attempt observer unavailable") as caught:
         adapter.connect(Path("/no/such/socket"), 100.0, heartbeat, dialler)
     assert caught.value is failure, "observer errors retain their identity"
@@ -174,7 +174,7 @@ def test_connect_calls_a_falsey_attempt_observer() -> None:
         make_socket=typ.cast("cabc.Callable[[], socket.socket]", make_socket),
         attempted=FalseyObserver(),
     )
-    heartbeat = Heartbeat("demo", 45.0, clock=lambda: 0.0)
+    heartbeat = AdmissionProgress("demo", 45.0, clock=lambda: 0.0)
     result = adapter.connect(Path("/no/such/socket"), 100.0, heartbeat, dialler)
     assert events == ["attempt", "socket"], "falsey observers run before allocation"
     assert isinstance(result, _ScriptedSocket), "the connected socket is returned"

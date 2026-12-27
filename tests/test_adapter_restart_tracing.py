@@ -11,8 +11,8 @@ from journal_fixtures import journal_fields, journal_receiver
 
 from buildlimits import adapter
 from buildlimits.adapter_invocation import AdmissionAttempt, QueuedRestartError
+from buildlimits.adapter_observation import AdmissionProgress
 from buildlimits.adapter_retry import retry_request
-from buildlimits.heartbeat import Heartbeat
 from buildlimits.journal_native import MAX_DATAGRAM_BYTES, JournalSink
 from buildlimits.protocol import Admitted, Exit, Finished, encode_reply
 from buildlimits.timing import Clock, RetryWait
@@ -121,7 +121,7 @@ class _Rig:
         if sleep is not None:
             timing = Clock(now=timing.now, sleep=sleep)
         retry = RetryWait(clock=timing, jitter=lambda _low, high: high)
-        heartbeat = Heartbeat("crate", 600.0, clock=timing.now)
+        heartbeat = AdmissionProgress("crate", 600.0, clock=timing.now)
 
         def observed() -> Exit:
             """Record the deadline each attempt starts under, then delegate."""
@@ -173,7 +173,7 @@ def test_restart_span_ends_at_admitted_before_finished_reply(
         tracer=tracer,
     )
     timing = rig.clock.timing()
-    heartbeat = Heartbeat("crate", 30.0, clock=timing.now)
+    heartbeat = AdmissionProgress("crate", 30.0, clock=timing.now)
     retry = RetryWait(clock=timing, jitter=lambda _low, high: high)
     restart = adapter.RestartingError(
         "raw reason stays out of telemetry",

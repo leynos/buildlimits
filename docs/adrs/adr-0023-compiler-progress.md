@@ -59,7 +59,7 @@ write to borrowed standard error on a daemon thread. While that write is
 pending, retain at most three one-time notices for delivery after it. Drop
 additional pulses and notices over the bound. A stopped reader can still lose
 diagnostics, including a final notice at shutdown. The writer owns no compiler,
-token, lease or admission socket. In-memory capture needs no worker. No
+token, lease or admission socket. All stderr writes use the same worker. No
 observer callback, journal record or subprocess is registered. Keep errors and
 ordinary compiler streams on their original paths.
 

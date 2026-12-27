@@ -18,12 +18,12 @@ from buildlimits.protocol import decode_reply, recv_frame
 if typ.TYPE_CHECKING:
     import socket
 
-    from buildlimits.heartbeat import Heartbeat
+    from buildlimits.adapter_observation import AdmissionProgress
     from buildlimits.protocol import Reply
 
 
 def next_reply(
-    conn: socket.socket, heartbeat: Heartbeat, *, deadline: float | None = None
+    conn: socket.socket, heartbeat: AdmissionProgress, *, deadline: float | None = None
 ) -> Reply | None:
     """Offer a due pulse whether or not a reply is ready, then read if ready.
 
@@ -37,9 +37,9 @@ def next_reply(
     AdapterError
         If the supervisor closes the connection.
     """
-    timeout = heartbeat.timeout()
+    timeout = heartbeat.schedule.timeout()
     if deadline is not None:
-        remaining = deadline - heartbeat.clock()
+        remaining = deadline - heartbeat.schedule.clock()
         if remaining <= 0:
             msg = (
                 "compile admission did not acknowledge the request before its deadline"
@@ -47,14 +47,14 @@ def next_reply(
             raise AdapterError(msg)
         timeout = min(timeout, remaining)
     ready, _writable, _errored = select.select([conn], [], [], timeout)
-    heartbeat.writer.report(heartbeat.take_due_line())
+    heartbeat.pulse()
     if not ready:
         return None
     return receive_reply(conn, heartbeat, deadline)
 
 
 def receive_reply(
-    conn: socket.socket, heartbeat: Heartbeat, deadline: float | None
+    conn: socket.socket, heartbeat: AdmissionProgress, deadline: float | None
 ) -> Reply:
     """Decode a ready reply, reclaim stray fds and always restore its timeout.
 
@@ -73,7 +73,7 @@ def receive_reply(
     original = conn.gettimeout()
     try:
         if deadline is not None:
-            remaining = deadline - heartbeat.clock()
+            remaining = deadline - heartbeat.schedule.clock()
             if remaining <= 0:
                 msg = "compile admission reply deadline expired"
                 raise AdapterError(msg)

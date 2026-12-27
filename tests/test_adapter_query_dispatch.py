@@ -158,7 +158,7 @@ def test_unexempt_invocations_use_normal_admission(
 
 
 def test_exempt_exec_failure_keeps_diagnostic_and_emits_once(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A failed direct exec retains its error and does not emit a second summary."""
     events: list[str] = []
@@ -175,7 +175,7 @@ def test_exempt_exec_failure_keeps_diagnostic_and_emits_once(
         adapter._main(["rustc", "-vV"], cacheable=True, exempt_queries=True)
         == adapter.FAILURE_STATUS
     ), "the existing exec failure status is retained"
-    assert capsys.readouterr().err.startswith("build-limits: "), (
+    assert capfd.readouterr().err.startswith("build-limits: "), (
         "the error keeps the build-limits prefix"
     )
     assert len(journal.records) == 1 and events.count("metric") == 1, (

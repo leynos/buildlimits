@@ -188,7 +188,7 @@ def test_connection_deadline_summary(
 
 
 def test_metric_failure_preserves_result_and_streams(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], progress_writer
 ) -> None:
     """Even a failing injected port cannot alter compiler status or diagnostics."""
 
@@ -207,14 +207,16 @@ def test_metric_failure_preserves_result_and_streams(
     try:
         assert (
             adapter.run(
-                adapter.Invocation(["rustc"], cacheable=True), metrics=BrokenMetrics()
+                adapter.Invocation(["rustc"], cacheable=True, writer=progress_writer),
+                metrics=BrokenMetrics(),
             )
             == 17
         ), "compiler exit status survives metric failure"
     finally:
         client.close()
         server.close()
-    output = capsys.readouterr()
+    assert progress_writer.wait(5), "notice delivered"
+    output = capfd.readouterr()
     assert not output.out, "compiler stdout is untouched"
     assert output.err == "[build-limits] rustc: existing fallback notice\n", (
         "stderr unchanged"
@@ -251,7 +253,8 @@ def test_signal_summary_precedes_reproduction(
 
 def test_metrics_leave_unsupplied_queue_position_out_of_heartbeat(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
+    progress_writer,
     metric_sink: RecordingSink,
 ) -> None:
     """Metrics preserve both pulses with queue position omitted when unsupplied."""
@@ -261,7 +264,7 @@ def test_metrics_leave_unsupplied_queue_position_out_of_heartbeat(
     replies = iter((Admitted("g", False), Finished(Exit(code=0))))
 
     def next_reply(
-        _conn: object, heartbeat: adapter.Heartbeat, **_kwargs: object
+        _conn: object, heartbeat: adapter.AdmissionProgress, **_kwargs: object
     ) -> object:
         """Emit the scheduled heartbeat before each scripted reply.
 
@@ -271,14 +274,15 @@ def test_metrics_leave_unsupplied_queue_position_out_of_heartbeat(
             An admission followed by completion.
         """
         now[0] += 2.0
-        adapter._stderr(heartbeat.take_due_line())
+        heartbeat.pulse()
+        assert heartbeat.writer.wait(5), "scheduled pulse drained"
         return next(replies)
 
     monkeypatch.setattr(adapter, "_next_reply", next_reply)
     try:
         assert (
             adapter.run(
-                adapter.Invocation(["rustc"], cacheable=True),
+                adapter.Invocation(["rustc"], cacheable=True, writer=progress_writer),
                 retry=RetryWait(clock=Clock(now=lambda: now[0])),
                 metrics=Metrics(metric_sink, source="adapter"),
             )
@@ -287,7 +291,7 @@ def test_metrics_leave_unsupplied_queue_position_out_of_heartbeat(
     finally:
         client.close()
         server.close()
-    assert capsys.readouterr().err == (
+    assert capfd.readouterr().err == (
         "[build-limits] rustc: waiting for a compile slot (2s)\n"
         "[rustc-heartbeat] rustc: still compiling after 2s\n"
     ), "heartbeat text and timing are unchanged"

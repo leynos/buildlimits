@@ -74,10 +74,10 @@ def test_progress_failure_restores_handlers(
     from unittest import mock
 
     from buildlimits.adapter_lifecycle import observe_progress
-    from buildlimits.heartbeat import Heartbeat, report_transition
+    from buildlimits.adapter_observation import AdmissionProgress, report_transition
 
     summary = mock.Mock()
-    observe = partial(report_transition, Heartbeat("probe", 1.0))
+    observe = partial(report_transition, AdmissionProgress("probe", 1.0))
     with pytest.raises(error), observe_progress(observe, summary.interrupted):
         raise error
     assert [event.stage for event in progress_events] == [stage], "one terminal event"

@@ -29,8 +29,9 @@ from cache_recovery_harness import HarnessFactory
 from fizzbee_spike import missing_opt_in_reason
 from restart_world import RestartWorld
 
-from buildlimits import heartbeat
+from buildlimits import adapter_observation
 from buildlimits.config import SupervisorConfig
+from buildlimits.heartbeat_writer import ProgressWriter
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
@@ -298,7 +299,7 @@ def progress_events(monkeypatch: pytest.MonkeyPatch) -> list[ProgressEvent]:
         Events in observation order.
     """
     events: list[ProgressEvent] = []
-    render = heartbeat.render
+    render = adapter_observation.render
 
     def capture(event: ProgressEvent) -> str | None:
         """Keep the original output while recording progress.
@@ -311,5 +312,19 @@ def progress_events(monkeypatch: pytest.MonkeyPatch) -> list[ProgressEvent]:
         events.append(event)
         return render(event)
 
-    monkeypatch.setattr(heartbeat, "render", capture)
+    monkeypatch.setattr(adapter_observation, "render", capture)
     return events
+
+
+@pytest.fixture
+def progress_writer() -> cabc.Iterator[ProgressWriter]:
+    """Capture asynchronous notices through the same file descriptor as the CLI.
+
+    Yields
+    ------
+    ProgressWriter
+        A writer borrowing the captured stderr descriptor.
+    """
+    # Pytest changes sys.stderr between fixture setup and test execution.
+    with os.fdopen(2, "w", closefd=False) as stream:
+        yield ProgressWriter(stream)

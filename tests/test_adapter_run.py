@@ -72,7 +72,10 @@ def supervisor_end(
 
 
 def test_run_returns_the_exit_code_after_queued_and_admitted(
-    supervisor_end: socket.socket, capsys: pytest.CaptureFixture[str], metric_sink
+    supervisor_end: socket.socket,
+    capfd: pytest.CaptureFixture[str],
+    progress_writer,
+    metric_sink,
 ) -> None:
     """Queued, Admitted and Finished replies yield the compiler's exit code."""
     supervisor_end.sendall(encode_reply(Queued(position=2)))
@@ -81,12 +84,17 @@ def test_run_returns_the_exit_code_after_queued_and_admitted(
     )
     supervisor_end.sendall(encode_reply(Finished(exit=Exit(code=17))))
     exit_code = adapter.run(
-        adapter.Invocation(["rustc", "--crate-name", "demo", "x.rs"], cacheable=True),
+        adapter.Invocation(
+            ["rustc", "--crate-name", "demo", "x.rs"],
+            cacheable=True,
+            writer=progress_writer,
+        ),
         metrics=Metrics(metric_sink, source="adapter"),
         retry=RetryWait(clock=Clock(now=lambda: 1.0)),
     )
     assert exit_code == 17, "the Finished reply's exit code passes through"
-    output = capsys.readouterr()
+    assert progress_writer.wait(5), "notice delivered"
+    output = capfd.readouterr()
     assert not output.out, "the adapter writes no compiler stdout"
     assert output.err == "[build-limits] demo: no cache yet\n", "notice unchanged"
     assert len(metric_sink.records) == 1, "one invocation summary"
@@ -134,13 +142,13 @@ def test_run_fails_without_a_finished_reply(
 
 
 def test_main_rejects_an_empty_argument_vector(
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """No compiler named at all is a usage error, not a build-limits failure."""
     assert adapter._main([], cacheable=True) == adapter.USAGE_STATUS, (
         "an empty argv is a usage error"
     )
-    assert "no compiler given" in capsys.readouterr().err, (
+    assert "no compiler given" in capfd.readouterr().err, (
         "the usage error explains what is missing"
     )
 
@@ -187,7 +195,7 @@ def test_main_executes_directly_when_already_admitted(
 
 
 def test_main_reports_a_compiler_that_cannot_be_executed(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A failed direct exec inside an admitted scope is an adapter failure."""
 
@@ -198,7 +206,7 @@ def test_main_reports_a_compiler_that_cannot_be_executed(
     _admitted_with_exec(monkeypatch, missing)
     status = adapter._main(["rustc", "a.rs"], cacheable=True)
     assert status == adapter.FAILURE_STATUS, "the adapter fails cleanly"
-    assert capsys.readouterr().err.startswith("build-limits: "), (
+    assert capfd.readouterr().err.startswith("build-limits: "), (
         "the failure is reported like any other adapter failure"
     )
 
@@ -215,7 +223,7 @@ def test_main_reports_a_compiler_that_cannot_be_executed(
 )
 def test_main_reports_known_failures_on_stderr(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
     error: Exception,
 ) -> None:
     """Every documented failure from run() becomes a labelled stderr line."""
@@ -229,7 +237,7 @@ def test_main_reports_known_failures_on_stderr(
     assert adapter._main(["rustc", "a.rs"], cacheable=True) == adapter.FAILURE_STATUS, (
         "a known failure yields the adapter's own failure status"
     )
-    assert f"build-limits: {error}" in capsys.readouterr().err, (
+    assert f"build-limits: {error}" in capfd.readouterr().err, (
         "the failure message is written to stderr"
     )
 
@@ -286,7 +294,7 @@ def test_entry_points_hand_their_compiler_to_main(
 
 def test_rustdoc_main_fails_when_rustdoc_cannot_be_resolved(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A rustup resolution failure is reported without reaching ``_main``."""
 
@@ -299,14 +307,14 @@ def test_rustdoc_main_fails_when_rustdoc_cannot_be_resolved(
     assert adapter.rustdoc_main() == adapter.FAILURE_STATUS, (
         "resolution failure is the adapter's own failure status"
     )
-    assert "rustup cannot resolve rustdoc" in capsys.readouterr().err, (
+    assert "rustup cannot resolve rustdoc" in capfd.readouterr().err, (
         "the resolution failure is explained on stderr"
     )
 
 
 def test_rustdoc_main_reports_a_rustup_that_cannot_run(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
     """A rustup that cannot be executed is a build-limits failure, not a crash."""
@@ -316,6 +324,6 @@ def test_rustdoc_main_reports_a_rustup_that_cannot_run(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(adapter.sys, "argv", ["build-limits-rustdoc", "--help"])
     assert adapter.rustdoc_main() == adapter.FAILURE_STATUS, "the adapter fails"
-    assert "build-limits: cannot run rustup" in capsys.readouterr().err, (
+    assert "build-limits: cannot run rustup" in capfd.readouterr().err, (
         "the failure names rustup"
     )

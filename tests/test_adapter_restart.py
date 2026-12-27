@@ -74,7 +74,10 @@ def _run() -> int:
 
 
 def test_a_restart_while_queued_is_retried_and_the_build_completes(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], progress_events
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    progress_writer,
+    progress_events,
 ) -> None:
     """Queued, then told to retry, then admitted by the next supervisor."""
     with contextlib.ExitStack() as owned:
@@ -95,7 +98,10 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
         retry = RetryWait(
             Clock(lambda: sum(delays, 0.0), delays.append), lambda _lo, hi: hi
         )
-        status = adapter.run(adapter.Invocation(["rustc"], cacheable=True), retry=retry)
+        status = adapter.run(
+            adapter.Invocation(["rustc"], cacheable=True, writer=progress_writer),
+            retry=retry,
+        )
     assert [event.stage for event in progress_events] == [
         "queued",
         "restarting",
@@ -112,7 +118,8 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
         "the second restart carries a full second back into the queue"
     )
     assert status == 3, "the compiler's own status passes through after the restart"
-    assert capsys.readouterr().err.count("the supervisor is restarting") == 1, (
+    assert progress_writer.wait(5), "notice delivered"
+    assert capfd.readouterr().err.count("the supervisor is restarting") == 1, (
         "the wait is explained to the user once"
     )
 

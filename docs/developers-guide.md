@@ -420,6 +420,8 @@ Each module owns one decision. This table is the single module inventory.
 | `cgroups`, `startup`, `proc_trees`                                                 | Control-group reads, the restart barrier, diagnostic process trees and shared `/proc` identity parsing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `protocol`, `replies`, `framing`, `frame_payload`, `wire`                          | Versioned JSON frames with passed descriptors                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `adapter`, `adapter_*`, `heartbeat`, `rustdoc`, `timing`                           | Cargo-facing entry points, restart handling, signal handling, progress and rustdoc                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `heartbeat_config`                                                                 | Select the first finite positive interval from `BUILD_LIMITS_HEARTBEAT_SECS`, `RUSTC_HEARTBEAT_SECS` or 45 seconds, clamped to 0.1 seconds through one day                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `heartbeat_writer`                                                                 | One `ProgressWriter` per invocation submits progress and terminal diagnostics to borrowed stderr with one outstanding write                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `adapter_invocation`, `adapter_retry`                                              | Invocation state and deadline-preserving busy and restart retries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `lease_fds`                                                                        | Marks rust-cleanup lease descriptors close-on-exec at adapter start-up                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `tracing`, `tracing_export`, `tracing_sdk_export`                                  | Bounded spans, the fixed journal schema and synchronous native-journal export                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -3035,18 +3037,27 @@ observer reports cancellation and transport failures while
 `adapter.run` finalizes the summary before reproducing the compiler outcome. A
 fatal signal requires immediate metric emission before signal reproduction.
 
-`heartbeat.report_transition(beat, stage, detail)` clears stale queue positions
-on refusal and offers the rendered notice to `Invocation.writer`. This single
-`ProgressWriter` in `heartbeat_writer` serves progress and terminal errors for
-one invocation. A pending write drops new pulses but retains up to three
-one-time notices. Shutdown can still discard a pending notice. Keep the pure
-`adapter_progress` renderer independent of admission and cache accounting.
+`Heartbeat.observe()` and `Heartbeat.take_due_event()` return facts without
+writing. The pure `adapter_progress.render` function formats each event.
+`adapter_observation.AdmissionProgress` owns the current queue position and the
+set of announced retry reasons. Its `report_transition` helper clears stale
+positions on refusal and offers each new notice to the invocation writer. The
+adapter entry point supplies `Invocation.writer` for progress and terminal
+errors. A caller that omits it gets silent progress.
+
+`ProgressWriter.report` and `diagnostic` return `Delivery.ACCEPTED` when the
+worker or queue accepts a line. This does not guarantee delivery. A pending
+write drops new pulses but retains up to three one-time notices. Rejected
+submissions return `Delivery.DROPPED`. Worker startup and stream failures do
+not interrupt the compiler. Terminal diagnostics share a 50 ms budget with
+pending traffic, and shutdown may discard a pending notice.
 
 `heartbeat_config` selects the first finite positive interval from
 `BUILD_LIMITS_HEARTBEAT_SECS` and `RUSTC_HEARTBEAT_SECS`, then falls back to 45
 seconds. It clamps the interval to 0.1 seconds through one day.
-`Heartbeat.take_due_line()` advances the next deadline only for a due pulse.
-`heartbeat.paced_sleep` wakes at these deadlines without retrying early.
+`Heartbeat.take_due_event()` advances the next deadline only for a due pulse.
+`adapter_observation.paced_sleep` wakes at these deadlines without retrying
+early.
 
 Exercise reply readiness in `tests/test_adapter_progress.py`, retry ordering in
 `tests/test_adapter_restart.py` and timing and phase invariants in

@@ -14,7 +14,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
-    from buildlimits.heartbeat import Heartbeat
+    from buildlimits.adapter_observation import AdmissionProgress
 
 
 class AdapterError(Exception):
@@ -64,7 +64,10 @@ SYSTEM_DIALLER = Dialler()
 
 
 def connect(
-    path: Path, deadline: float, heartbeat: Heartbeat, dialler: Dialler = SYSTEM_DIALLER
+    path: Path,
+    deadline: float,
+    heartbeat: AdmissionProgress,
+    dialler: Dialler = SYSTEM_DIALLER,
 ) -> socket.socket:
     """Connect to the supervisor, waiting while it is unavailable.
 
@@ -74,7 +77,7 @@ def connect(
         The supervisor's socket.
     deadline : float
         The monotonic time after which to give up.
-    heartbeat : Heartbeat
+    heartbeat : AdmissionProgress
         Reports the wait and supplies its clock.
     dialler : Dialler
         Creates sockets and waits between attempts.
@@ -94,7 +97,7 @@ def connect(
         conn = None
         try:
             conn = dialler.make_socket()
-            conn.settimeout(max(0.001, deadline - heartbeat.clock()))
+            conn.settimeout(max(0.001, deadline - heartbeat.schedule.clock()))
             conn.connect(str(path))
             conn.settimeout(None)
         except BaseException as error:
@@ -103,13 +106,11 @@ def connect(
                     conn.close()
             if not isinstance(error, OSError):
                 raise
-            remaining = deadline - heartbeat.clock()
+            remaining = deadline - heartbeat.schedule.clock()
             if remaining <= 0:
                 msg = f"the build-limits supervisor is unavailable at {path}: {error}"
                 raise AdapterError(msg) from error
-            heartbeat.writer.report(
-                heartbeat.take_due_line(waiting_for="the build-limits supervisor")
-            )
-            dialler.sleep(min(remaining, 1.0, max(0.05, heartbeat.timeout())))
+            heartbeat.pulse(waiting_for="the build-limits supervisor")
+            dialler.sleep(min(remaining, 1.0, max(0.05, heartbeat.schedule.timeout())))
             continue
         return conn

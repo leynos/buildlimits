@@ -13,7 +13,7 @@ Examples
 
 import typing as typ
 
-from buildlimits import adapter
+from buildlimits import adapter, protocol
 from buildlimits.timing import Clock, RetryWait
 
 if typ.TYPE_CHECKING:
@@ -54,3 +54,9 @@ def script_adapter(
     """
     monkeypatch.setattr(adapter, "connect", lambda *_args: next(connections))
     monkeypatch.setattr(adapter.descriptors, "inheritable_descriptors", capture)
+
+
+def send_admitted_exit(server: socket.socket, code: int) -> None:
+    """Complete an uncached retry on its final supervisor connection."""
+    server.sendall(protocol.encode_reply(protocol.Admitted("g1", cached=False)))
+    server.sendall(protocol.encode_reply(protocol.Finished(protocol.Exit(code=code))))

@@ -15,15 +15,7 @@ blocked the writer drops pulses. Pending notices may be lost at shutdown.
 import time
 import typing as typ
 
-from buildlimits.adapter_progress import ProgressEvent, render
-from buildlimits.heartbeat_config import (
-    DEFAULT_HEARTBEAT_SECONDS as DEFAULT_HEARTBEAT_SECONDS,
-)
-from buildlimits.heartbeat_config import crate_label as crate_label
-from buildlimits.heartbeat_config import heartbeat_seconds as heartbeat_seconds
-from buildlimits.heartbeat_config import positive_seconds as positive_seconds
-from buildlimits.heartbeat_writer import ProgressWriter as ProgressWriter
-from buildlimits.heartbeat_writer import diagnostic as diagnostic
+from buildlimits.adapter_progress import ProgressEvent
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -42,8 +34,6 @@ class Heartbeat:
         Seconds between lines.
     clock : Callable[[], float]
         A monotonic clock.
-    writer : ProgressWriter | None
-        Invocation sink used by the adapter. Timing-only callers default to silence.
     """
 
     def __init__(
@@ -51,8 +41,6 @@ class Heartbeat:
         label: str,
         interval: float,
         clock: cabc.Callable[[], float] = time.monotonic,
-        *,
-        writer: ProgressWriter | None = None,
     ) -> None:
         """Start the waiting phase at the current time."""
         self.label = label
@@ -61,23 +49,22 @@ class Heartbeat:
         self.phase_started = clock()
         self.next_due = self.phase_started + interval
         self.running = False
-        self.writer = writer if writer is not None else ProgressWriter(None)
-        self.ahead: int | None = None
 
-    def observe(self, stage: Stage, detail: str | None = None) -> str | None:
-        """Render a transition without performing I/O.
+    def observe(
+        self, stage: Stage, detail: str | None = None, *, ahead: int | None = None
+    ) -> ProgressEvent:
+        """Sample a transition without performing I/O.
 
         Returns
         -------
-        str | None
-            The notice, or silence for ordinary transitions such as queued.
+        ProgressEvent
+            The observed phase, elapsed time and supplied queue position.
         """
         elapsed = int(self.clock() - self.phase_started)
-        return render(ProgressEvent(stage, self.label, elapsed, self.ahead, detail))
+        return ProgressEvent(stage, self.label, elapsed, ahead, detail)
 
     def admitted(self) -> None:
         """Switch from waiting lines to compiling lines."""
-        self.ahead = None
         self.running = True
         self.phase_started = self.clock()
         self.next_due = self.phase_started + self.interval
@@ -92,18 +79,22 @@ class Heartbeat:
         """
         return max(0.0, self.next_due - self.clock())
 
-    def take_due_line(self, waiting_for: str = "a compile slot") -> str | None:
-        """Produce a line if one is due.
+    def take_due_event(
+        self, waiting_for: str = "a compile slot", *, ahead: int | None = None
+    ) -> ProgressEvent | None:
+        """Consume one due deadline and return a pulse observation.
 
         Parameters
         ----------
         waiting_for : str
             What a waiting line says the build is waiting for.
+        ahead : int | None
+            The current supervisor position, when supplied.
 
         Returns
         -------
-        str | None
-            The line to write, or ``None``.
+        ProgressEvent | None
+            The pulse to render, or ``None``.
         """
         now = self.clock()
         if now < self.next_due:
@@ -111,27 +102,7 @@ class Heartbeat:
         self.next_due = now + self.interval
         elapsed = int(now - self.phase_started)
         if self.running:
-            return render(ProgressEvent("active", self.label, elapsed))
-        ahead = self.ahead if waiting_for == "a compile slot" else None
-        return render(ProgressEvent("waiting", self.label, elapsed, ahead, waiting_for))
-
-
-def report_transition(beat: Heartbeat, stage: Stage, detail: str | None = None) -> None:
-    """Observe every transition and offer its notice to the invocation writer."""
-    if stage in {"busy", "restarting"}:
-        beat.ahead = None
-    beat.writer.report(beat.observe(stage, detail), stage=stage, notice=True)
-
-
-def paced_sleep(
-    beat: Heartbeat, sleep: cabc.Callable[[float], None], delay: float
-) -> None:
-    """Split an admission backoff at pulse deadlines without making requests."""
-    end = beat.clock() + delay
-    while delay > 0:
-        beat.writer.report(beat.take_due_line())
-        chunk = min(delay, beat.timeout())
-        if chunk > 0:
-            sleep(chunk)
-        delay = min(delay - chunk, end - beat.clock())
-    beat.writer.report(beat.take_due_line())
+            return ProgressEvent("active", self.label, elapsed)
+        if waiting_for != "a compile slot":
+            ahead = None
+        return ProgressEvent("waiting", self.label, elapsed, ahead, waiting_for)

@@ -8,18 +8,15 @@ refusals permit another attempt.
 
 import dataclasses
 import os
-import sys
 import typing as typ
 
 from buildlimits.adapter_connection import AdapterError
-from buildlimits.heartbeat import ProgressWriter
 from buildlimits.protocol import Refused
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.adapter_metrics import AdapterMetrics
-    from buildlimits.tracing import JournalTracer, _OtelSpan
+    from buildlimits import adapter_metrics, heartbeat_writer, tracing
 
 
 class BusyError(AdapterError):
@@ -75,7 +72,7 @@ class Invocation:
     env : Mapping[str, str]
         The environment to send and to read the adapter settings from; a
         snapshot of this process's own unless the caller computed another.
-    writer : ProgressWriter
+    writer : ProgressWriter | None
         One sink shared by progress and any terminal error.
     """
 
@@ -84,8 +81,8 @@ class Invocation:
     env: cabc.Mapping[str, str] = dataclasses.field(
         default_factory=lambda: dict(os.environ)
     )
-    writer: ProgressWriter = dataclasses.field(
-        default_factory=lambda: ProgressWriter(sys.stderr), compare=False, repr=False
+    writer: heartbeat_writer.ProgressWriter | None = dataclasses.field(
+        default=None, compare=False, repr=False
     )
 
 
@@ -150,9 +147,9 @@ class AdmissionAttempt:
     """
 
     deadline: float
-    summary: AdapterMetrics
-    tracer: JournalTracer | None = None
-    restart_span: _OtelSpan | None = None
+    summary: adapter_metrics.AdapterMetrics
+    tracer: tracing.JournalTracer | None = None
+    restart_span: tracing._OtelSpan | None = None
     restart_attempts: int = 0
     restart_failure_category: str = "unknown"
     restart_stop_mode: str = "unknown"

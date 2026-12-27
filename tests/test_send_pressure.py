@@ -9,12 +9,11 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from adapter_doubles import immediate_retry, script_adapter
+from adapter_doubles import immediate_retry, script_adapter, send_admitted_exit
 from descriptor_helpers import isolated, open_fds
 
 from buildlimits import adapter, adapter_metrics, framing
 from buildlimits.journal_native import JournalSink
-from buildlimits.protocol import Admitted, Exit, Finished, encode_reply
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -55,9 +54,23 @@ def test_inflight_rights_exhaustion_is_distinct_from_open_descriptor_exhaustion(
     assert result["baseline"], "all queued rights and sockets return to baseline"
 
 
+def _assert_single_completed_summary(journal: socket.socket) -> None:
+    """Verify one terminal metric for the logical request across both sends."""
+    record = journal.recv(8192)
+    assert b"BUILD_LIMITS_EVENT=adapter_finished\n" in record, (
+        "the invocation emits one native summary after all retries"
+    )
+    assert b"BUILD_LIMITS_OUTCOME=completed\n" in record, (
+        "transient pressure does not replace the completed outcome"
+    )
+    with pytest.raises(TimeoutError):
+        journal.recv(8192)
+
+
 def test_first_send_pressure_retries_without_transferring_or_duplicating_request(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
+    progress_writer,
     tmp_path: Path,
 ) -> None:
     """A refused initial rights send reconnects and executes exactly one request."""
@@ -77,8 +90,7 @@ def test_first_send_pressure_retries_without_transferring_or_duplicating_request
             owned.enter_context(server)
         source = owned.enter_context(Path(os.devnull).open("rb"))
         connections = iter(client for client, _server in pairs)
-        pairs[1][1].sendall(encode_reply(Admitted("g1", False)))
-        pairs[1][1].sendall(encode_reply(Finished(Exit(code=31))))
+        send_admitted_exit(pairs[1][1], 31)
         original = socket.send_fds
 
         def send(
@@ -97,20 +109,14 @@ def test_first_send_pressure_retries_without_transferring_or_duplicating_request
 
         monkeypatch.setattr(socket, "send_fds", send)
         script_adapter(monkeypatch, connections, capture)
-        retry = immediate_retry()
         assert (
-            adapter.run(adapter.Invocation(["rustc"], cacheable=False), retry=retry)
+            adapter.run(
+                adapter.Invocation(["rustc"], cacheable=False, writer=progress_writer),
+                retry=immediate_retry(),
+            )
             == 31
         ), "only completion ends retry"
-        record = journal.recv(8192)
-        assert b"BUILD_LIMITS_EVENT=adapter_finished\n" in record, (
-            "the invocation emits one native summary after all retries"
-        )
-        assert b"BUILD_LIMITS_OUTCOME=completed\n" in record, (
-            "transient pressure does not replace the completed outcome"
-        )
-        with pytest.raises(TimeoutError):
-            journal.recv(8192)
+        _assert_single_completed_summary(journal)
         pairs[0][1].settimeout(1.0)
         assert pairs[0][1].recv(1) == b"", (
             "the failed send transferred no request bytes"
@@ -122,7 +128,8 @@ def test_first_send_pressure_retries_without_transferring_or_duplicating_request
     assert open_fds() == baseline, (
         "retry closes both connections without owning caller FDs"
     )
-    assert capsys.readouterr().err.count("waiting for descriptor headroom") == 1, (
+    assert progress_writer.wait(5), "the retry notice drained"
+    assert capfd.readouterr().err.count("waiting for descriptor headroom") == 1, (
         "sender pressure reports one bounded waiting line"
     )
 

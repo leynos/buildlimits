@@ -2,26 +2,29 @@
 
 import pytest
 
+from buildlimits.adapter_progress import render
 from buildlimits.compiler_argv import compiler_argv
-from buildlimits.heartbeat import Heartbeat, crate_label, heartbeat_seconds
+from buildlimits.heartbeat import Heartbeat
+from buildlimits.heartbeat_config import crate_label, heartbeat_seconds
 
 
 def test_heartbeats_follow_the_phase() -> None:
     """Waiting and compiling lines differ, and appear only when due."""
     now = [0.0]
     beat = Heartbeat("serde", 45.0, clock=lambda: now[0])
-    assert beat.take_due_line() is None, "a heartbeat is silent before it is due"
+    assert beat.take_due_event() is None, "a heartbeat is silent before it is due"
     now[0] = 45.0
-    beat.ahead = 2
-    assert (
-        beat.take_due_line()
+    waiting = beat.take_due_event(ahead=2)
+    assert waiting and (
+        render(waiting)
         == "[build-limits] serde: waiting for a compile slot (2 ahead, 45s)"
     ), "a waiting heartbeat reports how many callers are ahead"
-    assert beat.take_due_line() is None, "a heartbeat is silent until it is due again"
+    assert beat.take_due_event() is None, "a heartbeat is silent until it is due again"
     beat.admitted()
     now[0] = 90.0
-    assert (
-        beat.take_due_line() == "[rustc-heartbeat] serde: still compiling after 45s"
+    active = beat.take_due_event()
+    assert active and (
+        render(active) == "[rustc-heartbeat] serde: still compiling after 45s"
     ), "an admitted heartbeat reports compiling progress"
 
 
@@ -30,7 +33,9 @@ def test_waiting_for_the_supervisor_says_so() -> None:
     now = [45.0]
     beat = Heartbeat("serde", 45.0, clock=lambda: now[0])
     beat.next_due = 0.0
-    line = beat.take_due_line(waiting_for="the build-limits supervisor")
+    event = beat.take_due_event(waiting_for="the build-limits supervisor", ahead=3)
+    assert event, "a pulse is due"
+    line = render(event)
     assert line is not None, "a due heartbeat always produces a line"
     assert "the build-limits supervisor" in line, "the wait reason names the supervisor"
     assert "ahead" not in line, "a missing supervisor is not reported as a busy pool"
