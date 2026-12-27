@@ -25,7 +25,7 @@ def _running(admission: Admission, *request_ids: int) -> None:
     """Admit each request in turn so that one group per request holds a token."""
     for request_id in request_ids:
         admission.submit(request_id)
-        admission.token_arrived(b"+")
+        admission.token_arrived(b"+", cache_permitted=True)
 
 
 def test_closing_an_idle_admission_shuts_down_once() -> None:
@@ -67,7 +67,7 @@ def test_a_token_already_on_its_way_is_returned_unused() -> None:
     admission.submit(2)
     assert admission.token_requested, "a token is on its way for the waiting request"
     admission.begin_closing()
-    assert admission.token_arrived(b"-") == [ReturnToken(b"-")], (
+    assert admission.token_arrived(b"-", cache_permitted=True) == [ReturnToken(b"-")], (
         "no launch follows a token that arrives after closing began"
     )
     assert list(admission.queue) == [2], "the waiting request is still waiting"

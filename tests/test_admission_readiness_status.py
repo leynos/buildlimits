@@ -148,7 +148,7 @@ def _account_recovery_and_assert_readiness(
     assert harness.pool.returned == [b"+"], "the pool sees exactly one return"
     assert supervisor.admission.tokens_held() == 0, "the accounted group is removed"
 
-    admission_effects = supervisor.admission.token_arrived(b"+")
+    admission_effects = supervisor.admission.token_arrived(b"+", cache_permitted=True)
     assert any(isinstance(effect, Launch) for effect in admission_effects), (
         "the waiting requester receives the returned token"
     )

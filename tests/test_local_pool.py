@@ -88,7 +88,7 @@ def test_pending_grant_survives_cancellation(backend: str, tmp_path: Path) -> No
         admission.submit(1)
         pool.request()
         first = _grant(pool)
-        admission.token_arrived(first)
+        admission.token_arrived(first, cache_permitted=True)
         admission.submit(2)
         pool.request()
         assert not select.select([pool.wake_fd], [], [], 0)[0], (
@@ -100,9 +100,9 @@ def test_pending_grant_survives_cancellation(backend: str, tmp_path: Path) -> No
         )
         pool.give_back(first)
         late = _grant(pool)
-        assert admission.token_arrived(late) == [ReturnToken(late)], (
-            "late delivery returns exactly once"
-        )
+        assert admission.token_arrived(late, cache_permitted=True) == [
+            ReturnToken(late)
+        ], "late delivery returns exactly once"
         pool.give_back(late)
         assert pool.is_same_device(), "pool identity is stable"
     pool.close()
@@ -114,3 +114,23 @@ def _grant(pool: PoolPort) -> bytes:
     (event,) = pool.events()
     assert isinstance(event, Token), "delivery succeeded"
     return event.value
+
+
+def test_permission_observation_is_required() -> None:
+    """An omitted observation must never silently enable caching."""
+    with pytest.raises(TypeError, match="cache_permitted"):
+        Admission().token_arrived(b"grant")  # ty: ignore[missing-argument] - exercise the runtime contract.
+
+
+def test_local_identity_is_injected() -> None:
+    """The adapter returns the identity supplied by its configured source."""
+    with contextlib.closing(LocalPool(1, grant_identity=lambda: b"chosen")) as pool:
+        pool.request()
+        assert _grant(pool) == b"chosen", "identity comes from the source"
+        pool.give_back(b"chosen")
+
+
+def test_local_configuration_rejects_a_shared_device() -> None:
+    """An explicit device cannot silently become an isolated budget."""
+    with pytest.raises(config.ConfigError, match="device requires"):
+        config.from_mapping({"pool_backend": "local", "device": "/dev/guild"})

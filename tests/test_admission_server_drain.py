@@ -19,7 +19,7 @@ def _cached_groups(count: int) -> Admission:
     admission = Admission(cached=True)
     for index in range(count):
         admission.submit(index + 1)
-        admission.token_arrived(bytes([ord("a") + index]))
+        admission.token_arrived(bytes([ord("a") + index]), cache_permitted=True)
     return admission
 
 
@@ -159,9 +159,9 @@ def test_an_uncached_group_never_covers_server_work() -> None:
     """A group composed without the cache cannot own a server compilation."""
     admission = Admission(cached=True)
     admission.submit(1)
-    admission.token_arrived(b"a")
+    admission.token_arrived(b"a", cache_permitted=True)
     admission.submit(2, cacheable=False)
-    admission.token_arrived(b"b")
+    admission.token_arrived(b"b", cache_permitted=True)
     _kill(admission, "g1")
     assert not release_for(admission, active_compiles=1), (
         "g2 never reached the server, so the visible tree is still g1's"
