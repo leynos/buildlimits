@@ -127,29 +127,8 @@ def project(
 
 @dc.dataclass(frozen=True, slots=True)
 class RecoverySnapshot:
-    """An authoritative transaction state and outlook at one monotonic instant."""
+    """Typed transaction state and outlook sampled at one monotonic instant."""
 
     now: float
     state: recovery_policy.State
     outlook: Outlook
-
-    def document(self) -> dict[str, object]:
-        """Render the same transaction fields for status and operator replies.
-
-        Returns
-        -------
-        dict[str, object]
-            Recovery details. An elapsed retry deadline yields zero seconds.
-        """
-        wait = self.outlook.opens_in
-        return {
-            "phase": self.state.phase,
-            "attempts": self.state.attempts,
-            "last_fault": self.state.last_fault,
-            "retry_in": round(max(0.0, self.state.next_action - self.now), 3),
-            "cooling_for": round(max(0.0, self.state.cooling - self.now), 3),
-            "roots_waited": round(self.state.roots_waited(self.now), 3),
-            "automatic": self.outlook.automatic,
-            "opens_in": None if wait is None else round(wait, 3),
-            "pending": self.outlook.pending,
-        }
