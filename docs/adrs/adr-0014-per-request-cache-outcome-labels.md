@@ -318,8 +318,10 @@ requests agree one to one:
   a time inside its lifetime, widened by one second either side.
 - **Peers.** For a named event, the other admitted requests of the same crate
   whose widened lifetimes overlap are its peers while they are live or still
-  awaiting an event. A peer counts only when the candidate event also falls in
-  its widened window and, for a miss with paths, those paths match the peer's
+  awaiting an event. Since each window widens one slack interval at both ends,
+  they can overlap across a gap of up to two slack intervals between request
+  lifetimes. A peer counts only when the candidate event also falls in its
+  widened window and, for a miss with paths, those paths match the peer's
   output directory. If the candidate window includes an event with no crate
   name, an overlapping live or awaiting request can be its peer even when its
   known crate name differs, provided the event fits the peer's time window and

@@ -73,8 +73,9 @@ class AdmittedRequest:
         When the group's scope emptied, or ``None`` while it is live.
     is_awaiting : bool
         Whether the request ended without an event of its own. A late event may
-        still be its, so it stays a peer of any request that starts within the
-        slack of its end.
+        still be its, so it stays a peer while another request's widened event
+        window overlaps its own. Those windows can overlap across a gap of up to
+        two slack intervals between request lifetimes.
     """
 
     group_id: str

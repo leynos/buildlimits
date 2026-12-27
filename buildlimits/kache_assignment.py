@@ -27,23 +27,23 @@ _MISS_RESULT = "miss"
 
 
 def _overlaps(first: AdmittedRequest, second: AdmittedRequest, slack: float) -> bool:
-    """Say whether a peer could have written an event the request may claim.
+    """Say whether the requests' widened event windows intersect.
+
+    Each request's event window extends one slack interval before its start and
+    after its end. Two windows can therefore intersect when their unexpanded
+    lifetimes have a gap of up to two slack intervals.
 
     Returns
     -------
     bool
-        Whether the peer's live or awaiting lifetime overlaps the request.
+        Whether the requests can observe a common candidate event.
     """
     first_end = float("inf") if first.ended is None else first.ended
     second_end = float("inf") if second.ended is None else second.ended
-    is_concurrent = first.started <= second_end and second.started <= first_end
-    is_late = (
-        second.is_awaiting and second.started <= first.started <= second_end + slack
+    return (
+        first.started - slack <= second_end + slack
+        and second.started - slack <= first_end + slack
     )
-    is_early = (
-        second.is_awaiting and first.started <= second.started <= first_end + slack
-    )
-    return is_concurrent or is_late or is_early
 
 
 def _directory_of(path: str) -> str:

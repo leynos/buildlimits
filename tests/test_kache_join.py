@@ -215,6 +215,36 @@ def test_a_request_that_is_still_owed_an_event_is_a_peer_within_the_slack() -> N
     )
 
 
+@pytest.mark.parametrize(
+    ("gap", "event_at", "expected"),
+    [
+        (1.0, 100.5, "kache_ambiguous"),
+        (1.5, 100.75, "kache_ambiguous"),
+        (2.0, 101.0, "kache_ambiguous"),
+        (2.01, 101.01, "hit"),
+    ],
+)
+def test_awaiting_peer_eligibility_follows_both_widened_windows(
+    gap: float, event_at: float, expected: str
+) -> None:
+    """An awaiting peer owns events through the two-slack window boundary."""
+    awaiting = AdmittedRequest("old", "fixture", "/old", 90.0, 100.0, is_awaiting=True)
+    later = _request("new", start=100.0 + gap, end=110.0 + gap, out="/new")
+    event = _event(at=event_at)
+
+    resolution = resolve(later, (awaiting,), (event,), _SLACK)
+
+    assert resolution.verdict == expected, (
+        "both request windows govern peer eligibility"
+    )
+    if expected == "kache_ambiguous":
+        assert not resolution.claimed, "ambiguous peer evidence stays available"
+    else:
+        assert resolution.claimed == (event,), (
+            "an event outside the peer window is owned"
+        )
+
+
 def test_sequential_requests_that_each_settled_never_collide() -> None:
     """Back-to-back requests that each claimed an event are not rivals."""
     previous = AdmittedRequest("g0", "fixture", "/o0", 99.0, 99.9)

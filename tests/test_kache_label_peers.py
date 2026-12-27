@@ -114,6 +114,30 @@ def test_generated_peer_windows_cannot_reuse_one_early_hit(
     assert not resolution.claimed, "an infeasible assignment consumes no event"
 
 
+@pytest.mark.parametrize("gap", [1.5, 2.0])
+def test_late_event_is_retained_across_two_slack_intervals(
+    tmp_path: Path, gap: float
+) -> None:
+    """An event shared across widened windows stays available to later joins."""
+    world = KacheLabelWorld(tmp_path)
+    started = world.now
+    world.admit("a", "/out/a")
+    world.now = started + 100.0
+    assert world.end("a") == "kache_evidence_missing", "A ends awaiting its event"
+
+    world.now = started + 99.0 + gap
+    world.write("local_hit")
+    world.now = started + 100.0 + gap
+    world.admit("b", "/out/b")
+
+    assert world.end("b") == "kache_ambiguous", "B cannot claim A's late hit"
+    world.admit("c", "/out/c")
+    world.now += 0.25
+    assert world.end("c") == "kache_ambiguous", (
+        "B's refusal leaves the shared event available to C's join"
+    )
+
+
 @pytest.mark.parametrize("order", [("a", "b"), ("b", "a")])
 def test_distinct_directory_misses_stay_labelled_in_either_order(
     tmp_path: Path, order: tuple[str, str]
