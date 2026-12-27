@@ -269,7 +269,7 @@ def admitted_launch(
     launch = next(
         (
             effect
-            for effect in admission.token_arrived(b"+")
+            for effect in admission.token_arrived(b"+", cache_permitted=True)
             if isinstance(effect, Launch)
         ),
         None,

@@ -151,3 +151,26 @@ def test_the_summary_reports_correlation_outcomes_and_omissions() -> None:
         "(1 without a key, 1 without a label time), 5 offered without a "
         "correlation pair, 7 offered repeating an attempt identity"
     ) in rendered, rendered
+
+
+@pytest.mark.parametrize(
+    ("backend", "scope", "source"),
+    [("local", "supervisor", "configuration"), ("guildmaster", "shared", "device")],
+)
+def test_pool_summary_names_budget_ownership(
+    backend: str,
+    scope: str,
+    source: str,
+) -> None:
+    """An operator can distinguish isolated and shared admission budgets."""
+    rendered = render({
+        "capacity": 2,
+        "held": 0,
+        "healthy": True,
+        "pool_backend": backend,
+        "pool_scope": scope,
+        "capacity_source": source,
+    })
+    assert f"pool {backend} ({scope}, {source} capacity)" in rendered.splitlines()[0], (
+        rendered
+    )

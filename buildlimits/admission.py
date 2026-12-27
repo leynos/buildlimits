@@ -75,7 +75,7 @@ class Admission(Gauges):
     >>> admission = Admission()
     >>> admission.submit(1)
     [NotifyQueued(request_id=1, position=0), RequestToken()]
-    >>> admission.token_arrived(b"+")
+    >>> admission.token_arrived(b"+", cache_permitted=True)
     [Launch(request_id=1, group_id='g1', cached=False)]
     >>> admission.leader_exited("g1", Exit(code=0))
     [Terminate(group_id='g1')]
@@ -132,7 +132,7 @@ class Admission(Gauges):
         return effects + self._demand()
 
     def token_arrived(
-        self, token: bytes, *, cache_permitted: bool | None = True
+        self, token: bytes, *, cache_permitted: bool | None
     ) -> list[Effect]:
         """Admit the next waiting request with a token read from the pool.
 

@@ -29,7 +29,9 @@ def _cycle(supervisor: Supervisor, mode: str) -> None:
         assert entry is not None, "each cycle begins with recorded ownership"
         supervisor._apply(supervisor.admission.submit(entry.request_id))
         if mode == "spawn":
-            supervisor._apply(supervisor.admission.token_arrived(b"+"))
+            supervisor._apply(
+                supervisor.admission.token_arrived(b"+", cache_permitted=True)
+            )
         else:
             client.close()
             if mode == "reply":

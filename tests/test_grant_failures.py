@@ -77,13 +77,17 @@ def test_termination_failure_does_not_lose_unassigned_grant(
     failed_termination = mock.Mock(side_effect=RuntimeError("termination failed"))
     with supervisor.selector:
         supervisor.admission.submit(1)
-        supervisor.admission.token_arrived(b"running")
+        supervisor.admission.token_arrived(b"running", cache_permitted=True)
         pool = FakePool(wake_fd=-1, scripted=[Token(b"grant")], outstanding=2)
         supervisor.pool = typ.cast("PoolPort", pool)
         monkeypatch.setattr(type(supervisor.server), "cache_allowed", unavailable)
         supervisor._effect_handlers[Terminate] = failed_termination
         with pytest.raises(RuntimeError, match="termination failed"):
             supervisor._pool_events()
+        assert (
+            supervisor.health_reason
+            == "cache permission observation failed: ValueError"
+        ), "diagnostics identify the bounded failure class without exception text"
         assert pool.returned == [b"grant"], "the new grant is returned once"
         assert supervisor.admission.groups["g1"].token == b"running", (
             "failed termination cannot return the running group's token"

@@ -76,12 +76,14 @@ def deliver(supervisor: Supervisor, token: bytes) -> None:
     """Sample permission before dequeueing, preserving ownership on failure."""
     try:
         permitted = ServerWatch.cache_allowed(supervisor.server)
-    except Exception:  # ruff: ignore[catch-exception-or-base-exception] - any observer failure closes admission.
+    except Exception as error:  # ruff: ignore[catch-exception-or-base-exception] - any observer failure closes admission.
         # No request owns this grant yet. Health effects may fail while
         # refusing a requester or terminating another group, so return this
         # unassigned grant even when that failure propagates to the drain loop.
         try:
-            supervisor._unhealthy("cache permission observation failed")
+            supervisor._unhealthy(
+                "cache permission observation failed: " + type(error).__name__
+            )
         finally:
             effects = supervisor.admission.token_arrived(token, cache_permitted=None)
             supervisor._apply(effects)

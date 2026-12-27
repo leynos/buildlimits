@@ -26,7 +26,7 @@ def test_completed_request_keeps_metadata_until_server_drain_finishes() -> None:
             entry = supervisor.requests._admit(server, compile_request(()), [])
             assert entry is not None, "a real request owns its socket"
             supervisor.admission.submit(entry.request_id, cacheable=True)
-            supervisor.admission.token_arrived(b"+")
+            supervisor.admission.token_arrived(b"+", cache_permitted=True)
             group = next(iter(supervisor.admission.groups.values()))
             group.state = GroupState.SERVER_DRAIN
             entry.group_id = group.group_id
