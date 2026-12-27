@@ -2,6 +2,7 @@
 
 import resource
 import stat
+import time
 from pathlib import Path
 
 from buildlimits import bus_properties, systemd
@@ -25,12 +26,28 @@ def manager_limits() -> tuple[int, list[Path]]:
         If the user bus or manager process cannot be queried.
     """
     try:
-        pid, roots = bus_properties.manager_identity(systemd.run)
+        pid, roots = _discover_manager()
         hard = resource.prlimit(pid, resource.RLIMIT_NOFILE)[1]
     except (bus_properties.BusQueryError, systemd.SystemdError, OSError) as error:
         message = f"Check user bus access and manager process limits: {error}"
         raise SetupError(message) from error
     return hard, [Path(root) for root in roots]
+
+
+def _discover_manager() -> tuple[int, list[str]]:
+    """Allow a cold broker to register systemd after a user manager restart.
+
+    Returns
+    -------
+    tuple[int, list[str]]
+        The manager PID and unit paths from a complete discovery attempt.
+    """
+    for delay in (0.1, 0.3):
+        try:
+            return bus_properties.manager_identity(systemd.run)
+        except bus_properties.BusCallError:
+            time.sleep(delay)
+    return bus_properties.manager_identity(systemd.run)
 
 
 def check_units(paths: list[Path], files: dict[Path, str], assets: Path) -> None:
