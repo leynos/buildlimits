@@ -88,6 +88,15 @@ def test_replies_round_trip(reply: Reply) -> None:
     )
 
 
+@pytest.mark.parametrize("stage", ["", "draining", "slow", "blocked"])
+def test_queued_reply_preserves_stop_stage(stage: str) -> None:
+    """A queue reply carries stop progress through the wire frame."""
+    reply = Queued(position=2, stop_stage=stage)
+    assert decode_reply(encode_reply(reply)[4:]) == reply, (
+        "the queue reply preserves its stop stage"
+    )
+
+
 def test_status_request_round_trips() -> None:
     """A status request carries no payload."""
     assert decode_request(encode_request(StatusRequest())[4:]) == StatusRequest(), (
