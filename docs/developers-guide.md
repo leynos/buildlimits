@@ -1478,9 +1478,10 @@ reports cannot count one lookup twice. Keep identifiers out of status, metrics
 and the launched environment. They serve only to recognize retransmissions and
 confer no authority. Use `without_resolution_notes` for observation removal
 only. Each caller separately decides whether to preserve the compiler and
-marker variables. A dropped `proxy_lookup` metric defers its single diagnostic
-to a daemon thread; a blocked standard-error stream cannot hold the request
-before admission.
+marker variables. A dropped `proxy_lookup` metric is counted, but its local
+warning is suppressed. The production callback writes to standard error, which
+the event loop also uses; moving the warning to a daemon thread could make a
+later diagnostic block admission.
 
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a

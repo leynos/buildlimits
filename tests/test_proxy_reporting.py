@@ -1,20 +1,63 @@
 """Follow real proxy queries through the wire to a direct supervisor."""
 
+import functools
 import json
 import socket
 import threading
+import types
+import typing as typ
 from pathlib import Path
 
 import pytest
+from groups_helpers import FakeGroups
 from request_helpers import compile_request
 from supervisor_helpers import one_slot_supervisor
 
-from buildlimits import adapter_proxy, frame_payload, proxy_observation
+from buildlimits import adapter_proxy, frame_payload, journal, proxy_observation
 from buildlimits.adapter_invocation import encode_compile_request
 from buildlimits.compiler_resolution import PROXY_ID_VARIABLE, PROXY_MS_VARIABLE
 from buildlimits.effect_dispatch import record_admitted
+from buildlimits.journal_policy import RoutineLines, RoutineLineWriter
 from buildlimits.metrics import Metrics
+from buildlimits.pool import Token
 from buildlimits.protocol import decode_request, encode_request
+
+if typ.TYPE_CHECKING:
+    from buildlimits.groups import Groups
+
+
+class UndeliveredSink:
+    """Model a native journal datagram that could not be sent."""
+
+    @staticmethod
+    def emit(_record, **_options: object) -> bool:
+        """Refuse the metric without raising."""
+        return False
+
+
+class BlockingDiagnosticStream:
+    """Share a write lock between the metric warning and supervisor lines."""
+
+    def __init__(self) -> None:
+        """Create the lock and release signal used by the blocked warning."""
+        self.lock = threading.Lock()
+        self.warning_started = threading.Event()
+        self.release_warning = threading.Event()
+        self.lines: list[str] = []
+
+    def write(self, text: str) -> int:
+        """Block diagnostic output and record ordinary placement lines."""
+        with self.lock:
+            if "dropping compile-admission metrics" in text:
+                self.warning_started.set()
+                self.release_warning.wait()
+            else:
+                self.lines.append(text)
+        return len(text)
+
+    @staticmethod
+    def flush() -> None:
+        """Match the text stream interface used by ``print``."""
 
 
 @pytest.mark.parametrize(
@@ -151,55 +194,82 @@ def test_non_hexadecimal_identity_is_never_deduplicated() -> None:
     assert observations.summary.count == 2, "both uncorrelated samples count"
 
 
-def test_failed_metric_warning_does_not_block_request_acceptance() -> None:
-    """A blocked diagnostic cannot hold a lookup ahead of admission."""
-    warning_started = threading.Event()
-    release_warning = threading.Event()
-    accepted = threading.Event()
-    results = []
+def test_failed_proxy_metric_diagnostic_is_suppressed() -> None:
+    """A proxy metric failure cannot start a potentially blocking warning."""
+    warnings: list[str] = []
+    emitter = Metrics(UndeliveredSink(), warn=warnings.append)
 
-    class UndeliveredSink:
-        """Report a lost native journal datagram."""
+    assert not emitter.emit("proxy_lookup", proxy_seconds=0.042), "send failed"
+    assert emitter.dropped_records == 1, "the lost metric remains counted"
+    assert not warnings, "the event-loop diagnostic is suppressed"
 
-        @staticmethod
-        def emit(_record, **_options: object) -> bool:
-            """Refuse the metric without raising."""
-            return False
 
-    def blocked_warning(_message: str) -> None:
-        """Model a warning stream that stays blocked until the test releases it."""
-        warning_started.set()
-        release_warning.wait()
+def test_failed_metric_diagnostic_cannot_block_a_later_build() -> None:
+    """A blocked metric warning cannot hold later supervisor dispatches."""
+    build_progressed = threading.Event()
+    stream = BlockingDiagnosticStream()
+    stream_writer = typ.cast("typ.TextIO", stream)
+    metrics = Metrics(
+        UndeliveredSink(), warn=functools.partial(journal.log, stream=stream_writer)
+    )
 
-    request = compile_request()
-    request.env[PROXY_ID_VARIABLE] = "a" * 32
-    request.env[PROXY_MS_VARIABLE] = "42"
-    frame = encode_request(request)
+    def request_frame(identity: str, *, fd_targets: tuple[int, ...] = ()) -> bytes:
+        """Encode a compile with one bounded proxy observation."""
+        request = compile_request(fd_targets)
+        request.env[PROXY_ID_VARIABLE] = identity * 32
+        request.env[PROXY_MS_VARIABLE] = "42"
+        return encode_request(request)
+
+    def send_frame(listener: socket.socket, frame: bytes) -> socket.socket:
+        """Connect one requester and send its complete compile frame."""
+        client = socket.socket(socket.AF_UNIX)
+        client.connect(listener.getsockname())
+        client.sendall(frame)
+        return client
+
     with one_slot_supervisor() as host, socket.socket(socket.AF_UNIX) as listener:
         listener.bind("")
         listener.listen()
-        host.supervisor.requests.metrics = Metrics(
-            UndeliveredSink(), warn=blocked_warning
+        supervisor = host.supervisor
+        supervisor.listener = listener
+        supervisor.metrics = metrics
+        supervisor.requests.metrics = metrics
+        lines = RoutineLineWriter(RoutineLines(enabled=True), stream_writer)
+        supervisor.routine_lines = lines
+        supervisor.requests.lines = lines
+        supervisor.groups = typ.cast(
+            "Groups",
+            FakeGroups(order=[], placed=types.SimpleNamespace(exec_error=None)),
         )
 
-        def accept() -> None:
-            """Receive the request and expose when admission returned."""
-            with socket.socket(socket.AF_UNIX) as client:
-                client.connect(listener.getsockname())
-                client.sendall(frame)
-                results.append(
-                    host.supervisor.requests.accept(listener, host.supervisor.status)
-                )
-                accepted.set()
+        # A mismatched descriptor declaration is refused after its proxy
+        # observation has been emitted, so it starts the warning without
+        # reaching placement or writing a routine admission line.
+        refused = send_frame(listener, request_frame("a", fd_targets=(999999,)))
+        supervisor._dispatch("listener")
+        refused.close()
 
-        worker = threading.Thread(target=accept)
+        later = send_frame(listener, request_frame("b"))
+        host.pool.scripted.append(Token(b"first"))
+
+        def dispatch_later_build() -> None:
+            """Drive the real listener and token handlers for the later build."""
+            supervisor._dispatch("listener")
+            supervisor._dispatch("pool")
+            build_progressed.set()
+
+        worker = threading.Thread(target=dispatch_later_build)
         worker.start()
         try:
-            assert accepted.wait(1), "metric failure warning does not block admission"
-            assert warning_started.wait(1), "the diagnostic still runs asynchronously"
+            # On the broken path, the warning holds the shared stream while
+            # the event loop reaches the later admission's routine line.
+            stream.warning_started.wait(0.25)
+            progressed_before_release = build_progressed.wait(0.25)
         finally:
-            release_warning.set()
+            stream.release_warning.set()
             worker.join(timeout=2)
+            later.close()
 
-    assert not worker.is_alive(), "the request receiver has completed"
-    assert len(results) == 1 and results[0] is not None, "the request was admitted"
+    assert not worker.is_alive(), "the event-loop dispatch completed"
+    assert progressed_before_release, "the later build was admitted without the stream"
+    assert any("admitted request" in line for line in stream.lines), stream.lines

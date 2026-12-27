@@ -314,23 +314,23 @@ class Metrics:
             event, a refused field set and a failing transport alike, so a
             caller can avoid acting on a record the operator never received.
         """
-        defer_warning = isinstance(event, str) and event == "proxy_lookup"
+        suppress_warning = isinstance(event, str) and event == "proxy_lookup"
         if not isinstance(event, str) or event not in EVENTS:
-            self._drop(defer_warning=defer_warning)
+            self._drop(suppress_warning=suppress_warning)
             return False
         record = {
             "BUILD_LIMITS_SCHEMA": "1",
             "BUILD_LIMITS_SOURCE": self.source,
             "BUILD_LIMITS_EVENT": event,
         }
-        kept = self._attach_fields(record, fields, defer_warning=defer_warning)
+        kept = self._attach_fields(record, fields, suppress_warning=suppress_warning)
         try:
             accepted = self.sink.emit(record, priority=record_priority(event, kept))
         except Exception:  # ruff: ignore[catch-exception-or-base-exception] - telemetry cannot change admission or compiler results.
-            self._drop(defer_warning=defer_warning)
+            self._drop(suppress_warning=suppress_warning)
             return False
         if not accepted:
-            self._drop(defer_warning=defer_warning)
+            self._drop(suppress_warning=suppress_warning)
         return bool(accepted)
 
     def _attach_fields(
@@ -338,7 +338,7 @@ class Metrics:
         record: dict[str, str],
         fields: dict[str, object],
         *,
-        defer_warning: bool,
+        suppress_warning: bool,
     ) -> dict[str, str]:
         """Append valid fields, return them for priority, and count invalids.
 
@@ -352,26 +352,26 @@ class Metrics:
             bounded = bounded_field(name, value)
             if bounded is None:
                 self.dropped_fields = min(MAX_COUNTER, self.dropped_fields + 1)
-                self._warning(deferred=defer_warning)
+                self._warning(suppress=suppress_warning)
             else:
                 record[f"BUILD_LIMITS_{name.upper()}"] = bounded
                 kept[name] = bounded
         return kept
 
-    def _drop(self, *, defer_warning: bool = False) -> None:
+    def _drop(self, *, suppress_warning: bool = False) -> None:
         """Count one lost record without retaining its content."""
         self.dropped_records = min(MAX_COUNTER, self.dropped_records + 1)
-        self._warning(deferred=defer_warning)
+        self._warning(suppress=suppress_warning)
 
-    def _warning(self, *, deferred: bool = False) -> None:
-        """Warn once, shielding admission from a failing diagnostic callback."""
+    def _warning(self, *, suppress: bool = False) -> None:
+        """Warn once, unless the sink could block event-loop progress."""
         if self._warned or self.warn is None:
             return
         self._warned = True
         deliver_warning(
             self.warn,
             "dropping compile-admission metrics outside the emission contract",
-            deferred=deferred,
+            suppress=suppress,
         )
 
 

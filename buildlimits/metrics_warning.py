@@ -1,7 +1,6 @@
-"""Deliver best-effort metric diagnostics without holding admission."""
+"""Deliver metric diagnostics only when their sink is safe for the caller."""
 
 import contextlib
-import threading
 import typing as typ
 
 if typ.TYPE_CHECKING:
@@ -14,9 +13,9 @@ def deliver_warning(
     callback: WarningCallback | None,
     message: str,
     *,
-    deferred: bool,
+    suppress: bool,
 ) -> None:
-    """Deliver one metric warning inline or on a daemon thread.
+    """Deliver one metric warning when it cannot block supervisor progress.
 
     Parameters
     ----------
@@ -24,19 +23,14 @@ def deliver_warning(
         The best-effort diagnostic sink.
     message : str
         The bounded warning text.
-    deferred : bool
-        Whether to start the sink outside the caller's admission path.
+    suppress : bool
+        Whether the caller runs in the event loop and shares its diagnostic
+        stream. Such a warning is dropped because a background write to that
+        stream can hold a later event-loop write behind the stream lock.
     """
-    if deferred and callback is not None:
-        with contextlib.suppress(OSError, RuntimeError):
-            threading.Thread(
-                target=_write_warning,
-                args=(callback, message),
-                daemon=True,
-            ).start()
+    if suppress or callback is None:
         return
-    if callback is not None:
-        _write_warning(callback, message)
+    _write_warning(callback, message)
 
 
 def _write_warning(callback: WarningCallback, message: str) -> None:
