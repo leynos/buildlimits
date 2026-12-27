@@ -156,6 +156,32 @@ def test_an_unread_backlog_withholds_a_hit_until_a_later_request(
     assert world.end("g2") == "hit", "a later complete window is labelable"
 
 
+def test_evicted_awaiting_request_withholds_an_overlapping_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The request bound cannot turn an evicted peer's late event into a hit."""
+    monkeypatch.setattr("buildlimits.kache_labels.MAX_REMEMBERED", 1)
+    world = KacheLabelWorld(tmp_path)
+    world.admit("old", "/out/old")
+    world.now += 0.5
+
+    assert world.end("old") == "kache_evidence_missing", (
+        "the first request has no event yet"
+    )
+
+    world.now += 0.5
+    world.admit("new", "/out/new")
+    world.now += 0.5
+    world.write("local_hit")
+
+    assert world.end("new") == "kache_evidence_missing", (
+        "evicting an awaiting peer keeps its possible event out of later labels"
+    )
+    assert [event.result for event in world.labels._tail.events] == ["local_hit"], (
+        "the withheld event remains unclaimed"
+    )
+
+
 def test_label_source_counts_are_read_only_and_kache_is_not_windowed(
     tmp_path: Path,
 ) -> None:

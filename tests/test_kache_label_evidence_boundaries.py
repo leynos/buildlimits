@@ -14,24 +14,69 @@ from buildlimits.kache_labels import KacheLabels
 @pytest.mark.parametrize(
     "scenario",
     [
-        (("", "crate_b"), ("a", "b"), ("kache_ambiguous",) * 2, 2),
-        (("", "crate_b"), ("b", "a"), ("kache_ambiguous",) * 2, 2),
-        (("crate_a", "crate_b"), ("a", "b"), ("hit",) * 2, 0),
+        (
+            (("", "local_hit", None), ("crate_b", "local_hit", None)),
+            ("a", "b"),
+            ("kache_ambiguous",) * 2,
+            2,
+        ),
+        (
+            (("", "local_hit", None), ("crate_b", "local_hit", None)),
+            ("b", "a"),
+            ("kache_ambiguous",) * 2,
+            2,
+        ),
+        (
+            (("crate_a", "local_hit", None), ("crate_b", "local_hit", None)),
+            ("a", "b"),
+            ("hit",) * 2,
+            0,
+        ),
+        (
+            (("crate_a", "miss", "/out/a"), ("crate_b", "miss", "/out/b")),
+            ("a", "b"),
+            ("miss",) * 2,
+            0,
+        ),
+        (
+            (("", "local_hit", None), ("crate_b", "miss", "/out/b")),
+            ("a", "b"),
+            ("kache_ambiguous",) * 2,
+            2,
+        ),
+        (
+            (("", "local_hit", None), ("crate_b", "miss", "/out/b")),
+            ("b", "a"),
+            ("kache_ambiguous",) * 2,
+            2,
+        ),
     ],
-    ids=["unnamed-a-first", "unnamed-b-first", "named-events"],
+    ids=[
+        "unnamed-hit-a-first",
+        "unnamed-hit-b-first",
+        "named-events",
+        "named-misses",
+        "unnamed-miss-a-first",
+        "unnamed-miss-b-first",
+    ],
 )
 def test_overlapping_different_crates_keep_evidence_attribution(
     tmp_path: Path,
-    scenario: tuple[tuple[str, str], tuple[str, str], tuple[str, str], int],
+    scenario: tuple[
+        tuple[tuple[str, str, str | None], tuple[str, str, str | None]],
+        tuple[str, str],
+        tuple[str, str],
+        int,
+    ],
 ) -> None:
     """Unknown peers stay ambiguous while named events remain independent."""
-    event_names, completion_order, expected, remaining_events = scenario
+    event_specs, completion_order, expected, remaining_events = scenario
     world = KacheLabelWorld(tmp_path)
     world.admit("a", "/out/a", name="crate_a")
     world.admit("b", "/out/b", name="crate_b")
     world.now += 0.5
-    for name in event_names:
-        world.write("local_hit", name=name)
+    for name, result, out in event_specs:
+        world.write(result, name=name, out=out)
 
     assert tuple(world.end(group) for group in completion_order) == expected, (
         "event attribution must not depend on which request ends first"

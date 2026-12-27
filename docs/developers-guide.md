@@ -658,6 +658,16 @@ name. If the initial event-log status lookup fails, `EventTail` marks the first
 complete refresh as a gap; request windows that span that unknown boundary
 remain missing evidence.
 
+`KacheLabels` keeps the shared `LabelSource` lifecycle without changing kache's
+command: constructing it anchors `EventTail`, `start` has no further work, and
+`compose_and_reserve` records request metadata while returning the original
+arguments and environment. It installs no shim or marker. If the request limit
+evicts an ended writer, `_remember` records its latest possible event time in
+`_lost_until`. `_can_resolve` withholds any window that could still include
+that event, so `take` returns `unavailable_evidence` until the window is clear.
+The join therefore receives a complete peer set or no evidence, as ADR 014 D9
+requires.
+
 ## 5. Admission core
 
 `Admission` holds the queue, the admitted `Group` records and the flags

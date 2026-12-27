@@ -213,6 +213,21 @@ def _rivals(
     )
 
 
+def _window_requires_ambiguity(
+    window: cabc.Sequence[KacheEvent], rivals: cabc.Sequence[AdmittedRequest]
+) -> bool:
+    """Say whether the window has too many events or contested unnamed evidence.
+
+    Returns
+    -------
+    bool
+        Whether the current request cannot safely own an event in the window.
+    """
+    return len(window) > 1 + len(rivals) or (
+        bool(rivals) and _has_unnamed_event(window)
+    )
+
+
 def resolve(
     request: AdmittedRequest,
     peers: cabc.Sequence[AdmittedRequest],
@@ -256,13 +271,14 @@ def resolve(
     'kache_evidence_missing'
     """
     window = tuple(event for event in events if _in_window(request, event, slack))
+    has_unnamed_event = _has_unnamed_event(window)
     rivals = _rivals(
         request,
         peers,
         slack,
-        has_unnamed_event=_has_unnamed_event(window),
+        has_unnamed_event=has_unnamed_event,
     )
-    if len(window) > 1 + len(rivals):
+    if _window_requires_ambiguity(window, rivals):
         return Resolution("kache_ambiguous", (), is_awaiting=True)
     ours = tuple(event for event in window if _is_ours(request, event))
     if len(ours) > 1:
