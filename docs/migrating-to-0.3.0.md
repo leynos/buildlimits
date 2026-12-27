@@ -29,6 +29,11 @@ user units. In 0.3.0, an operator can install the wheel independently and use
 configuration. This path does not install Guildmaster or a cache daemon. The
 default pool is local, with direct compiler execution.
 
+The supervisor unit requests `LimitNOFILE=65536:infinity`. Before switching,
+check that the user manager's hard descriptor limit permits at least 65,536 and
+covers the largest caller soft limit. See the
+[quick start](users-guide.md#quick-start) for the limit checks.
+
 Install the distribution with `uv` and preview the files for a two-slot local
 pool:
 
