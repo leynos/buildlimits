@@ -374,8 +374,8 @@ def test_kind_specific_guidance_names_the_right_operator_action(
         populated.release_drained_tokens()
     assert populated.drain_attempts == 8, "the guidance needs the exhausted limit"
     populated_action = watch_recovery_action(populated) or ""
-    assert "control group still holds work" in populated_action, (
-        "a stopped populated cache names the surviving processes"
+    assert "still has outstanding work" in populated_action, (
+        "a stopped populated cache identifies the outstanding work"
     )
     assert "build-limits-recover" not in populated_action, "not for a populated stop"
 

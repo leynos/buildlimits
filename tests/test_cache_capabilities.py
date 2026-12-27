@@ -10,17 +10,11 @@ import pytest
 from cache_unit_fake import FakeClock
 
 from buildlimits import (
+    cache_backend,
     cache_backends,
     cache_quiesce,
     drain_guidance,
     recovery_starvation,
-)
-from buildlimits.cache_backend import (
-    CacheError,
-    DirectCache,
-    DrainObservation,
-    LiveCacheWorkError,
-    StartupAccountingError,
 )
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Launch, ReturnToken
@@ -32,7 +26,7 @@ if typ.TYPE_CHECKING:
 
 
 @dc.dataclass
-class RemoteCache(DirectCache):
+class RemoteCache(cache_backend.DirectCache):
     """A detached test service with independent restart and accounting."""
 
     enabled: bool = True
@@ -75,27 +69,30 @@ class RemoteCache(DirectCache):
         """Close the service to new work."""
         if self.refuse_stop:
             msg = "remote refused stop"
-            raise CacheError(msg)
+            raise cache_backend.CacheError(msg)
         self.stopped = True
 
     def accounted_drain(self) -> int:
         """Report an empty service only after the stop."""
         if not self.stopped:
             msg = "still accepting work"
-            raise LiveCacheWorkError(msg)
+            raise cache_backend.LiveCacheWorkError(msg)
         self.independent_restart()
         if self.broken:
             msg = "accounting unavailable"
-            raise CacheError(msg)
+            raise cache_backend.CacheError(msg)
         self.accounted = self.load == 0
         return self.load
 
-    def drain_observation(self) -> DrainObservation:
+    def drain_observation(self) -> cache_backend.DrainObservation:
         """Report observed load or fail without claiming an empty service."""
         if self.broken:
             msg = "remote unreadable"
-            raise CacheError(msg)
-        return DrainObservation(
+            raise cache_backend.CacheError(msg)
+        if self.stopped and self.load:
+            msg = "remote queue still holds work"
+            raise cache_backend.StoppedPopulatedCacheError(msg)
+        return cache_backend.DrainObservation(
             self.load, is_verified_empty=self.stopped and not self.load
         )
 
@@ -210,7 +207,7 @@ def test_accounting_fault_keeps_barrier(
         )
         if not remote.refuse_stop:
             assert remote.stopped, "the watchdog must not reopen during accounting"
-        with pytest.raises(StartupAccountingError):
+        with pytest.raises(cache_backend.StartupAccountingError):
             supervisor.server.drain_orphans()
 
 
@@ -218,7 +215,7 @@ def test_nonzero_quiescence_cannot_succeed(tmp_path: Path) -> None:
     """A live service must prove an empty stop before quiescence succeeds."""
     marker = tmp_path / "hold"
     remote = RemoteCache(restart_barrier=marker, load=1)
-    with pytest.raises(StartupAccountingError):
+    with pytest.raises(cache_backend.StartupAccountingError):
         cache_quiesce.quiesce_live_cache(
             remote, RecoveryBarrier(marker), FakeClock().timing(), timeout=0.1
         )
@@ -255,7 +252,51 @@ def test_alternate_admission_and_drain(
             "avoid product guesses"
         )
         remote.broken = False
-        remote.stopped = True
-        assert watch.release_drained_tokens() == [ReturnToken(b"x")], (
-            "verified empty releases once"
-        )
+        remote.load = 1
+        assert not watch.release_drained_tokens(), "visible work still needs its grant"
+        _recover_retained(supervisor, remote, tmp_path / "hold")
+
+
+def _recover_retained(
+    supervisor: Supervisor, remote: RemoteCache, marker: Path
+) -> None:
+    """Drive a refused stop through retry and a stopped but non-empty queue."""
+    recovery = supervisor.recovery
+    watch = supervisor.server
+    remote.refuse_stop = True
+    assert not recovery.request("manual", 0.0)["blocked"], "the service is readable"
+    recovery.tick(0.0)
+    recovery.tick(1.0)
+    assert marker.exists() and not remote.stopped, "a refused stop keeps exclusion"
+    assert supervisor.admission.groups["g1"].token == b"x", (
+        "failed stop retains the grant"
+    )
+
+    remote.refuse_stop = False
+    recovery.tick(61.0)
+    assert remote.stopped, "the retry must stop the service"
+    assert not watch.release_drained_tokens(), "stopped work still owns the grant"
+    kind = watch.drain_fault_kind
+    assert kind == "stopped_populated", "distinguish queue backlog"
+    recovery.tick(62.0)
+    assert marker.exists() and not remote.restarts, (
+        "accounting waits behind the barrier"
+    )
+    assert supervisor.admission.counts().server_drain == 1, (
+        "outstanding work remains covered"
+    )
+    advice = drain_guidance.MANDATORY_ACTIONS[kind]
+    assert "outstanding work" in advice, "describe the remote queue without a cgroup"
+    assert "control group" not in advice, "no local service implementation is implied"
+
+    remote.load = 0
+    assert watch.release_drained_tokens() == [ReturnToken(b"x")], (
+        "verified empty releases once"
+    )
+    assert not watch.release_drained_tokens(), (
+        "a second poll cannot duplicate the grant"
+    )
+    recovery.tick(63.0)
+    assert remote.accounted and marker.exists(), "proof precedes barrier retirement"
+    recovery.tick(64.0)
+    assert remote.restarts == 1 and not marker.exists(), "restart after accounting"
