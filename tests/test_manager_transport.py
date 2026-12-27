@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from buildlimits import setup_manager
+from buildlimits import setup_activation, setup_manager
 from buildlimits.systemd import SystemdError, UserManager
 
 if typ.TYPE_CHECKING:
@@ -150,6 +150,7 @@ def test_invalid_unit_state_cannot_establish_a_stopped_proof(state: object) -> N
 def test_setup_waits_for_manager_registration(*, available: bool) -> None:
     """A cold broker initially knows no owner for the user manager name."""
     paths = 0
+    delays: list[float] = []
 
     def query(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
         """Simulate registration after the first request to the manager."""
@@ -165,14 +166,17 @@ def test_setup_waits_for_manager_registration(*, available: bool) -> None:
         )
 
     if available:
-        assert setup_manager.manager_limits(
-            runner=query, prlimit=lambda *_: (1024, 65536), sleep=lambda _: None
+        assert setup_activation.activate_and_read_limits(
+            runner=query, prlimit=lambda *_: (1024, 65536), sleep=delays.append
         ) == (65536, [Path("/custom/user")]), (
             "read both properties from the newly registered manager"
         )
     else:
         with pytest.raises(setup_manager.SetupError, match="connection does not exist"):
-            setup_manager.manager_limits(
-                runner=query, prlimit=lambda *_: (1024, 65536), sleep=lambda _: None
+            setup_activation.activate_and_read_limits(
+                runner=query, prlimit=lambda *_: (1024, 65536), sleep=delays.append
             )
         assert paths == 3, "stop after the bounded discovery attempts"
+    assert delays == ([0.1] if available else [0.1, 0.3]), (
+        "record only cold-registration delays"
+    )

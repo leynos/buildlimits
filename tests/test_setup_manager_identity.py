@@ -11,7 +11,7 @@ from unittest import mock
 
 import pytest
 
-from buildlimits import bus_properties, setup_contract
+from buildlimits import bus_properties, setup_activation, setup_contract
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -39,7 +39,7 @@ def test_setup_refuses_invalid_manager_identity(owner: object, paths: object) ->
         return subprocess.CompletedProcess(list(argv), 0, json.dumps(value), "")
 
     with pytest.raises(bus_properties.BusQueryError):
-        bus_properties.manager_identity(run)
+        bus_properties.activate_and_identify_manager(run)
 
 
 def test_setup_preserves_manager_search_order() -> None:
@@ -57,7 +57,7 @@ def test_setup_preserves_manager_search_order() -> None:
         )
         return subprocess.CompletedProcess(list(argv), 0, json.dumps(value), "")
 
-    assert bus_properties.manager_identity(run) == (123, roots), (
+    assert bus_properties.activate_and_identify_manager(run) == (123, roots), (
         "retain the manager identity and precedence"
     )
     assert calls[0][-1] == "UnitPath", "activate the manager before asking for its PID"
@@ -70,14 +70,12 @@ def test_setup_preserves_manager_search_order() -> None:
 
 def test_invalid_discovery_is_not_retried() -> None:
     """Malformed identity evidence stops discovery without a cold-start delay."""
-    from buildlimits import setup_manager
-
     sleeps: list[float] = []
 
     run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "not-json", ""))
 
     with pytest.raises(setup_contract.SetupError):
-        setup_manager.manager_limits(
+        setup_activation.activate_and_read_limits(
             runner=run, prlimit=lambda *_: (1, 65536), sleep=sleeps.append
         )
     assert not sleeps, "retry only transport-level BusCallError"

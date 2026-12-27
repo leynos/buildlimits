@@ -93,7 +93,7 @@ def host_probe(
     Returns
     -------
     HostProbe
-        Read-only observations from the selected readers.
+        Observations and an explicit apply-only manager activation command.
     """
     readers: setup_manager.ProbeInputs = {
         "controllers": Path("/sys/fs/cgroup/cgroup.controllers"),

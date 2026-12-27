@@ -1,27 +1,26 @@
 """Read-only bus and kernel preflight for standalone setup.
 
 setup_cli composes the readers passed to host_probe. Its HostProbe retains
-resource observations and an explicit manager_limits reader. The bus layer's
-manager_identity performs each discovery attempt, while the injected schedule
-bounds cold-registration retries. Kernel reads establish descriptor ceilings
-and resource kinds. setup_conflicts and setup_prerequisites interpret the
+resource observations and an explicit apply-only activation command.
+setup_activation owns cold-registration retries and setup_limits reads kernel
+descriptor ceilings. Local probes establish resource kinds.
+setup_conflicts and setup_prerequisites interpret the
 resulting evidence separately. SetupError preserves actionable failures.
 """
 
 import dataclasses as dc
 import os
-import resource
 import stat
 import typing as typ
 from functools import partial
-from pathlib import Path
 
-from buildlimits import bus_properties, systemd
 from buildlimits.config import runtime_dir
+from buildlimits.setup_activation import activate_and_read_limits
 from buildlimits.setup_contract import SetupError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    from pathlib import Path
 
     from buildlimits.systemd import Runner
 
@@ -32,7 +31,7 @@ class HostProbe:
 
     has_controllers: bool
     has_manager_socket: bool
-    limits: cabc.Callable[[], tuple[int, list[Path]]]
+    activate_and_read_limits: cabc.Callable[[], tuple[int, list[Path]]]
     device_ready: cabc.Callable[[Path], bool]
     is_socket: cabc.Callable[[Path], bool]
 
@@ -66,8 +65,8 @@ def host_probe(
     return HostProbe(
         has_controllers=_kind(controllers, stat.S_ISREG, observe),
         has_manager_socket=_kind(private, stat.S_ISSOCK, observe),
-        limits=partial(
-            manager_limits,
+        activate_and_read_limits=partial(
+            activate_and_read_limits,
             runner=inputs["runner"],
             prlimit=inputs["prlimit"],
             sleep=inputs["sleep"],
@@ -117,54 +116,3 @@ def _kind(
     except OSError as error:
         message = f"Cannot inspect setup resource {path}: {error}"
         raise SetupError(message) from error
-
-
-def manager_limits(
-    *,
-    runner: Runner,
-    prlimit: cabc.Callable[[int, int], tuple[int, int]],
-    sleep: cabc.Callable[[float], None],
-    retry_delays: cabc.Sequence[float] = (0.1, 0.3),
-) -> tuple[int, list[Path]]:
-    """Read the actual manager's limits, even from a restricted shell.
-
-    The composition root supplies the bus runner, process-limit reader and
-    retry delay so transport, kernel inspection and waiting remain explicit.
-
-    Returns
-    -------
-    tuple[int, list[Path]]
-        Hard descriptor ceiling and unit directories in priority order.
-
-    Raises
-    ------
-    SetupError
-        If the user bus or manager process cannot be queried.
-    """
-    try:
-        pid, roots = _discover_manager(runner, sleep, retry_delays)
-        hard = prlimit(pid, resource.RLIMIT_NOFILE)[1]
-    except (bus_properties.BusQueryError, systemd.SystemdError, OSError) as error:
-        message = f"Check user bus access and manager process limits: {error}"
-        raise SetupError(message) from error
-    return hard, [Path(root) for root in roots]
-
-
-def _discover_manager(
-    runner: Runner,
-    sleep: cabc.Callable[[float], None],
-    retry_delays: cabc.Sequence[float],
-) -> tuple[int, list[str]]:
-    """Allow a cold broker to register systemd after a user manager restart.
-
-    Returns
-    -------
-    tuple[int, list[str]]
-        The manager PID and unit paths from a complete discovery attempt.
-    """
-    for delay in retry_delays:
-        try:
-            return bus_properties.manager_identity(runner)
-        except bus_properties.BusCallError:
-            sleep(delay)
-    return bus_properties.manager_identity(runner)
