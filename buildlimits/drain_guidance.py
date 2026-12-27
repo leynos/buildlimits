@@ -30,7 +30,7 @@ FAULT_PREFIXES: dict[FaultKind, str] = {
 
 # Operator guidance is chosen by what the failed check actually proved:
 # live work needs a coordinated recovery, a stopped populated service needs
-# its cgroup inspected, and a transport fault needs the manager restored.
+# its outstanding work checked, and an unreadable state needs access restored.
 MANDATORY_ACTIONS: dict[FaultKind, str] = {
     "live_work": (
         "Attribution returns a token when the visible work fits within the "
@@ -39,9 +39,9 @@ MANDATORY_ACTIONS: dict[FaultKind, str] = {
         "it is stopped and empty, and release the retained tokens."
     ),
     "stopped_populated": (
-        "The managed cache service is stopped but its control group still "
-        "holds work. Inspect the surviving processes and wait for them to "
-        "exit; tokens remain held until the group is empty."
+        "The managed cache service is stopped but still has outstanding work. "
+        "Check the backend diagnostics and wait for that work to finish. "
+        "Tokens remain held until the backend verifies completion."
     ),
     "manager": (
         "Restore access to the detached cache and re-read the "
