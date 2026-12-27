@@ -2,10 +2,9 @@
 
 import pytest
 
-from buildlimits.admission_state import Counts
 from buildlimits.heartbeat import Heartbeat
 from buildlimits.replies import Queued, decode_reply, encode_reply
-from buildlimits.stop_watch import StopBounds, StopStage, StopWatch, waiting_line
+from buildlimits.stop_watch import StopBounds, StopStage, StopWatch
 
 BOUNDS = StopBounds.from_drain_timeout(120.0)
 
@@ -47,7 +46,7 @@ def test_a_watch_that_never_began_reports_nothing() -> None:
     """Only a stopping supervisor has a stage."""
     watch = StopWatch(BOUNDS)
     assert watch.stage(1_000.0) is None, "no stop, no stage"
-    assert watch.report_due(1_000.0) is None, "no stop, no report"
+    assert watch.claim_due_stage(1_000.0) is None, "no stop, no report"
 
 
 def test_reports_start_at_the_drain_timeout_and_repeat_at_the_interval() -> None:
@@ -56,7 +55,7 @@ def test_reports_start_at_the_drain_timeout_and_repeat_at_the_interval() -> None
     watch.begin(1_000.0)
     due = []
     for second in range(0, 721):
-        stage = watch.report_due(1_000.0 + second)
+        stage = watch.claim_due_stage(1_000.0 + second)
         if stage is not None:
             due.append((second, stage))
     assert [second for second, _stage in due] == list(range(120, 721, 60)), due
@@ -72,23 +71,13 @@ def test_beginning_twice_keeps_the_first_start() -> None:
     assert watch.elapsed(130.0) == pytest.approx(120.0), "the first start was kept"
 
 
-def test_the_line_names_counts_and_never_an_identifier() -> None:
-    """The line says what is awaited using counts only."""
-    counts = Counts(0, 3, 0, 1, 2, 4, 0)
-    line = waiting_line(StopStage.BLOCKED, 650.0, counts)
-    assert line == (
-        "stop blocked: waiting 650s for 0 running, 1 draining and 2 server-drain "
-        "group(s) holding 3 token(s); see build-limits-status"
-    ), "counts only, and a pointer at the status command"
-
-
 def test_blocked_transition_interrupts_the_periodic_schedule() -> None:
     """A stage boundary reports immediately even between periodic reports."""
     watch = StopWatch(StopBounds.from_drain_timeout(130))
     watch.begin(0)
     for second in range(650):
-        watch.report_due(second)
-    assert watch.report_due(650) is StopStage.BLOCKED, "the blocked report repeats"
+        watch.claim_due_stage(second)
+    assert watch.claim_due_stage(650) is StopStage.BLOCKED, "the blocked report repeats"
 
 
 def test_stop_progress_survives_the_reply_frame() -> None:

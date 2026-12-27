@@ -34,15 +34,27 @@ def cancel_many(admission: Admission, request_ids: set[int]) -> list[Effect]:
         for request in queued:
             del admission.cacheable[request]
             admission.priority.forget(request)
+    effects = _cancel_groups(admission, request_ids)
+    if queued:
+        effects.extend(
+            NotifyQueued(request, index)
+            for index, request in enumerate(admission.queue)
+        )
+    return effects
+
+
+def _cancel_groups(admission: Admission, request_ids: set[int]) -> list[Effect]:
+    """Mark owned groups once, retaining their tokens until ordinary collection.
+
+    Returns
+    -------
+    list[Effect]
+        Termination requests for newly cancelled running groups.
+    """
     effects: list[Effect] = []
     for group in admission.groups.values():
         if group.request_id in request_ids and not group.cancelled:
             group.cancelled = True
             if group.state is GroupState.RUNNING:
                 effects.append(Terminate(group.group_id))
-    if queued:
-        effects.extend(
-            NotifyQueued(request, index)
-            for index, request in enumerate(admission.queue)
-        )
     return effects
