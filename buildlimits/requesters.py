@@ -1,6 +1,5 @@
 """Own requester connections and descriptors until the final reply."""
 
-import contextlib
 import os
 import typing as typ
 
@@ -39,7 +38,7 @@ from buildlimits.request_connections import check_peer as check_peer
 from buildlimits.request_connections import close_quietly as close_quietly
 from buildlimits.request_connections import listen as listen
 from buildlimits.request_connections import send_quietly as send_quietly
-from buildlimits.request_observation import RequestObservation
+from buildlimits.request_observation import ObservationGuard, RequestObservation
 from buildlimits.request_validation import (
     CompileContext,
     CompileRefusal,
@@ -80,6 +79,7 @@ class Requests:
         """Start with no requests."""
         seen = observation if observation is not None else RequestObservation()
         self.metrics = seen.metrics if seen.metrics is not None else Metrics()
+        self.observation_failures: set[str] = set()
         self.selector = selector
         self.clock = clock
         self.lines = seen.lines if seen.lines is not None else RoutineLineWriter()
@@ -92,6 +92,16 @@ class Requests:
         self.failed_replies: set[int] = set()
         self.completed_metadata: dict[str, dict[str, object]] = {}
         self.descriptors = DescriptorBudget()
+
+    def observe(self, operation: str) -> ObservationGuard:
+        """Return a guard sharing this supervisor's bounded warning budget.
+
+        Returns
+        -------
+        ObservationGuard
+            For example, observe("finished_line") protects completion logging.
+        """
+        return ObservationGuard(operation, self.metrics, self.observation_failures)
 
     @property
     def retained(self) -> int:
@@ -301,9 +311,7 @@ class Requests:
                 self._reply(entry, Refused("exec-failed", entry.exec_error))
             else:
                 self._reply(entry, Finished(exit_))
-            # Runtime lines are observations, so a failed clock or destination
-            # cannot interrupt the remaining admission effects.
-            with contextlib.suppress(Exception):
+            with self.observe("finished_line"):
                 runtime = self.clock() - (entry.admitted or entry.arrived)
                 self.lines.write(
                     finished_line(entry, runtime, exit_),
@@ -342,13 +350,7 @@ class Requests:
             )
 
     def cancel_queued(self, request_id: int) -> None:
-        """Finish a disconnected request which was never admitted.
-
-        Parameters
-        ----------
-        request_id : int
-            The removed waiting request; repeated calls are harmless.
-        """
+        """Finish a disconnected request which was never admitted."""
         entry = self.pending.get(request_id)
         if entry is not None:
             self._finished(entry, outcome="cancelled")
@@ -356,9 +358,7 @@ class Requests:
     def _finished(self, entry: Pending, *, outcome: str, reason: str = "none") -> None:
         """Emit a terminal record, reclaiming ownership even if measurement fails."""
         try:
-            # Include sampling in the telemetry boundary. An unavailable
-            # duration is omitted rather than preventing later refusals.
-            with contextlib.suppress(Exception):
+            with self.observe("request_finished"):
                 self._emit(
                     **finished_fields(
                         entry, self.clock(), outcome=outcome, reason=reason
@@ -369,7 +369,7 @@ class Requests:
 
     def _emit(self, **fields: object) -> None:
         """Isolate only transport failures so metrics cannot change admission."""
-        with contextlib.suppress(Exception):
+        with self.observe("request_metric"):
             self.metrics.emit("request_finished", **fields)
 
     def forget(self, request_id: int) -> None:

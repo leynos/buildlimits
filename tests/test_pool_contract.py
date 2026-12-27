@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from test_local_pool import _grant
 
-from buildlimits.admission import Admission
+from buildlimits.admission import Admission, CachePermission
 from buildlimits.effects import Launch, RequestToken, ReturnToken, Shutdown
 from buildlimits.local_pool import LocalPool
 from buildlimits.pool import TokenPool
@@ -61,7 +61,7 @@ def test_grant_reuse_after_unlaunched_request(pool: PoolPort, ending: str) -> No
     if ending == "cancelled_before_delivery":
         admission.cancel(1)
     grant = _grant(pool)
-    effects = admission.token_arrived(grant, cache_permitted=True)
+    effects = admission.token_arrived(grant, cache_permitted=CachePermission.PERMITTED)
     if ending == "failed_launch":
         assert effects == [Launch(1, "g1", cached=False)], (
             "the grant permits a single launch"
@@ -100,7 +100,7 @@ def test_held_grant_drains_before_backend_closes(pool: PoolPort, ending: str) ->
     """Both pools retain work until verified emptiness authorizes its return."""
     admission = _request_grant(pool)
     grant = _grant(pool)
-    admission.token_arrived(grant, cache_permitted=True)
+    admission.token_arrived(grant, cache_permitted=CachePermission.PERMITTED)
     effects = (
         admission.begin_closing() if ending == "shutdown" else admission.health_failed()
     )

@@ -10,7 +10,7 @@ from admission_drain_helpers import watch_recovery_action
 from cache_recovery_helpers import fixture_cgroup
 from test_ports import FakeRunner
 
-from buildlimits.admission import Admission, GroupState, ReturnToken
+from buildlimits.admission import Admission, CachePermission, GroupState, ReturnToken
 from buildlimits.cache_backend import DrainObservation
 from buildlimits.sccache import ManagedSccache, SccacheError, StoppedPopulatedCacheError
 from buildlimits.server_watch import ServerWatch
@@ -113,7 +113,7 @@ def _draining(token: bytes) -> Admission:
     """Build an admission state with one group waiting on the server's load."""
     admission = Admission(cached=True)
     admission.submit(1, cacheable=True)
-    admission.token_arrived(token, cache_permitted=True)
+    admission.token_arrived(token, cache_permitted=CachePermission.PERMITTED)
     group = next(iter(admission.groups.values()))
     group.state = GroupState.SERVER_DRAIN
     return admission

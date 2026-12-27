@@ -11,13 +11,24 @@ from hypothesis import given
 from hypothesis import strategies as st
 from test_local_pool import _grant
 
-from buildlimits.admission import Admission
+from buildlimits.admission import Admission, CachePermission
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Launch, ReturnToken
 from buildlimits.local_pool import LocalPool
 from buildlimits.pool import TokenPool
 from buildlimits.supervisor import Supervisor
-from buildlimits.supervisor_polling import deliver
+from buildlimits.supervisor_polling import PoolDelivery, deliver
+
+
+def _delivery(supervisor: Supervisor) -> PoolDelivery:
+    """Bind the ports after each test installs its collaborators."""
+    return PoolDelivery(
+        supervisor.admission,
+        supervisor.server,
+        supervisor._apply,
+        supervisor._metric,
+        supervisor._unhealthy,
+    )
 
 
 @pytest.mark.parametrize("permission", [True, False])
@@ -35,7 +46,7 @@ def test_delivery_samples_permission_after_request(permission: bool) -> None:
             supervisor.admission.submit(1)
             observe.assert_not_called()
             observe.return_value = permission
-            deliver(supervisor, b"grant")
+            deliver(_delivery(supervisor), b"grant")
         assert apply.call_args.args[0] == [Launch(1, "g1", cached=permission)], (
             "delivery uses the permission observed after submission"
         )
@@ -61,7 +72,7 @@ def test_observer_failure_has_metric_and_safe_journal(metrics, metric_sink) -> N
         mock.patch("buildlimits.supervisor.log") as journal,
         mock.patch.object(supervisor, "_apply"),
     ):
-        deliver(supervisor, b"grant")
+        deliver(_delivery(supervisor), b"grant")
     assert any(
         r.get("BUILD_LIMITS_EVENT") == "pool_failure"
         and r.get("BUILD_LIMITS_OPERATION") == "cache_permission"
@@ -107,9 +118,16 @@ def test_generated_lifecycles_conserve_both_pools(
                         admission.health_failed()
                 token = _grant(selected)
                 effects = admission.token_arrived(
-                    token, cache_permitted=None if ending == "probe" else True
+                    token,
+                    cache_permitted=CachePermission.UNOBSERVED
+                    if ending == "probe"
+                    else CachePermission.PERMITTED,
                 )
-                if admission.groups:
+                if ending in {"run", "fail"}:
+                    assert Launch(1, "g1", cached=False) in effects, (
+                        "the owner must launch"
+                    )
+                    assert "g1" in admission.groups, "the launch retains the token"
                     assert not any(isinstance(e, ReturnToken) for e in effects), (
                         "a live group still owns its grant"
                     )
@@ -132,10 +150,12 @@ def test_ordered_observations_replay_identically() -> None:
         admission = Admission(cached=True)
         trace = [admission.submit(1), admission.submit(2), admission.cancel(1)]
         trace.extend((
-            admission.token_arrived(b"first", cache_permitted=False),
+            admission.token_arrived(b"first", cache_permitted=CachePermission.DENIED),
             admission.group_emptied("g1"),
             admission.submit(3),
-            admission.token_arrived(b"second", cache_permitted=True),
+            admission.token_arrived(
+                b"second", cache_permitted=CachePermission.PERMITTED
+            ),
             admission.health_failed(),
             admission.group_emptied("g2"),
         ))

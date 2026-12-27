@@ -11,7 +11,7 @@ from admission_drain_helpers import release_for
 from cache_recovery_harness import hold_drained_group, queue_request
 
 from buildlimits import status, status_cli
-from buildlimits.admission import Group, GroupState, ReturnToken
+from buildlimits.admission import CachePermission, Group, GroupState, ReturnToken
 from buildlimits.effects import Effect, Launch
 from buildlimits.protocol import StatusReport, encode_reply
 from buildlimits.status_client import query
@@ -148,7 +148,9 @@ def _account_recovery_and_assert_readiness(
     assert harness.pool.returned == [b"+"], "the pool sees exactly one return"
     assert supervisor.admission.tokens_held() == 0, "the accounted group is removed"
 
-    admission_effects = supervisor.admission.token_arrived(b"+", cache_permitted=True)
+    admission_effects = supervisor.admission.token_arrived(
+        b"+", cache_permitted=CachePermission.PERMITTED
+    )
     assert any(isinstance(effect, Launch) for effect in admission_effects), (
         "the waiting requester receives the returned token"
     )

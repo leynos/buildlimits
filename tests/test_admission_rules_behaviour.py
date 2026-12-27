@@ -6,6 +6,7 @@ from pytest_bdd import given, scenarios, then, when
 from buildlimits import server_release
 from buildlimits.admission import (
     Admission,
+    CachePermission,
     Effect,
     Launch,
     NotifyFinished,
@@ -64,7 +65,7 @@ def _token(world: World) -> None:
     world.next_token += 1
     world.effects.extend(
         world.admission.token_arrived(
-            bytes([64 + world.next_token]), cache_permitted=True
+            bytes([64 + world.next_token]), cache_permitted=CachePermission.PERMITTED
         )
     )
 

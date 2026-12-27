@@ -138,7 +138,10 @@ def step(
             effects = admission.submit(sequence_number)
         case "token" if admission.token_requested:
             return StepResult(
-                admission.token_arrived(bytes([sequence_number]), cache_permitted=True),
+                admission.token_arrived(
+                    bytes([sequence_number]),
+                    cache_permitted=admission_core.CachePermission.PERMITTED,
+                ),
                 delivered_token=True,
                 emptied_group=None,
             )
