@@ -8,7 +8,7 @@ from unittest import mock
 import pytest
 from graceful_stop_helpers import RecordingGroups, build_running
 
-from buildlimits import supervisor_stop_report
+from buildlimits import supervisor_polling, supervisor_requests, supervisor_stop_report
 from buildlimits.journal_priority import Priority
 from buildlimits.stop_watch import StopStage
 
@@ -164,20 +164,19 @@ def test_the_status_names_the_stage_of_the_stop(world: World) -> None:
     assert stages == ["none", "draining", "slow", "blocked"], "the stage follows time"
 
 
-def test_reading_status_does_not_claim_a_stop_report(world: World) -> None:
-    """The query shows a slow stage without emitting or scheduling its report."""
+def test_repeated_status_reads_leave_the_stop_report_due(world: World) -> None:
+    """Repeated queries show a slow stage without consuming its report."""
     _begin_stop(world)
     world.now[0] = DRAIN
-    next_report_at = world.supervisor.stop_watch._next_report_at
 
-    status = world.supervisor.status()
+    stages = [world.supervisor.status()["stop_stage"] for _ in range(3)]
 
-    assert status["stop_stage"] == "slow", "status reflects the current stage"
+    assert stages == ["slow"] * 3, "every read reflects the same due stage"
     assert world.lines == [], "a query does not write the report"
     assert not [event for event, _fields in world.events if event == "stop_progress"], (
         "a query does not emit a progress metric"
     )
-    assert world.supervisor.stop_watch._next_report_at == next_report_at, (
+    assert world.supervisor.stop_watch.claim_due_stage(DRAIN) is StopStage.SLOW, (
         "a query does not advance the reporting schedule"
     )
 
@@ -261,7 +260,9 @@ def test_unaccounted_detached_work_remains_owned_while_stop_is_blocked(
     _begin_stop(world)
     group = next(iter(world.supervisor.admission.groups.values()))
     group.state = GroupState.SERVER_DRAIN
-    supervisor_stop_report.emit_due_report(world.supervisor, 5 * DRAIN)
+    # The fixture cache is stopped and empty. Withhold that proof for one tick.
+    with mock.patch.object(supervisor_polling, "poll_services"):
+        world.tick_at(5 * DRAIN)
     assert world.supervisor.admission.counts().held == 1, "keep the unaccounted slot"
     assert "1 server-drain" in world.lines_at(Priority.ERR)[0], (
         "report the retained drain"
@@ -305,3 +306,26 @@ def test_queue_updates_preserve_the_current_stop_stage(
         assert invocation == mock.call(10, Queued(position, expected)), (
             "queue updates preserve the watch's current stage"
         )
+
+
+def test_tick_composes_stop_progress_in_order(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Claim the schedule before rendering, publishing and notifying the queue."""
+    _begin_stop(world)
+    steps = mock.Mock()
+    steps.claim.return_value = (StopStage.SLOW, DRAIN)
+    steps.render.return_value = "stop progress"
+    monkeypatch.setattr(supervisor_stop_report, "claim_due_report", steps.claim)
+    monkeypatch.setattr(supervisor_stop_report, "waiting_line", steps.render)
+    monkeypatch.setattr(supervisor_stop_report, "publish", steps.publish)
+    monkeypatch.setattr(supervisor_requests, "notify_waiters", steps.notify)
+    world.tick_at(DRAIN)
+    owner = world.supervisor
+    steps.assert_has_calls([
+        mock.call.claim(owner.stop_watch, DRAIN),
+        mock.call.render(StopStage.SLOW, DRAIN, owner.admission.counts()),
+        mock.call.publish(StopStage.SLOW, DRAIN, "stop progress", owner._metric),
+        mock.call.notify(owner.requests, owner.admission.queue, StopStage.SLOW),
+    ])
+    assert len(steps.mock_calls) == 4, "one ordered report for this tick"

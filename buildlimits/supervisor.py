@@ -21,6 +21,7 @@ from buildlimits import (
     supervisor_outcomes,
     supervisor_placement,
     supervisor_polling,
+    supervisor_requests,
     supervisor_shutdown,
     supervisor_signals,
     supervisor_stop_report,
@@ -37,7 +38,6 @@ from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
 from buildlimits.pool import PoolFailure, Token, TokenPool
 from buildlimits.requesters import RequestObservation, Requests, listen
 from buildlimits.service_readiness import notify_ready
-from buildlimits.supervisor_requests import cancel_failed
 from buildlimits.systemd import UserManager
 from buildlimits.timing import Clock, as_clock
 
@@ -276,7 +276,7 @@ class Supervisor:
     def _failed_replies(self) -> None:
         """Cancel disconnected requesters before any queued child can launch."""
         while self.requests.failed_replies:
-            cancel_failed(self)
+            supervisor_requests.cancel_failed(self)
 
     def _connection_ready(self, request_id: int) -> None:
         """Cancel a request whose requester has gone away."""
@@ -317,8 +317,7 @@ class Supervisor:
         """Delegate scope placement to its focused workflow module."""
         supervisor_placement.launch(self, request_id, group_id, cached=cached)
 
-    # The stop API is bound rather than defined, so the policy it shares lives
-    # in ``supervisor_shutdown`` beside its sibling ``supervisor_polling``.
+    # Bind the stop API here so shutdown policy stays in supervisor_shutdown.
     request_stop = supervisor_shutdown.request_stop
     request_graceful_stop = supervisor_shutdown.request_graceful_stop
     stop = supervisor_shutdown.stop
@@ -340,7 +339,11 @@ class Supervisor:
         supervisor_polling.poll_services(self, now)
         supervisor_observability.sample(self, now)
         supervisor_observability.publish_due(self, now)
-        supervisor_stop_report.emit_due_report(self, now)
+        if due := supervisor_stop_report.claim_due_report(self.stop_watch, now):
+            line = supervisor_stop_report.waiting_line(*due, self.admission.counts())
+            supervisor_stop_report.publish(*due, line, self._metric)
+            queue = self.admission.queue
+            supervisor_requests.notify_waiters(self.requests, queue, due[0])
         if not self.admission.healthy and not self.admission.groups:
             self._shutdown()
 

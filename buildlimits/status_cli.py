@@ -33,10 +33,22 @@ _READY_HELP = (
 )
 
 
+def entry_point() -> int:
+    """Run the installed command with the user manager's unit reader.
+
+    Returns
+    -------
+    int
+        The status command's exit code.
+    """
+    return main(units=unit_faults.read_units)
+
+
 def main(
     argv: cabc.Sequence[str] | None = None,
     query: cabc.Callable[[], dict[str, object]] = status_client.query,
-    units: unit_faults.UnitReader | None = unit_faults.read_units,
+    *,
+    units: unit_faults.UnitReader | None,
 ) -> int:
     """Print the supervisor's status.
 
@@ -47,11 +59,8 @@ def main(
     query : Callable[[], dict[str, object]]
         Fetches the status document; the supervisor's socket by default.
     units : Callable[[], UnitReading] | None
-        Reads the failed buildlimits units from the user manager; the real
-        manager by default. ``None`` reads no units, which a test that supplies
-        its own ``query`` passes so that the double never reaches the machine's
-        own units. The two seams are independent: injecting one changes nothing
-        about the other.
+        Explicit reader for user-manager diagnostics. Pass ``None`` to query
+        only the supervisor without contacting the user manager.
 
     Returns
     -------

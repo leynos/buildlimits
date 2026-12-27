@@ -794,12 +794,19 @@ interval (`min(60, drain / 2)`) from the one configured drain timeout, and
 `StopWatch` keeps the start and the next report time. `stop_bounds` supplies
 the blocked-stage factor and maximum repeat interval.
 `tests/test_stop_bounds_contract.py` checks the schedule against the configured
-drain timeout and adapter patience. `supervisor_stop_report` is the shell:
-`graceful_stop()` and `stop()` call `begin()`, and each `Supervisor._tick()`
-calls `emit_due_report()`, which writes the counts-only line at warning or
-error priority and emits `stop_progress`. The status document reads the stage
-with `stop_watch.stage()` and reports `none` outside a stop. Nothing here
-terminates a group or sets an exit status
+drain timeout and adapter patience. Both stop modes start the watch and notify
+the queue from `supervisor_shutdown._begin_stop`. Each `Supervisor._tick()`
+calls `supervisor_stop_report.claim_due_report`. For a due report, it formats
+the counts with `waiting_line`, calls `publish` to write the warning or error
+and emit `stop_progress`, then updates waiters. Status reads the stage without
+claiming the report and shows `none` outside a stop. No report terminates a
+group or sets an exit status.
+
+`supervisor_requests.notify_waiters` sends `Queued(position, stage)` to each
+queued adapter. `Requests.notify` uses `timeout=0.0` for these replies so a
+stalled adapter cannot delay reporting or other queue progress.
+`Heartbeat.queued(position, stage)` refreshes the position and names the stop
+in heartbeat lines. An ordinary frame clears the previous stop reason
 ([ADR 018](adrs/adr-0018-bounded-supervisor-stop-reporting.md)).
 
 ## 7. Launching a compiler
@@ -967,7 +974,7 @@ integer.
 | adapter → supervisor  | `compile`    | `argv`, `cwd`, `env`, `umask`, `nice`, `rlimits`, `fd_targets`, `label`, `cacheable` |
 | client → supervisor   | `status`     | none                                                                                 |
 | operator → supervisor | `recover`    | none                                                                                 |
-| supervisor → adapter  | `queued`     | `position`                                                                           |
+| supervisor → adapter  | `queued`     | `position`, optional `stop_stage`                                                    |
 | supervisor → adapter  | `admitted`   | `group`, `cached`, `notice`                                                          |
 | supervisor → adapter  | `finished`   | `code`, `signal`                                                                     |
 | supervisor → client   | `refused`    | `reason`, `message`                                                                  |
@@ -975,6 +982,10 @@ integer.
 | supervisor → operator | `recovering` | `state`, the recovery transaction document                                           |
 
 _Table 3: Protocol messages._
+
+Ordinary queue frames omit `stop_stage`, which decodes as an empty string.
+During a stop the supervisor sends `draining`, `slow` or `blocked`. The status
+value `none` denotes normal operation and is never sent as a queue stage.
 
 `framing` receives with `recvmsg`, an exact `CMSG_LEN` ancillary buffer and
 `MSG_CMSG_CLOEXEC`. One five-second deadline covers the whole frame. On
@@ -1628,11 +1639,10 @@ error is escaped to ASCII and then limited to 240 characters. `as_document`
 turns a reading into the `units` object of the status document, and
 `UnitReader` names the zero-argument callable that produces a reading.
 
-`status_cli.main(argv, query, units)` takes both seams explicitly. `query`
-defaults to `status_client.query` and `units` to `unit_faults.read_units`; the
-two are independent. `units=None` reads no units, which a test that supplies
-its own `query` passes so that its double never reaches the machine's user
-manager.
+`status_cli.entry_point()` supplies `unit_faults.read_units` to
+`status_cli.main(argv, query, *, units)`. The supervisor query defaults to
+`status_client.query`. Passing `units=None` explicitly reads no units, so a
+test can exercise a supervisor double without contacting the user manager.
 
 `request_observation.RequestObservation` bundles the places one request reports
 a terminal outcome: `metrics` is the failure-isolated emitter and `lines` is

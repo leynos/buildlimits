@@ -78,6 +78,9 @@ def test_report_claims_wait_for_the_warning_and_respect_the_interval(
     due = [(elapsed, watch.claim_due_stage(elapsed)) for elapsed in elapsed_values]
     claimed = [(elapsed, stage) for elapsed, stage in due if stage is not None]
 
+    assert bool(claimed) == (elapsed_values[-1] >= bounds.warn_after), (
+        "a due report is claimed"
+    )
     assert all(elapsed >= bounds.warn_after for elapsed, _stage in claimed), (
         "no warning before the first bound"
     )
