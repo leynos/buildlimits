@@ -228,11 +228,9 @@ def load_with_source(
     if path is not None:
         try:
             raw = tomllib.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError as error:
-            if required:
-                msg = f"cannot read {path}: {error}"
-                raise ConfigError(msg) from error
         except (OSError, tomllib.TOMLDecodeError) as error:
+            if isinstance(error, FileNotFoundError) and not required:
+                return validate(SupervisorConfig(), header_floor=header_floor), None
             msg = f"cannot read {path}: {error}"
             raise ConfigError(msg) from error
         else:
