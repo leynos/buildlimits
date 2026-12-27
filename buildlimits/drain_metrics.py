@@ -5,14 +5,19 @@ import typing as typ
 
 from buildlimits.cache_backend import LiveCacheWorkError
 from buildlimits.drain_summary import SuccessSummary
-from buildlimits.metrics import MAX_COUNTER, VOCABULARIES, Metrics, gauge_fields
+from buildlimits.journal_priority import Priority
+from buildlimits.metrics import (
+    MAX_COUNTER,
+    VOCABULARIES,
+    Metrics,
+    MetricsPort,
+    gauge_fields,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.admission_state import Counts
-    from buildlimits.metrics import MetricsPort
-    from buildlimits.server_drain import DrainState
+    from buildlimits import admission_state, drain_ports, server_drain, server_release
 
 
 class DrainMetrics:
@@ -172,8 +177,8 @@ class DrainMetrics:
 
 def record_load_state(
     metrics: MetricsPort,
-    counts: cabc.Callable[[], Counts],
-    state: DrainState,
+    counts: cabc.Callable[[], admission_state.Counts],
+    state: server_drain.DrainState,
     *,
     unknown: bool,
 ) -> None:
@@ -183,17 +188,85 @@ def record_load_state(
     ----------
     metrics : MetricsPort
         The failure-isolated event sink.
-    counts : Callable[[], Counts]
+    counts : Callable[[], admission_state.Counts]
         Reads the admission gauges only when the state changes.
-    state : DrainState
+    state : server_drain.DrainState
         The drain bookkeeping that remembers the last reading.
     unknown : bool
         Whether the latest cache reading failed.
     """
     if unknown != state.load_unknown:
         state.load_unknown = unknown
-        metrics.emit(
-            "cache_load_unknown",
-            **gauge_fields(counts()),
-            load_unknown=unknown,
+        with contextlib.suppress(Exception):
+            metrics.emit(
+                "cache_load_unknown",
+                **gauge_fields(counts()),
+                load_unknown=unknown,
+            )
+
+
+def record_settlement(
+    ports: drain_ports.DrainCommandPorts,
+    previous: server_release.SettleStarts,
+    *,
+    now: float,
+    decision: server_drain.DrainDecision | None = None,
+) -> float:
+    """Count changed groups once per operation and return the longest release wait.
+
+    A missing decision interrupts every wait. Count a restart when the old
+    evidence expires, so no group identities survive a failed probe.
+
+    Parameters
+    ----------
+    ports : drain_ports.DrainCommandPorts
+        The existing diagnostic sinks and configured cache name.
+    previous : server_release.SettleStarts
+        The waits before this reading.
+    now : float
+        The monotonic instant of the probe.
+    decision : server_drain.DrainDecision | None
+        The new selection, absent on a probe failure.
+
+    Returns
+    -------
+    float
+        Longest wait among released groups, zero for an immediate release.
+    """
+    waiting = decision.settling if decision else {}
+    released = {group.group_id for group in decision.releases} if decision else set()
+    ended = previous.keys() - waiting.keys()
+    reset = ended - released
+    completed = ended & released
+    elapsed = max((now - previous[key] for key in completed), default=0.0)
+    _settle_event(ports, "settle_started", len(waiting.keys() - previous.keys()), 0.0)
+    _settle_event(
+        ports,
+        "settle_restarted",
+        len(reset),
+        max((now - previous[key] for key in reset), default=0.0),
+    )
+    _settle_event(ports, "settle_released", len(completed), elapsed)
+    return elapsed
+
+
+def _settle_event(
+    ports: drain_ports.DrainCommandPorts,
+    operation: str,
+    count: int,
+    elapsed: float,
+) -> None:
+    """Keep both sinks independent and quiet on unchanged readings."""
+    if count == 0:
+        return
+    with contextlib.suppress(Exception):
+        ports.metrics.emit(
+            "server_drain_settle", **{operation: count}, settle_seconds=elapsed
+        )
+    with contextlib.suppress(Exception):
+        cache = ascii(ports.cache_name[:32])[1:-1]
+        ports.journal.write(
+            f"{operation} cache_name={cache} groups={count} "
+            f"elapsed_seconds={elapsed:.3f}",
+            priority=Priority.INFO,
         )
