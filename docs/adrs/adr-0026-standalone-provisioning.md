@@ -12,7 +12,7 @@ accounting. These are product guarantees. A host role alone cannot enforce them
 for an independently installed wheel.
 
 Ship the templates under `buildlimits/units`. A separate setup command renders
-absolute executable paths from the installed interpreter and defaults to the
+absolute executable paths from the installation record and defaults to the
 local pool with direct execution. Explicit setup publishes complete files using
 same-directory staging and exclusive hard links. Each file is individually
 atomic. A crash can leave a subset, so activation is always a separate operator

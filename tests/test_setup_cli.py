@@ -1,5 +1,6 @@
 """Standalone setup is explicit, repeatable and leaves unrelated files intact."""
 
+import importlib.metadata
 import resource
 import shlex
 import sys
@@ -8,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from buildlimits import bus_properties, config, outcome_archive_cli, setup_cli
+from buildlimits import bus_properties, config, outcome_archive_cli, service, setup_cli
 
 
 @pytest.fixture
@@ -123,13 +124,24 @@ def test_invalid_options_are_rejected(home: Path, arguments: list[str]) -> None:
     _assert_untouched(home)
 
 
+def _unit_arguments(home: Path, name: str) -> list[str]:
+    """Decode a rendered service command, e.g. the archive timer's arguments.
+
+    Returns
+    -------
+    list[str]
+        Command arguments after the console script.
+    """
+    unit = home / f"systemd/user/buildlimits-{name}.service"
+    command = unit.read_text().split("ExecStart=")[1].splitlines()[0]
+    return shlex.split(command.replace("%%", "%"))[1:]
+
+
 def test_timer_refuses_missing_configuration(home: Path) -> None:
     """The rendered timer command cannot maintain history under defaults."""
     (home.parent / "sccache").symlink_to(sys.executable)
     _expect_setup("--apply", "--sccache", "--history")
-    unit = home / "systemd/user/buildlimits-outcome-archive.service"
-    command = unit.read_text().split("ExecStart=")[1].splitlines()[0]
-    arguments = shlex.split(command.replace("%%", "%"))[1:]
+    arguments = _unit_arguments(home, "outcome-archive")
     (home / "buildlimits/supervisor.toml").unlink()
     assert outcome_archive_cli.main(arguments) == 2, "reject a missing policy"
 
@@ -154,7 +166,6 @@ def test_manager_preflight(
         (other / "buildlimits-.service.d").mkdir()
     paths = [other] if problem == "location" else [other, units]
     monkeypatch.setenv("XDG_CONFIG_HOME", str(root))
-    monkeypatch.setattr(setup_cli, "_check_scripts", lambda _: None)
     monkeypatch.setattr(setup_cli, "_manager_problem", lambda _: None)
     monkeypatch.setattr(
         bus_properties, "manager_identity", lambda _: (777, list(map(str, paths)))
@@ -180,3 +191,58 @@ def test_manager_preflight(
     else:
         _expect_setup("--apply", expected=2)
         _assert_untouched(root)
+
+
+def test_generated_supervisor_requires_policy_on_restart(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Losing a Guildmaster configuration must never allocate a local budget."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(home.parent))
+    pools: list[str] = []
+
+    def supervise(settings: config.SupervisorConfig) -> int:
+        """Observe the selected pool.
+
+        Returns
+        -------
+        int
+            An orderly stop.
+        """
+        pools.append(settings.pool_backend)
+        return 0
+
+    monkeypatch.setattr(service, "_supervise", supervise)
+    _expect_setup("--apply", "--guildmaster", "/dev/guild")
+    arguments = _unit_arguments(home, "supervisor")
+    assert service.main(arguments) == 0, "configured supervisor starts"
+    (home / "buildlimits/supervisor.toml").unlink()
+    assert service.main(arguments) == 2, "missing policy blocks restart"
+    assert pools == ["guildmaster"], "no local replacement pool may start"
+
+
+def test_user_site_scripts(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """User scheme commands live outside the interpreter's bin directory."""
+    base = home.parent / ".local"
+    scripts = base / "bin"
+    scripts.mkdir(parents=True)
+    metadata = base / "lib/python3.14/site-packages/buildlimits-1.dist-info"
+    metadata.mkdir(parents=True)
+    names = ["supervisor", "status", "rustc", "rustdoc", "outcome-archive"]
+    records = []
+    for name in names:
+        script = scripts / f"build-limits-{name}"
+        script.touch(mode=0o700)
+        records.append(f"../../../bin/{script.name},,")
+    (metadata / "RECORD").write_text("\n".join(records))
+    distribution = importlib.metadata.PathDistribution(metadata)
+    monkeypatch.setattr(importlib.metadata, "files", lambda _: distribution.files)
+    (home.parent / "sccache").symlink_to(sys.executable)
+    _expect_setup("--render", "--sccache", "--history")
+    preview = capsys.readouterr().out
+    for name in ("supervisor", "outcome-archive"):
+        assert str(scripts / f"build-limits-{name}") in preview, "use recorded paths"
+    (scripts / "build-limits-status").unlink()
+    _expect_setup("--apply", expected=2)
+    _assert_untouched(home)

@@ -3126,20 +3126,24 @@ effects outside it so a failed observation cannot skip a grant return.
 [ADR 026](adrs/adr-0026-standalone-provisioning.md) assigns unit ownership to
 the distribution. The setup adapter owns option checks, path resolution,
 template substitution, and exclusive file publication. The setup-only
-`setup_manager` adapter uses the existing user bus runner for the manager's PID
-and unit search path. It reads the manager's hard limit with `prlimit` and
-rejects competing fragments and drop-ins before publication. The archive timer
-names its configuration explicitly so that maintenance requires a readable
-policy even during a migration. Keep the timer service in the host user
-namespace. In a user service, `PrivateTmp=yes` can remap the root owner of
-`/home` to an unmapped ID, so archive path validation correctly refuses the
-resulting ownership. Setup shares no service lifecycle state with the
-supervisor. Keep optional backends out of the default path. The slice names
-express the parent relationship through systemd's dash hierarchy. The
-180-second start bound allows 60 seconds beyond the configured 120-second
-drain. Preserve the unlimited graceful stop, notification and mixed kill mode.
-Managed cache ordering and the negative recovery-marker condition must survive
-a supervisor restart.
+`setup_scripts` adapter uses the installed distribution record for both preview
+and installation. This keeps user-site units tied to the package's own console
+scripts even when a global interpreter launches setup. The supervisor unit
+requires the configured file on every start to prevent an unintended switch
+from shared to local capacity. The setup-only `setup_manager` adapter uses the
+existing user bus runner for the manager's PID and unit search path. It reads
+the manager's hard limit with `prlimit` and rejects competing fragments and
+drop-ins before publication. The archive timer names its configuration
+explicitly so that maintenance requires a readable policy even during a
+migration. Keep the timer service in the host user namespace. In a user service,
+`PrivateTmp=yes` can remap the root owner of `/home` to an unmapped ID, so
+archive path validation correctly refuses the resulting ownership. Setup shares
+no service lifecycle state with the supervisor. Keep optional backends out of
+the default path. The slice names express the parent relationship through
+systemd's dash hierarchy. The 180-second start bound allows 60 seconds beyond
+the configured 120-second drain. Preserve the unlimited graceful stop,
+notification and mixed kill mode. Managed cache ordering and the negative
+recovery-marker condition must survive a supervisor restart.
 
 Build an sdist and wheel with `uv build`. Install the wheel into a fresh
 environment, change out of the checkout, and exercise `build-limits-setup`. Run
