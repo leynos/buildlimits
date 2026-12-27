@@ -1,16 +1,13 @@
 """Recover shared admission when detached cache work retains its tokens.
 
-An interrupted cached compilation can leave accepted work inside the managed
-sccache server after its compiler scope has emptied. Admission holds that
-token while the server shows work no other cached group can own; attribution
-returns it when that work ends, and this module is the fallback for work that
-never ends or cannot be measured. It drives bounded, retried steps: write the
-barrier, stop the cache, wait for accounting, then clear it and start the cache.
+Admission retains a cancelled compiler's token while unattributed sccache
+work survives. If the work stalls or cannot be measured, recovery writes
+a barrier, stops the cache and waits for stopped-and-empty accounting
+before clearing the barrier and restarting. Recovery never releases tokens.
 
-No operation here releases a token. Time
-authorizes one thing only: an automatic stop whose visible roots outlast
-``RECOVERY_ROOTS_GRACE_SECONDS`` with nothing cached moving. A refused stop
-retries for ever; accounting waits for the strict stopped-and-empty proof.
+Time authorizes a stop only when visible roots outlast
+``RECOVERY_ROOTS_GRACE_SECONDS`` with no cached work moving. Refused stops
+retry indefinitely.
 """
 
 import contextlib
@@ -68,7 +65,7 @@ class Transaction:
         return self._state
 
 
-@dc.dataclass(slots=True)
+@dc.dataclass(slots=True, kw_only=True)
 class RecoveryInputs:
     """Observe admission and drain state independently of the recovery driver.
 
@@ -79,18 +76,15 @@ class RecoveryInputs:
     fault_kind : Callable[[], str | None]
         Classifies the drain probe's last fault; a manager fault never stops the cache.
     zero_visible_roots : Callable[[], bool]
-        Whether the probe established zero visible roots; unproven answers
-        False and releases no token.
+        Only a proven absence of visible roots allows release.
     cache_mode : str
         Only ``sccache`` owns the barrier and server.
     """
 
-    counts: cabc.Callable[[], Counts] = dc.field(kw_only=True)
-    fault_kind: cabc.Callable[[], str | None] = dc.field(kw_only=True)
-    zero_visible_roots: cabc.Callable[[], bool] = dc.field(
-        default=lambda: False, kw_only=True
-    )
-    cache_mode: str = dc.field(default="sccache", kw_only=True)
+    counts: cabc.Callable[[], Counts]
+    fault_kind: cabc.Callable[[], str | None]
+    zero_visible_roots: cabc.Callable[[], bool] = dc.field(default=lambda: False)
+    cache_mode: str = "sccache"
 
     def reading(
         self,
@@ -144,9 +138,8 @@ class CacheRecovery:
         Denies composition for that many seconds, and nothing else, to close
         the window in which a token can arrive between stop and restart.
     release_cache : Callable[[], None]
-        Ends the hold once the restart has been accepted, re-deciding
-        composition on a fresh probe. A refused restart keeps it: a group
-        composed with a server that did not come back is unaccounted.
+        Recheck composition after a successful restart. Keep the hold on
+        refusal to avoid launching against an unavailable server.
     drain_age : RetainedDrainAge
         The retained-drain age shared with the server watch, so a partial
         release restarts the clock the trigger reads.
