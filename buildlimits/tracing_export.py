@@ -2,49 +2,12 @@
 
 import typing as typ
 
+from buildlimits import metrics_schema
+from buildlimits.metrics_schema import TRACE_OPERATIONS as OPERATIONS
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-OPERATIONS = frozenset({
-    "scope_placement",
-    "adapter_restart_retry",
-    "statistics_read",
-    "admission_selection",
-    "outcome_store_load",
-    "outcome_store_save",
-    "outcome_store_compact",
-})
-OUTCOMES = frozenset({
-    "admitted",
-    "restarting",
-    "launch_failed",
-    "requester_gone",
-    "release_failed",
-    "retry_exhausted",
-    "failed",
-    "cancelled",
-    "unknown",
-    "completed",
-})
-FAILURE_CATEGORIES = frozenset({
-    "none",
-    "scope_placement",
-    "launch_release",
-    "restart_refusal",
-    "supervisor_unavailable",
-    "adapter_error",
-    "requester_unavailable",
-    "cancelled",
-    "internal_error",
-    "unknown",
-    "statistics_query",
-    "store_io",
-    "salt",
-    "lease_custody_refused",
-    "lease_custody_timeout",
-    "lease_custody_unavailable",
-})
-STOP_MODES = frozenset({"none", "graceful", "immediate", "unknown"})
 MAX_TRACE_COUNT = 1_000_000
 MAX_RETRY_ATTEMPT = MAX_TRACE_COUNT
 MAX_DURATION_MS = 86_400_000
@@ -120,9 +83,9 @@ def _bounded_attributes(attributes: cabc.Mapping[str, object]) -> dict[str, str 
     """
     bounded: dict[str, str | int] = {}
     vocabularies = {
-        "outcome": OUTCOMES,
-        "failure_category": FAILURE_CATEGORIES,
-        "stop_mode": STOP_MODES,
+        "outcome": metrics_schema.TRACE_OUTCOMES,
+        "failure_category": metrics_schema.FAILURE_CATEGORIES,
+        "stop_mode": metrics_schema.TRACE_STOP_MODES,
     }
     for name, vocabulary in vocabularies.items():
         value = attributes.get(name)

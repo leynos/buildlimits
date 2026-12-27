@@ -1,4 +1,10 @@
-"""OS handling for compiler groups: launch, reap and terminate scopes."""
+"""Track compiler groups and orchestrate their launch, custody and drain.
+
+``Groups.place`` composes a held launch, then delegates scope placement and
+``arm_request_custody`` to :mod:`buildlimits.group_placement`. A successful
+custody acknowledgement is required after scope membership and before the
+child's barrier is released. Placement refusal returns ``PlacementFailure``.
+"""
 
 import contextlib
 import dataclasses as dc
@@ -6,20 +12,29 @@ import os
 import selectors
 import typing as typ
 
-from buildlimits import group_drain, group_exec, kache_guard, launch
+from buildlimits import (
+    cgroups,
+    group_drain,
+    group_exec,
+    group_placement,
+    kache_guard,
+    launch,
+)
 from buildlimits.cache_backend import CacheBackend, DirectCache
-from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
 from buildlimits.group_compose import cache_notice, compose_launch
 from buildlimits.group_compose import launch_spec as build_launch_spec
+from buildlimits.group_placement import (
+    PlacementFailure,
+    PlacementPorts,
+    PlacementRequest,
+    PlacementResult,
+    Running,
+)
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
-from buildlimits.lease_custody import (
-    CustodyRefusal,
-    arm_custody,
-)
-from buildlimits.lease_custody import arm_request_custody as _arm_request_custody
+from buildlimits.lease_custody import arm_custody
 from buildlimits.oom_rank import OomRanker, warning_ranker
 from buildlimits.request_collector import scope_unit
 from buildlimits.request_labels import NO_LABELS
@@ -35,42 +50,6 @@ if typ.TYPE_CHECKING:
     from buildlimits.request_labels import LabelSource
     from buildlimits.requesters import Pending
     from buildlimits.systemd import UserManager
-
-
-@dc.dataclass(slots=True)
-class Running:
-    """The operating-system side of an admitted group.
-
-    Attributes
-    ----------
-    group_id : str
-        The admission group identifier.
-    request_id : int
-        The request it serves.
-    scope_dir : Path
-        The scope's control-group directory.
-    child : launch.HeldChild
-        The launch child, later the group's leader.
-    kill_at : float | None
-        When to escalate a termination to ``SIGKILL``.
-    exec_error : str | None
-        Bounded setup diagnostic retained when a held launch is abandoned.
-    """
-
-    group_id: str
-    request_id: int
-    scope_dir: Path
-    child: launch.HeldChild
-    kill_at: float | None = None
-    exec_error: str | None = None
-
-
-@dc.dataclass(frozen=True, slots=True)
-class PlacementFailure:
-    """A bounded refusal returned when a group could not be placed."""
-
-    message: str
-    failure_category: str = "scope_placement"
 
 
 @dc.dataclass(slots=True)
@@ -112,6 +91,8 @@ class Groups:
         Per-request shim and marker state, or a source that never labels.
     process_id : int
         The supervisor's process identifier, which names its scopes and markers.
+    custody_arm : Callable[[Path, int], CustodyRefusal | None]
+        Narrow port for acknowledging strict custody after scope placement.
     """
 
     settings: SupervisorConfig
@@ -127,6 +108,7 @@ class Groups:
     oom_ranker: OomRanker = dc.field(default_factory=warning_ranker)
     labels: LabelSource = NO_LABELS
     process_id: int = dc.field(default_factory=os.getpid)
+    custody_arm: group_placement.CustodyArm = arm_custody
 
     def place(
         self, entry: Pending, group_id: str, *, cached: bool
@@ -164,47 +146,35 @@ class Groups:
         command = compose_launch(self.labels, self.backend, entry, cached=cached)
         entry.is_request_labelled = command.is_labelled
         spec = self.launch_spec(entry, command)
-        try:
-            child = launch.spawn_held(spec)
-        except OSError as error:
-            # The request's descriptors stay with it and close when the
-            # caller refuses it.
-            entry.exec_error = launch.spawn_failure(spec, error)
-            with contextlib.suppress(OSError):
-                log(f"group {group_id}: {entry.exec_error}", priority=Priority.ERR)
-            self.labels.discard(group_id)
-            return PlacementFailure(entry.exec_error or "launch could not start")
-        fds, entry.fds = entry.fds, []
-        control_fd, entry.control_fd = entry.control_fd, None
         unit = scope_unit(group_id, self.process_id)
-        try:
-            placement_failure = self._place_in_scope(child, unit)
-            if placement_failure is None:
-                placement_failure = self._arm_scope(
-                    entry, self.slice_dir / unit, control_fd
-                )
-        finally:
-            if control_fd is not None:
-                fds.append(control_fd)
-            close_all(fds)
-        if placement_failure is not None:
+        scope_dir = self.slice_dir / unit
+        result = group_placement.place(
+            PlacementRequest(entry, spec, group_id, unit, scope_dir),
+            PlacementPorts(
+                self.manager,
+                self.settings.compilers_slice,
+                cgroups.wait_for_membership,
+                self.custody_arm,
+                self.oom_ranker,
+                self.settings.compiler_oom_score_adj,
+            ),
+        )
+        _apply_placement_updates(entry, result)
+        if isinstance(result.outcome, PlacementFailure):
             self.labels.discard(group_id)
-            entry.exec_error = child.abandon()
             # The caller records a bounded span even if this journal write fails.
+            detail = (
+                f"; {entry.exec_error}"
+                if entry.exec_error and entry.exec_error != result.outcome.message
+                else ""
+            )
             with contextlib.suppress(OSError):
                 log(
-                    f"group {group_id}: {placement_failure.message}"
-                    + (f"; {entry.exec_error}" if entry.exec_error else ""),
+                    f"group {group_id}: {result.outcome.message}{detail}",
                     priority=Priority.ERR,
                 )
-            return placement_failure
-        # Rank the child while it waits at its barrier, so the compiler and
-        # whatever it forks inherit the score. A refusal must not cost the build
-        # its compile: the ranker reports it, so the flag is not branched on.
-        self.oom_ranker.rank(
-            child.pid, self.settings.compiler_oom_score_adj, group_id=group_id
-        )
-        running = Running(group_id, entry.request_id, self.slice_dir / unit, child)
+            return result.outcome
+        running = result.outcome
         self.running[group_id] = running
         return running
 
@@ -355,44 +325,11 @@ class Groups:
         cache_mode = self.settings.cache_mode
         return cache_notice(cache_mode, self.backend, entry, cached=cached)
 
-    def _place_in_scope(
-        self, child: launch.HeldChild, unit: str
-    ) -> PlacementFailure | None:
-        """Move a held child into a scope and confirm membership.
 
-        Returns
-        -------
-        PlacementFailure | None
-            Failure, or ``None`` when the child joined.
-        """
-        message = group_drain.place_in_scope(self, child, unit)
-        return PlacementFailure(message) if message is not None else None
-
-    @staticmethod
-    def _arm_scope(
-        entry: Pending, scope: Path, control_fd: int | None
-    ) -> PlacementFailure | None:
-        """Convert a typed custody refusal into placement failure.
-
-        Returns
-        -------
-        PlacementFailure | None
-            Refusal, or ``None`` after ordinary or successful custody.
-        """
-        refusal = arm_request_custody(entry, scope, control_fd)
-        if refusal is None:
-            return None
-        return PlacementFailure(refusal.message, refusal.value)
-
-
-def arm_request_custody(
-    entry: Pending, scope: Path, control_fd: int | None
-) -> CustodyRefusal | None:
-    """Arm strict custody through the module's replaceable arm port.
-
-    Returns
-    -------
-    CustodyRefusal | None
-        Refusal, or ``None`` for ordinary or acknowledged custody.
-    """
-    return _arm_request_custody(entry, scope, control_fd, arm=arm_custody)
+def _apply_placement_updates(entry: Pending, result: PlacementResult) -> None:
+    """Apply explicit descriptor ownership and execution updates from placement."""
+    if result.updates.transferred_descriptors:
+        entry.fds = []
+        entry.control_fd = None
+    if result.updates.updates_exec_error:
+        entry.exec_error = result.updates.exec_error

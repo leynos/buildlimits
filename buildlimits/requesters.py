@@ -10,7 +10,7 @@ from buildlimits.descriptors import close_all
 from buildlimits.framing import DescriptorTruncationError
 from buildlimits.journal import finished_line, log
 from buildlimits.journal_policy import RoutineLineWriter, is_routine_finish
-from buildlimits.metrics import Metrics, exit_outcome, refusal_reason
+from buildlimits.metrics import Metrics, exit_outcome
 from buildlimits.pending_request import Pending as Pending
 from buildlimits.protocol import (
     CompileRequest,
@@ -192,7 +192,9 @@ class Requests:
         Returns
         -------
         Pending | None
-            The recorded request, or ``None`` after refusal.
+            The recorded owner of the requester connection, target rights and,
+            for leased requests, the separately named ``control_fd``. ``None``
+            follows refusal after the unrecorded rights have been reclaimed.
         """
         self.descriptors.recheck_if_idle(self.retained, receiving=1 + len(fds))
         plan = prepare_compile(
@@ -227,8 +229,6 @@ class Requests:
                 fds,
                 Refused("busy", "cannot register request connection; retry admission"),
             )
-        if request.leased:
-            fds.clear()
         self._next_request += 1
         return entry
 
@@ -345,7 +345,7 @@ class Requests:
             self._finished(
                 entry,
                 outcome="exec_failed" if entry.exec_error is not None else "refused",
-                reason=refusal_reason(refusal),
+                reason=refusal,
             )
 
     def cancel_queued(self, request_id: int) -> None:

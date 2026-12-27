@@ -52,10 +52,10 @@ class LeaseHandoff:
     control: int
 
 
-def parse_handoff(env: cabc.Mapping[str, str]) -> LeaseHandoff | None:
+def read_handoff(env: cabc.Mapping[str, str]) -> LeaseHandoff | None:
     """Parse and inspect an offer without changing flags or the environment.
 
-    For example, ``parse_handoff({})`` leaves legacy handling unchanged.
+    For example, ``read_handoff({})`` leaves legacy handling unchanged.
     Invalid offers fail before any compiler helpers run.
 
     Returns

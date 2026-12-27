@@ -15,7 +15,7 @@ from descriptor_helpers import isolated, open_fds
 from pool_helpers import FakePool, attach_pool
 from request_helpers import compile_request
 
-from buildlimits import groups, launch
+from buildlimits import cgroups, groups, launch, lease_custody
 from buildlimits.config import SupervisorConfig
 from buildlimits.protocol import Queued
 from buildlimits.supervisor import Supervisor
@@ -24,7 +24,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
-    from buildlimits.requesters import Pending
+    from buildlimits.systemd import UserManager
 
 
 @dc.dataclass(slots=True)
@@ -48,6 +48,20 @@ class _RecordingTracer(_RecordOwner):
     def start(self, _operation: str) -> _RecordingSpan:
         """Return a span that records its final bounded attributes."""
         return _RecordingSpan(self.records)
+
+
+class _ScopeManager:
+    """Materialize test scopes so the production custody port can open them."""
+
+    def __init__(self, path: Path) -> None:
+        """Remember where transient scope fixtures should be created."""
+        self.path = path
+
+    def start_scope(self, unit: str, _pid: int, _slice_unit: str) -> None:
+        """Create the event-file boundary used by the real custody operation."""
+        scope = self.path / unit
+        scope.mkdir(parents=True, exist_ok=True)
+        (scope / "cgroup.events").write_bytes(b"populated 1\n")
 
 
 def _cycle(
@@ -116,6 +130,7 @@ def _cycle_supervisor(
     supervisor = Supervisor(SupervisorConfig(cache_mode="direct"))
     pool = attach_pool(supervisor)
     supervisor.groups.slice_dir = path
+    supervisor.groups.manager = typ.cast("UserManager", _ScopeManager(path))
     try:
         yield supervisor, pool
     finally:
@@ -169,7 +184,7 @@ def _strict_failures(_report: int, path: Path) -> object:
         supervisor.tracer = typ.cast("typ.Any", _RecordingTracer(records))
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(groups, "log", broken_stream().write)
-            patch.setattr(groups.Groups, "_place_in_scope", lambda *_: None)
+            patch.setattr(cgroups, "wait_for_membership", lambda *_args: True)
             for mode in ("cancel", "reply", "custody"):
                 _cycle(supervisor, mode, leased=True)
             with pytest.MonkeyPatch.context() as release_patch:
@@ -259,19 +274,11 @@ def _strict_release_failure(_report: int, path: Path) -> object:
     events: list[str] = []
     responder_errors: list[Exception] = []
     original_abandon = launch.HeldChild.abandon
-    original_arm = groups.arm_request_custody
+    original_arm = lease_custody.arm_custody
 
-    def place(_groups: groups.Groups, _child: launch.HeldChild, unit: str) -> None:
-        """Provide a temporary events handle in place of a systemd cgroup."""
-        scope = path / unit
-        scope.mkdir()
-        (scope / "cgroup.events").write_bytes(b"populated 1\n")
-
-    def arm(
-        entry: Pending, scope: Path, control_fd: int | None
-    ) -> groups.CustodyRefusal | None:
+    def arm(scope: Path, control_fd: int) -> lease_custody.CustodyRefusal | None:
         """Accept only the real custodian's acknowledgement of this scope."""
-        result = original_arm(entry, scope, control_fd)
+        result = original_arm(scope, control_fd)
         assert result is None, "the custodian armed the placed scope"
         events.append("custody-acknowledged")
         return result
@@ -290,8 +297,8 @@ def _strict_release_failure(_report: int, path: Path) -> object:
     with _cycle_supervisor(path) as (supervisor, pool):
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(groups, "log", broken_stream().write)
-            patch.setattr(groups.Groups, "_place_in_scope", place)
-            patch.setattr(groups, "arm_request_custody", arm)
+            patch.setattr(cgroups, "wait_for_membership", lambda *_args: True)
+            supervisor.groups.custody_arm = arm
             control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
             with control, producer:
                 responder = threading.Thread(

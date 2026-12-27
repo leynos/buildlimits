@@ -33,7 +33,11 @@ from buildlimits.adapter_invocation import (
 )
 from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
-from buildlimits.adapter_metrics import AdapterMetrics
+from buildlimits.adapter_metrics import (
+    AdapterMetrics,
+    note_nested_lease_refusal,
+    record_rejection,
+)
 from buildlimits.adapter_replies import await_result as _await_result
 from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce as _reproduce
@@ -51,7 +55,7 @@ from buildlimits.lease_custody import (
     CONTROL,
     LEASES,
     mark_handoff_close_on_exec,
-    parse_handoff,
+    read_handoff,
 )
 from buildlimits.lease_fds import release_and_warn as _release_leases
 from buildlimits.protocol import (
@@ -203,6 +207,8 @@ def _run(
         If the supervisor cannot be reached or refuses the request.
     BusyError
         If a strict one-shot request encounters descriptor pressure.
+    RestartingError
+        If the strict request loses the supervisor or receives a restart refusal.
     KeyboardInterrupt
         If the interpreter interrupts the invocation.
     """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from request helpers.
@@ -232,7 +238,12 @@ def _run(
         summary.interrupted()
         raise
     except BusyError:
-        summary.outcome = "refused"
+        summary.outcome = "busy_refused" if retry is None else "refused"
+        raise
+    except RestartingError as error:
+        if retry is None:
+            summary.outcome = "restarting"
+            summary.finish(failure_category=error.failure_category)
         raise
     finally:
         summary.finish()
@@ -297,6 +308,7 @@ def _main(
         cwd = str(Path.cwd())
         env = toolchain_environment(argv, os.environ, cwd)
         if in_admitted_scope(env):
+            note_nested_lease_refusal(SYSTEM_RETRY_WAIT.clock.now, control)
             dispatch_admitted(argv, env, control)
         if exempt_queries and is_toolchain_query(argv, env, cwd):
             record_exempt_query(argv, env)
@@ -338,17 +350,20 @@ def _entry(*, rustdoc: bool) -> int:
         Adapter exit status.
     """
     try:
-        handoff = parse_handoff(os.environ)
+        handoff = read_handoff(os.environ)
     except ValueError:
+        record_rejection(SYSTEM_RETRY_WAIT.clock.now, "invalid_offer")
         _stderr("build-limits: invalid resource lease offer")
         return FAILURE_STATUS
     except OSError:
+        record_rejection(SYSTEM_RETRY_WAIT.clock.now, "custodian_unavailable")
         _stderr("build-limits: resource lease custodian unavailable")
         return FAILURE_STATUS
     if handoff is not None:
         try:
             mark_handoff_close_on_exec(handoff)
         except OSError:
+            record_rejection(SYSTEM_RETRY_WAIT.clock.now, "descriptor_unavailable")
             _stderr("build-limits: resource lease descriptors unavailable")
             return FAILURE_STATUS
         os.environ.pop(LEASES, None)

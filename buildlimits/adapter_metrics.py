@@ -12,6 +12,47 @@ if typ.TYPE_CHECKING:
     from buildlimits.metrics import MetricsPort
 
 
+def record_rejection(clock: cabc.Callable[[], float], failure_category: str) -> None:
+    """Emit one bounded terminal metric for a preflight offer refusal.
+
+    Parameters
+    ----------
+    clock : Callable[[], float]
+        Monotonic clock used to close the short adapter summary.
+    failure_category : str
+        Fixed schema category describing the rejected offer.
+
+    Examples
+    --------
+    ``record_rejection(clock, "invalid_offer")`` emits one refused adapter
+    record with the fixed ``invalid_offer`` category.
+    """
+    summary = AdapterMetrics(clock, clock())
+    summary.outcome = "refused"
+    summary.finish(failure_category=failure_category)
+
+
+def note_nested_lease_refusal(
+    clock: cabc.Callable[[], float], control_fd: int | None
+) -> None:
+    """Record a fixed refusal only when a nested invocation carried a lease.
+
+    Parameters
+    ----------
+    clock : Callable[[], float]
+        Monotonic clock used to close the short adapter summary.
+    control_fd : int | None
+        Strict handoff descriptor, used only to identify an offered lease.
+
+    Examples
+    --------
+    Given the inherited control right, ``note_nested_lease_refusal(clock,
+    control_fd)`` emits a ``nested_lease_refused`` adapter record.
+    """
+    if control_fd is not None:
+        record_rejection(clock, "nested_lease_refused")
+
+
 class AdapterMetrics:
     """Measure one invocation and isolate emission from compiler behaviour.
 
@@ -90,25 +131,35 @@ class AdapterMetrics:
                 with contextlib.suppress(Exception):
                     self.metrics.emit("adapter_finished", outcome=self.outcome)
 
-    def finish(self) -> None:
-        """Emit at most once, shielding exit status and signals from failures."""
+    def finish(self, *, failure_category: str | None = None) -> None:
+        """Emit at most once, shielding exit status and signals from failures.
+
+        Parameters
+        ----------
+        failure_category : str | None
+            Optional fixed category for a strict request rejected before launch.
+        """
         with self._terminal_emission() as should_emit:
             if should_emit:
                 # Injected transports and clocks must be as harmless as the default.
                 with contextlib.suppress(Exception):
                     now = self.clock()
                     admitted = self.admitted
-                    self.metrics.emit(
-                        "adapter_finished",
-                        outcome=self.outcome,
-                        connection_attempts=self.attempts,
-                        busy_retries=self.busy_retries,
-                        restart_retries=self.restart_retries,
-                        wait_seconds=(
+                    fields: dict[str, object] = {
+                        "outcome": self.outcome,
+                        "connection_attempts": self.attempts,
+                        "busy_retries": self.busy_retries,
+                        "restart_retries": self.restart_retries,
+                        "wait_seconds": (
                             (now if admitted is None else admitted) - self.started
                         ),
-                        runtime_seconds=0.0 if admitted is None else now - admitted,
-                    )
+                        "runtime_seconds": (
+                            0.0 if admitted is None else now - admitted
+                        ),
+                    }
+                    if failure_category is not None:
+                        fields["failure_category"] = failure_category
+                    self.metrics.emit("adapter_finished", **fields)
 
     @contextlib.contextmanager
     def _terminal_emission(self, outcome: str | None = None) -> cabc.Generator[bool]:

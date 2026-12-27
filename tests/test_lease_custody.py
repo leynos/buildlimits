@@ -23,7 +23,7 @@ from buildlimits.lease_custody import (
     CustodyRefusal,
     arm_custody,
     mark_handoff_close_on_exec,
-    parse_handoff,
+    read_handoff,
 )
 from buildlimits.lease_fds import LEASE_FDS_VARIABLE
 from buildlimits.lease_offer import inspect_descriptor_roles
@@ -115,7 +115,7 @@ def test_offer_parse_is_read_only_until_inheritance_is_marked(
         for fd in (adapter.fileno(), producer.fileno(), lease.fileno()):
             os.set_inheritable(fd, True)
         env = {CONTROL: f"v1:{adapter.fileno()}", LEASES: f"v1:{lease.fileno()}"}
-        handoff = parse_handoff(env)
+        handoff = read_handoff(env)
         assert handoff is not None, "one typed hold-only handoff is returned"
         assert handoff.control == adapter.fileno(), "the control role is explicit"
         assert handoff.locks == (lease.fileno(),), "lock roles stay separate"
@@ -179,7 +179,7 @@ def test_offer_rejects_mixed_legacy_variables_without_changing_flags(
         }
 
         with pytest.raises(ValueError, match=r"^$"):
-            parse_handoff(env)
+            read_handoff(env)
 
         assert control.get_inheritable(), "the control right was not changed"
         assert os.get_inheritable(lease.fileno()), "the lock right was not changed"
@@ -196,7 +196,7 @@ def test_offer_requires_both_roles(missing: str, tmp_path: Path) -> None:
         del env[missing]
 
         with pytest.raises(ValueError, match=r"^$"):
-            parse_handoff(env)
+            read_handoff(env)
 
 
 @pytest.mark.parametrize(
@@ -235,7 +235,7 @@ def test_bad_offer_changes_no_flags(offer: str) -> None:
         adapter.set_inheritable(True)
         env = {CONTROL: f"v1:{adapter.fileno()}", LEASES: offer}
         with pytest.raises((ValueError, OSError)):
-            parse_handoff(env)
+            read_handoff(env)
         assert adapter.get_inheritable(), "validation precedes changes"
 
 

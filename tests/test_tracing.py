@@ -113,12 +113,18 @@ def test_export_dispatches_through_the_injected_sink(
         "lease_custody_refused",
         "lease_custody_timeout",
         "lease_custody_unavailable",
+        "restart_refusal",
+        "supervisor_unavailable",
+        "invalid_offer",
+        "descriptor_unavailable",
+        "custodian_unavailable",
+        "nested_lease_refused",
     ],
 )
-def test_lease_custody_categories_survive_bounded_trace_export(
+def test_fixed_failure_categories_survive_bounded_trace_export(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_category: str
 ) -> None:
-    """The fixed journal schema preserves each strict custody refusal kind."""
+    """The fixed journal schema preserves each declared failure category."""
     sink = JournalSink(tmp_path / "journal.sock")
     emitted = mock.Mock()
     monkeypatch.setattr(sink, "emit_trace", emitted)

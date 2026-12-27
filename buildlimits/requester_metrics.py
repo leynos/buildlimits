@@ -26,7 +26,7 @@ def finished_fields(
     outcome : str
         Bounded terminal result selected by the request owner.
     reason : str
-        Bounded refusal token, or ``none``.
+        Protocol reason mapped into the fixed metrics vocabulary, or ``none``.
 
     Returns
     -------
@@ -38,7 +38,9 @@ def finished_fields(
         "outcome": "cancelled"
         if entry.cancellation != "none" and outcome not in {"exec_failed", "refused"}
         else outcome,
-        "reason": "exec_failed" if entry.exec_error is not None else reason,
+        "reason": (
+            "exec_failed" if entry.exec_error is not None else refusal_reason(reason)
+        ),
         "cancellation": entry.cancellation,
         "cache_path": entry.cache_path,
         "priority_class": entry.priority_class.value,

@@ -1,4 +1,12 @@
-"""Bounded admission retries share one invocation deadline and metric summary."""
+"""Bounded admission retries share one invocation deadline and metric summary.
+
+``dispatch_admitted`` executes a compiler already inside an admitted scope
+and rejects nested lease handoffs. ``should_use_cache`` keeps strict requests
+out of shared caches. ``record_exempt_query`` records one classified toolchain
+query. ``exec_exempt_query`` then replaces the adapter with that query.
+``adapter_connection`` defines the connection errors that reach this boundary.
+``adapter_metrics`` owns the metric summary for the invocation.
+"""
 
 import dataclasses
 import os

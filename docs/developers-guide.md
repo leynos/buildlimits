@@ -393,7 +393,7 @@ Each module owns one decision. This table is the single module inventory.
 | `request_observation`                                                              | The metric and journal dependencies one request table reports through                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `descriptor_policy`, `descriptor_budget`                                           | Pure budget arithmetic; OS sampling, retention accounting and status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `listener_pressure`                                                                | Listener backpressure after accept-time exhaustion                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `groups`, `group_drain`, `group_exec`, `group_recovery`                            | Compiler scopes; held placement, terminate, escalate and empty checks; the exec-failure read, written at error priority; consumed-exit recovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `groups`, `group_placement`, `group_drain`, `group_exec`, `group_recovery`         | Compiler scopes; held placement, terminate, escalate and empty checks; the exec-failure read, written at error priority; consumed-exit recovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `compiler_shim`                                                                    | Generates the per-compiler POSIX shell shim sccache runs; refuses rustup proxies (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `compiler_resolution`                                                              | Adapter-side resolution of a rustup proxy to its concrete compiler (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `request_marker`                                                                   | Parses and bounds the per-request marker files the shim writes (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -2120,7 +2120,7 @@ with one connected Unix `SOCK_SEQPACKET` control socket.
 `lease_offer.parse_descriptor_offer` checks the version, canonical decimal
 syntax and descriptor bounds; `lease_offer.inspect_descriptor_roles` performs
 read-only kernel queries for regular-file locks, distinct inodes and the
-control socket type. `lease_custody.parse_handoff` returns a typed handoff
+control socket type. `lease_custody.read_handoff` returns a typed handoff
 without changing descriptor flags or the caller's environment. A legacy
 `RUST_CLEANUP_LEASE_FDS` value cannot accompany a strict offer. Invalid or
 mixed offers fail before any inheritance flags change.
@@ -2131,13 +2131,19 @@ the ordinary `Pending.fds` list contains compiler targets only. Both roles
 count against descriptor receipt and retention budgets, but the control socket
 never reaches the compiler. The adapter explicitly calls
 `lease_custody.mark_handoff_close_on_exec`, then removes both strict variables.
-Placement calls `groups.arm_request_custody`, which returns a typed refusal or
-delegates to `lease_custody.arm_custody`. The arming command passes the placed
-scope's `cgroup.events` descriptor to the producer; only the exact `armed`
-acknowledgement permits barrier release. Custody refusals use bounded
-`lease_custody_refused`, `lease_custody_timeout` or `lease_custody_unavailable`
-categories on the `scope_placement` span. The placement journal line remains
-useful for detail, while the span preserves the category if that write fails.
+
+`Groups.place` delegates the held launch to `group_placement.place` and applies
+the returned descriptor changes to the pending request. Placement waits up to
+five seconds for cgroup membership. Only after membership is confirmed does
+`lease_custody.arm_request_custody` invoke the injected `Groups.custody_arm`
+operation for a strict request. Its default implementation,
+`lease_custody.arm_custody`, returns a typed refusal on failure. The arming
+command passes the placed scope's `cgroup.events` descriptor to the producer;
+only the exact `armed` acknowledgement permits barrier release. Custody
+refusals use bounded `lease_custody_refused`, `lease_custody_timeout` or
+`lease_custody_unavailable` categories on the `scope_placement` span. The
+placement journal line remains useful for detail, while the span preserves the
+category if that write fails.
 
 Strict requests use `compile-lease-v1`, are non-cacheable and make one request
 attempt. The producer's custodian owns the persistent fences; Buildlimits does

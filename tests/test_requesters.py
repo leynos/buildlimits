@@ -189,6 +189,30 @@ def test_disconnect_emits_one_terminal_record(metrics, metric_sink) -> None:
     )
 
 
+def test_custody_refusal_reasons_reach_bounded_request_metrics(
+    metrics, metric_sink
+) -> None:
+    """Each custody refusal stays distinct in the request-finished record."""
+    reasons = (
+        "lease-custody-refused",
+        "lease-custody-timeout",
+        "lease-custody-unavailable",
+    )
+    with selectors.DefaultSelector() as selector:
+        requests = Requests(
+            selector, clock=lambda: 1.0, observation=RequestObservation(metrics=metrics)
+        )
+        for request_id, reason in enumerate(reasons, start=1):
+            requests.pending[request_id] = _secret_pending(
+                request_id, None, arrived=0.0
+            )
+            requests.refuse(request_id, reason)
+
+    assert [record["BUILD_LIMITS_REASON"] for record in metric_sink.records] == [
+        reason.replace("-", "_") for reason in reasons
+    ], "custody failures use the registered bounded reason tokens"
+
+
 @pytest.mark.parametrize(
     ("exit_", "is_written"),
     [(Exit(code=0), False), (Exit(code=1), True)],

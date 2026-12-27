@@ -1,36 +1,14 @@
-"""Manage scope membership and drain calls through the existing group owner."""
+"""Observe group drain calls while their existing owners retain exit authority."""
 
 import functools as ft
 import typing as typ
 
 from buildlimits import cgroups
-from buildlimits.systemd import SystemdError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.groups import Groups
-    from buildlimits.launch import HeldChild
-
-SCOPE_MOVE_TIMEOUT = 5.0
-
-
-def place_in_scope(groups: Groups, child: HeldChild, unit: str) -> str | None:
-    """Move a held child into a new scope and confirm that it joined.
-
-    Returns
-    -------
-    str | None
-        A bounded placement diagnostic, or ``None`` when the child joined.
-    """
-    try:
-        groups.manager.start_scope(unit, child.pid, groups.settings.compilers_slice)
-        joined = cgroups.wait_for_membership(child.pid, unit, SCOPE_MOVE_TIMEOUT)
-    except (SystemdError, OSError) as error:
-        return str(error)
-    if not joined:
-        return f"the launch child did not join {unit}"
-    return None
 
 
 def terminate(groups: Groups, group_id: str) -> None:

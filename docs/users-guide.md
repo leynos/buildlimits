@@ -1518,6 +1518,8 @@ jittered backoff under the same unavailability deadline and prints one waiting
 line. Once a request is queued, it keeps reporting progress and stays
 cancellable. A persistent refusal is an infrastructure error before admission;
 the adapter never bypasses admission to execute that compile request directly.
+An experimental strict lease invocation is one-shot: it records a busy refusal
+and fails without retrying that request.
 
 A request whose complete, valid declaration needs more descriptors than the
 known total budget receives a final `descriptors` refusal naming the required
@@ -2206,7 +2208,13 @@ supervisor starts, and adapter outcomes and connection attempts.
 
 Adapter outcomes include `exempt` for a recognized toolchain query. The adapter
 records that outcome before exec without wait or runtime fields, so exempt
-queries add no samples to the admission wait or runtime distributions.
+queries add no samples to the admission wait or runtime distributions. Strict
+lease refusals use `busy_refused` or `restarting` outcomes. Their
+`adapter_finished` records carry a fixed `failure_category` for restart
+refusal, supervisor unavailability or an early lease-offer rejection; arbitrary
+error text, paths and descriptor numbers are never included. Request refusal
+reasons also distinguish the fixed `lease_custody_refused`,
+`lease_custody_timeout` and `lease_custody_unavailable` categories.
 
 When outcome telemetry exists in the selected window, the report includes
 observed cache-result counts, attribution coverage, reading reasons and skipped

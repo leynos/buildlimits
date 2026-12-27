@@ -47,6 +47,8 @@ OUTCOMES = frozenset({
     "signalled",
     "unknown",
     "refused",
+    "busy_refused",
+    "restarting",
     "cancelled",
     "exec_failed",
     "connect_timeout",
@@ -65,7 +67,57 @@ REASONS = frozenset({
     "exec_failed",
     "other",
     "busy",
+    "lease_custody_refused",
+    "lease_custody_timeout",
+    "lease_custody_unavailable",
 })
+FAILURE_CATEGORIES = frozenset({
+    "none",
+    "scope_placement",
+    "launch_release",
+    "restart_refusal",
+    "supervisor_unavailable",
+    "adapter_error",
+    "requester_unavailable",
+    "cancelled",
+    "internal_error",
+    "unknown",
+    "statistics_query",
+    "store_io",
+    "salt",
+    "lease_custody_refused",
+    "lease_custody_timeout",
+    "lease_custody_unavailable",
+    "invalid_offer",
+    "descriptor_unavailable",
+    "custodian_unavailable",
+    "nested_lease_refused",
+})
+# Trace spans have a separate outcome vocabulary from request metrics. Both
+# schemas live here so the journal adapter consumes fixed data instead of
+# copying trace tokens.
+TRACE_OPERATIONS = frozenset({
+    "scope_placement",
+    "adapter_restart_retry",
+    "statistics_read",
+    "admission_selection",
+    "outcome_store_load",
+    "outcome_store_save",
+    "outcome_store_compact",
+})
+TRACE_OUTCOMES = frozenset({
+    "admitted",
+    "restarting",
+    "launch_failed",
+    "requester_gone",
+    "release_failed",
+    "retry_exhausted",
+    "failed",
+    "cancelled",
+    "unknown",
+    "completed",
+})
+TRACE_STOP_MODES = frozenset({"none", "graceful", "immediate", "unknown"})
 # Outcome-recording vocabularies are fixed here before their journal events are
 # introduced. The pure outcome modules use the same accepted tokens.
 CACHE_RESULTS = frozenset({
@@ -158,6 +210,7 @@ GATE_REASONS = frozenset({
 VOCABULARIES = {
     "outcome": OUTCOMES,
     "reason": REASONS,
+    "failure_category": FAILURE_CATEGORIES,
     "cancellation": frozenset({"none", "disconnect", "health"}),
     "cache_path": frozenset({"direct", "cached", "direct_fallback"}),
     # Which backend an admission was composed with. It is a field of its own

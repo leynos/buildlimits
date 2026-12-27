@@ -1,7 +1,10 @@
 """Connection ownership and bounded supervisor-availability retries.
 
 Only adapter admission attempts use this boundary. It never executes compilers
-or changes admission controls; queued progress remains in the adapter.
+or changes admission controls. Queued progress remains in the adapter.
+``send_compile_request`` transfers the request and its descriptors.
+``BusyError`` identifies descriptor pressure before launch. ``RestartingError``
+signals that the supervisor became unavailable before admission.
 """
 
 import contextlib

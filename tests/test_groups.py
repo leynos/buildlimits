@@ -9,11 +9,13 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from groups_helpers import FakeHeldChild as _Child
+from groups_helpers import RecordingScopeManager as _Manager
+from groups_helpers import placing_groups as _placing_groups
 from groups_helpers import refuse_fork
 from request_helpers import compose_spec, launch_pending
 
 from buildlimits import cgroups, launch
-from buildlimits import groups as groups_module
 from buildlimits.cache_backend import CacheBackend, DirectCache
 from buildlimits.cache_modes import is_cache
 from buildlimits.config import SupervisorConfig
@@ -35,9 +37,7 @@ def _entry(*, cacheable: bool) -> Pending:
 
 def _pretend_scope_joined(monkeypatch: pytest.MonkeyPatch) -> None:
     """Let placement tests focus on custody without a real scope move."""
-    monkeypatch.setattr(
-        groups_module.Groups, "_place_in_scope", lambda _self, _child, _unit: None
-    )
+    monkeypatch.setattr(cgroups, "wait_for_membership", lambda *_args: True)
 
 
 def _groups(selector: selectors.BaseSelector, cache_mode: str = "sccache") -> Groups:
@@ -125,22 +125,6 @@ def test_an_uncached_launch_drops_the_callers_sccache_layer(
     assert "SCCACHE_SERVER_UDS" not in spec.env, "no server is named"
 
 
-class _Child:
-    """A held launch child that records whether it was abandoned."""
-
-    # Above the kernel's largest ``pid_max`` (2**22), so the real ``/proc`` can
-    # never hold it and the OOM ranking of this made-up child fails harmlessly.
-    pid = 4_194_305
-
-    def __init__(self) -> None:
-        """Start as a live, held child."""
-        self.abandoned = False
-
-    def abandon(self) -> None:
-        """Record the abandonment."""
-        self.abandoned = True
-
-
 class _BrokenManager:
     """A user manager whose scope creation fails with a given error."""
 
@@ -154,24 +138,12 @@ class _BrokenManager:
         raise self.error
 
 
-def _placing_groups(selector: selectors.BaseSelector, manager: object) -> Groups:
-    """Build groups that have passed the restart barrier."""
-    groups = Groups(
-        SupervisorConfig(),
-        typ.cast("UserManager", manager),
-        selector,
-        lambda: 0.0,
-    )
-    groups.slice_dir = Path("/sys/fs/cgroup/compilers.slice")
-    return groups
-
-
 def test_abandon_held_stops_and_forgets_the_group(
     selector: selectors.BaseSelector,
 ) -> None:
     """An unreleased child is stopped before its group is forgotten."""
     child = _Child()
-    groups = _placing_groups(selector, object())
+    groups = _placing_groups(selector)
     running = Running("g1", 1, Path("/scope"), typ.cast("HeldChild", child))
     groups.running["g1"] = running
 
@@ -179,18 +151,6 @@ def test_abandon_held_stops_and_forgets_the_group(
 
     assert child.abandoned, "the held child was stopped"
     assert "g1" not in groups.running, "the abandoned group was forgotten"
-
-
-class _Manager:
-    """A user manager that records the scopes it is asked to create."""
-
-    def __init__(self) -> None:
-        """Start with no recorded scopes."""
-        self.calls: list[tuple[str, int, str]] = []
-
-    def start_scope(self, unit: str, pid: int, slice_unit: str) -> None:
-        """Record one successful scope request."""
-        self.calls.append((unit, pid, slice_unit))
 
 
 def test_placement_captures_the_admission_wall_clock(
@@ -256,13 +216,7 @@ def test_strict_placement_keeps_control_out_of_compiler_descriptors(
 
     monkeypatch.setattr(launch, "spawn_held", spawn)
     _pretend_scope_joined(monkeypatch)
-    monkeypatch.setattr(groups_module, "arm_custody", arm)
-    monkeypatch.setattr(
-        groups_module.OomRanker,
-        "rank",
-        lambda _self, _pid, _score, **_kwargs: None,
-    )
-    groups = _placing_groups(selector, object())
+    groups = _placing_groups(selector, custody_arm=arm)
     groups.slice_dir = tmp_path
     entry = _entry(cacheable=False)
     entry.request = dc.replace(entry.request, fd_targets=(9,), leased=True)
@@ -304,7 +258,7 @@ def test_strict_placement_without_control_returns_a_custody_refusal(
     child = _Child()
     monkeypatch.setattr(launch, "spawn_held", lambda _spec: child)
     _pretend_scope_joined(monkeypatch)
-    groups = _placing_groups(selector, object())
+    groups = _placing_groups(selector)
     groups.slice_dir = tmp_path
     entry = _entry(cacheable=False)
     entry.request = dc.replace(entry.request, leased=True)
@@ -327,7 +281,7 @@ def test_a_child_that_cannot_start_fails_the_launch(
 ) -> None:
     """Resource exhaustion at fork fails the launch instead of escaping."""
     monkeypatch.setattr(launch, "spawn_held", refuse_fork)
-    groups = _placing_groups(selector, object())
+    groups = _placing_groups(selector)
     result = groups.place(_entry(cacheable=False), "g1", cached=False)
     assert isinstance(result, PlacementFailure), (
         "a launch child that cannot start returns a typed failure"
