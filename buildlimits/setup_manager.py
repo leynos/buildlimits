@@ -1,15 +1,61 @@
 """Read-only preflight of the effective user manager for standalone setup."""
 
+import dataclasses as dc
+import os
 import resource
 import stat
 import time
+import typing as typ
 from pathlib import Path
 
 from buildlimits import bus_properties, systemd
+from buildlimits.config import runtime_dir
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 
 class SetupError(Exception):
     """The host cannot safely use this configuration."""
+
+
+@dc.dataclass(frozen=True, slots=True)
+class HostProbe:
+    """Standalone prerequisites sampled before publishing any files."""
+
+    has_controllers: bool
+    has_manager_socket: bool
+    limits: cabc.Callable[[], tuple[int, list[Path]]]
+    device_ready: cabc.Callable[[Path], bool]
+    is_socket: cabc.Callable[[Path], bool]
+
+
+def host_probe(env: cabc.Mapping[str, str]) -> HostProbe:
+    """Select the local probes, e.g. the caller's user manager socket.
+
+    Returns
+    -------
+    HostProbe
+        Prerequisites for this invocation.
+    """
+    private = runtime_dir(env).parent / "systemd/private"
+    return HostProbe(
+        has_controllers=Path("/sys/fs/cgroup/cgroup.controllers").is_file(),
+        has_manager_socket=private.is_socket(),
+        limits=manager_limits,
+        device_ready=_device_ready,
+        is_socket=Path.is_socket,
+    )
+
+
+def _device_ready(path: Path) -> bool:
+    """Check access to a character device, e.g. the Guildmaster pool.
+
+    Returns
+    -------
+    bool
+    """
+    return path.is_char_device() and os.access(path, os.R_OK | os.W_OK)
 
 
 def manager_limits() -> tuple[int, list[Path]]:
@@ -50,7 +96,7 @@ def _discover_manager() -> tuple[int, list[str]]:
     return bus_properties.manager_identity(systemd.run)
 
 
-def check_units(paths: list[Path], files: dict[Path, str], assets: Path) -> None:
+def check_units(paths: list[Path], units: Path, assets: Path) -> None:
     """Reject alternate units or overrides, including an old history timer.
 
     Raises
@@ -58,7 +104,6 @@ def check_units(paths: list[Path], files: dict[Path, str], assets: Path) -> None
     SetupError
         If setup cannot establish a single owner.
     """
-    units = next(path.parent for path in files if path.suffix == ".service")
     if units not in paths:
         message = f"Reconcile XDG_CONFIG_HOME with user manager UnitPath: {units}"
         raise SetupError(message)

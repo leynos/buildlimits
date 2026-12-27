@@ -54,6 +54,27 @@ def _wrapper(
     path.chmod(0o700)
 
 
+def _adapt_unit(text: str, replacements: dict[str, str]) -> Template:
+    """Ensure every fixture substitution still matches one production directive.
+
+    Returns
+    -------
+    Template
+        The isolated unit template.
+
+    Raises
+    ------
+    AssertionError
+        If a production directive changed or is ambiguous.
+    """
+    for original, replacement in replacements.items():
+        if text.count(original) != 1:
+            message = f"Expected exactly one occurrence of {original!r} in unit"
+            raise AssertionError(message)
+        text = text.replace(original, replacement)
+    return Template(text)
+
+
 def supervisor_unit_text(
     *, sccache_unit: str, parent_slice: str, exec_start: str, limits: str = ""
 ) -> str:
@@ -79,14 +100,16 @@ def supervisor_unit_text(
     )
     text = asset.read_text(encoding="utf-8")
     # The fixture wrapper supplies its own config and owns the test slice.
-    return Template(
-        text
-        .replace("buildlimits-compilers.slice ", "")
-        .replace("After=buildlimits-compilers.slice", "")
-        .replace("buildlimits.slice", parent_slice)
-        .replace("TimeoutStartSec=180", "TimeoutStartSec=30")
-        .replace(" --require-config --config $config", "")
-        .replace("[Install]", limits + "[Install]")
+    return _adapt_unit(
+        text,
+        {
+            "buildlimits-compilers.slice ": "",
+            "After=buildlimits-compilers.slice": "",
+            "buildlimits.slice": parent_slice,
+            "TimeoutStartSec=180": "TimeoutStartSec=30",
+            " --require-config --config $config": "",
+            "[Install]": limits + "[Install]",
+        },
     ).substitute(cache_unit=sccache_unit, supervisor=exec_start)
 
 
@@ -112,12 +135,17 @@ def cache_unit_text(
     asset = Path(setup_cli.__file__).with_name("units") / "buildlimits-sccache.service"
     text = asset.read_text(encoding="utf-8")
     # The fake server must remain stopped after an intentional failure.
-    return Template(
-        text
-        .replace("buildlimits-supervisor.service", supervisor_unit)
-        .replace("buildlimits.slice", parent_slice)
-        .replace("%t/buildlimits", str(runtime))
-        .replace("Restart=always", "Restart=no")
+    return _adapt_unit(
+        text,
+        {
+            "buildlimits-supervisor.service": supervisor_unit,
+            "buildlimits.slice": parent_slice,
+            "!%t/buildlimits/cache-recovery": f"!{runtime}/cache-recovery",
+            "SCCACHE_SERVER_UDS=%t/buildlimits": f"SCCACHE_SERVER_UDS={runtime}",
+            "0700 %t/buildlimits": f"0700 {runtime}",
+            "-f %t/buildlimits": f"-f {runtime}",
+            "Restart=always": "Restart=no",
+        },
     ).substitute(server=exec_start)
 
 

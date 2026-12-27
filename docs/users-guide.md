@@ -71,6 +71,10 @@ from project environments:
 uv tool install --python 3.14 git+https://github.com/leynos/buildlimits
 ```
 
+For a host moving from the dev-env-rocky managed installation, use the
+[0.3.0 standalone migration guide](migrating-to-0.3.0.md#install-the-standalone-service)
+to transfer unit ownership and update Cargo safely.
+
 On managed hosts, the `devhost.buildlimits` Ansible collection in
 [dev-env-rocky](https://github.com/leynos/dev-env-rocky) provisions everything
 around the package: the guildmaster pool and its group membership, the

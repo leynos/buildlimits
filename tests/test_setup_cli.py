@@ -1,4 +1,9 @@
-"""Standalone setup is explicit, repeatable and leaves unrelated files intact."""
+"""Standalone setup is explicit, repeatable and leaves unrelated files intact.
+
+Drive buildlimits.setup_cli through preview, publication and refusal. The
+tests use packaged unit assets, real temporary files and isolated user manager
+probes to check configuration, service arguments and rollback safety.
+"""
 
 import importlib.metadata
 import resource
@@ -8,8 +13,17 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from test_unit_file_contract import parse_unit
 
-from buildlimits import bus_properties, config, outcome_archive_cli, service, setup_cli
+from buildlimits import (
+    bus_properties,
+    config,
+    outcome_archive_cli,
+    outcome_retention,
+    service,
+    setup_cli,
+    setup_manager,
+)
 
 
 @pytest.fixture
@@ -19,8 +33,22 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(root))
     monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.setattr(setup_cli, "_check_host", lambda *_: None)
+    _inject_host(monkeypatch, root)
     return root
+
+
+def _inject_host(
+    monkeypatch: pytest.MonkeyPatch, root: Path, problem: str = ""
+) -> None:
+    """Supply isolated setup probes with at most one unavailable resource."""
+    probe = setup_manager.HostProbe(
+        has_controllers=problem != "cgroup",
+        has_manager_socket=problem != "manager",
+        limits=lambda: (1024 if problem == "limit" else 65536, [root / "systemd/user"]),
+        device_ready=lambda _: problem != "device",
+        is_socket=lambda _: problem != "daemon",
+    )
+    monkeypatch.setattr(setup_cli, "host_probe", lambda _: probe)
 
 
 def _expect_setup(*arguments: str, expected: int = 0) -> None:
@@ -41,7 +69,7 @@ def test_preview_is_inert(home: Path, capsys: pytest.CaptureFixture[str]) -> Non
     output = capsys.readouterr().out
     assert "custom %%h path" in output, "systemd must receive a literal home specifier"
     assert str(Path(sys.executable).parent / "build-limits-supervisor") in output, (
-        "use the installed interpreter's sibling console script"
+        "use the console script recorded by this isolated installation"
     )
     _assert_untouched(home)
 
@@ -166,7 +194,14 @@ def test_manager_preflight(
         (other / "buildlimits-.service.d").mkdir()
     paths = [other] if problem == "location" else [other, units]
     monkeypatch.setenv("XDG_CONFIG_HOME", str(root))
-    monkeypatch.setattr(setup_cli, "_manager_problem", lambda _: None)
+    probe = setup_manager.HostProbe(
+        has_controllers=True,
+        has_manager_socket=True,
+        limits=setup_manager.manager_limits,
+        device_ready=lambda _: True,
+        is_socket=lambda _: True,
+    )
+    monkeypatch.setattr(setup_cli, "host_probe", lambda _: probe)
     monkeypatch.setattr(
         bus_properties, "manager_identity", lambda _: (777, list(map(str, paths)))
     )
@@ -246,3 +281,114 @@ def test_user_site_scripts(
     (scripts / "build-limits-status").unlink()
     _expect_setup("--apply", expected=2)
     _assert_untouched(home)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("cgroup", [], "cgroup v2"),
+        ("manager", [], "XDG_RUNTIME_DIR"),
+        ("limit", [], "LimitNOFILE"),
+        ("device", ["--guildmaster", "/dev/guild"], "Guildmaster device"),
+        ("daemon", ["--kache", "/run/kache.sock"], "external kache"),
+    ],
+)
+def test_prerequisite_failure_precedes_writes(
+    home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[str, list[str], str],
+) -> None:
+    """Probe failures identify the resource and refuse publication."""
+    problem, arguments, diagnostic = case
+    (home.parent / "kache").symlink_to(sys.executable)
+    _inject_host(monkeypatch, home, problem)
+    _expect_setup("--apply", *arguments, expected=2)
+    assert diagnostic in capsys.readouterr().err, "explain the missing prerequisite"
+    _assert_untouched(home)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "buildlimits-supervisor.service",
+        "buildlimits-supervisor.service.d",
+        "buildlimits.slice",
+        "buildlimits-sccache.service",
+        "buildlimits-outcome-archive.service",
+        "buildlimits-outcome-archive.timer",
+    ],
+)
+def test_managed_unit_conflict_prevents_partial_apply(
+    home: Path, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Preserve differing units, drop-ins, masks and unselected optional units."""
+    units = home / "systemd/user"
+    units.mkdir(parents=True)
+    conflict = units / name
+    if name.endswith(".d"):
+        conflict.mkdir()
+    elif name.endswith(".slice"):
+        conflict.symlink_to("/dev/null")
+    else:
+        conflict.write_text("role-managed")
+    before = conflict.lstat().st_ino
+    _expect_setup("--apply", expected=2)
+    diagnostic = capsys.readouterr().err
+    assert name in diagnostic, "name the conflicting destination"
+    if conflict.is_symlink():
+        assert "symlink" in diagnostic, "identify the masked destination"
+    assert list(units.iterdir()) == [conflict], "no partial unit publication"
+    assert conflict.lstat().st_ino == before, "preserve the existing destination"
+    assert not (home / "buildlimits").exists(), "no partial configuration"
+
+
+@pytest.mark.parametrize("arguments", [["--sccache"], ["--kache", "/run/kache.sock"]])
+def test_missing_cache_command(home: Path, arguments: list[str]) -> None:
+    """An unavailable selected cache command blocks publication."""
+    _expect_setup("--apply", *arguments, expected=2)
+    _assert_untouched(home)
+
+
+def test_relative_config_home(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A relative root cannot select a predictable user unit directory."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", home.name)
+    _expect_setup("--render", expected=2)
+    _assert_untouched(home)
+
+
+def test_cache_contract_and_policy(home: Path) -> None:
+    """Installed units honour the cache barrier, shutdown and retention policy."""
+    (home.parent / "sccache").symlink_to(sys.executable)
+    _expect_setup("--apply", "--sccache", "--history")
+    units = home / "systemd/user"
+    supervisor = parse_unit((units / "buildlimits-supervisor.service").read_text())
+    cache = parse_unit((units / "buildlimits-sccache.service").read_text())
+    assert supervisor["Unit"]["Wants"] == [
+        "buildlimits-compilers.slice buildlimits-sccache.service"
+    ], "start managed cache and compiler slice"
+    service_block = supervisor["Service"]
+    assert service_block["KillMode"] == ["mixed"], "protect placement helpers"
+    assert service_block["TimeoutStopSec"] == ["infinity"], "allow graceful drain"
+    assert (
+        "SCCACHE_SERVER_UDS=%t/buildlimits/sccache.sock"
+        in cache["Service"]["Environment"]
+    ), "use the managed socket"
+    settings = config.load(home / "buildlimits/supervisor.toml")
+    defaults = config.SupervisorConfig()
+    assert settings.slots == defaults.slots, "use the default slot count"
+    assert settings.drain_timeout_seconds == defaults.drain_timeout_seconds, (
+        "respect drain policy"
+    )
+    assert (
+        settings.cache_outcomes_max_age_days == outcome_retention.DEFAULT_MAX_AGE_DAYS
+    ), "respect age policy"
+    assert (
+        settings.cache_outcomes_max_bytes == outcome_retention.STANDALONE_MAX_BYTES
+    ), "use the opt-in budget"
+
+
+def test_cache_resolver_refuses_absent_executable() -> None:
+    """An injected lookup cannot silently downgrade an explicit selection."""
+    with pytest.raises(setup_cli.SetupError, match="Install sccache"):
+        setup_cli._resolve_cache("sccache", lambda _: None)

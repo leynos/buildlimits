@@ -229,9 +229,7 @@ def load(
     >>> load(None).cache_mode
     'sccache'
     """
-    if path is not None and not required:
-        path = path if path.exists() else None
-    if path is None:
+    if path is None or (not required and not path.exists()):
         return validate(SupervisorConfig(), header_floor=header_floor)
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))

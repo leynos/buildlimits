@@ -1,4 +1,11 @@
-"""Render standalone user units and install missing files on explicit request."""
+"""Render standalone user units and install missing files on explicit request.
+
+The build-limits-setup entry point previews the supervisor configuration,
+slices and selected cache and archive units from buildlimits/units. Operators
+can inspect this plan before applying it. Apply preserves matching files and
+checks the manager socket selected through config.runtime_dir in setup_manager.
+Activation and Cargo handover remain separate operator actions.
+"""
 
 import argparse
 import json
@@ -11,8 +18,8 @@ import typing as typ
 from pathlib import Path
 from string import Template
 
-from buildlimits.config import runtime_dir
-from buildlimits.setup_manager import SetupError, check_units, manager_limits
+from buildlimits.outcome_retention import DEFAULT_MAX_AGE_DAYS, STANDALONE_MAX_BYTES
+from buildlimits.setup_manager import HostProbe, SetupError, check_units, host_probe
 from buildlimits.setup_scripts import installed_scripts
 
 if typ.TYPE_CHECKING:
@@ -72,8 +79,8 @@ def _argument(path: Path) -> str:
     return json.dumps(str(path), ensure_ascii=False).replace("%", "%%")
 
 
-def _settings(options: argparse.Namespace) -> dict[str, str]:
-    """Resolve selected optional tools, leaving direct builds independent of them.
+def _settings(options: argparse.Namespace, binary: Path | None) -> dict[str, str]:
+    """Render the selected configuration from resolved paths only.
 
     Returns
     -------
@@ -82,42 +89,53 @@ def _settings(options: argparse.Namespace) -> dict[str, str]:
 
     """
     mode = _cache_mode(options)
-    server, lines = _tool_options(options, mode)
+    lines = _render_options(options, binary)
     return {
         "pool": "guildmaster" if options.guildmaster else "local",
         "slots": str(options.slots),
         "cache": mode,
         "cache_unit": _CACHE if options.sccache else "",
-        "server": server,
+        "server": _argument(binary) if binary else "",
         "options": "\n".join(lines),
     }
 
 
-def _tool_options(options: argparse.Namespace, mode: str) -> tuple[str, list[str]]:
-    """Resolve selected tools, for example their executable TOML setting.
+def _resolve_cache(mode: str, which: cabc.Callable[[str], str | None]) -> Path | None:
+    """Find an optional cache, e.g. sccache on the caller's PATH.
 
     Returns
     -------
-    tuple[str, list[str]]
+    Path | None
+        Absolute executable path or None for direct builds.
 
     Raises
     ------
     SetupError
+        If the selected command is unavailable.
+    """
+    if mode == "direct":
+        return None
+    executable = which(mode)
+    if not executable:
+        message = f"Install {mode} on PATH before selecting it"
+        raise SetupError(message)
+    return Path(executable).absolute()
+
+
+def _render_options(options: argparse.Namespace, binary: Path | None) -> list[str]:
+    """Format optional TOML settings, e.g. an explicit cache daemon.
+
+    Returns
+    -------
+    list[str]
     """
     lines = []
     if options.guildmaster:
         lines.append(
             f"device = {json.dumps(str(options.guildmaster), ensure_ascii=False)}"
         )
-    mode = _cache_mode(options)
-    server = ""
-    if mode != "direct":
-        executable = shutil.which(mode)
-        if not executable:
-            message = f"Install {mode} on PATH before selecting it"
-            raise SetupError(message)
-        binary = Path(executable).absolute()
-        server = _argument(binary)
+    if binary:
+        mode = _cache_mode(options)
         lines.append(
             f"{mode}_executable = {json.dumps(str(binary), ensure_ascii=False)}"
         )
@@ -126,7 +144,7 @@ def _tool_options(options: argparse.Namespace, mode: str) -> tuple[str, list[str
             f"kache_socket = {json.dumps(str(options.kache), ensure_ascii=False)}"
         )
     lines.extend(_history_settings(options))
-    return server, lines
+    return lines
 
 
 def _history_settings(options: argparse.Namespace) -> list[str]:
@@ -139,8 +157,8 @@ def _history_settings(options: argparse.Namespace) -> list[str]:
     if options.history:
         return [
             'cache_outcomes = "record"',
-            "cache_outcomes_max_age_days = 30",
-            "cache_outcomes_max_bytes = 1073741824",
+            f"cache_outcomes_max_age_days = {DEFAULT_MAX_AGE_DAYS}",
+            f"cache_outcomes_max_bytes = {STANDALONE_MAX_BYTES}",
         ]
     return []
 
@@ -159,25 +177,37 @@ def _cache_mode(options: argparse.Namespace) -> str:
     return "direct"
 
 
-def _render(options: argparse.Namespace) -> dict[Path, str]:
-    """Render the selected configuration and units from the installed wheel.
+def _root(env: cabc.Mapping[str, str]) -> Path:
+    """Locate the configuration root, e.g. the user's .config directory.
 
     Returns
     -------
-    dict[Path, str]
-        Destination and text for each file, e.g. the parent slice.
+    Path
 
     Raises
     ------
     SetupError
         When XDG_CONFIG_HOME is relative.
     """
-    root = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
+    root = Path(env.get("XDG_CONFIG_HOME") or Path(env["HOME"]) / ".config")
     if not root.is_absolute():
         message = "Set XDG_CONFIG_HOME to an absolute path"
         raise SetupError(message)
+    return root
+
+
+def _render(
+    options: argparse.Namespace, root: Path, fields: dict[str, str]
+) -> dict[Path, str]:
+    """Render the selected configuration and units from the installed wheel.
+
+    Returns
+    -------
+    dict[Path, str]
+        Destination and text for each file, e.g. the parent slice.
+    """
     config = root / "buildlimits/supervisor.toml"
-    fields = _asset_fields(options, config)
+    fields = {**fields, "config": _argument(config)}
     files = {}
     for asset in sorted(_ASSETS.iterdir()):
         if not _include_asset(asset, options):
@@ -187,7 +217,7 @@ def _render(options: argparse.Namespace) -> dict[Path, str]:
     return files
 
 
-def _asset_fields(options: argparse.Namespace, config: Path) -> dict[str, str]:
+def _asset_fields(options: argparse.Namespace, binary: Path | None) -> dict[str, str]:
     """Quote installer paths for systemd, including e.g. a user-site script.
 
     Returns
@@ -196,8 +226,7 @@ def _asset_fields(options: argparse.Namespace, config: Path) -> dict[str, str]:
         Substitutions shared by the selected templates.
     """
     scripts = installed_scripts(history=options.history)
-    fields = _settings(options)
-    fields["config"] = _argument(config)
+    fields = _settings(options, binary)
     fields.update({key: _argument(path) for key, path in scripts.items()})
     return fields
 
@@ -216,7 +245,7 @@ def _include_asset(asset: Path, options: argparse.Namespace) -> bool:
     return True
 
 
-def _check_host(options: argparse.Namespace, files: dict[Path, str]) -> None:
+def _check_host(options: argparse.Namespace, units: Path, probe: HostProbe) -> None:
     """Check prerequisites before writing, including e.g. Guildmaster access.
 
     Raises
@@ -224,68 +253,39 @@ def _check_host(options: argparse.Namespace, files: dict[Path, str]) -> None:
     SetupError
         If a required host resource is unavailable.
     """
-    runtime = runtime_dir().parent
-    hard, paths = manager_limits()
-    check_units(paths, files, _ASSETS)
-    problem = _host_problem(options, runtime, hard)
+    problem = _host_problem(options, probe)
     if problem:
         raise SetupError(problem)
+    hard, paths = probe.limits()
+    if hard != resource.RLIM_INFINITY and hard < _NOFILE:
+        message = f"Raise the user manager hard LimitNOFILE to {_NOFILE}"
+        raise SetupError(message)
+    check_units(paths, units, _ASSETS)
 
 
-def _host_problem(options: argparse.Namespace, runtime: Path, hard: int) -> str | None:
+def _host_problem(options: argparse.Namespace, probe: HostProbe) -> str | None:
     """Find the first host issue, for example reporting unavailable cgroups.
 
     Returns
     -------
     str | None
     """
-    problem = _base_host_problem(runtime, hard)
-    if problem:
-        return problem
-    if options.guildmaster:
-        device = options.guildmaster
-        if not (device.is_char_device() and os.access(device, os.R_OK | os.W_OK)):
-            return f"Check Guildmaster device and access: {device}"
-    if options.kache and not options.kache.is_socket():
+    if not probe.has_controllers:
+        return "Enable cgroup v2 before installing Buildlimits"
+    if not probe.has_manager_socket:
+        return "Start the systemd user manager and check XDG_RUNTIME_DIR"
+    if options.guildmaster and not probe.device_ready(options.guildmaster):
+        return f"Check Guildmaster device and access: {options.guildmaster}"
+    if options.kache and not probe.is_socket(options.kache):
         return f"Start the external kache daemon at {options.kache}"
     return None
 
 
-def _base_host_problem(runtime: Path, hard: int) -> str | None:
-    """Check shared host prerequisites, for example cgroup v2 availability.
-
-    Returns
-    -------
-    str | None
-    """
-    if not Path("/sys/fs/cgroup/cgroup.controllers").is_file():
-        return "Enable cgroup v2 before installing Buildlimits"
-    problem = _manager_problem(runtime)
-    if problem:
-        return problem
-    if hard != resource.RLIM_INFINITY and hard < _NOFILE:
-        return f"Raise the user manager hard LimitNOFILE to {_NOFILE}"
-    return None
-
-
-def _manager_problem(runtime: Path) -> str | None:
-    """Check systemd access, e.g. report XDG_RUNTIME_DIR when unavailable.
-
-    Returns
-    -------
-    str | None
-    """
-    if not (runtime / "systemd/private").is_socket():
-        return "Start the systemd user manager and check XDG_RUNTIME_DIR"
-    return None
-
-
-def _install(files: dict[Path, str]) -> None:
+def _install(units: Path, files: dict[Path, str]) -> None:
     """Publish complete files without replacing any destination, even on races.
 
     For example a second identical invocation leaves all inodes unchanged.
     """
-    units = next(path.parent for path in files if path.suffix == ".service")
     _check_optional_units(units, files)
     missing = {
         path: content
@@ -364,10 +364,16 @@ def main(argv: cabc.Sequence[str] | None = None) -> int:
     """
     options = _arguments(argv)
     try:
-        files = _render(options)
+        root = _root({
+            "HOME": str(Path.home()),
+            "XDG_CONFIG_HOME": os.environ.get("XDG_CONFIG_HOME", ""),
+        })
+        binary = _resolve_cache(_cache_mode(options), shutil.which)
+        files = _render(options, root, _asset_fields(options, binary))
         if options.apply:
-            _check_host(options, files)
-            _install(files)
+            units = root / "systemd/user"
+            _check_host(options, units, host_probe(os.environ))
+            _install(units, files)
             print("Run systemctl --user daemon-reload and verify units before enabling")
         else:
             for path, content in files.items():

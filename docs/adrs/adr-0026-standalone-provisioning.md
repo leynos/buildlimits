@@ -20,6 +20,11 @@ step after a successful run. Retrying completes that subset. A differing
 destination requires manual migration. Setup never guesses ownership from a
 file name or modifies Cargo.
 
+The setup command renders domain-owned retention defaults. Explicit `--history`
+selects the standalone 1 GiB logical budget and the shared 30-day age limit from
+`outcome_retention`. Existing configurations keep their legacy byte budget
+unless the operator chooses another policy.
+
 ## Consequences
 
 The user manager must support the directives in the packaged units, and the
