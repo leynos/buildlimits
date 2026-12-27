@@ -99,7 +99,7 @@
   why they keep their own copies, and why they then remove
   `RUST_CLEANUP_LEASE_FDS`.
 
-- [ADR 020: bounded cross-process tracing](adrs/adr-0020-bounded-cross-process-tracing.md)
+- [ADR 0020: bounded cross-process tracing](adrs/adr-0020-bounded-cross-process-tracing.md)
   links admission waits to pool reads and describes how to observe cache
   bypasses and recovery during group release for #129.
 

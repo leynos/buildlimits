@@ -1520,7 +1520,7 @@ general journal or metrics API. Schema validation and capped failure-count
 helpers stay inside the tracing transport; metric counters keep their separate
 owners and limits.
 
-[ADR 020](adrs/adr-0020-bounded-cross-process-tracing.md) proposes a separate,
+[ADR 0020](adrs/adr-0020-bounded-cross-process-tracing.md) proposes a separate,
 time-limited diagnostic schema for retries, pool waits, cache bypasses and
 recovery observations. The proposed schema remains unimplemented. The current
 exporter continues to write schema 1.

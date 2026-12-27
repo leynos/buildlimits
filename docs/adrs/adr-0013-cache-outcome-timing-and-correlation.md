@@ -9,7 +9,7 @@ in
 [ADR 011](adr-0011-cache-outcome-admission-time-and-label-loss-accounting.md).
 
 For cross-process tracing, see the proposed
-[ADR 020](adr-0020-bounded-cross-process-tracing.md). Its diagnostic links are
+[ADR 0020](adr-0020-bounded-cross-process-tracing.md). Its diagnostic links are
 independent of the persistent correlation identifiers defined here.
 
 ## Date
