@@ -100,3 +100,11 @@ stalled connection is disconnected through the existing failed-reply path,
 allowing the adapter to retry without holding up other requests or reports.
 Partial writes also disconnect, so a subsequent frame cannot follow a truncated
 frame. Running compiler ownership remains subject to ordinary accounting.
+
+Failed queue replies are cancelled as one batch before publishing surviving
+positions. A mixed queue of 2,000 waiters with 1,000 failures previously
+emitted 1,499,500 position notifications in the cleanup turn. The batch emits
+1,000. The regression measures notification work directly instead of depending
+on host speed. Cascading send failures are drained before another pool event
+can launch a child. Cancellation of a running group still retains its token
+until ordinary accounting proves the group has drained.
