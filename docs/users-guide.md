@@ -1990,9 +1990,10 @@ hung, the automatic stop proceeds anyway, writes a journal line beginning
 `cache recovery: stopping the managed cache with compiler roots` and adds one
 to the `recovery_roots_deadline_stops` count of the `cache_recovery` metrics
 event. The 600 seconds restart from nothing whenever a cached compile starts
-moving again or a probe cannot count the roots, and each transaction measures
-its own. A count the probe could not read is never treated as a visible root.
-While the roots delay the stop, `build-limits-status` shows
+moving again, a probe cannot count the roots, or attribution returns the last
+retained token. A new drain starts its own grace even if the previous attempt
+to restart the cache failed. A count the probe could not read is never treated
+as a visible root. While the roots delay the stop, `build-limits-status` shows
 `cache recovery: visible compiler roots have delayed the stop for ...`. A manual
 `build-limits-recover` never waits for roots, and a faulted user manager still
 refuses every stop.

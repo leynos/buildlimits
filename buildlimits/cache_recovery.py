@@ -203,12 +203,12 @@ class CacheRecovery:
         if self._phase == "idle":
             self._starved(now)
             return
-        # Renewed on every tick, backoff included, so the window stays shut.
-        self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
+        self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)  # Renew even in backoff.
         if now < self._next_action:
             return
         if self.premise_lapsed():
-            # Attribution returned every retained token before the stop.
+            # A failed retirement can return to stopping with a new drain.
+            self._roots_grace.reset()
             recovery_abandon.retire(self, now)
             return
         self._step(now)

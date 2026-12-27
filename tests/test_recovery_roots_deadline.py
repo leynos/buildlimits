@@ -276,3 +276,21 @@ def test_the_supervisor_stops_on_the_roots_deadline(
                 break
         assert harness.cache.verbs == ["stop"], "the stop went on the deadline"
         assert harness.now >= STALE_SECONDS + GRACE_SECONDS, "and not before the grace"
+
+
+def test_failed_retirement_breaks_the_visible_root_grace(tmp_path: Path) -> None:
+    """A fresh drain cannot inherit time from before a refused restart."""
+    cache = scripted_machine(tmp_path, [BUSY], roots=2)
+    first = _stopping_with_a_hung_root(cache)
+    cache.snapshot[0] = Counts(1, 1, 0, 1, 0, capacity=4, cached_moving=1)
+    cache.cache.refuse = "start"
+    assert tick_phase(cache, first + 400) == "stopping", "retirement failed"
+
+    cache.cache.refuse = None
+    cache.snapshot[0] = QUIET
+    renewed = first + GRACE_SECONDS
+    assert tick_phase(cache, renewed) == "stopping", "the new drain must wait"
+    assert _waited(cache, renewed) == 0, "grace begins again on the new drain"
+    assert "stop" not in cache.cache.verbs, "the original deadline has lapsed"
+    cache.machine.tick(renewed + GRACE_SECONDS)
+    assert cache.cache.verbs.count("stop") == 1, "the fresh grace still expires"
