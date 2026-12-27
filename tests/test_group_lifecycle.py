@@ -1,5 +1,6 @@
 """Drive cancellation and empty verification without a kernel or a clock."""
 
+import contextlib
 import dataclasses as dc
 from pathlib import Path
 
@@ -75,6 +76,80 @@ def test_failed_escalation_and_unknown_probe_retain_the_group() -> None:
     script.state = Population.EMPTY
     assert group_drain.advance(script, [record], {"g1"}, 4) == ["g1"], "verified"
     assert script.probes == ["g1"] * 3, "one probe per completed tick"
+
+
+@given(
+    actions=st.lists(
+        st.tuples(
+            st.sampled_from(("terminate", "advance")),
+            st.integers(min_value=-100, max_value=100),
+            st.booleans(),
+            st.sampled_from(tuple(Population)),
+        ),
+        min_size=1,
+        max_size=40,
+    ),
+    grace=st.integers(min_value=1, max_value=20),
+)
+def test_generated_drain_actions_preserve_deadline_and_empty_proof(
+    actions: list[tuple[str, int, bool, Population]], grace: int
+) -> None:
+    """Generated drain calls retain deadlines and require same-tick proof."""
+    record = Record()
+    script = Script()
+
+    for action, now, fail_signal, population in actions:
+        script.fail_signal = fail_signal
+        script.state = population
+        deadline_before = record.kill_at
+        signal_count_before = len(script.signals)
+        probe_count_before = len(script.probes)
+
+        if action == "terminate":
+            with contextlib.suppress(ProcessLookupError):
+                group_drain.terminate(script, record, now, grace)
+            expected_deadline = (
+                deadline_before if deadline_before is not None else now + grace
+            )
+            assert record.kill_at == expected_deadline, (
+                "termination cannot postpone an armed deadline"
+            )
+            assert script.signals[signal_count_before:] == [("g1", False)], (
+                "termination makes one graceful signal attempt"
+            )
+            continue
+
+        escalation_due = deadline_before is not None and now >= deadline_before
+        if escalation_due and fail_signal:
+            with pytest.raises(ProcessLookupError):
+                group_drain.advance(script, [record], {"g1"}, now)
+            assert record.kill_at == deadline_before, (
+                "a failed escalation keeps its deadline armed"
+            )
+            assert len(script.probes) == probe_count_before, (
+                "a failed escalation cannot claim an empty observation"
+            )
+            assert script.signals[signal_count_before:] == [("g1", True)], (
+                "a due deadline gets one failed force attempt"
+            )
+            continue
+
+        emptied = group_drain.advance(script, [record], {"g1"}, now)
+        expected_deadline = None if escalation_due else deadline_before
+        assert record.kill_at == expected_deadline, (
+            "only a successful due escalation disarms the deadline"
+        )
+        expected_signal = [("g1", True)] if escalation_due else []
+        assert script.signals[signal_count_before:] == expected_signal, (
+            "force escalation runs only when the armed deadline is due"
+        )
+        expected_empty = ["g1"] if population is Population.EMPTY else []
+        assert emptied == expected_empty, (
+            "only a draining group with same-tick empty evidence is reported"
+        )
+        assert len(script.probes) == probe_count_before + 1, (
+            "each completed drain tick takes one population observation"
+        )
 
 
 def test_deadlines_have_no_linux_control_dependencies() -> None:
