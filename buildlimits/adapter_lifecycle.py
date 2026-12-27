@@ -16,6 +16,36 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
+def interruption_observer(
+    on_signal: cabc.Callable[[], None],
+    on_keyboard: cabc.Callable[[], None],
+) -> cabc.Callable[[typ.Literal["signal", "keyboard"]], None]:
+    """Select the explicit summary action for a lifecycle interruption.
+
+    Parameters
+    ----------
+    on_signal : Callable[[], None]
+        Finalizes a terminal signal summary before signal delivery.
+    on_keyboard : Callable[[], None]
+        Marks cancellation for the outer ``finally`` to finalize.
+
+    Returns
+    -------
+    Callable[[Literal["signal", "keyboard"]], None]
+        Callback compatible with ``observe_progress``.
+    """
+
+    def observe(source: typ.Literal["signal", "keyboard"]) -> None:
+        """Dispatch the lifecycle's source label to its matching action."""
+        match source:
+            case "signal":
+                on_signal()
+            case "keyboard":
+                on_keyboard()
+
+    return observe
+
+
 @contextlib.contextmanager
 def observe_progress(
     observe: cabc.Callable[[typ.Literal["cancelled", "failed"]], None],
@@ -29,8 +59,9 @@ def observe_progress(
         Receives "cancelled" on interruption or "failed" on an adapter,
         transport or protocol error.
     interrupted : Callable
-        Receives "signal" from the signal handler or "keyboard" when the
-        interpreter raises KeyboardInterrupt, before cancellation is reported.
+        Receives "signal" before fatal delivery or "keyboard" while
+        KeyboardInterrupt unwinds, before cancellation is reported. Use
+        ``interruption_observer`` to bind separate signal and keyboard actions.
 
     Yields
     ------

@@ -5,17 +5,37 @@ the logical invocation. The adapter passes its writer here and supplies the
 same clock to the scheduler and the retry loop.
 """
 
+import functools
 import time
 import typing as typ
 
 from buildlimits.adapter_progress import render
+from buildlimits.adapter_retry import RetryPacing
 from buildlimits.heartbeat import Heartbeat
 from buildlimits.heartbeat_writer import Delivery, ProgressWriter
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.adapter_progress import Stage
+    from buildlimits.adapter_progress import ProgressEvent, Stage
+
+
+class ProgressPresenter:
+    """Render observations and remember only successfully submitted notices."""
+
+    def __init__(self, writer: ProgressWriter) -> None:
+        """Bind one invocation's diagnostic writer."""
+        self.writer = writer
+        self.announced: set[Stage] = set()
+
+    def present(self, event: ProgressEvent, *, notice: bool = False) -> None:
+        """Deliver a pulse or one-time transition without changing the schedule."""
+        line = render(event)
+        if line is None or event.stage in self.announced:
+            return
+        result = self.writer.report(line, notice=notice)
+        if result is Delivery.ACCEPTED and event.stage in {"busy", "restarting"}:
+            self.announced.add(event.stage)
 
 
 class AdmissionProgress:
@@ -31,34 +51,38 @@ class AdmissionProgress:
     ) -> None:
         """Begin the waiting phase without assuming a queue position."""
         self.schedule = Heartbeat(label, interval, clock)
-        self.writer = writer if writer is not None else ProgressWriter(None)
-        self.ahead: int | None = None
-        self.announced: set[Stage] = set()
-
-    def admitted(self) -> None:
-        """Discard the last queue position and start active timing."""
-        self.ahead = None
-        self.schedule.admitted()
+        self.presenter = ProgressPresenter(
+            writer if writer is not None else ProgressWriter(None)
+        )
 
     def pulse(self, waiting_for: str = "a compile slot") -> None:
         """Offer a due pulse without postponing a ready reply."""
-        event = self.schedule.take_due_event(waiting_for, ahead=self.ahead)
+        event = self.schedule.take_due_event(waiting_for)
         if event is not None:
-            self.writer.report(render(event))
+            self.presenter.present(event)
 
 
 def report_transition(
     beat: AdmissionProgress, stage: Stage, detail: str | None = None
 ) -> None:
     """Record every transition, announcing each accepted refusal reason once."""
-    if stage in {"busy", "restarting"}:
-        beat.ahead = None
-    line = render(beat.schedule.observe(stage, detail, ahead=beat.ahead))
-    if stage in beat.announced or line is None:
-        return
-    result = beat.writer.report(line, notice=True)
-    if result is Delivery.ACCEPTED and stage in {"busy", "restarting"}:
-        beat.announced.add(stage)
+    beat.presenter.present(beat.schedule.observe(stage, detail), notice=True)
+
+
+def retry_pacing(
+    beat: AdmissionProgress, sleep: cabc.Callable[[float], None]
+) -> RetryPacing:
+    """Bind the retry loop to a pulse-aware pause and refusal observer.
+
+    Returns
+    -------
+    RetryPacing
+        Two callbacks scoped to this admission attempt.
+    """
+    return RetryPacing(
+        functools.partial(paced_sleep, beat, sleep),
+        functools.partial(report_transition, beat),
+    )
 
 
 def paced_sleep(

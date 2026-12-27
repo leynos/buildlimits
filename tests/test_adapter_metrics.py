@@ -3,11 +3,13 @@
 import signal
 import socket
 import typing as typ
+from unittest import mock
 
 import pytest
 from descriptor_helpers import open_fds
 
 from buildlimits import adapter, adapter_metrics
+from buildlimits.adapter_lifecycle import interruption_observer
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.journal_native import JournalSink
 from buildlimits.metrics import Metrics
@@ -238,7 +240,7 @@ def test_signal_summary_precedes_reproduction(
         "kill",
         lambda pid, number: kills.append((pid, number, len(metric_sink.records))),
     )
-    cancel_on_signal(summary.interrupted)
+    cancel_on_signal(summary.interrupted_by_signal)
     handler = typ.cast("cabc.Callable[[int, object], None]", handlers[signal.SIGTERM])
     assert callable(handler), "termination handler registered"
     handler(signal.SIGTERM, None)
@@ -249,6 +251,57 @@ def test_signal_summary_precedes_reproduction(
     assert metric_sink.records[0]["BUILD_LIMITS_OUTCOME"] == "interrupted", (
         "interruption classified"
     )
+
+
+def test_interruption_observer_selects_explicit_summary_actions() -> None:
+    """The lifecycle selects separate signal and keyboard summary methods."""
+    actions: list[str] = []
+
+    def signal_interrupted() -> None:
+        """Record that signal handling was selected."""
+        actions.append("signal")
+
+    def keyboard_interrupted() -> None:
+        """Record that keyboard interruption was selected."""
+        actions.append("keyboard")
+
+    observe = interruption_observer(signal_interrupted, keyboard_interrupted)
+    observe("signal")
+    observe("keyboard")
+
+    assert actions == ["signal", "keyboard"], "each source selects its own method"
+
+
+def test_exempt_query_passes_clock_directly_to_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An exempt query uses the invocation clock without building progress state."""
+    clock_values: list[float] = []
+
+    def clock() -> float:
+        """Return deterministic monotonic time for the summary."""
+        clock_values.append(41.0)
+        return 41.0
+
+    retry = RetryWait(clock=Clock(now=clock))
+    monkeypatch.setattr(adapter, "SYSTEM_RETRY_WAIT", retry)
+    monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: False)
+    monkeypatch.setattr(adapter, "toolchain_environment", lambda _a, _e, _c: {})
+    monkeypatch.setattr(adapter, "is_toolchain_query", lambda _a, _e, _c: True)
+    monkeypatch.setattr(adapter, "AdmissionProgress", pytest.fail)
+    summary = mock.Mock()
+    create_summary = mock.Mock(return_value=summary)
+    monkeypatch.setattr(adapter, "AdapterMetrics", create_summary)
+    monkeypatch.setattr(
+        adapter.os, "execvpe", mock.Mock(side_effect=OSError("test stop"))
+    )
+
+    status = adapter._main(["rustc", "-vV"], cacheable=True, exempt_queries=True)
+
+    assert status == adapter.FAILURE_STATUS, "the scripted exec stop is reported"
+    assert clock_values == [41.0], "the start timestamp uses the injected clock"
+    create_summary.assert_called_once_with(clock, 41.0)
+    summary.exempted.assert_called_once_with()
 
 
 def test_metrics_leave_unsupplied_queue_position_out_of_heartbeat(
@@ -275,7 +328,7 @@ def test_metrics_leave_unsupplied_queue_position_out_of_heartbeat(
         """
         now[0] += 2.0
         heartbeat.pulse()
-        assert heartbeat.writer.wait(5), "scheduled pulse drained"
+        assert heartbeat.presenter.writer.wait(5), "scheduled pulse drained"
         return next(replies)
 
     monkeypatch.setattr(adapter, "_next_reply", next_reply)

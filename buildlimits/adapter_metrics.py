@@ -17,6 +17,14 @@ if typ.TYPE_CHECKING:
     from buildlimits.metrics import MetricsPort
 
 
+class ProgressLoss(typ.Protocol):
+    """Expose only the dropped count needed by adapter metrics."""
+
+    @property
+    def dropped(self) -> int:
+        """Number of progress lines the writer could not deliver."""
+
+
 class AdapterMetrics:
     """Measure one invocation and isolate emission from compiler behaviour.
 
@@ -28,8 +36,8 @@ class AdapterMetrics:
         The heartbeat's invocation start timestamp.
     metrics : MetricsPort | None
         Injected port; absent means a silent native journal emitter.
-    progress_dropped : Callable[[], int] | None
-        Read known progress losses at finalization, including on a signal.
+    progress_loss : ProgressLoss | None
+        Narrow view of the progress writer's dropped-line count.
 
     Attributes
     ----------
@@ -43,10 +51,10 @@ class AdapterMetrics:
         started: float,
         metrics: MetricsPort | None = None,
         *,
-        progress_dropped: cabc.Callable[[], int] | None = None,
+        progress_loss: ProgressLoss | None = None,
     ) -> None:
         """Bind the clock and choose a silent adapter transport."""
-        self._progress_dropped = progress_dropped
+        self._progress_loss = progress_loss
         self.clock = clock
         self.started = started
         self._sink = (
@@ -88,19 +96,14 @@ class AdapterMetrics:
         if self.admitted is None:
             self.admitted = timestamp
 
-    def interrupted(self, source: typ.Literal["signal", "keyboard"] = "signal") -> None:
-        """Record interruption before control leaves the adapter.
-
-        Parameters
-        ----------
-        source : {"signal", "keyboard"}, optional
-            "signal" requests immediate finalization before signal delivery
-            can terminate the process. "keyboard" leaves finalization to the
-            caller as the exception unwinds.
-        """
+    def interrupted_by_signal(self) -> None:
+        """Record and emit before signal delivery can terminate the process."""
         self.outcome = "interrupted"
-        if source == "signal":
-            self.finish()
+        self.finish()
+
+    def interrupted_by_keyboard(self) -> None:
+        """Record interruption and leave emission to the unwinding caller."""
+        self.outcome = "interrupted"
 
     def exempted(self) -> None:
         """Emit an outcome-only summary for a query that skipped admission."""
@@ -124,8 +127,8 @@ class AdapterMetrics:
                         busy_retries=self.busy_retries,
                         progress_dropped=(
                             0
-                            if self._progress_dropped is None
-                            else min(MAX_COUNTER, self._progress_dropped())
+                            if self._progress_loss is None
+                            else min(MAX_COUNTER, self._progress_loss.dropped)
                         ),
                         restart_retries=self.restart_retries,
                         wait_seconds=(

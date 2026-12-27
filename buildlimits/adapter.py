@@ -30,9 +30,13 @@ from buildlimits.adapter_invocation import AdmissionAttempt, Invocation, Progres
 from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
 from buildlimits.adapter_invocation import refusal as _refusal
-from buildlimits.adapter_lifecycle import observe_progress
+from buildlimits.adapter_lifecycle import interruption_observer, observe_progress
 from buildlimits.adapter_metrics import AdapterMetrics
-from buildlimits.adapter_observation import AdmissionProgress, report_transition
+from buildlimits.adapter_observation import (
+    AdmissionProgress,
+    report_transition,
+    retry_pacing,
+)
 from buildlimits.adapter_replies import next_reply as _next_reply
 from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce as _reproduce
@@ -121,31 +125,34 @@ def run(
     Admission, transport and interruption errors propagate to the caller.
     """
     env = invocation.env
-    clock = retry.clock.now
     heartbeat = AdmissionProgress(
         crate_label(invocation.argv),
         heartbeat_seconds(env),
-        clock=clock,
+        clock=retry.clock.now,
         writer=invocation.writer,
     )
     unavailable = positive_seconds(
         env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
     )
     summary = AdapterMetrics(
-        clock,
+        retry.clock.now,
         heartbeat.schedule.phase_started,
         metrics,
-        progress_dropped=lambda: heartbeat.writer.dropped,
+        progress_loss=heartbeat.presenter.writer,
     )
 
     try:
         observe = functools.partial(report_transition, heartbeat)
-        with observe_progress(observe, summary.interrupted):
+        interrupted = interruption_observer(
+            summary.interrupted_by_signal, summary.interrupted_by_keyboard
+        )
+        with observe_progress(observe, interrupted):
             attempt = AdmissionAttempt(
                 heartbeat.schedule.clock() + unavailable, summary
             )
             request = functools.partial(_request_once, invocation, heartbeat, attempt)
-            exit_ = _retry_request(request, heartbeat, attempt, retry)
+            pacing = retry_pacing(heartbeat, retry.clock.sleep)
+            exit_ = _retry_request(request, pacing, attempt, retry)
             observe("finished")
     finally:
         summary.finish()
@@ -261,14 +268,14 @@ def _await_result(
             case Queued(position=position):
                 deadline = None
                 progress.recorded = True
-                heartbeat.ahead = position
+                heartbeat.schedule.ahead = position
                 report_transition(heartbeat, "queued")
             case Admitted(notice=notice):
                 deadline = None
                 progress.recorded = progress.admitted = True
                 attempt.admitted()
                 report_transition(heartbeat, "admitted", notice)
-                heartbeat.admitted()
+                heartbeat.schedule.admitted()
                 summary.admission(heartbeat.schedule.phase_started)
             case Finished(exit=exit_):
                 summary.outcome = "completed"
@@ -336,9 +343,8 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
         if in_admitted_scope(env):
             os.execvpe(argv[0], argv, env)  # ruff: ignore[start-process-with-no-shell] - already admitted; become the compiler.
         if exempt_queries and is_toolchain_query(argv, env, cwd):
-            heartbeat = AdmissionProgress(crate_label(argv), heartbeat_seconds(env))
             AdapterMetrics(
-                heartbeat.schedule.clock, heartbeat.schedule.phase_started
+                SYSTEM_RETRY_WAIT.clock.now, SYSTEM_RETRY_WAIT.clock.now()
             ).exempted()
             compiler = compiler_argv(tuple(argv))
             os.execvpe(compiler[0], compiler, env)  # ruff: ignore[start-process-with-no-shell] - query is proven not to compile; become rustc directly.

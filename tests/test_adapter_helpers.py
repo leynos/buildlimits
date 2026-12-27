@@ -14,13 +14,15 @@ def test_heartbeats_follow_the_phase() -> None:
     beat = Heartbeat("serde", 45.0, clock=lambda: now[0])
     assert beat.take_due_event() is None, "a heartbeat is silent before it is due"
     now[0] = 45.0
-    waiting = beat.take_due_event(ahead=2)
+    beat.ahead = 2
+    waiting = beat.take_due_event()
     assert waiting and (
         render(waiting)
         == "[build-limits] serde: waiting for a compile slot (2 ahead, 45s)"
     ), "a waiting heartbeat reports how many callers are ahead"
     assert beat.take_due_event() is None, "a heartbeat is silent until it is due again"
     beat.admitted()
+    assert beat.ahead is None, "admission ends the queue wait"
     now[0] = 90.0
     active = beat.take_due_event()
     assert active and (
@@ -33,7 +35,8 @@ def test_waiting_for_the_supervisor_says_so() -> None:
     now = [45.0]
     beat = Heartbeat("serde", 45.0, clock=lambda: now[0])
     beat.next_due = 0.0
-    event = beat.take_due_event(waiting_for="the build-limits supervisor", ahead=3)
+    beat.ahead = 3
+    event = beat.take_due_event(waiting_for="the build-limits supervisor")
     assert event, "a pulse is due"
     line = render(event)
     assert line is not None, "a due heartbeat always produces a line"
@@ -88,3 +91,15 @@ def test_a_callers_own_cache_layer_is_removed(
 ) -> None:
     """The supervisor, not the caller, decides whether a cache runs."""
     assert compiler_argv(argv) == expected, "the caller's own cache layer is stripped"
+
+
+@pytest.mark.parametrize("stage", ["busy", "restarting"])
+def test_refusal_forgets_the_old_queue_position(stage) -> None:
+    """A refusal ends the old queue membership without resetting elapsed time."""
+    now = 5.0
+    schedule = Heartbeat("demo", 1.0, clock=lambda: now)
+    schedule.ahead = 0
+    now = 9.0
+    refusal = schedule.observe(stage)
+    assert refusal.ahead is None and schedule.ahead is None, "no stale rank"
+    assert refusal.seconds == 4, "the invocation is still waiting"

@@ -1,8 +1,15 @@
-"""Generated timing, refusal and phase invariants for compiler progress."""
+"""Check timing, rendering, refusal and delivery invariants for compiler progress.
+
+Hypothesis exercises interval precedence, backoff partitions, lifecycle sequences,
+rendered label sanitization and the bounded queue for pending stderr notices.
+These properties describe the human-readable progress contract in ADR 023.
+"""
 
 import math
+import sys
+from threading import Event
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
@@ -11,8 +18,9 @@ from buildlimits.adapter_observation import (
     paced_sleep,
     report_transition,
 )
+from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.heartbeat_config import DEFAULT_HEARTBEAT_SECONDS, heartbeat_seconds
-from buildlimits.heartbeat_writer import Delivery, ProgressWriter
+from buildlimits.heartbeat_writer import MAX_PENDING_NOTICES, Delivery, ProgressWriter
 
 
 class RecordingWriter(ProgressWriter):
@@ -38,6 +46,68 @@ class RecordingWriter(ProgressWriter):
 
 
 _SETTING = st.text() | st.floats().map(str)
+
+
+@example(label="x" * 129)
+@given(label=st.text(max_size=256))
+def test_render_sanitizes_and_truncates_labels(label: str) -> None:
+    """Rendered labels are printable and contain only the first 128 characters."""
+    line = render(ProgressEvent("active", label, 0))
+    assert line is not None, "active progress always renders a line"
+    prefix = "[rustc-heartbeat] "
+    suffix = ": still compiling after 0s"
+    assert line.startswith(prefix) and line.endswith(suffix), "stage framing remains"
+    rendered_label = line[len(prefix) : -len(suffix)]
+    expected_label = "".join(
+        character if character.isprintable() else "?" for character in label[:128]
+    )
+    assert len(rendered_label) <= 128, "the rendered label is bounded"
+    assert all(character.isprintable() for character in rendered_label), (
+        "non-printable input is replaced"
+    )
+    assert rendered_label == expected_label, "only the bounded input prefix is used"
+
+
+@given(notices=st.lists(st.booleans(), max_size=30))
+@example(notices=[False, True, True, False, True, True])
+def test_pending_notices_stay_within_the_writer_bound(notices: list[bool]) -> None:
+    """Only the bounded set of notices waits behind a blocked stderr write."""
+    write_started = Event()
+    release_write = Event()
+    writes: list[bytes] = []
+
+    def blocked_write(_fd: int, payload: bytes) -> int:
+        """Hold the first write until the randomized offers are submitted."""
+        writes.append(payload)
+        if len(writes) == 1:
+            write_started.set()
+            assert release_write.wait(5), "the test releases the blocked writer"
+        return len(payload)
+
+    writer = ProgressWriter(sys.stderr, write=blocked_write)
+    accepted_notices: list[str] = []
+    try:
+        assert writer.report("blocking", notice=True) is Delivery.ACCEPTED, (
+            "the first write starts"
+        )
+        assert write_started.wait(5), "the first write is blocked"
+        for index, is_notice in enumerate(notices):
+            line = f"line-{index}"
+            can_queue_notice = is_notice and len(accepted_notices) < MAX_PENDING_NOTICES
+            expected = Delivery.ACCEPTED if can_queue_notice else Delivery.DROPPED
+            assert writer.report(line, notice=is_notice) is expected, (
+                "notice offers respect the bounded queue"
+            )
+            if can_queue_notice:
+                accepted_notices.append(line)
+    finally:
+        release_write.set()
+        assert writer.wait(5), "the worker drains after release"
+
+    delivered = [payload.decode("utf-8").removesuffix("\n") for payload in writes]
+    assert delivered == ["blocking", *accepted_notices], (
+        "only queued notices follow the blocked write"
+    )
 
 
 @given(primary=_SETTING, fallback=_SETTING)
@@ -96,7 +166,7 @@ class ProgressMachine(RuleBasedStateMachine):
     def queue(self, ahead: int) -> None:
         """Supply a fresh supervisor position."""
         self.rank = ahead
-        self.beat.ahead = ahead
+        self.beat.schedule.ahead = ahead
         report_transition(self.beat, "queued")
 
     @precondition(lambda self: not self.beat.schedule.running)
@@ -113,7 +183,7 @@ class ProgressMachine(RuleBasedStateMachine):
         """Only admission changes the phase epoch."""
         self.start = self.now
         self.rank = None
-        self.beat.admitted()
+        self.beat.schedule.admitted()
         assert self.beat.schedule.take_due_event() is None, "no immediate active pulse"
 
     @rule(seconds=st.integers(1, 100))
@@ -129,7 +199,7 @@ class ProgressMachine(RuleBasedStateMachine):
     @invariant()
     def progress_contract(self) -> None:
         """Each retry notice appears once and stale positions never survive."""
-        assert self.beat.ahead == self.rank, "rank belongs to one queue"
+        assert self.beat.schedule.ahead == self.rank, "rank belongs to one queue"
         output = "\n".join(self.sink.lines)
         for reason in self.reasons:
             assert output.count(reason) == 1, "one notice per reason"

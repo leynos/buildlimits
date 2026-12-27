@@ -1,4 +1,8 @@
-"""Check the adapter observer and ADR 023 stderr contract at the writer boundary."""
+"""Check the adapter observer and ADR 023 stderr contract at the writer boundary.
+
+Exercise the presenter with a controlled stream and verify pulse timing against
+scripted admission replies without launching a real compiler.
+"""
 
 import contextlib
 import threading
@@ -7,7 +11,7 @@ from unittest import mock
 
 import pytest
 
-from buildlimits.adapter_observation import AdmissionProgress, report_transition
+from buildlimits.adapter_observation import AdmissionProgress, ProgressPresenter
 from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.heartbeat import Heartbeat
 from buildlimits.heartbeat_config import heartbeat_seconds
@@ -146,10 +150,11 @@ def test_one_time_notice_waits_behind_a_briefly_busy_pulse(
         _release,
         calls,
     ):
-        beat = AdmissionProgress("crate", 1.0, clock=lambda: 0.0, writer=writer)
-        report_transition(beat, stage, detail)
+        presenter = ProgressPresenter(writer)
+        event = ProgressEvent(stage, "crate", 0, detail=detail)
+        presenter.present(event, notice=True)
         if stage in {"busy", "restarting"}:
-            report_transition(beat, stage, detail)
+            presenter.present(event, notice=True)
         assert calls == [b"pulse\n"], "notice waits behind the active pulse"
     assert len(calls) == 2 and expected in calls[1], "one notice is delivered"
 

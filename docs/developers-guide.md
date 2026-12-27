@@ -3037,13 +3037,19 @@ observer reports cancellation and transport failures while
 `adapter.run` finalizes the summary before reproducing the compiler outcome. A
 fatal signal requires immediate metric emission before signal reproduction.
 
-`Heartbeat.observe()` and `Heartbeat.take_due_event()` return facts without
-writing. The pure `adapter_progress.render` function formats each event.
-`adapter_observation.AdmissionProgress` owns the current queue position and the
-set of announced retry reasons. Its `report_transition` helper clears stale
-positions on refusal and offers each new notice to the invocation writer. The
-adapter entry point supplies `Invocation.writer` for progress and terminal
+`adapter_observation.AdmissionProgress` pairs one `Heartbeat` schedule with one
+`ProgressPresenter`. The schedule owns queue position and discards it on
+refusal or admission. Its `observe` and `take_due_event` methods return facts
+without writing. The presenter renders those facts with
+`adapter_progress.render` and remembers which retry notices the writer
+accepted. The adapter supplies `Invocation.writer` for progress and terminal
 errors. A caller that omits it gets silent progress.
+
+The retry loop uses its own `RetryWait` clock. Its `RetryPacing` callbacks
+split pauses at heartbeat deadlines and report refusals without giving the loop
+access to the presenter. Use `retry_pacing` to bind those callbacks at the
+adapter boundary. The metrics summary reads the writer's bounded loss count at
+finalization.
 
 `ProgressWriter.report` and `diagnostic` return `Delivery.ACCEPTED` when the
 worker or queue accepts a line. This does not guarantee delivery. A pending

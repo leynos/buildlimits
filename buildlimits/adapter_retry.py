@@ -8,7 +8,6 @@ at pulse deadlines without starting a new request.
 
 import contextlib
 import dataclasses
-import functools
 import typing as typ
 
 from buildlimits.adapter_connection import AdapterError
@@ -17,13 +16,11 @@ from buildlimits.adapter_invocation import (
     BusyError,
     RestartingError,
 )
-from buildlimits.adapter_observation import paced_sleep, report_transition
 from buildlimits.tracing import JournalTracer
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.adapter_observation import AdmissionProgress
     from buildlimits.protocol import Exit
     from buildlimits.timing import RetryWait
 
@@ -164,9 +161,17 @@ class _RetryState:
             self.attempt.summary.retry_busy()
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class RetryPacing:
+    """Pause between attempts and signal the reason without owning output."""
+
+    sleep_between_attempts: cabc.Callable[[float], None]
+    refused: cabc.Callable[[typ.Literal["busy", "restarting"]], None]
+
+
 def retry_request(
     request: cabc.Callable[[], Exit],
-    heartbeat: AdmissionProgress,
+    pacing: RetryPacing,
     attempt: AdmissionAttempt,
     retry: RetryWait,
 ) -> Exit:
@@ -176,8 +181,8 @@ def retry_request(
     ----------
     request : Callable[[], Exit]
         Recaptures descriptors and performs one admission exchange.
-    heartbeat : AdmissionProgress
-        Supplies the shared monotonic clock and caller-facing progress.
+    pacing : RetryPacing
+        Pauses within backoff and observes refusals.
     attempt : AdmissionAttempt
         Invocation deadline and its terminal observer.
     retry : RetryWait
@@ -197,8 +202,7 @@ def retry_request(
     KeyboardInterrupt
         If the caller interrupts admission or its retry wait.
     """
-    sleep_backoff = functools.partial(paced_sleep, heartbeat, retry.clock.sleep)
-    state = _RetryState(attempt, heartbeat.schedule.clock, sleep_backoff, retry)
+    state = _RetryState(attempt, retry.clock.now, pacing.sleep_between_attempts, retry)
     while True:
         busy_deadline_message = state.before_request()
         if busy_deadline_message is not None:
@@ -206,7 +210,7 @@ def retry_request(
         try:
             result = request()
         except RestartingError as error:
-            report_transition(heartbeat, "restarting")
+            pacing.refused("restarting")
             if not state.after_restart(error):
                 raise
             continue
@@ -214,7 +218,7 @@ def retry_request(
             attempt.finish_restart("cancelled", failure_category="cancelled")
             raise
         except BusyError as error:
-            report_transition(heartbeat, "busy")
+            pacing.refused("busy")
             state.after_busy(error)
             continue
         except Exception:

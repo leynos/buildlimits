@@ -11,7 +11,7 @@ from journal_fixtures import journal_fields, journal_receiver
 
 from buildlimits import adapter
 from buildlimits.adapter_invocation import AdmissionAttempt, QueuedRestartError
-from buildlimits.adapter_observation import AdmissionProgress
+from buildlimits.adapter_observation import AdmissionProgress, retry_pacing
 from buildlimits.adapter_retry import retry_request
 from buildlimits.journal_native import MAX_DATAGRAM_BYTES, JournalSink
 from buildlimits.protocol import Admitted, Exit, Finished, encode_reply
@@ -128,7 +128,9 @@ class _Rig:
             self.deadlines.append(attempt.deadline)
             return request()
 
-        return retry_request(observed, heartbeat, attempt, retry)
+        return retry_request(
+            observed, retry_pacing(heartbeat, retry.clock.sleep), attempt, retry
+        )
 
 
 def test_a_wait_in_the_queue_does_not_spend_the_restart_window() -> None:
@@ -186,7 +188,7 @@ def test_restart_span_ends_at_admitted_before_finished_reply(
         client, supervisor = socket.socketpair()
         with client, supervisor:
             has_restarted = False
-            original_admitted = heartbeat.admitted
+            original_admitted = heartbeat.schedule.admitted
 
             def request() -> Exit:
                 """Restart once, then hold the compiler result until admitted."""
@@ -207,10 +209,13 @@ def test_restart_span_ends_at_admitted_before_finished_reply(
                 supervisor.sendall(encode_reply(Finished(DONE)))
 
             monkeypatch.setattr(
-                heartbeat, "admitted", deliver_finished_after_observing_admission
+                heartbeat.schedule,
+                "admitted",
+                deliver_finished_after_observing_admission,
             )
             try:
-                assert retry_request(request, heartbeat, attempt, retry) == DONE, (
+                pacing = retry_pacing(heartbeat, timing.sleep)
+                assert retry_request(request, pacing, attempt, retry) == DONE, (
                     "the adapter receives the result only after admission"
                 )
                 receiver.settimeout(0.01)
@@ -218,6 +223,11 @@ def test_restart_span_ends_at_admitted_before_finished_reply(
                     receiver.recv(MAX_DATAGRAM_BYTES)
             finally:
                 sink.close()
+    _assert_admitted_span(records)
+
+
+def _assert_admitted_span(records: list[dict[str, str]]) -> None:
+    """Check that one bounded restart span ends at admission."""
     assert len(records) == 1, "the retry episode emits one completed span"
     record = records[0]
     assert record["BUILD_LIMITS_TRACE_OPERATION"] == "adapter_restart_retry", (

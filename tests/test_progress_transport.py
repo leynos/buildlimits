@@ -1,4 +1,8 @@
-"""Adapter process boundaries under stderr backpressure."""
+"""Exercise the ADR 023 adapter process boundary under stderr backpressure.
+
+The scripted transport and live supervisor check admission and lease lifetime
+while the optional companion wrapper checks external progress ownership.
+"""
 
 import contextlib
 import fcntl
