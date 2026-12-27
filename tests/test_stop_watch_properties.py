@@ -2,7 +2,7 @@
 
 import itertools
 
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from buildlimits.stop_watch import StopBounds, StopStage, StopWatch
@@ -67,6 +67,7 @@ def test_stop_stage_never_moves_back_as_elapsed_time_increases(
     drain_seconds=_DRAINS,
     elapsed_values=st.lists(_ELAPSED, min_size=1, max_size=60).map(sorted),
 )
+@example(drain_seconds=120.0, elapsed_values=[599.0, 600.0])
 def test_report_claims_wait_for_the_warning_and_respect_the_interval(
     drain_seconds: float, elapsed_values: list[float]
 ) -> None:
@@ -81,11 +82,25 @@ def test_report_claims_wait_for_the_warning_and_respect_the_interval(
         "no warning before the first bound"
     )
     assert all(
-        next_time - previous_time >= bounds.interval
-        for (previous_time, _previous_stage), (next_time, _next_stage) in (
+        next_time >= previous_time + bounds.interval
+        for (previous_time, previous_stage), (next_time, next_stage) in (
             itertools.pairwise(claimed)
         )
+        if previous_stage is next_stage
     ), "repeated reports respect the interval"
+
+
+def test_blocked_stage_transition_is_immediate_between_slow_reminders() -> None:
+    """A stage change reports at its bound, independently of the repeat interval."""
+    bounds = StopBounds.from_drain_timeout(120.0)
+    watch = StopWatch(bounds)
+    watch.begin(0.0)
+
+    assert watch.claim_due_stage(599.0) is StopStage.SLOW, "the slow report is due"
+    assert 599.0 + bounds.interval > 600.0, "the reminder deadline is still ahead"
+    assert watch.claim_due_stage(600.0) is StopStage.BLOCKED, (
+        "the blocked transition reports at its bound"
+    )
 
 
 @given(

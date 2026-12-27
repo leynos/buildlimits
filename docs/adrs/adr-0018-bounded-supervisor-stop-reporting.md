@@ -44,8 +44,9 @@ top-level `stop_stage` field with the values `none`, `draining`, `slow` and
 stop. The values are also the closed `stop_stage` token vocabulary of the
 metrics schema, with a `stop_seconds` duration beside it.
 
-The numbers that tie the stop to start-up and to the adapters live in
-`buildlimits.stop_bounds`, and `tests/test_stop_bounds_contract.py` pins them:
+`buildlimits.stop_bounds` defines the blocked-stage factor and the cap on
+report intervals. `tests/test_stop_bounds_contract.py` defines the start-up and
+adapter margins and checks these deployment contracts:
 
 - The successor's `TimeoutStartSec` is the drain timeout plus 60 seconds for
   bounded manager queries and local set-up.
