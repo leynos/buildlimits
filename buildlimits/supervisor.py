@@ -37,6 +37,7 @@ from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
 from buildlimits.pool import PoolFailure, Token, TokenPool
 from buildlimits.requesters import RequestObservation, Requests, listen
 from buildlimits.service_readiness import notify_ready
+from buildlimits.supervisor_requests import cancel_failed
 from buildlimits.systemd import UserManager
 from buildlimits.timing import Clock, as_clock
 
@@ -275,9 +276,7 @@ class Supervisor:
     def _failed_replies(self) -> None:
         """Cancel disconnected requesters before any queued child can launch."""
         while self.requests.failed_replies:
-            for request_id in tuple(self.requests.failed_replies):
-                self._cancel_pending(request_id)
-                self.requests.failed_replies.discard(request_id)
+            cancel_failed(self)
 
     def _connection_ready(self, request_id: int) -> None:
         """Cancel a request whose requester has gone away."""
