@@ -13,6 +13,7 @@ from string import Template
 
 from buildlimits.config import runtime_dir
 from buildlimits.setup_manager import SetupError, check_units, manager_limits
+from buildlimits.setup_scripts import installed_scripts
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -176,13 +177,7 @@ def _render(options: argparse.Namespace) -> dict[Path, str]:
         message = "Set XDG_CONFIG_HOME to an absolute path"
         raise SetupError(message)
     config = root / "buildlimits/supervisor.toml"
-    scripts = Path(sys.executable).parent
-    fields = _settings(options)
-    fields.update(
-        config=_argument(config),
-        supervisor=_argument(scripts / "build-limits-supervisor"),
-        archive=_argument(scripts / "build-limits-outcome-archive"),
-    )
+    fields = _asset_fields(options, config)
     files = {}
     for asset in sorted(_ASSETS.iterdir()):
         if not _include_asset(asset, options):
@@ -190,6 +185,21 @@ def _render(options: argparse.Namespace) -> dict[Path, str]:
         path = config if asset.suffix == ".toml" else root / "systemd/user" / asset.name
         files[path] = Template(asset.read_text(encoding="utf-8")).substitute(fields)
     return files
+
+
+def _asset_fields(options: argparse.Namespace, config: Path) -> dict[str, str]:
+    """Quote installer paths for systemd, including e.g. a user-site script.
+
+    Returns
+    -------
+    dict[str, str]
+        Substitutions shared by the selected templates.
+    """
+    scripts = installed_scripts(history=options.history)
+    fields = _settings(options)
+    fields["config"] = _argument(config)
+    fields.update({key: _argument(path) for key, path in scripts.items()})
+    return fields
 
 
 def _include_asset(asset: Path, options: argparse.Namespace) -> bool:
@@ -206,35 +216,6 @@ def _include_asset(asset: Path, options: argparse.Namespace) -> bool:
     return True
 
 
-def _check_scripts(options: argparse.Namespace) -> None:
-    """Check installed entry points, including the archive tool for history.
-
-    Raises
-    ------
-    SetupError
-        If a selected command is missing.
-    """
-    scripts = Path(sys.executable).parent
-    required = ["supervisor", "status", "rustc", "rustdoc"]
-    if options.history:
-        required.append("outcome-archive")
-    for name in required:
-        executable = scripts / f"build-limits-{name}"
-        if not _is_executable(executable):
-            message = f"Reinstall Buildlimits, missing executable {executable}"
-            raise SetupError(message)
-
-
-def _is_executable(path: Path) -> bool:
-    """Check a command file, for example requiring an executable supervisor.
-
-    Returns
-    -------
-    bool
-    """
-    return path.is_file() and os.access(path, os.X_OK)
-
-
 def _check_host(options: argparse.Namespace, files: dict[Path, str]) -> None:
     """Check prerequisites before writing, including e.g. Guildmaster access.
 
@@ -246,7 +227,6 @@ def _check_host(options: argparse.Namespace, files: dict[Path, str]) -> None:
     runtime = runtime_dir().parent
     hard, paths = manager_limits()
     check_units(paths, files, _ASSETS)
-    _check_scripts(options)
     problem = _host_problem(options, runtime, hard)
     if problem:
         raise SetupError(problem)

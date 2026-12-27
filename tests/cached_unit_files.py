@@ -85,7 +85,7 @@ def supervisor_unit_text(
         .replace("After=buildlimits-compilers.slice", "")
         .replace("buildlimits.slice", parent_slice)
         .replace("TimeoutStartSec=180", "TimeoutStartSec=30")
-        .replace(" --config $config", "")
+        .replace(" --require-config --config $config", "")
         .replace("[Install]", limits + "[Install]")
     ).substitute(cache_unit=sccache_unit, supervisor=exec_start)
 
