@@ -22,7 +22,7 @@ from buildlimits.protocol import CompileRequest, encode_request, send_frame
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.adapter import RequestContext
+    from buildlimits.adapter_execution import RequestContext
     from buildlimits.adapter_invocation import Invocation
 
 

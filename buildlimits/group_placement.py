@@ -12,7 +12,7 @@ from pathlib import Path
 
 from buildlimits import cgroups, launch, lease_custody
 from buildlimits.descriptors import close_all
-from buildlimits.lease_custody import CustodyRefusal
+from buildlimits.lease_custody_transport import CustodyRefusal
 from buildlimits.systemd import SystemdError
 
 if typ.TYPE_CHECKING:

@@ -21,12 +21,12 @@ from lease_custody_state_machine_helpers import (
 )
 from request_helpers import launch_pending
 
-from buildlimits import adapter, cgroups, launch, protocol
+from buildlimits import adapter, adapter_execution, cgroups, launch, protocol
 from buildlimits.adapter_invocation import Invocation
 from buildlimits.config import SupervisorConfig
 from buildlimits.descriptors import close_all
 from buildlimits.groups import Groups, Running
-from buildlimits.lease_custody import arm_custody
+from buildlimits.lease_custody_transport import arm_custody
 
 if typ.TYPE_CHECKING:
     from buildlimits.oom_rank import OomRanker
@@ -87,7 +87,7 @@ class LeaseCustodyLifecycle(RuleBasedStateMachine):
         self.patches = [
             mock.patch.object(adapter, "connect", return_value=self.adapter_socket),
             mock.patch.object(
-                adapter,
+                adapter_execution,
                 "observe_signals",
                 return_value=contextlib.nullcontext(),
             ),

@@ -15,7 +15,7 @@ from descriptor_helpers import isolated, open_fds
 from pool_helpers import FakePool, attach_pool
 from request_helpers import compile_request
 
-from buildlimits import cgroups, groups, launch, lease_custody
+from buildlimits import cgroups, groups, launch, lease_custody_transport
 from buildlimits.config import SupervisorConfig
 from buildlimits.protocol import Queued
 from buildlimits.supervisor import Supervisor
@@ -274,9 +274,11 @@ def _strict_release_failure(_report: int, path: Path) -> object:
     events: list[str] = []
     responder_errors: list[Exception] = []
     original_abandon = launch.HeldChild.abandon
-    original_arm = lease_custody.arm_custody
+    original_arm = lease_custody_transport.arm_custody
 
-    def arm(scope: Path, control_fd: int) -> lease_custody.CustodyRefusal | None:
+    def arm(
+        scope: Path, control_fd: int
+    ) -> lease_custody_transport.CustodyRefusal | None:
         """Accept only the real custodian's acknowledgement of this scope."""
         result = original_arm(scope, control_fd)
         assert result is None, "the custodian armed the placed scope"

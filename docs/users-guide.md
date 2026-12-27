@@ -2212,9 +2212,11 @@ queries add no samples to the admission wait or runtime distributions. Strict
 lease refusals use `busy_refused` or `restarting` outcomes. Their
 `adapter_finished` records carry a fixed `failure_category` for restart
 refusal, supervisor unavailability or an early lease-offer rejection; arbitrary
-error text, paths and descriptor numbers are never included. Request refusal
-reasons also distinguish the fixed `lease_custody_refused`,
-`lease_custody_timeout` and `lease_custody_unavailable` categories.
+error text, paths and descriptor numbers are never included. Inspect the
+placement span for `lease_custody_refused`, `lease_custody_timeout` or
+`lease_custody_unavailable`. The request metric reports the broader
+`launch_failed` or `restarting` reason when placement fails. A recorded exec
+error takes precedence and reports `exec_failed`.
 
 When outcome telemetry exists in the selected window, the report includes
 observed cache-result counts, attribution coverage, reading reasons and skipped

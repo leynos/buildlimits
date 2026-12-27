@@ -34,7 +34,7 @@ from buildlimits.group_placement import (
 )
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
-from buildlimits.lease_custody import arm_custody
+from buildlimits.lease_custody_transport import arm_custody
 from buildlimits.oom_rank import OomRanker, warning_ranker
 from buildlimits.request_collector import scope_unit
 from buildlimits.request_labels import NO_LABELS

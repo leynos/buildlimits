@@ -70,7 +70,8 @@ class ProducerCustodian:
     """Witness the arm exchange and hold a test fence until scope drain.
 
     The producer is external to Buildlimits. This double exercises the real
-    ``arm_custody`` socket and cgroup.events descriptor boundary; it does not
+    ``lease_custody_transport.arm_custody`` socket and cgroup.events descriptor
+    boundary; it does not
     claim to prove another repository's persistent-fence implementation.
     """
 

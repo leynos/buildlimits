@@ -15,7 +15,7 @@ from request_helpers import launch_pending
 
 from buildlimits import cgroups, group_placement, launch
 from buildlimits.groups import PlacementFailure
-from buildlimits.lease_custody import CustodyRefusal
+from buildlimits.lease_custody_transport import CustodyRefusal
 
 if typ.TYPE_CHECKING:
     from buildlimits.launch import HeldChild

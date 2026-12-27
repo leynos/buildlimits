@@ -140,9 +140,13 @@ checks that a detached token returns while the strict writer remains protected.
 The matched cleaner trials also checked nested outputs, queued protection,
 restart refusal and fresh invocation. After custodian and supervisor loss, the
 kernel locks were gone while the writer survived. The persistent fence
-prevented reclamation until verified manual recovery. The test selects its
-launcher through `BUILD_LIMITS_LEASE_LAUNCHER`; it does not enforce that
-revision pin itself. Repeat these trials whenever either pin changes.
+prevented reclamation until verified manual recovery.
+
+The current systemd fixture selects its launcher through
+`BUILD_LIMITS_LEASE_LAUNCHER` and verifies a clean, editable rust-cleanup
+checkout at revision
+[`5591bd3a`](https://github.com/leynos/rust-cleanup/tree/5591bd3aec3970001877e83fd81cdf458f140aae).
+Repeat the trials whenever either pin changes.
 
 Rust-cleanup reports unresolved post-arm custody as `lease-custody-pending` and
 keeps its persistent fence. Buildlimits placement spans report refusal, timeout
@@ -152,14 +156,14 @@ independent verification that the original scope reports `populated 0` or has
 been removed. Token return and supervisor restart are not drain evidence.
 
 The admission model does not cover custody or fence durability.
-`tests/test_lease_custody_state_machine.py` generates RFC lifecycle event
-orderings and checks the cleanup interlock after every transition. It is a
-contract model, not proof of the producer custodian or persistent-fence
-implementation. The request cycle in `tests/test_request_cycles.py` checks
-custody refusal and barrier-release failure while the error journal is
-unavailable; each failed launch returns its token, releases descriptors and
-leaves later admission possible. Generated descriptor-role checks in
-`tests/test_lease_custody.py` cover distinct and aliased lock lists; the offer
-grammar tests separately cover order, the sixteen-lock limit and canonical
-decimal spelling. Review these model, boundary and real-systemd results
-together before release.
+`tests/test_lease_custody_state_machine.py` drives the adapter, placement,
+custody handshake, release barrier and drain through generated event sequences.
+It checks the cleanup interlock against a producer test double. The paired
+cleaner trials exercise the real custodian and persistent fence. The request
+cycle in `tests/test_request_cycles.py` checks custody refusal and
+barrier-release failure while the error journal is unavailable; each failed
+launch returns its token, releases descriptors and leaves later admission
+possible. Generated descriptor-role checks in `tests/test_lease_custody.py`
+cover distinct and aliased lock lists; the offer grammar tests separately cover
+order, the sixteen-lock limit and canonical decimal spelling. Review these
+model, boundary and real-systemd results together before release.

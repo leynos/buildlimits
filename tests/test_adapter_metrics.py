@@ -7,7 +7,7 @@ import typing as typ
 import pytest
 from descriptor_helpers import open_fds
 
-from buildlimits import adapter, adapter_metrics, adapter_replies
+from buildlimits import adapter, adapter_execution, adapter_metrics
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.journal_native import JournalSink
 from buildlimits.metrics import Metrics
@@ -19,6 +19,8 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from conftest import RecordingSink
+
+    from buildlimits.heartbeat import Heartbeat
 
 
 @pytest.mark.parametrize("failure", ["none", "clock", "sink"])
@@ -140,7 +142,7 @@ def test_adapter_failure_summaries(
                 """Interrupt the reply wait as the interpreter would."""
                 raise KeyboardInterrupt
 
-            monkeypatch.setattr(adapter_replies, "next_reply", interrupt)
+            monkeypatch.setattr(adapter, "_await_result", interrupt)
     server.shutdown(socket.SHUT_WR)
     try:
         error = KeyboardInterrupt if ending == "interrupted" else adapter.AdapterError
@@ -253,23 +255,30 @@ def test_heartbeat_output_is_unchanged(
     client, server = _connected_adapter(monkeypatch)
     monkeypatch.setenv("BUILD_LIMITS_HEARTBEAT_SECS", "1")
     now = [0.0]
-    replies = iter((Admitted("g", False), Finished(Exit(code=0))))
 
-    def next_reply(
-        _conn: object, heartbeat: adapter.Heartbeat, **_kwargs: object
-    ) -> object:
-        """Emit the scheduled heartbeat before each scripted reply.
+    def await_result(
+        _conn: object,
+        heartbeat: Heartbeat,
+        attempt: adapter_execution.AdmissionAttempt,
+        **_kwargs: object,
+    ) -> Exit:
+        """Simulate one admission boundary and a later compiler heartbeat.
 
         Returns
         -------
-        object
-            An admission followed by completion.
+        Exit
+            A completed compiler result.
         """
         now[0] += 2.0
         adapter._stderr(heartbeat.tick())
-        return next(replies)
+        attempt.admitted()
+        heartbeat.admitted()
+        attempt.summary.admission(heartbeat.phase_started)
+        now[0] += 2.0
+        adapter._stderr(heartbeat.tick())
+        return Exit(code=0)
 
-    monkeypatch.setattr(adapter_replies, "next_reply", next_reply)
+    monkeypatch.setattr(adapter, "_await_result", await_result)
     try:
         assert (
             adapter.run(
@@ -314,7 +323,7 @@ def test_malformed_timeout_falls_back_to_the_default(
         deadlines.append(deadline)
         raise _DeadlineSeenError
 
-    monkeypatch.setattr(adapter, "AdmissionAttempt", capture)
+    monkeypatch.setattr(adapter_execution, "AdmissionAttempt", capture)
     with pytest.raises(_DeadlineSeenError):
         adapter.run(
             adapter.Invocation(["rustc"], cacheable=True),

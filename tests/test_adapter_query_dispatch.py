@@ -7,6 +7,7 @@ import pytest
 from rustc_query_support import cargo_probe
 
 from buildlimits import adapter, adapter_invocation, adapter_metrics
+from buildlimits.metrics import Metrics
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -80,11 +81,12 @@ def test_query_dispatch_strips_the_caller_cache_and_preserves_driver_and_environ
     _forbid_admission(monkeypatch, "exempt query must bypass admission")
     execvpe = mock.Mock(side_effect=_ExecedError)
     monkeypatch.setattr(adapter.os, "execvpe", execvpe)
+    metrics = Metrics(journal, source="adapter")
     with pytest.raises(_ExecedError):
         adapter._main(
             [layer, "clippy-driver", "rustc", "-vV"],
             cacheable=True,
-            exempt_queries=True,
+            options=adapter.MainOptions(exempt_queries=True, metrics=metrics),
         )
 
     command, argv, env = execvpe.call_args.args
@@ -93,12 +95,40 @@ def test_query_dispatch_strips_the_caller_cache_and_preserves_driver_and_environ
         ("clippy-driver", "rustc", "-vV"),
     ), "the caller cache client is removed while the verified driver remains"
     assert env is effective_env, "the effective environment is shared with exec"
-    assert events == ["metric", "close"], "summary is recorded before failed exec"
+    assert events == ["metric"], "the caller's port records before failed exec"
     assert execvpe.call_count == 1, "the verified compiler receives the query"
     assert len(journal.records) == 1, "one exemption record is emitted"
     assert journal.records[0]["BUILD_LIMITS_OUTCOME"] == "exempt", (
         "the summary records the exemption"
     )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (True, True, True, adapter.MainDecision.ADMITTED),
+        (False, True, True, adapter.MainDecision.EXEMPT_QUERY),
+        (False, False, True, adapter.MainDecision.REQUEST_ADMISSION),
+        (False, True, False, adapter.MainDecision.REQUEST_ADMISSION),
+    ],
+    ids=["admitted-precedes-query", "exempt", "disabled", "unsafe-query"],
+)
+def test_main_decision_returns_the_selected_adapter_path(
+    monkeypatch: pytest.MonkeyPatch,
+    case: tuple[bool, bool, bool, adapter.MainDecision],
+) -> None:
+    """The dispatcher returns one explicit result for each policy outcome."""
+    admitted, exempt_queries, is_query, expected = case
+    monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: admitted)
+    monkeypatch.setattr(
+        adapter, "is_toolchain_query", lambda _argv, _env, _cwd: is_query
+    )
+
+    decision = adapter._main_decision(
+        ["rustc", "-vV"], {}, "/workspace", exempt_queries=exempt_queries
+    )
+
+    assert decision is expected, "the caller gets a typed dispatch decision"
 
 
 def test_admitted_scope_keeps_precedence_over_query_exemption(
@@ -120,7 +150,11 @@ def test_admitted_scope_keeps_precedence_over_query_exemption(
     execvpe = mock.Mock(side_effect=_ExecedError)
     monkeypatch.setattr(adapter.os, "execvpe", execvpe)
     with pytest.raises(_ExecedError):
-        adapter._main(argv, cacheable=True, exempt_queries=True)
+        adapter._main(
+            argv,
+            cacheable=True,
+            options=adapter.MainOptions(exempt_queries=True),
+        )
     command, args, _env = execvpe.call_args.args
     assert (command, tuple(args)) == ("rustc", tuple(argv)), (
         "the admitted path preserves the original arguments"
@@ -143,7 +177,8 @@ def test_unexempt_invocations_use_normal_admission(
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: False)
     runner = mock.Mock(return_value=17)
     monkeypatch.setattr(adapter, "run", runner)
-    assert adapter._main(argv, cacheable=True, exempt_queries=exempt_queries) == 17, (
+    options = adapter.MainOptions(exempt_queries=exempt_queries)
+    assert adapter._main(argv, cacheable=True, options=options) == 17, (
         "normal admission result passes through"
     )
     runner.assert_called_once()
@@ -166,7 +201,11 @@ def test_exempt_exec_failure_keeps_diagnostic_and_emits_once(
     execvpe = mock.Mock(side_effect=FileNotFoundError(2, "No such file or directory"))
     monkeypatch.setattr(adapter.os, "execvpe", execvpe)
     assert (
-        adapter._main(["rustc", "-vV"], cacheable=True, exempt_queries=True)
+        adapter._main(
+            ["rustc", "-vV"],
+            cacheable=True,
+            options=adapter.MainOptions(exempt_queries=True),
+        )
         == adapter.FAILURE_STATUS
     ), "the existing exec failure status is retained"
     assert capsys.readouterr().err.startswith("build-limits: "), (
@@ -198,7 +237,9 @@ def test_target_probe_with_estate_flags_is_recorded_as_exempt(
 
     with pytest.raises(_ExecedError):
         adapter._main(
-            ["sccache", "/t/rustc", *arguments], cacheable=True, exempt_queries=True
+            ["sccache", "/t/rustc", *arguments],
+            cacheable=True,
+            options=adapter.MainOptions(exempt_queries=True),
         )
 
     assert execvpe.call_args.args[1] == ("/t/rustc", *arguments), (

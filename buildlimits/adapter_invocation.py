@@ -21,6 +21,7 @@ from buildlimits.protocol import Refused
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits.metrics import MetricsPort
     from buildlimits.tracing import JournalTracer, _OtelSpan
 
 
@@ -216,7 +217,12 @@ def should_use_cache(*, cacheable: bool, has_lease: bool) -> bool:
     return cacheable and not has_lease
 
 
-def record_exempt_query(argv: list[str], env: dict[str, str]) -> None:
+def record_exempt_query(
+    argv: list[str],
+    env: dict[str, str],
+    *,
+    metrics: MetricsPort | None = None,
+) -> None:
     """Record one toolchain query after its caller has classified it as safe.
 
     Parameters
@@ -225,13 +231,15 @@ def record_exempt_query(argv: list[str], env: dict[str, str]) -> None:
         The compiler argv used to label the exemption.
     env : dict[str, str]
         The effective toolchain environment for heartbeat settings.
+    metrics : MetricsPort | None
+        Optional output for the adapter's bounded terminal record.
 
     Examples
     --------
     An allow-listed query contributes one exempt outcome record.
     """
     heartbeat = Heartbeat(crate_label(argv), heartbeat_seconds(env))
-    AdapterMetrics(heartbeat.clock, heartbeat.phase_started).exempted()
+    AdapterMetrics(heartbeat.clock, heartbeat.phase_started, metrics).exempted()
 
 
 def exec_exempt_query(argv: list[str], env: dict[str, str]) -> typ.NoReturn:

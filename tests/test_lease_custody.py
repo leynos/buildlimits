@@ -1,7 +1,6 @@
 """Probe RFC 0004's hold-only handoff independently of any admission token."""
 
 import contextlib
-import errno
 import fcntl
 import os
 import socket
@@ -14,17 +13,12 @@ from descriptor_helpers import open_fds
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from buildlimits import lease_custody
 from buildlimits.adapter_connection import AdapterError
 from buildlimits.adapter_invocation import dispatch_admitted
 from buildlimits.descriptors import close_all
-from buildlimits.lease_custody import (
-    CONTROL,
-    LEASES,
-    CustodyRefusal,
-    arm_custody,
-    mark_handoff_close_on_exec,
-    read_handoff,
-)
+from buildlimits.lease_custody import CONTROL, LEASES
+from buildlimits.lease_custody_transport import CustodyRefusal, arm_custody
 from buildlimits.lease_fds import LEASE_FDS_VARIABLE
 from buildlimits.lease_offer import inspect_descriptor_roles
 from buildlimits.protocol import encode_frame, recv_frame, send_frame
@@ -74,29 +68,29 @@ def _transfer(source: int) -> cabc.Generator[int]:
 
 
 @pytest.mark.parametrize(
-    "has_custodian", [False, True], ids=["supervisor-only", "custody"]
+    "has_independent_copy", [False, True], ids=["supervisor-only", "independent-copy"]
 )
-def test_last_holder_controls_cleanup_after_supervisor_loss(
-    tmp_path: Path, *, has_custodian: bool
+def test_kernel_flock_probe_last_holder_controls_cleanup_after_supervisor_loss(
+    tmp_path: Path, *, has_independent_copy: bool
 ) -> None:
-    """Compare a supervisor-only handoff with an independent surviving copy.
+    """Probe kernel flock release with and without an independent descriptor copy.
 
-    Closing all copies in one role models its death. An independently opened
-    descriptor probes whether a cleaner could reclaim the tree at that point.
+    This test exercises Linux open-file-description behaviour only. Product
+    ``arm_custody`` tests cover the transport's scope-descriptor handoff.
     """
     path = tmp_path / "lease"
     path.touch()
     exclusive = fcntl.LOCK_EX | fcntl.LOCK_NB
-    with path.open("rb") as cleaner, contextlib.ExitStack() as custody:
+    with path.open("rb") as cleaner, contextlib.ExitStack() as retained_copy:
         with contextlib.ExitStack() as supervisor:
             with path.open("rb") as launcher:
                 fcntl.flock(launcher, fcntl.LOCK_SH)
                 queued = supervisor.enter_context(_transfer(launcher.fileno()))
             with pytest.raises(BlockingIOError):
                 fcntl.flock(cleaner, exclusive)
-            if has_custodian:
-                custody.enter_context(_transfer(queued))
-        if has_custodian:
+            if has_independent_copy:
+                retained_copy.enter_context(_transfer(queued))
+        if has_independent_copy:
             with pytest.raises(BlockingIOError):
                 fcntl.flock(cleaner, exclusive)
         else:
@@ -115,7 +109,7 @@ def test_offer_parse_is_read_only_until_inheritance_is_marked(
         for fd in (adapter.fileno(), producer.fileno(), lease.fileno()):
             os.set_inheritable(fd, True)
         env = {CONTROL: f"v1:{adapter.fileno()}", LEASES: f"v1:{lease.fileno()}"}
-        handoff = read_handoff(env)
+        handoff = lease_custody.read_handoff(env)
         assert handoff is not None, "one typed hold-only handoff is returned"
         assert handoff.control == adapter.fileno(), "the control role is explicit"
         assert handoff.locks == (lease.fileno(),), "lock roles stay separate"
@@ -126,7 +120,7 @@ def test_offer_parse_is_read_only_until_inheritance_is_marked(
         assert adapter.get_inheritable(), "parsing does not change control flags"
         assert os.get_inheritable(lease.fileno()), "parsing does not change lock flags"
 
-        mark_handoff_close_on_exec(handoff)
+        lease_custody.mark_handoff_close_on_exec(handoff)
 
         assert not adapter.get_inheritable(), "control channel is private"
         assert not os.get_inheritable(lease.fileno()), "no lock leaks"
@@ -179,7 +173,7 @@ def test_offer_rejects_mixed_legacy_variables_without_changing_flags(
         }
 
         with pytest.raises(ValueError, match=r"^$"):
-            read_handoff(env)
+            lease_custody.read_handoff(env)
 
         assert control.get_inheritable(), "the control right was not changed"
         assert os.get_inheritable(lease.fileno()), "the lock right was not changed"
@@ -196,7 +190,7 @@ def test_offer_requires_both_roles(missing: str, tmp_path: Path) -> None:
         del env[missing]
 
         with pytest.raises(ValueError, match=r"^$"):
-            read_handoff(env)
+            lease_custody.read_handoff(env)
 
 
 @pytest.mark.parametrize(
@@ -235,7 +229,7 @@ def test_bad_offer_changes_no_flags(offer: str) -> None:
         adapter.set_inheritable(True)
         env = {CONTROL: f"v1:{adapter.fileno()}", LEASES: offer}
         with pytest.raises((ValueError, OSError)):
-            read_handoff(env)
+            lease_custody.read_handoff(env)
         assert adapter.get_inheritable(), "validation precedes changes"
 
 
@@ -274,61 +268,6 @@ def test_descriptor_role_inspection_preserves_flags_and_descriptors(
         assert control.get_inheritable(), "control inheritance is unchanged"
 
 
-def _duplicate_for_offer(
-    stack: contextlib.ExitStack,
-    lock_fds: list[int],
-    indices: list[int],
-) -> tuple[int, ...]:
-    """Duplicate selected locks and register each right with its owner.
-
-    Examples
-    --------
-    A stack closes every returned descriptor when its scope exits, including
-    descriptors allocated before a later duplication failure.
-    """
-    offered = []
-    for index in indices:
-        fd = os.dup(lock_fds[index])
-        stack.callback(os.close, fd)
-        offered.append(fd)
-    return tuple(offered)
-
-
-def test_partial_offer_duplication_closes_rights_after_emfile(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Earlier duplicates close when a later allocation exhausts descriptors."""
-    with contextlib.ExitStack() as owner:
-        lock_fds = [
-            owner.enter_context(tempfile.TemporaryFile()).fileno() for _ in range(2)
-        ]
-        real_dup = os.dup
-        duplicated: list[int] = []
-        calls = 0
-
-        def fail_after_one(fd: int) -> int:
-            """Allocate once, then model the kernel's descriptor limit."""
-            nonlocal calls
-            calls += 1
-            if calls == 2:
-                raise OSError(errno.EMFILE, "simulated descriptor exhaustion")
-            duplicate = real_dup(fd)
-            duplicated.append(duplicate)
-            return duplicate
-
-        monkeypatch.setattr(os, "dup", fail_after_one)
-        with pytest.raises(OSError, match="simulated descriptor exhaustion") as raised:
-            with contextlib.ExitStack() as offered_owner:
-                _duplicate_for_offer(offered_owner, lock_fds, [0, 1])
-
-        assert raised.value.errno == errno.EMFILE, "the second allocation is refused"
-        assert calls == 2, "the test reaches a partial allocation failure"
-        leaked = set(duplicated).intersection(open_fds())
-        for fd in leaked:
-            os.close(fd)
-        assert not leaked, "the first descriptor is closed by its owning stack"
-
-
 @given(
     indices=st.lists(st.integers(min_value=0, max_value=15), min_size=1, max_size=16)
 )
@@ -348,7 +287,7 @@ def test_descriptor_role_inspection_accepts_distinct_files_and_rejects_aliases(
             control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
             stack.enter_context(control)
             stack.enter_context(producer)
-            offered = _duplicate_for_offer(stack, lock_fds, indices)
+            offered = tuple(lock_fds[index] for index in indices)
 
             if len(set(indices)) == len(indices):
                 inspect_descriptor_roles(offered, control.fileno())

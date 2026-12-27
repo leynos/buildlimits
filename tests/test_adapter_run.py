@@ -13,7 +13,7 @@ from unittest import mock
 import pytest
 from adapter_doubles import assert_strict_request
 
-from buildlimits import adapter, adapter_metrics
+from buildlimits import adapter, adapter_execution, adapter_metrics
 from buildlimits.adapter import AdapterError
 from buildlimits.attributes import AttributeCaptureError
 from buildlimits.framing import ProtocolError, encode_frame
@@ -118,7 +118,7 @@ def test_strict_run_sends_the_control_right_after_compiler_targets(
         )
 
         monkeypatch.setattr(
-            adapter,
+            adapter_execution,
             "_retry_request",
             mock.Mock(side_effect=AssertionError("strict requests do not retry")),
         )
@@ -318,12 +318,15 @@ def test_entry_points_hand_their_compiler_to_main(
         argv: list[str],
         *,
         cacheable: bool,
-        exempt_queries: bool = False,
-        control: int | None = None,
+        options: adapter.MainOptions,
     ) -> int:
         """Record the arguments _main received."""
-        assert control is None, "ordinary invocations have no lease channel"
-        captured.update(argv=argv, cacheable=cacheable, exempt_queries=exempt_queries)
+        assert options.control is None, "ordinary invocations have no lease channel"
+        captured.update(
+            argv=argv,
+            cacheable=cacheable,
+            exempt_queries=options.exempt_queries,
+        )
         return 7
 
     monkeypatch.setattr(adapter, "_main", fake_main)

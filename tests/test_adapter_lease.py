@@ -1,15 +1,16 @@
 """Exercise strict lease offers at the adapter and supervisor socket seam."""
 
 import contextlib
+import errno
 import os
 import pathlib
 import socket
 import typing as typ
 
+import adapter_doubles
 import pytest
-from adapter_doubles import assert_strict_request
 
-from buildlimits import adapter, adapter_metrics, protocol
+from buildlimits import adapter, adapter_execution, adapter_metrics, protocol
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.lease_custody import CONTROL, LEASES
 from buildlimits.metrics import Metrics
@@ -48,8 +49,56 @@ def _record_adapter_metrics(
             Metrics(metric_sink, source="adapter"),
         )
 
-    monkeypatch.setattr(adapter, "AdapterMetrics", recording_summary)
+    monkeypatch.setattr(adapter_execution, "AdapterMetrics", recording_summary)
     monkeypatch.setattr(adapter_metrics, "AdapterMetrics", recording_summary)
+
+
+def _inject_send_pressure(
+    monkeypatch: pytest.MonkeyPatch, send_attempts: list[int]
+) -> None:
+    """Reject the real descriptor-send boundary with Linux's pressure errno."""
+
+    def refuse_send(
+        _sock: socket.socket,
+        _buffers: cabc.Sequence[bytes],
+        _fds: list[int],
+    ) -> int:
+        """Inject pressure before any request bytes are transferred."""
+        send_attempts.append(1)
+        raise OSError(errno.ETOOMANYREFS, "injected in-flight pressure")
+
+    monkeypatch.setattr(socket, "send_fds", refuse_send)
+    monkeypatch.setattr(
+        adapter.descriptors, "inheritable_descriptors", lambda **_kwargs: []
+    )
+
+
+def _script_strict_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+    supervisor_end: socket.socket,
+    send_attempts: list[int],
+) -> None:
+    """Prepare one supervisor or descriptor-pressure refusal at its seam."""
+    match failure:
+        case "busy-reply":
+            supervisor_end.sendall(
+                protocol.encode_reply(
+                    protocol.Refused(reason="busy", message="descriptor pressure")
+                )
+            )
+        case "restart-reply":
+            supervisor_end.sendall(
+                protocol.encode_reply(
+                    protocol.Refused(reason="restarting", message="supervisor restart")
+                )
+            )
+        case "supervisor-lost":
+            supervisor_end.close()
+        case "send-pressure":
+            _inject_send_pressure(monkeypatch, send_attempts)
+        case _:
+            raise AssertionError(f"unknown strict failure: {failure}")
 
 
 @pytest.fixture
@@ -109,7 +158,9 @@ def test_entry_sends_a_strict_request_with_only_the_control_role(
 
         frame = protocol.recv_frame(supervisor_end)
         assert frame is not None, "the request reaches the supervisor seam"
-        assert_strict_request(frame, (target,), control, hold_only_fds=(lock,))
+        adapter_doubles.assert_strict_request(
+            frame, (target,), control, hold_only_fds=(lock,)
+        )
 
         assert CONTROL not in source_environment and LEASES not in source_environment, (
             "nested adapters cannot reuse the consumed descriptor numbers"
@@ -222,10 +273,19 @@ def test_nested_strict_offer_records_a_fixed_refusal_category(
         "toolchain_environment",
         lambda _argv, env, _cwd: dict(env),
     )
+    clock_calls = 0
+
+    def clock() -> float:
+        """Provide deterministic timestamps for the nested refusal summary."""
+        nonlocal clock_calls
+        clock_calls += 1
+        return float(clock_calls)
 
     try:
         status = adapter._main(
-            ["rustc", "x.rs"], cacheable=True, control=control.fileno()
+            ["rustc", "x.rs"],
+            cacheable=True,
+            options=adapter.MainOptions(control=control.fileno(), clock=clock),
         )
 
         assert status == adapter.FAILURE_STATUS, "a nested strict handoff is refused"
@@ -233,6 +293,10 @@ def test_nested_strict_offer_records_a_fixed_refusal_category(
         assert record["BUILD_LIMITS_OUTCOME"] == "refused", "refusal is terminal"
         assert record["BUILD_LIMITS_FAILURE_CATEGORY"] == "nested_lease_refused", (
             "the nested offer has one fixed category"
+        )
+        assert clock_calls == 2, "nested refusal timing uses the injected clock"
+        assert record["BUILD_LIMITS_WAIT_SECONDS"] == "1.000", (
+            "injected clock timestamps the short refusal summary"
         )
         assert "nested lease handoff refused" not in str(record), (
             "raw diagnostics are excluded"
@@ -278,6 +342,7 @@ def test_strict_refusal_records_one_bounded_terminal_outcome(
     adapter_end, supervisor_end = socket.socketpair()
     control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
     connections = 0
+    send_attempts: list[int] = []
 
     def connect(*_args: object, **_kwargs: object) -> socket.socket:
         """Return the controlled supervisor channel."""
@@ -288,34 +353,11 @@ def test_strict_refusal_records_one_bounded_terminal_outcome(
     monkeypatch.setattr(adapter, "connect", connect)
 
     monkeypatch.setattr(
-        adapter,
+        adapter_execution,
         "_retry_request",
         _raising_mock(AssertionError("strict refusals do not retry")),
     )
-    match failure:
-        case "busy-reply":
-            supervisor_end.sendall(
-                protocol.encode_reply(
-                    protocol.Refused(reason="busy", message="descriptor pressure")
-                )
-            )
-        case "restart-reply":
-            supervisor_end.sendall(
-                protocol.encode_reply(
-                    protocol.Refused(reason="restarting", message="supervisor restart")
-                )
-            )
-        case "supervisor-lost":
-            supervisor_end.close()
-        case "send-pressure":
-
-            def refuse_send(*_args: object, **_kwargs: object) -> None:
-                """Represent descriptor-send pressure before request recording."""
-                raise adapter.BusyError("descriptor pressure")
-
-            monkeypatch.setattr(adapter, "send_compile_request", refuse_send)
-        case _:
-            raise AssertionError(f"unknown strict failure: {failure}")
+    _script_strict_refusal(monkeypatch, failure, supervisor_end, send_attempts)
 
     try:
         with pytest.raises(expected_error):
@@ -330,6 +372,10 @@ def test_strict_refusal_records_one_bounded_terminal_outcome(
             "the adapter distinguishes busy and restart endings"
         )
         assert connections == 1, "a strict failure makes exactly one connection"
+        if failure == "send-pressure":
+            assert len(send_attempts) == 1, (
+                "strict descriptor pressure makes one send attempt"
+            )
         assert record.get("BUILD_LIMITS_FAILURE_CATEGORY") == expected_category, (
             "strict refusals carry only their expected fixed category"
         )

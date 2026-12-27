@@ -8,7 +8,7 @@ only the supervisor creates scopes and kills survivors before restart admission.
 """
 
 import dataclasses as dc
-import functools
+import enum
 import os
 import signal as signal
 import sys
@@ -23,33 +23,29 @@ from buildlimits.adapter_connection import Dialler as Dialler
 from buildlimits.adapter_connection import connect as connect
 from buildlimits.adapter_connection import send_compile_request
 from buildlimits.adapter_connection import unix_socket as unix_socket
+from buildlimits.adapter_execution import (
+    DEFAULT_UNAVAILABLE_SECONDS as DEFAULT_UNAVAILABLE_SECONDS,
+)
+from buildlimits.adapter_execution import RequestContext as RequestContext
+from buildlimits.adapter_execution import run as _run_with_retry_policy
+from buildlimits.adapter_execution import run_strict_once as _run_strict_once_policy
+from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import (
-    AdmissionAttempt,
     Invocation,
     dispatch_admitted,
     exec_exempt_query,
     record_exempt_query,
     should_use_cache,
 )
-from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
 from buildlimits.adapter_metrics import (
-    AdapterMetrics,
     note_nested_lease_refusal,
     record_rejection,
 )
 from buildlimits.adapter_replies import await_result as _await_result
-from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce as _reproduce
-from buildlimits.adapter_signals import observe_signals
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.compiler_resolution import prepare_request_environment
-from buildlimits.heartbeat import (
-    Heartbeat,
-    crate_label,
-    heartbeat_seconds,
-    positive_seconds,
-)
 from buildlimits.heartbeat import write_line as _stderr
 from buildlimits.lease_custody import (
     CONTROL,
@@ -63,7 +59,7 @@ from buildlimits.protocol import (
 )
 from buildlimits.rustc_query import is_toolchain_query
 from buildlimits.rustdoc import RustdocError, resolve_rustdoc
-from buildlimits.timing import SYSTEM_RETRY_WAIT, RetryWait
+from buildlimits.timing import SYSTEM_CLOCK, SYSTEM_RETRY_WAIT, RetryWait
 from buildlimits.toolchain_env import toolchain_environment
 
 if typ.TYPE_CHECKING:
@@ -72,29 +68,27 @@ if typ.TYPE_CHECKING:
     from buildlimits.metrics import MetricsPort
     from buildlimits.protocol import Exit
 
-DEFAULT_UNAVAILABLE_SECONDS = 300.0
 DEFAULT_COMPILERS_SLICE = "buildlimits-compilers.slice"
 USAGE_STATUS = 2
 FAILURE_STATUS = 1
 
 
+class MainDecision(enum.Enum):
+    """Select the adapter path before applying its effects."""
+
+    ADMITTED = "admitted"
+    EXEMPT_QUERY = "exempt_query"
+    REQUEST_ADMISSION = "request_admission"
+
+
 @dc.dataclass(frozen=True, slots=True)
-class RequestContext:
-    """Values carried by one physical supervisor request attempt.
+class MainOptions:
+    """Optional dispatch and observability inputs for ``_main``."""
 
-    Attributes
-    ----------
-    heartbeat : Heartbeat
-        Label and clock shared by the wire exchange and progress records.
-    attempt : AdmissionAttempt
-        Deadline and terminal summary for this request.
-    custody_control : int | None
-        Separate strict custody right, outside the immutable invocation data.
-    """
-
-    heartbeat: Heartbeat
-    attempt: AdmissionAttempt
-    custody_control: int | None
+    exempt_queries: bool = False
+    control: int | None = None
+    metrics: MetricsPort | None = None
+    clock: cabc.Callable[[], float] = SYSTEM_CLOCK.now
 
 
 def in_admitted_scope(env: cabc.Mapping[str, str]) -> bool:
@@ -133,7 +127,12 @@ def run(
     KeyboardInterrupt
         If the interpreter interrupts the invocation.
     """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from admission helpers.
-    return _run(invocation, None, retry=retry, metrics=metrics)
+    return _run_with_retry_policy(
+        invocation,
+        retry=retry,
+        metrics=metrics,
+        request_once=_request_once,
+    )
 
 
 def run_strict_once(
@@ -167,86 +166,12 @@ def run_strict_once(
     KeyboardInterrupt
         If the interpreter interrupts the invocation.
     """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from admission helpers.
-    return _run(
+    return _run_strict_once_policy(
         invocation,
-        control,
-        retry=None,
+        control=control,
         metrics=metrics,
+        request_once=_request_once,
     )
-
-
-def _run(
-    invocation: Invocation,
-    control: int | None,
-    *,
-    retry: RetryWait | None,
-    metrics: MetricsPort | None,
-) -> int:
-    """Share heartbeat and terminal accounting between both request policies.
-
-    Parameters
-    ----------
-    invocation : Invocation
-        Compiler argv, effective environment and cache policy.
-    control : int | None
-        Strict custody socket, transferred after compiler target rights.
-    retry : RetryWait | None
-        Clock and bounded backoff policy, or ``None`` for a strict one-shot
-        request selected by the caller.
-    metrics : MetricsPort | None
-        Optional output for the adapter's bounded terminal record.
-
-    Returns
-    -------
-    int
-        The compiler's exit status.
-
-    Raises
-    ------
-    AdapterError
-        If the supervisor cannot be reached or refuses the request.
-    BusyError
-        If a strict one-shot request encounters descriptor pressure.
-    RestartingError
-        If the strict request loses the supervisor or receives a restart refusal.
-    KeyboardInterrupt
-        If the interpreter interrupts the invocation.
-    """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from request helpers.
-    env = invocation.env
-    timing = retry if retry is not None else SYSTEM_RETRY_WAIT
-    clock = timing.clock.now
-    heartbeat = Heartbeat(
-        crate_label(invocation.argv), heartbeat_seconds(env), clock=clock
-    )
-    unavailable = positive_seconds(
-        env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
-    )
-    summary = AdapterMetrics(clock, heartbeat.phase_started, metrics)
-    try:
-        with observe_signals(summary.interrupted):
-            attempt = AdmissionAttempt(heartbeat.clock() + unavailable, summary)
-            context = RequestContext(heartbeat, attempt, control)
-            request = functools.partial(_request_once, invocation, context)
-            exit_ = (
-                _retry_request(request, heartbeat, attempt, retry)
-                if retry is not None
-                else request()
-            )
-            summary.finish()
-            return _reproduce(exit_)
-    except KeyboardInterrupt:
-        summary.interrupted()
-        raise
-    except BusyError:
-        summary.outcome = "busy_refused" if retry is None else "refused"
-        raise
-    except RestartingError as error:
-        if retry is None:
-            summary.outcome = "restarting"
-            summary.finish(failure_category=error.failure_category)
-        raise
-    finally:
-        summary.finish()
 
 
 def _request_once(
@@ -291,8 +216,7 @@ def _main(
     argv: list[str],
     *,
     cacheable: bool,
-    exempt_queries: bool = False,
-    control: int | None = None,
+    options: MainOptions = MainOptions(),
 ) -> int:
     """Run an adapter entry point.
 
@@ -307,19 +231,25 @@ def _main(
     try:
         cwd = str(Path.cwd())
         env = toolchain_environment(argv, os.environ, cwd)
-        if in_admitted_scope(env):
-            note_nested_lease_refusal(SYSTEM_RETRY_WAIT.clock.now, control)
-            dispatch_admitted(argv, env, control)
-        if exempt_queries and is_toolchain_query(argv, env, cwd):
-            record_exempt_query(argv, env)
-            exec_exempt_query(argv, env)
-        cacheable = should_use_cache(cacheable=cacheable, has_lease=control is not None)
+        decision = _main_decision(
+            argv,
+            env,
+            cwd,
+            exempt_queries=options.exempt_queries,
+        )
+        if decision is not MainDecision.REQUEST_ADMISSION:
+            _perform_dispatch(argv, env, decision, options)
+        cacheable = should_use_cache(
+            cacheable=cacheable, has_lease=options.control is not None
+        )
         if cacheable:
             env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
         invocation = Invocation(argv, cacheable, env)
-        if control is None:
-            return run(invocation)
-        return run_strict_once(invocation, control=control)
+        if options.control is None:
+            return run(invocation, metrics=options.metrics)
+        return run_strict_once(
+            invocation, control=options.control, metrics=options.metrics
+        )
     except (
         AdapterError,
         attributes.AttributeCaptureError,
@@ -328,6 +258,56 @@ def _main(
     ) as error:
         _stderr(f"build-limits: {error}")
         return FAILURE_STATUS
+
+
+def _perform_dispatch(
+    argv: list[str],
+    env: dict[str, str],
+    decision: MainDecision,
+    options: MainOptions,
+) -> None:
+    """Apply a decision that bypasses supervised request admission."""
+    match decision:
+        case MainDecision.ADMITTED:
+            note_nested_lease_refusal(options.clock, options.control)
+            dispatch_admitted(argv, env, options.control)
+        case MainDecision.EXEMPT_QUERY:
+            record_exempt_query(argv, env, metrics=options.metrics)
+            exec_exempt_query(argv, env)
+        case MainDecision.REQUEST_ADMISSION:
+            return
+
+
+def _main_decision(
+    argv: list[str],
+    env: cabc.Mapping[str, str],
+    cwd: str,
+    *,
+    exempt_queries: bool,
+) -> MainDecision:
+    """Classify an invocation before applying nested or exemption effects.
+
+    Parameters
+    ----------
+    argv : list[str]
+        Compiler arguments to classify.
+    env : Mapping[str, str]
+        Effective toolchain environment.
+    cwd : str
+        Working directory for query classification.
+    exempt_queries : bool
+        Whether safe toolchain queries may bypass admission.
+
+    Returns
+    -------
+    MainDecision
+        The admitted, exempt-query or normal-admission path.
+    """
+    if in_admitted_scope(env):
+        return MainDecision.ADMITTED
+    if exempt_queries and is_toolchain_query(argv, env, cwd):
+        return MainDecision.EXEMPT_QUERY
+    return MainDecision.REQUEST_ADMISSION
 
 
 def rustc_main() -> int:
@@ -374,15 +354,18 @@ def _entry(*, rustdoc: bool) -> int:
         return _main(
             sys.argv[1:],
             cacheable=True,
-            exempt_queries=control is None,
-            control=control,
+            options=MainOptions(exempt_queries=control is None, control=control),
         )
     try:
         real = resolve_rustdoc(os.environ, str(Path.cwd()))
     except RustdocError as error:
         _stderr(f"build-limits: {error}")
         return FAILURE_STATUS
-    return _main([real, *sys.argv[1:]], cacheable=False, control=control)
+    return _main(
+        [real, *sys.argv[1:]],
+        cacheable=False,
+        options=MainOptions(control=control),
+    )
 
 
 def rustdoc_main() -> int:
