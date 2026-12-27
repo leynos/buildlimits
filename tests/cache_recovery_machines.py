@@ -28,7 +28,7 @@ from cache_recovery_helpers import (
 
 from buildlimits import cache_recovery
 from buildlimits import sccache as sccache_module
-from buildlimits.recovery_outlook import Transaction
+from buildlimits.cache_recovery import Transaction
 
 if typ.TYPE_CHECKING:
     from pathlib import Path

@@ -137,7 +137,7 @@ def _opened_recovery(tmp: Path, _patch: pytest.MonkeyPatch) -> None:
 def _failed_recovery_step(tmp: Path, _patch: pytest.MonkeyPatch) -> None:
     """Fail one recovery step, which will be retried."""
     machine, cache = machine_for(tmp)
-    machine.transaction.state = State("stopping")
+    machine.replace_state_for_test(State("stopping"))
     cache.manager_down = True
     machine.tick(0.0)
 
