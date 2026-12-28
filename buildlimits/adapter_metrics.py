@@ -27,9 +27,10 @@ def record_rejection(clock: cabc.Callable[[], float], failure_category: str) -> 
     ``record_rejection(clock, "invalid_offer")`` emits one refused adapter
     record with the fixed ``invalid_offer`` category.
     """
-    summary = AdapterMetrics(clock, clock())
-    summary.outcome = "refused"
-    summary.finish(failure_category=failure_category)
+    with contextlib.suppress(Exception):
+        summary = AdapterMetrics(clock, clock())
+        summary.outcome = "refused"
+        summary.finish(failure_category=failure_category)
 
 
 def note_nested_lease_refusal(

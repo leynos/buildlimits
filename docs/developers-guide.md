@@ -423,6 +423,8 @@ Each module owns one decision. This table is the single module inventory.
 | `adapter_execution`, `adapter_invocation`, `adapter_retry`                                                                  | Per-attempt request context and explicit ordinary-retry or strict one-shot execution policies; invocation state, direct dispatch and deadline-preserving retries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `lease_fds`                                                                                                                 | Marks rust-cleanup lease descriptors close-on-exec at adapter start-up                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `lease_offer`, `lease_custody`, `lease_custody_transport`                                                                   | Validates lease descriptors and close-on-exec flags; delegates producer custody wire exchange and scope arming to the transport module                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `metrics_schema`                                                                                                            | Define FAILURE_CATEGORIES, TRACE_OPERATIONS, TRACE_OUTCOMES and TRACE_STOP_MODES; supply tracing_export with its operation vocabulary.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `adapter_metrics`                                                                                                           | Emit bounded refusal summaries with record_rejection and note_nested_lease_refusal; finish adapter summaries with AdapterMetrics.finish(failure_category=…).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `tracing`, `tracing_export`, `tracing_sdk_export`                                                                           | Bounded spans, the fixed journal schema and synchronous native-journal export                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `outcome_telemetry`                                                                                                         | Maps recorder effects to bounded metrics and spans                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `outcome_replay`, `outcome_replay_scoring`                                                                                  | H2 and H3 report types with their threshold verdicts, and the streaming folds that count their evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -2136,6 +2138,22 @@ Keep these rules when changing it:
 
 ### 10.2. Lease descriptors
 
+Use the fixed `metrics_schema.FAILURE_CATEGORIES` vocabulary for every failure
+category. Retain the complete set of `none`, `scope_placement`,
+`launch_release`, `restart_refusal`, `supervisor_unavailable`, `adapter_error`,
+`requester_unavailable`, `cancelled`, `internal_error`, `unknown`,
+`statistics_query`, `store_io`, `salt`, `lease_custody_refused`,
+`lease_custody_timeout`, `lease_custody_unavailable`, `invalid_offer`,
+`descriptor_unavailable`, `custodian_unavailable` and `nested_lease_refused`.
+Record `restart_refusal` at the adapter restart retry and
+`supervisor_unavailable` when connecting fails. Record `invalid_offer` when
+parsing or validating the strict offer, `descriptor_unavailable` when its
+descriptor cannot be prepared, and `custodian_unavailable` when the producer
+socket is unavailable. Record `nested_lease_refused` on nested strict entry.
+Preserve the `busy_refused` and `restarting` strict adapter outcomes. Report
+the three `lease_custody_*` reasons at scope placement and in the terminal
+adapter summary.
+
 [RFC 0004](rfcs/rfc-0004-resource-lease-handoff.md) defines the experimental
 strict handoff. The adapter receives `BUILD_RESOURCE_LEASE_FDS=v1:7,9` with one
 to sixteen distinct lock descriptors, and `BUILD_RESOURCE_LEASE_CONTROL=v1:10`
@@ -2184,8 +2202,12 @@ attempt. The producer's custodian owns the persistent fences; Buildlimits does
 not infer their lifetime from admission tokens. Keep this check inside
 placement, before the launch barrier opens. For cross-project tests set
 `BUILD_LIMITS_LEASE_LAUNCHER` to the `rust-cleanup-lease` installed in the
-matching clean editable checkout. The integration test pins rust-cleanup to
-`6dcff05d94b869402cbac765ddc43c0ccd2a8be0`. It checks the checkout revision,
+matching clean editable checkout. Keep this as opt-in external systemd
+qualification. Hosted runners may reap orphaned processes, which invalidates
+the scenario that kills the launcher and observes its survivor. Use the
+reproducible checkout and launcher commands below on a disposable account whose
+manager permits that lifetime. The integration test pins rust-cleanup to
+`e66fd3910074bc60c924b91fbb99b1c890362c27`. It checks the checkout revision,
 working tree, launcher interpreter, editable source metadata and console entry
 point before running real scopes.
 
@@ -2196,11 +2218,15 @@ acceptance test from the Buildlimits checkout.
 RUST_CLEANUP_CHECKOUT="$HOME/src/rust-cleanup"
 git clone git@github.com:leynos/rust-cleanup.git "$RUST_CLEANUP_CHECKOUT"
 git -C "$RUST_CLEANUP_CHECKOUT" checkout --detach \
-  6dcff05d94b869402cbac765ddc43c0ccd2a8be0
+  e66fd3910074bc60c924b91fbb99b1c890362c27
 make -C "$RUST_CLEANUP_CHECKOUT" build
 BUILD_LIMITS_LEASE_LAUNCHER="$RUST_CLEANUP_CHECKOUT/.venv/bin/rust-cleanup-lease" \
   make test-systemd-user
 ```
+
+Exercise generated product lifetimes with
+`tests/test_lease_custody_state_machine.py`. Reuse its held-child, manager and
+producer doubles from `tests/lease_custody_state_machine_helpers.py`.
 
 `lease_fds.close_on_exec(env)` reads `RUST_CLEANUP_LEASE_FDS` (the format
 rust-cleanup's `lease_handoff.child_environment` writes: comma-separated

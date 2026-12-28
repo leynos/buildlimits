@@ -40,9 +40,22 @@ class LeaseCustodyLifecycle(RuleBasedStateMachine):
     def __init__(self) -> None:
         """Send a real strict adapter request before generating lifecycle steps."""
         super().__init__()
-        self._setup_group_product()
-        self._setup_lifecycle_state()
-        self._start_adapter_request()
+        try:
+            self._setup_group_product()
+            self._setup_lifecycle_state()
+            self._start_adapter_request()
+        except BaseException:
+            if hasattr(self, "adapter_thread"):
+                with contextlib.suppress(OSError):
+                    self._reply(
+                        protocol.Refused(
+                            reason="test_cleanup", message="construction failed"
+                        )
+                    )
+                self.adapter_thread.join(timeout=2)
+            self._close_unplaced_rights()
+            self._close_test_resources()
+            raise
 
     def _setup_group_product(self) -> None:
         """Prepare Groups, its temporary slice, and a held child double."""
@@ -108,6 +121,7 @@ class LeaseCustodyLifecycle(RuleBasedStateMachine):
         frame = protocol.recv_frame(self.supervisor_socket)
         assert frame is not None, "the adapter sends its strict request"
         body, rights = frame
+        self.received_rights = rights
         request = protocol.decode_request(body)
         assert isinstance(request, protocol.CompileRequest), (
             "the adapter request decodes as a compile request"
@@ -323,7 +337,10 @@ class LeaseCustodyLifecycle(RuleBasedStateMachine):
 
     def _close_unplaced_rights(self) -> None:
         """Close descriptor copies that Groups never took from the request."""
-        if self.is_placed:
+        if getattr(self, "is_placed", False):
+            return
+        if not hasattr(self, "entry"):
+            close_all(getattr(self, "received_rights", ()))
             return
         close_all(self.entry.fds)
         if self.entry.control_fd is not None:
@@ -333,17 +350,24 @@ class LeaseCustodyLifecycle(RuleBasedStateMachine):
 
     def _close_test_resources(self) -> None:
         """Close sockets, selector, patches and temporary scope files."""
-        for resource in (
-            self.producer,
-            self.control_socket,
-            self.supervisor_socket,
-            self.adapter_socket,
-            self.selector,
+        for name in (
+            "producer",
+            "control_socket",
+            "supervisor_socket",
+            "adapter_socket",
+            "selector",
         ):
-            resource.close()
-        for patcher in reversed(self.patches):
+            resource = getattr(self, name, None)
+            if resource is not None:
+                resource.close()
+        for patcher in reversed(getattr(self, "patches", ())):
             patcher.stop()
-        shutil.rmtree(self.slice_dir)
+        thread = getattr(self, "adapter_thread", None)
+        if thread is not None:
+            thread.join(timeout=2)
+        directory = getattr(self, "slice_dir", None)
+        if directory is not None:
+            shutil.rmtree(directory)
 
 
 TestLeaseCustodyLifecycle = LeaseCustodyLifecycle.TestCase

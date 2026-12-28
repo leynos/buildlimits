@@ -1,0 +1,114 @@
+"""Check failure containment and direct custody policy at the lease boundary."""
+
+import dataclasses as dc
+from pathlib import Path
+from unittest import mock
+
+import pytest
+from request_helpers import launch_pending
+
+from buildlimits import adapter_invocation, adapter_metrics, lease_custody
+from buildlimits.lease_custody_transport import CustodyRefusal
+
+
+def test_refusal_metrics_ignore_clock_failure() -> None:
+    """An unavailable observation cannot replace a strict refusal."""
+    adapter_metrics.record_rejection(
+        mock.Mock(side_effect=RuntimeError("clock")), "invalid_offer"
+    )
+
+
+@pytest.mark.parametrize("cacheable", [False, True])
+@pytest.mark.parametrize("leased", [False, True])
+def test_cache_policy_excludes_every_lease(*, cacheable: bool, leased: bool) -> None:
+    """Strict work bypasses caching even when the ordinary invocation opts in."""
+    assert adapter_invocation.should_use_cache(
+        cacheable=cacheable, has_lease=leased
+    ) == (cacheable and not leased), "custody excludes detached work"
+
+
+@pytest.mark.parametrize("leased", [False, True])
+@pytest.mark.parametrize("control", [None, 42])
+def test_arming_requires_both_roles(
+    tmp_path: Path, *, leased: bool, control: int | None
+) -> None:
+    """Only a strict request carrying control can call the custody transport."""
+    entry = launch_pending(("/bin/true",), {}, cacheable=False)
+    entry.request = dc.replace(entry.request, leased=leased)
+    arm = mock.Mock(return_value=CustodyRefusal.TIMED_OUT)
+    result = lease_custody.arm_request_custody(entry, tmp_path, control, arm=arm)
+    if leased and control is not None:
+        arm.assert_called_once_with(tmp_path, control)
+        assert result is CustodyRefusal.TIMED_OUT, "propagate the transport refusal"
+    else:
+        arm.assert_not_called()
+        assert result == (CustodyRefusal.REFUSED if leased else None), (
+            "ordinary work skips custody and missing strict control refuses"
+        )
+
+
+def test_failed_lifecycle_construction_unwinds_patches() -> None:
+    """A failure before Hypothesis owns the machine still closes its resources."""
+    from test_lease_custody_state_machine import LeaseCustodyLifecycle
+
+    from buildlimits import adapter
+
+    original = adapter.connect
+    started: list[LeaseCustodyLifecycle] = []
+
+    def refuse_receive(machine: LeaseCustodyLifecycle) -> None:
+        """Fail after sockets and patches become owned by the constructor."""
+        started.append(machine)
+        raise RuntimeError("receive")
+
+    with mock.patch.object(
+        LeaseCustodyLifecycle, "_receive_pending_request", refuse_receive
+    ):
+        with pytest.raises(RuntimeError, match="receive"):
+            LeaseCustodyLifecycle()
+    (machine,) = started
+    assert adapter.connect is original, "construction removes started patches"
+    assert machine.selector.get_map() is None, "construction closes the selector"
+    assert not machine.slice_dir.exists(), "construction removes its temporary slice"
+    assert machine.adapter_socket.fileno() == -1, (
+        "construction closes adapter transport"
+    )
+
+
+@pytest.mark.parametrize("assert_exchange", [False, True])
+def test_entry_exchange_owns_received_rights(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, assert_exchange: bool
+) -> None:
+    """Leaving a failed or unchecked exchange closes every received copy."""
+    import adapter_doubles
+
+    from buildlimits import adapter
+
+    def unsuccessful_entry() -> int:
+        """Send the actual request before returning a failing command result."""
+        adapter.rustc_main()
+        return 1
+
+    with adapter_doubles.strict_entry_exchange(
+        monkeypatch, tmp_path, unsuccessful_entry, ["build-limits-rustc", "rustc"]
+    ) as exchange:
+        rights = tuple(exchange.frame[1])
+        if assert_exchange:
+            with pytest.raises(pytest.fail.Exception, match="result passes through"):
+                adapter_doubles.assert_strict_entry_exchange(exchange)
+    import os
+
+    for fd in rights:
+        with pytest.raises(OSError, match="Bad file descriptor"):
+            os.fstat(fd)
+    assert not exchange.frame[1], "ownership empties after closing the rights"
+
+
+def test_current_supervisor_accepts_legacy_compile_frame() -> None:
+    """A pre-handoff adapter retains ordinary request semantics."""
+    from buildlimits import protocol
+
+    entry = launch_pending(("/bin/true",), {}, cacheable=False)
+    request = protocol.decode_request(protocol.encode_request(entry.request)[4:])
+    assert isinstance(request, protocol.CompileRequest), "retain legacy compilation"
+    assert not request.leased, "legacy requests never acquire strict custody"

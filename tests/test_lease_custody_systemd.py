@@ -14,7 +14,7 @@ from harness_processes import kill_group, own_process
 from systemd_harness import Harness, systemd_user_marks, wait_for
 
 _LAUNCHER = os.environ.get("BUILD_LIMITS_LEASE_LAUNCHER")
-_PINNED_RUST_CLEANUP_REVISION = "6dcff05d94b869402cbac765ddc43c0ccd2a8be0"
+_PINNED_RUST_CLEANUP_REVISION = "e66fd3910074bc60c924b91fbb99b1c890362c27"
 pytestmark = [
     *systemd_user_marks("needs the public user manager"),
     pytest.mark.skipif(not _LAUNCHER, reason="requires the matching v1 launcher"),
@@ -37,7 +37,7 @@ def _assert_matching_lease_launcher(launcher: str, *, expected_revision: str) ->
     interpreter = installed_launcher.parent / "python"
     shebang = installed_launcher.read_text(encoding="utf-8").splitlines()[0]
     assert shebang.startswith("#!"), "installed launcher must have a Python shebang"
-    assert Path(shebang[2:]).resolve() == interpreter.resolve(), (
+    assert Path(shebang[2:]).absolute() == interpreter.absolute(), (
         "launcher must use the checkout's virtual environment"
     )
 

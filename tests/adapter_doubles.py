@@ -21,6 +21,7 @@ import typing as typ
 import pytest
 
 from buildlimits import adapter, protocol, timing
+from buildlimits.descriptors import close_all
 from buildlimits.protocol import CompileRequest, decode_request
 
 if typ.TYPE_CHECKING:
@@ -124,8 +125,8 @@ def assert_strict_request(
         _check_strict_request_roles(request, target_fds, control, hold_only_fds)
         _check_transferred_rights(rights, request.fd_targets, control)
     finally:
-        for fd in rights:
-            os.close(fd)
+        close_all(rights)
+        rights.clear()
 
 
 def assert_strict_entry_exchange(exchange: StrictEntryExchange) -> None:
@@ -145,8 +146,6 @@ def assert_strict_entry_exchange(exchange: StrictEntryExchange) -> None:
 def _assert_consumed_handoff_flags(exchange: StrictEntryExchange) -> None:
     """Require both consumed producer descriptors to be close-on-exec."""
     if os.get_inheritable(exchange.lock_fd) or exchange.control.get_inheritable():
-        for fd in exchange.frame[1]:
-            os.close(fd)
         pytest.fail("consumed lease descriptors are close-on-exec")
 
 
@@ -182,7 +181,12 @@ def strict_entry_exchange(
     with contextlib.ExitStack() as owner:
         resources = _open_strict_entry_resources(tmp_path, owner)
         _configure_strict_entry(monkeypatch, resources, argv)
-        yield _run_strict_entry(entrypoint, resources)
+        exchange = _run_strict_entry(entrypoint, resources)
+        try:
+            yield exchange
+        finally:
+            close_all(exchange.frame[1])
+            exchange.frame[1].clear()
 
 
 def _open_strict_entry_resources(
