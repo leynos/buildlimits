@@ -14,7 +14,7 @@ from harness_processes import kill_group, own_process
 from systemd_harness import Harness, systemd_user_marks, wait_for
 
 _LAUNCHER = os.environ.get("BUILD_LIMITS_LEASE_LAUNCHER")
-_PINNED_RUST_CLEANUP_REVISION = "03fdee755d83359af4bcf9c1c046bae361dd1275"
+_PINNED_RUST_CLEANUP_REVISION = "0d2f7a81bc2112cebf578f4214092b9b2c1a1bc9"
 pytestmark = [
     *systemd_user_marks("needs the public user manager"),
     pytest.mark.skipif(not _LAUNCHER, reason="requires the matching v1 launcher"),
