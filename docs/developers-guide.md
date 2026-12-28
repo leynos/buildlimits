@@ -807,7 +807,10 @@ exception while writing the initial graceful-stop line is recorded as
 After accounting succeeds or raises an ordinary exception, the supervisor
 attempts stop progress while the watch has started and `exit_status` is unset.
 If accounting failed, the drain loop receives that same exception even if the
-progress attempt also fails. Process-level interrupts propagate.
+progress attempt also fails. This boundary includes the state check and sink
+binding. If either fails, `record_journal_failure` attempts the same bounded
+warning through the supplied journal writer without trying to bind the metric
+writer again. Process-level interrupts propagate.
 
 `stop_report_wiring.report_port` binds a `ReportPort` for one event-loop turn.
 Use this port only for staged broadcasts and stop reporting. It supplies the

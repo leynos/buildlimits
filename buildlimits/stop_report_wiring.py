@@ -18,13 +18,23 @@ def _attempt_progress(
     supervisor: Supervisor, journal: cabc.Callable[..., None]
 ) -> None:
     """Publish progress only while a stop still owns the service."""
-    if supervisor.exit_status is not None or supervisor.stop_watch.started_at is None:
-        return
-    sinks = report_sinks(supervisor, journal)
+    sinks = None
     boundary = stop_report_publication.FailureBoundary()
     with boundary:
+        if (
+            supervisor.exit_status is not None
+            or supervisor.stop_watch.started_at is None
+        ):
+            return
+        sinks = report_sinks(supervisor, journal)
         supervisor_stop_report.report_due(report_port(supervisor), sinks)
-    if boundary.error_type is not None:
+    if boundary.error_type is None:
+        return
+    if sinks is None:
+        stop_report_publication.record_journal_failure(
+            journal, "publish", boundary.error_type
+        )
+    else:
         stop_report_publication.record_failure(sinks, "publish", boundary.error_type)
 
 

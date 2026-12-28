@@ -125,6 +125,19 @@ class ReportSinks:
     metric: cabc.Callable[..., bool]
 
 
+def record_journal_failure(
+    journal: cabc.Callable[..., None],
+    reason: _FailureReason,
+    error_type: type[BaseException],
+) -> None:
+    """Use the journal even when the metric writer could not be bound."""
+    with contextlib.suppress(Exception):
+        journal(
+            f"stop report {reason} failed ({error_type.__name__})",
+            priority=Priority.WARNING,
+        )
+
+
 def record_failure(
     sinks: ReportSinks,
     reason: _FailureReason,
@@ -133,11 +146,7 @@ def record_failure(
     count: int = 1,
 ) -> None:
     """Record an identifier-free stop-report failure to independent sinks."""
-    with contextlib.suppress(Exception):
-        sinks.journal_writer(
-            f"stop report {reason} failed ({error_type.__name__})",
-            priority=Priority.WARNING,
-        )
+    record_journal_failure(sinks.journal_writer, reason, error_type)
     with contextlib.suppress(Exception):
         sinks.metric(
             "stop_progress_failed",
