@@ -139,7 +139,16 @@ _NO_RETRY = pytest.approx(0.0)
 
 
 class RecoveryFromInterruption(InterruptedRecovery):
-    """Start with a required interruption, then search arbitrary continuations."""
+    """Start with a required interruption, then search arbitrary continuations.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Parent directory for the isolated restart barrier of each example.
+    lapse : {"refused", "token"}
+        The opening interruption. ``"refused"`` scripts a refused restart when
+        the last token returns. ``"token"`` returns it during retry backoff.
+    """
 
     def __init__(self, tmp_path: Path, lapse: str) -> None:
         """Select the opening transition independently of generated timing."""
@@ -148,7 +157,17 @@ class RecoveryFromInterruption(InterruptedRecovery):
 
     @initialize(offset=st.integers(1, 29), retry=st.integers(121, 599))
     def start_interrupted(self, offset: int, retry: int) -> None:
-        """Check the actual opening event before later rules can mask its absence."""
+        """Check the actual opening event before later rules can mask its absence.
+
+        Parameters
+        ----------
+        offset : int
+            Delay in seconds from 1 to 29, added to the 120-second backoff
+            for a refused restart or used directly for a poll during backoff.
+        retry : int
+            Delay in seconds from 121 to 599 before polling the replacement
+            drain, beyond backoff but within one full visible-root grace.
+        """
         self.interrupt_grace(self.lapse, offset, retry)
         if self.lapse == "refused":
             assert self.search_events.retirement_failed == 1, "observe refused restart"
