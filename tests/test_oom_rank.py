@@ -23,7 +23,7 @@ from broken_stream import broken_stream
 from hypothesis import given
 from hypothesis import strategies as st
 from request_helpers import launch_pending
-from test_users_guide_examples import _marked_example
+from test_users_guide_examples import marked_example
 
 from buildlimits import cgroups, config, launch, oom_rank
 from buildlimits.config import SupervisorConfig
@@ -370,5 +370,5 @@ def test_the_guides_journal_line_is_the_one_the_ranker_writes(
 
     oom_rank.OomRanker(log=lines.append).rank(CHILD_PID, 800, group_id="7")
 
-    published = _marked_example("buildlimits-oom-rank-journal-line", "plaintext")
+    published = marked_example("buildlimits-oom-rank-journal-line", "plaintext")
     assert lines == [published], (lines, published)

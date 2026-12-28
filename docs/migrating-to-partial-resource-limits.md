@@ -39,9 +39,10 @@ journal path before retrying the build.
 
 The warning lists omitted resource names in sorted order. For example:
 
+<!-- tested-example: buildlimits-partial-limit-warning -->
 ```plaintext
-caller attributes incomplete: 2 resource limit(s): RLIMIT_CORE, RLIMIT_STACK;
-omitted limits will inherit supervisor values if admission succeeds
+caller attributes incomplete: 2 resource limit(s): RLIMIT_CORE,
+RLIMIT_STACK; omitted limits will inherit supervisor values if admission succeeds
 ```
 
 The warning is emitted before request registration. Its presence does not mean
@@ -60,12 +61,14 @@ values.
 If the warning cannot be written, the request receives the `attributes`
 refusal. The exact refusal message is:
 
+<!-- tested-example: buildlimits-partial-limit-refusal -->
 ```plaintext
 cannot report omitted resource limits
 ```
 
-The corresponding `request_finished` record has
-`BUILD_LIMITS_REASON=attributes`. The request was not registered, and its
+The corresponding `request_finished` record is emitted on a best-effort basis.
+When delivered, it has `BUILD_LIMITS_REASON=attributes`. Metric transport
+failure does not alter the refusal. The request was not registered, and its
 received descriptors are closed. Restore the supervisor's journal connection or
 writer, then retry the build. If the warning is writable but the request is
 refused as `busy`, address descriptor pressure and retry; the `busy` refusal

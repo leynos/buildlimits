@@ -3,12 +3,18 @@
 import socket
 import typing as typ
 
+import pytest
 from test_requester_helpers import (
     DiagnosticRecorder,
     open_descriptors,
     receive_refusal,
     request_table,
     send_with_descriptor,
+)
+from test_users_guide_examples import (
+    PARTIAL_LIMIT_REFUSAL,
+    PARTIAL_LIMITS_GUIDE,
+    marked_example,
 )
 
 from buildlimits.attributes import ProcessAttributes, capture
@@ -21,8 +27,9 @@ from buildlimits.request_observation import RequestObservation
 from buildlimits.request_validation import CompileContext
 
 if typ.TYPE_CHECKING:
-    import pytest
+    from conftest import RecordingSink
 
+    from buildlimits.metrics import Metrics
     from buildlimits.requesters import Pending
 
 
@@ -179,16 +186,32 @@ def test_partial_attribute_warning_precedes_failed_registration(
     assert "if admission succeeds" in message, "the warning states the condition"
 
 
+@pytest.mark.parametrize("fail_metric_transport", [False, True])
 def test_unreportable_inheritance_refuses_the_request(
-    listener: socket.socket, metrics, metric_sink
+    listener: socket.socket,
+    telemetry: tuple[Metrics, RecordingSink],
+    monkeypatch: pytest.MonkeyPatch,
+    fail_metric_transport: bool,
 ) -> None:
     """An unavailable diagnostic cannot silently change the caller's limits."""
+    metrics, metric_sink = telemetry
 
     def unavailable(message: str, *, priority: Priority) -> None:
         """Simulate a broken journal stream."""
         assert "RLIMIT_NOFILE" in message, "identify the affected limit"
         assert priority is Priority.WARNING, "unreportable partial capture is warning"
         raise BrokenPipeError
+
+    metric_attempts: list[str] = []
+    if fail_metric_transport:
+
+        def fail_metric(event: str, **_fields: object) -> bool:
+            """Model a metrics transport that fails before accepting the record."""
+            metric_attempts.append(event)
+            assert event == "request_finished", "the refusal record is attempted"
+            raise OSError("metrics transport unavailable")
+
+        monkeypatch.setattr(metrics, "emit", fail_metric)
 
     supplied = ProcessAttributes(0o022, 0, {})
     request = CompileRequest(("rustc",), "/", {}, supplied, (0,), "test")
@@ -205,13 +228,25 @@ def test_unreportable_inheritance_refuses_the_request(
         descriptors_before = open_descriptors()
         response = receive_refusal(requests, listener, client)
         assert response.reason == "attributes", "attribute failure is final"
-        assert "omitted" in response.message, "explain the missing limits"
+        assert response.message == marked_example(
+            PARTIAL_LIMIT_REFUSAL, "plaintext", guide=PARTIAL_LIMITS_GUIDE
+        ), "the refusal response matches the guide's loaded example"
         assert open_descriptors() == descriptors_before, (
             "warning failure closes received descriptors"
         )
 
     records = metric_sink.of_event("request_finished")
-    assert len(records) == 1, "one refused request emits one metric"
-    assert records[0]["BUILD_LIMITS_REASON"] == "attributes", (
-        "the refusal metric keeps the attribute reason"
-    )
+    if fail_metric_transport:
+        assert metric_attempts == ["request_finished"], (
+            "failed metric transport is called exactly once"
+        )
+        assert not records, (
+            "failed metric transport cannot guarantee a delivered record"
+        )
+    else:
+        assert len(records) == 1, (
+            "one refused request emits one metric when transport works"
+        )
+        assert records[0]["BUILD_LIMITS_REASON"] == "attributes", (
+            "the refusal metric keeps the attribute reason"
+        )

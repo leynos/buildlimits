@@ -6,6 +6,7 @@ from pathlib import Path
 from outcome_retention_helpers import ROHGA_MAX_BYTES
 
 from buildlimits import config, outcome_archive_cli
+from buildlimits.attribute_policy import omitted_limit_warning
 from buildlimits.drain_guidance import PENDING_LIVE_WORK_ACTION
 from buildlimits.journal_policy import ROUTINE_LINES_VARIABLE
 from buildlimits.outcome_record_encode import header_floor_bytes
@@ -17,7 +18,12 @@ from buildlimits.status_render import render
 _NOW = dt.datetime(2026, 11, 19, tzinfo=dt.UTC)
 
 GUIDE = Path(__file__).parents[1] / "docs" / "users-guide.md"
+PARTIAL_LIMITS_GUIDE = (
+    Path(__file__).parents[1] / "docs" / "migrating-to-partial-resource-limits.md"
+)
 DROP_IN = "buildlimits-routine-lines-drop-in"
+PARTIAL_LIMIT_WARNING = "buildlimits-partial-limit-warning"
+PARTIAL_LIMIT_REFUSAL = "buildlimits-partial-limit-refusal"
 PREDICT_EXAMPLE = "buildlimits-predict-commands"
 ARCHIVE_SERVICE = "buildlimits-outcome-archive-service"
 ARCHIVE_TIMER = "buildlimits-outcome-archive-timer"
@@ -34,8 +40,8 @@ RETENTION_EXAMPLE = "buildlimits-cache-outcomes-retention"
 RECOVERY_STATUS = "buildlimits-recovery-status"
 
 
-def _marked_example(identifier: str, language: str) -> str:
-    """Load one marked example from the shipped guide.
+def marked_example(identifier: str, language: str, *, guide: Path = GUIDE) -> str:
+    """Load one marked example from a shipped user-facing guide.
 
     Parameters
     ----------
@@ -43,13 +49,15 @@ def _marked_example(identifier: str, language: str) -> str:
         The stable identifier in the example's marker comment.
     language : str
         The fence language the marker must be followed by.
+    guide : Path
+        The published guide containing the marker and example.
 
     Returns
     -------
     str
         The example's body, without its fence lines.
     """
-    text = GUIDE.read_text(encoding="utf-8")
+    text = guide.read_text(encoding="utf-8")
     marker = f"<!-- tested-example: {identifier} -->"
     assert text.count(marker) == 1, (
         "each tested example is identified by exactly one marker, so a "
@@ -66,7 +74,7 @@ def _marked_example(identifier: str, language: str) -> str:
 
 def test_the_routine_line_drop_in_sets_the_switch_the_supervisor_reads() -> None:
     """The guide's drop-in names the start-up variable that turns lines on."""
-    body = _marked_example(DROP_IN, "ini")
+    body = marked_example(DROP_IN, "ini")
     assert body.startswith("[Service]\nEnvironment="), (
         "the example is a user-unit drop-in"
     )
@@ -106,7 +114,7 @@ def test_the_predict_example_names_the_default_paths_the_commands_use() -> None:
     Each command is compared as a whole, so the dataset command's longer output
     path cannot stand in for the benchmark command's shorter one.
     """
-    commands = _example_commands(_marked_example(PREDICT_EXAMPLE, "bash"))
+    commands = _example_commands(marked_example(PREDICT_EXAMPLE, "bash"))
 
     assert commands["build-limits-predict-dataset"] == (
         "--output",
@@ -148,7 +156,7 @@ def test_the_retention_example_states_the_policy_it_documents(
     documented text and the tested text the same one.
     """
     path = tmp_path / "supervisor.toml"
-    path.write_text(_marked_example(RETENTION_EXAMPLE, "toml"), encoding="utf-8")
+    path.write_text(marked_example(RETENTION_EXAMPLE, "toml"), encoding="utf-8")
 
     policy = policy_from_settings(
         config.load(path),
@@ -166,7 +174,7 @@ def _assert_oneshot_service(
     identifier: str, *, memory: str, timeout: str, operation: str
 ) -> None:
     """Assert one marked example is a oneshot unit the command accepts."""
-    values = _ini_values(_marked_example(identifier, "ini"))
+    values = _ini_values(marked_example(identifier, "ini"))
     (exec_start,) = values["ExecStart"]
     program, *arguments = exec_start.split()
 
@@ -188,7 +196,7 @@ def _assert_daily_persistent_timer(identifier: str) -> dict[str, tuple[str, ...]
     dict[str, tuple[str, ...]]
         The unit's values, for a caller that reads more of them.
     """
-    values = _ini_values(_marked_example(identifier, "ini"))
+    values = _ini_values(marked_example(identifier, "ini"))
 
     assert values["OnCalendar"] == ("daily",), "the guide schedules a daily run"
     assert values["Persistent"] == ("true",), "a missed firing still runs"
@@ -198,7 +206,7 @@ def _assert_daily_persistent_timer(identifier: str) -> dict[str, tuple[str, ...]
 
 def _assert_enable_names_timer(enable: str, timer: str, unit: str) -> None:
     """Assert one marked enable example starts the timer another defines."""
-    commands = _example_commands(_marked_example(enable, "bash"))
+    commands = _example_commands(marked_example(enable, "bash"))
     values = _assert_daily_persistent_timer(timer)
 
     assert values["WantedBy"] == ("timers.target",), "the timer is installable"
@@ -213,7 +221,7 @@ def _assert_parser_accepts_every(
     """Assert every documented invocation is one the command accepts."""
     lines = [
         line.split()
-        for line in _marked_example(identifier, "bash").splitlines()
+        for line in marked_example(identifier, "bash").splitlines()
         if line.strip()
     ]
     parser = outcome_archive_cli._build_parser()
@@ -301,7 +309,7 @@ def _documented_recovery_state() -> dict[str, object]:
 
 def test_the_recovery_status_example_names_the_attribution_evidence() -> None:
     """The guide sample is the renderer's own output for the documented state."""
-    lines = _joined_example_lines(_marked_example(RECOVERY_STATUS, "plaintext"))
+    lines = _joined_example_lines(marked_example(RECOVERY_STATUS, "plaintext"))
     assert lines == render(_documented_recovery_state()).splitlines(), (
         "the guide reproduces the renderer's own lines"
     )
@@ -310,3 +318,26 @@ def test_the_recovery_status_example_names_the_attribution_evidence() -> None:
     )
     assert "2 visible compiler root(s)" in lines[2], "the root count is shown"
     assert "1 cached group(s)" in lines[2], "the owners are named"
+
+
+def test_partial_limit_warning_example_matches_the_policy_formatter() -> None:
+    """The wrapped guide warning is the one-line diagnostic the policy builds."""
+    warning = " ".join(
+        marked_example(
+            PARTIAL_LIMIT_WARNING, "plaintext", guide=PARTIAL_LIMITS_GUIDE
+        ).splitlines()
+    )
+
+    assert warning == omitted_limit_warning(("RLIMIT_CORE", "RLIMIT_STACK")), (
+        "wrapped guide text matches the sorted one-line warning"
+    )
+
+
+def test_partial_limit_refusal_record_is_described_as_best_effort() -> None:
+    """The guide qualifies the record that can be lost with its transport."""
+    guide = PARTIAL_LIMITS_GUIDE.read_text(encoding="utf-8")
+
+    assert "best-effort basis" in guide, "the refusal record is not guaranteed"
+    assert "`BUILD_LIMITS_REASON=attributes`" in guide, (
+        "the delivered record names the stable refusal reason"
+    )
