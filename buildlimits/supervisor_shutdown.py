@@ -23,8 +23,8 @@ from buildlimits import (
     stop_report_publication,
     stop_report_wiring,
     supervisor_observability,
-    supervisor_requests,
     supervisor_signals,
+    supervisor_stop_report,
 )
 from buildlimits.admission_state import GroupState
 from buildlimits.effects import Exit
@@ -64,7 +64,9 @@ def request_graceful_stop(supervisor: Supervisor) -> None:
     supervisor._graceful_stop_requested = True
 
 
-def _begin_stop(supervisor: Supervisor) -> None:
+def _begin_stop(
+    supervisor: Supervisor, sinks: stop_report_publication.ReportSinks
+) -> None:
     """Start the watch once and announce its stage to queued requests."""
     supervisor._stopping = True
     port = stop_report_wiring.report_port(supervisor)
@@ -72,9 +74,7 @@ def _begin_stop(supervisor: Supervisor) -> None:
     port.watch.begin(now)
     stage = port.watch.stage(now)
     if stage is not None:
-        supervisor_requests.notify_stage(
-            port, stop_report_wiring.report_sinks(supervisor, log), stage
-        )
+        supervisor_stop_report.notify_stage(port, sinks, stage)
 
 
 def graceful_stop(supervisor: Supervisor) -> None:
@@ -93,7 +93,7 @@ def graceful_stop(supervisor: Supervisor) -> None:
     """
     if supervisor.admission.closing or not supervisor.admission.healthy:
         return
-    _begin_stop(supervisor)
+    _begin_stop(supervisor, stop_report_wiring.report_sinks(supervisor, log))
     boundary = stop_report_publication.FailureBoundary()
     with boundary:
         log(_GRACEFUL_STOP)
@@ -179,7 +179,7 @@ def stop(supervisor: Supervisor) -> None:
     supervisor : Supervisor
         The supervisor to drain.
     """
-    _begin_stop(supervisor)
+    _begin_stop(supervisor, stop_report_wiring.report_sinks(supervisor, log))
     if supervisor.admission.healthy:
         log("stopping: draining every compiler group before exit")
         effects = supervisor.admission.health_failed()

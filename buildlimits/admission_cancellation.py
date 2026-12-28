@@ -1,7 +1,7 @@
 """Batch cancellation shared by single disconnects and failed-reply batches.
 
-cancel_many mutates the supplied Admission queue, priority ledger and compiler
-groups. It returns effects to publish positions once after removing all known
+cancel_many delegates queue and priority removal to Admission and marks compiler
+groups cancelled. It returns effects to publish positions once after removing all known
 disconnected waiters, preserving compiler ownership until ordinary accounting.
 """
 
@@ -26,14 +26,7 @@ def cancel_many(admission: Admission, request_ids: set[int]) -> list[Effect]:
     --------
     ``cancel_many(admission, {1, 2})`` removes both waiters before notifying any.
     """
-    queued = request_ids.intersection(admission.queue)
-    if queued:
-        admission.queue = type(admission.queue)(
-            request for request in admission.queue if request not in queued
-        )
-        for request in queued:
-            del admission.cacheable[request]
-            admission.priority.forget(request)
+    queued = admission.remove_requests(request_ids)
     effects = _cancel_groups(admission, request_ids)
     if queued:
         effects.extend(

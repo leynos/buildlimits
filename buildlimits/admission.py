@@ -204,13 +204,23 @@ class Admission(Gauges):
             *self._maybe_shutdown(),
         ]
 
+    def remove_requests(self, request_ids: set[int]) -> set[int]:
+        """Remove queued requests and their ledgers, e.g. disconnected waiters.
+
+        Returns
+        -------
+        set[int]
+            Requests actually removed, excluding running or unknown requests.
+        """
+        queued = request_ids.intersection(self.queue)
+        self.queue = type(self.queue)(key for key in self.queue if key not in queued)
+        for key in queued:
+            del self.cacheable[key]
+            self.priority.forget(key)
+        return queued
+
     def cancel(self, request_id: RequestId) -> list[Effect]:
         """Cancel a request whose requester disconnected.
-
-        Parameters
-        ----------
-        request_id : RequestId
-            The cancelled request.
 
         Returns
         -------

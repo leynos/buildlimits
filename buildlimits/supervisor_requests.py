@@ -1,22 +1,14 @@
-"""Stop progress and failed-reply cleanup at the requester boundary.
+"""Cancel failed requester connections before applying their returned effects.
 
-Ordinary disconnects share the same cancellation helper as failed replies.
-Cascading reply failures are cleaned before
-pool delivery can launch another child, with one position update per batch.
-Unexpected stop-stage send errors are counted after every waiter is attempted.
+One batch updates queue positions once while retaining running group ownership.
 """
 
 import typing as typ
 
-from buildlimits import stop_report_publication
 from buildlimits.admission_cancellation import cancel_many
-from buildlimits.replies import Queued
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
-    from buildlimits import admission, effects, requesters, stop_watch
-    from buildlimits.supervisor_stop_report import ReportPort
+    from buildlimits import admission, effects, requesters
 
 
 def cancel_failed(
@@ -43,54 +35,3 @@ def cancel_failed(
             requests.cancel_queued(request)
     requests.failed_replies.difference_update(failed)
     return pending_effects
-
-
-def notify_waiters(
-    notify: cabc.Callable[[int, Queued], None],
-    queue: cabc.Iterable[int],
-    stage: stop_watch.StopStage,
-    *,
-    on_failure: cabc.Callable[[type[Exception]], None],
-) -> None:
-    """Attempt every waiter and report every ordinary error by type.
-
-    For example, passing ``on_failure=errors.append`` collects one exception
-    class per failed delivery. Process-level interrupts still propagate.
-    """
-    for position, request_id in enumerate(queue):
-        reply = Queued(position, stage.value)
-        boundary = stop_report_publication.FailureBoundary()
-        with boundary:
-            notify(request_id, reply)
-        if boundary.error_type is not None:
-            on_failure(boundary.error_type)
-
-
-def notify_stage(
-    port: ReportPort,
-    sinks: stop_report_publication.ReportSinks,
-    stage: stop_watch.StopStage,
-) -> None:
-    """Notify the queue at stop start and on each due report.
-
-    Defer diagnostics until all reachable waiters have had a turn. A fault
-    traversing the queue must not discard earlier delivery failures.
-    """
-    failures: dict[type[Exception], int] = {}
-
-    def remember_failure(error_type: type[Exception]) -> None:
-        """Aggregate notification failures without retaining their text."""
-        failures[error_type] = failures.get(error_type, 0) + 1
-
-    boundary = stop_report_publication.FailureBoundary()
-    with boundary:
-        notify_waiters(
-            port.notify,
-            port.queue,
-            stage,
-            on_failure=remember_failure,
-        )
-    if boundary.error_type is not None:
-        remember_failure(boundary.error_type)
-    for error_type, count in failures.items():
-        stop_report_publication.record_failure(sinks, "notify", error_type, count=count)

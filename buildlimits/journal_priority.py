@@ -7,7 +7,7 @@ that says which metric record is written at which priority
 (:func:`metric_priority`, which becomes journald's ``PRIORITY`` field).
 
 Stop-progress diagnostics use the same table as their metric records through
-:func:`buildlimits.stop_report_policy.priority_for`. Other diagnostic call sites
+:func:`buildlimits.stop_report_publication.priority_for`. Other diagnostic call sites
 name their :class:`Priority` directly. For standard error connected to the
 journal, :func:`buildlimits.journal_stream.line_prefix` renders the priority as
 a leading ``<N>`` that systemd parses. The tests in

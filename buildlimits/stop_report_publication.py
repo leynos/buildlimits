@@ -10,15 +10,15 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits import stop_report_policy
-from buildlimits.journal_priority import Priority
+from buildlimits.journal_priority import Priority, metric_priority
 from buildlimits.metrics_schema import MAX_COUNTER
+from buildlimits.stop_watch import StopStage
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from types import TracebackType
 
     from buildlimits.admission_state import Counts
-    from buildlimits.stop_watch import StopStage
 
 
 @dc.dataclass(slots=True)
@@ -87,9 +87,7 @@ def publish(
     """
     journal = FailureBoundary()
     with journal:
-        journal_writer(
-            report.line, priority=stop_report_policy.priority_for(report.stage)
-        )
+        journal_writer(report.line, priority=priority_for(report.stage))
     metric_boundary = FailureBoundary()
     with metric_boundary:
         accepted = metric(
@@ -166,6 +164,7 @@ def render_and_publish(
     line = ""
     with boundary:
         line = stop_report_policy.waiting_line(stage, seconds, counts())
+        line += "; see build-limits-status"
     if boundary.error_type is not None:
         record_failure(sinks, "render", boundary.error_type)
         return
@@ -183,3 +182,26 @@ def render_and_publish(
     else:
         for error_type in publication_failures:
             record_failure(sinks, "publish", error_type)
+
+
+def priority_for(stage: StopStage) -> Priority:
+    """Return the journal priority assigned to one report stage.
+
+    Returns
+    -------
+    Priority
+        The journal rule for the matching stop progress metric.
+
+    Raises
+    ------
+    KeyError
+        A draining stop has no report.
+
+    Examples
+    --------
+    >>> priority_for(StopStage.SLOW).name
+    'WARNING'
+    """
+    if stage is StopStage.DRAINING:
+        raise KeyError(stage)
+    return metric_priority("stop_progress", {"stop_stage": stage.value})

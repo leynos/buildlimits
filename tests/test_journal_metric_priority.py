@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from journal_fixtures import journal_fields, journal_receiver, priority_cases
 
-from buildlimits import journal_priority, stop_report_policy
+from buildlimits import journal_priority, stop_report_publication
 from buildlimits.journal_native import MAX_DATAGRAM_BYTES, JournalSink
 from buildlimits.metric_priority import metric_facts, record_priority
 from buildlimits.metrics import Metrics
@@ -194,7 +194,7 @@ def test_stop_line_follows_journal_priority_changes(
     assert metric is journal_priority.Priority.NOTICE, (
         "the replacement rule applies to this stage"
     )
-    assert stop_report_policy.priority_for(stage) is metric, (
+    assert stop_report_publication.priority_for(stage) is metric, (
         "the stop line must follow the same rule as the metric"
     )
 
@@ -202,4 +202,4 @@ def test_stop_line_follows_journal_priority_changes(
 def test_draining_has_no_stop_line_priority() -> None:
     """A routine draining metric does not make a stop report due."""
     with pytest.raises(KeyError):
-        stop_report_policy.priority_for(StopStage.DRAINING)
+        stop_report_publication.priority_for(StopStage.DRAINING)

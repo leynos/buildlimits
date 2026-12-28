@@ -3,7 +3,7 @@
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from buildlimits import supervisor_requests
+from buildlimits import supervisor_stop_report
 from buildlimits.replies import Queued
 from buildlimits.stop_watch import StopStage
 
@@ -18,7 +18,6 @@ def test_notify_waiters_attempts_each_request_and_counts_every_exception(
 ) -> None:
     """Every queued request gets its position and every ordinary fault is counted."""
     sent: list[tuple[int, Queued]] = []
-    error_types: list[type[Exception]] = []
 
     def notify(request_id: int, reply: Queued) -> None:
         """Record an attempt and raise the selected ordinary error, if any."""
@@ -28,11 +27,10 @@ def test_notify_waiters_attempts_each_request_and_counts_every_exception(
         if error_type is not None:
             raise error_type("private transport detail")
 
-    supervisor_requests.notify_waiters(
+    error_types = supervisor_stop_report.notify_waiters(
         notify,
         (request_id for request_id, _error in attempts),
         StopStage.BLOCKED,
-        on_failure=error_types.append,
     )
 
     expected = [
@@ -43,4 +41,6 @@ def test_notify_waiters_attempts_each_request_and_counts_every_exception(
         error_type for _request_id, error_type in attempts if error_type is not None
     ]
     assert sent == expected, "each queued request is tried once in queue order"
-    assert error_types == expected_errors, "the failure sink sees each exception class"
+    assert error_types == tuple(expected_errors), (
+        "the failure sink sees each exception class"
+    )
