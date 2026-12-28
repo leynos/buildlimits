@@ -6,11 +6,13 @@ This module defines the priorities the supervisor writes, and holds the table
 that says which metric record is written at which priority
 (:func:`metric_priority`, which becomes journald's ``PRIORITY`` field).
 
-The diagnostic lines the supervisor writes to standard error do not consult the
-table: each call site names its :class:`Priority`, and
-:func:`buildlimits.journal_stream.line_prefix` renders it as a leading ``<N>``
-that systemd parses when standard error is its journal stream. The tests in
-``tests/test_journal_line_priority.py`` pin those call sites.
+Stop-progress diagnostics use the same table as their metric records through
+:func:`buildlimits.stop_report_policy.priority_for`. Other diagnostic call sites
+name their :class:`Priority` directly. For standard error connected to the
+journal, :func:`buildlimits.journal_stream.line_prefix` renders the priority as
+a leading ``<N>`` that systemd parses. The tests in
+``tests/test_journal_line_priority.py`` and ``tests/test_journal_metric_priority.py``
+check the call sites and shared stop rules.
 
 This module is pure policy: it reads no environment and touches no stream.
 Deciding whether a stream is the journal's belongs to

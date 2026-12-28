@@ -1921,6 +1921,10 @@ configured drain timeout (120 seconds by default):
 | 1 timeout       | `slow`       | warning          | A `stop slow` line and a `stop_progress` record.    |
 | 5 timeouts      | `blocked`    | err              | A `stop blocked` line and a `stop_progress` record. |
 
+Each `stop_progress` record names the current stage in `stop_stage` and reports
+the elapsed time since the stop began in `stop_seconds`. For example,
+`stop_stage=slow` and `stop_seconds=120` mean the stop has lasted two minutes.
+
 While the stop is slow or blocked the report repeats every 60 seconds, or every
 half drain timeout when that is shorter. Each line counts running, draining and
 server-drain groups and the tokens they hold; it never names a request. During
