@@ -6,6 +6,8 @@ command acceptance independently of read-only status.
 
 import typing as typ
 
+from buildlimits.recovery_view import RecoveryView
+
 if typ.TYPE_CHECKING:
     from buildlimits.cache_recovery import CacheRecovery
 
@@ -19,4 +21,4 @@ def request_status(recovery: CacheRecovery, now: float) -> dict[str, object]:
         Status and refusal, e.g. blocked names an unavailable manager.
     """
     outcome = recovery.request("manual", now)
-    return recovery.describe(now) | {"blocked": outcome.blocked}
+    return RecoveryView.describe(recovery.view, now) | {"blocked": outcome.blocked}

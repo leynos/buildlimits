@@ -40,6 +40,7 @@ from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Exit, Launch, ReturnToken
 from buildlimits.metrics import Metrics
 from buildlimits.recovery_barrier import RecoveryBarrier
+from buildlimits.recovery_starvation import DrainEvidence
 from buildlimits.sccache import ManagedSccache
 from buildlimits.server_watch import UNREACHABLE_POLLS_BEFORE_DIRECT, ServerWatch
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
@@ -206,8 +207,7 @@ def _machine(
         root / "cache-recovery",
         inputs=RecoveryInputs(
             counts=lambda: gauges(queued=1, server_drain=1),
-            fault_kind=lambda: "live_work",
-            zero_visible_roots=lambda: True,
+            observe_drain=lambda: DrainEvidence("live_work", True),
             cache_mode=cache_mode,
         ),
         roots_are_visible=lambda: False,
@@ -287,7 +287,7 @@ def test_a_starved_kache_pool_never_opens_a_recovery(
     for step in range(3):
         machine.tick(MACHINE_STEP_SECONDS * step)
 
-    assert machine.describe(0.0)["phase"] == "idle", "no transaction ever opened"
+    assert machine.view.describe(0.0)["phase"] == "idle", "no transaction ever opened"
     assert not (tmp_path / "kache" / "cache-recovery").exists(), (
         "the barrier belongs to a service this mode does not own"
     )
@@ -303,7 +303,7 @@ def test_a_starved_kache_pool_never_opens_a_recovery(
     control_state = CacheState()
     control = _machine(tmp_path / "control", "sccache", Metrics(), control_state)
     control.tick(0.0)
-    assert control.describe(0.0)["phase"] == "quiescing", (
+    assert control.view.describe(0.0)["phase"] == "quiescing", (
         "the reading is trigger-worthy, so the kache assertion is not vacuous"
     )
 

@@ -83,7 +83,7 @@ class RecoveryMachine(RuleBasedStateMachine):
             The phase the transaction reports, so a rule can branch on it
             without re-reading the document it took a moment from.
         """
-        return str(self.machine.describe(self.clock)["phase"])
+        return str(self.machine.view.describe(self.clock)["phase"])
 
     def _moment(self) -> Moment:
         """Take the phase and verb counts a rule is about to change.
@@ -162,7 +162,7 @@ class RecoveryMachine(RuleBasedStateMachine):
         """
         if before != "restarting" or self._phase() != "idle":
             return
-        kept = self.machine.describe(self.clock)["last_fault"] is not None
+        kept = self.machine.view.describe(self.clock)["last_fault"] is not None
         if self.state.refuse == "start":
             assert kept, "a restart that gave up keeps the reason it gave up"
         else:
@@ -180,7 +180,7 @@ class RecoveryMachine(RuleBasedStateMachine):
         )
         retained = phase == "stopping" and self.model.server_drain > 0
         # A poll during backoff can break a run but cannot start a new one.
-        due = self.machine.describe(self.clock + delay)["retry_in"] == _NO_RETRY
+        due = self.machine.view.describe(self.clock + delay)["retry_in"] == _NO_RETRY
         self._calm.record_run(
             is_running=retained and visible and (due or self._calm.since is not None),
             now=self.clock + delay,
@@ -390,7 +390,7 @@ class RecoveryMachine(RuleBasedStateMachine):
 
         Every idle moment in the run is judged, not the first alone.
         """
-        document = self.machine.describe(self.clock)
+        document = self.machine.view.describe(self.clock)
         if document["phase"] != "idle":
             return
         assert document["attempts"] == 0, "an idle transaction counted no failures"

@@ -2016,6 +2016,19 @@ cache: it clears the barrier, restores composition and records
 stopped`.
 Nothing is left for the stop to prove, and the restart is avoided.
 
+If that retirement's start request is refused, recovery attempts to restore the
+barrier at `$XDG_RUNTIME_DIR/buildlimits/cache-recovery` (or the configured
+`recovery_marker`) before retrying and renews the hold on cache composition
+while the transaction is active. Barrier restoration can itself fail; read the
+last fault to distinguish a refused restart from failed restoration. The cache
+unit's `ConditionPathExists=!` blocks a start for as long as the barrier
+exists; a later retry clears it before requesting start again. After the retry
+limit, recovery goes idle with the last fault and does not release the
+composition hold. It stops renewing that hold, and a final failed start can
+leave the barrier cleared because it was removed before the request. Read the
+`cache recovery last fault:` line for the reason; the barrier is not a promise
+that automatic retries continue after the limit.
+
 With the default `cache_recovery = "starved"` policy, the supervisor opens a
 transaction by itself when a retained drain holds a token while requests wait.
 Attribution has already released everything the visible work did not cover, so

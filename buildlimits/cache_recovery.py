@@ -3,6 +3,11 @@
 Attribution returns tokens when detached work ends. For retained tokens,
 recovery blocks new cache users and retries the stop. Visible-root grace
 permits only a stop. Accounting still requires stopped-and-empty proof.
+
+This effect driver interprets recovery_policy.plan_tick and commits the
+snapshot returned by recovery_policy.completed_state. It writes the restart
+barrier, requests a stop, observes accounting and restarts the cache. Read-only
+status projection belongs to recovery_view.
 """
 
 import contextlib
@@ -11,10 +16,10 @@ import typing as typ
 
 from buildlimits import (
     recovery_guidance,
-    recovery_outlook,
     recovery_starvation,
 )
 from buildlimits import recovery_policy as policy_core
+from buildlimits.cache_accounting import accounting_fact
 from buildlimits.cache_backend import (
     CacheError,
     LiveCacheWorkError,
@@ -34,6 +39,7 @@ from buildlimits.recovery_reclaim import (
     restart_fault,
 )
 from buildlimits.recovery_stop import request_stop as stop_cache
+from buildlimits.recovery_view import RecoveryView
 from buildlimits.systemd import SystemdError
 
 if typ.TYPE_CHECKING:
@@ -67,7 +73,7 @@ class Transaction:
         self._state = initial_state or policy_core.State()
 
     def commit(self, state: policy_core.State) -> None:
-        """Publish the next snapshot, e.g. after accepted host feedback."""
+        """Publish a policy-selected snapshot, including observations and refusals."""
         self._state = state
 
     @property
@@ -84,19 +90,15 @@ class RecoveryInputs:
     ----------
     counts : Callable[[], Counts]
         Reads the admission gauges; this machine never advances them.
-    fault_kind : Callable[[], str | None]
-        Classifies the drain probe's last fault; a manager fault never stops the cache.
-    zero_visible_roots : Callable[[], bool]
-        Whether the probe established zero visible roots; unproven answers
-        False and releases no token.
+    observe_drain : Callable[[], DrainEvidence]
+        Captures the probe classification and zero-root proof together.
     cache_mode : str
         Only ``sccache`` owns the barrier and server.
     """
 
     counts: cabc.Callable[[], Counts] = dc.field(kw_only=True)
-    fault_kind: cabc.Callable[[], str | None] = dc.field(kw_only=True)
-    zero_visible_roots: cabc.Callable[[], bool] = dc.field(
-        default=lambda: False, kw_only=True
+    observe_drain: cabc.Callable[[], recovery_starvation.DrainEvidence] = dc.field(
+        kw_only=True
     )
     cache_mode: str = dc.field(default="sccache", kw_only=True)
 
@@ -110,14 +112,15 @@ class RecoveryInputs:
         StarvationReading
             The reading the trigger acts on and status describes.
         """
+        drain = self.observe_drain()
         return recovery_starvation.StarvationReading(
             cache_mode=self.cache_mode,
             policy=transaction.policy,
             cooling=transaction.state.cooling,
             now=now,
             counts=self.counts(),
-            fault_kind=self.fault_kind(),
-            zero_visible_roots=self.zero_visible_roots(),
+            fault_kind=drain.fault_kind,
+            zero_visible_roots=drain.zero_visible_roots,
             drain_age=drain_age,
         )
 
@@ -174,38 +177,17 @@ class CacheRecovery:
         default=new_barrier, kw_only=True
     )
     barrier: RecoveryBarrier = dc.field(init=False)
+    view: RecoveryView = dc.field(init=False)
 
     def __post_init__(self) -> None:
         """Derive the barrier handle from the marker path."""
         self.barrier = self.barrier_factory(self.marker)
+        self.view = RecoveryView(self.transaction, self.inputs, self.drain_age.elapsed)
 
     @property
     def state(self) -> policy_core.State:
         """Read the current immutable transaction snapshot."""
         return self.transaction.state
-
-    def outlook(self, now: float) -> recovery_outlook.Outlook:
-        """Observe automatic recovery eligibility without advancing the machine.
-
-        Returns
-        -------
-        recovery_outlook.Outlook
-            Eligibility and pending work at this instant.
-        """
-        return recovery_outlook.project(
-            self.state,
-            self.inputs.reading(self.transaction, now, self.drain_age.elapsed(now)),
-        )
-
-    def describe(self, now: float) -> dict[str, object]:
-        """Describe the transaction for the status document at ``now``.
-
-        Returns
-        -------
-        dict[str, object]
-            The phase, failures, faults, retry, cooldown, roots delay and outlook.
-        """
-        return recovery_outlook.describe(self.state, self.outlook(now), now)
 
     def request(self, trigger: str, now: float) -> RequestOutcome:
         """Open one transaction, or report the running one.
@@ -217,7 +199,7 @@ class CacheRecovery:
         """
         if self.state.phase != "idle":
             return RequestOutcome(opened=False)
-        reason = recovery_starvation.refusal(self.inputs.fault_kind())
+        reason = recovery_starvation.refusal(self.inputs.observe_drain().fault_kind)
         if not reason:
             # Held now as well as on the first tick: a group composed between
             # the two would be running when the stop is queued.
@@ -237,7 +219,7 @@ class CacheRecovery:
         plan = policy_core.plan_tick(
             self.state, reading, visible=self.roots_are_visible()
         )
-        if self.state.phase == "accounting" and now >= self.state.next_action:
+        if plan.record_drain:
             self.drain_age.record(reading.counts.server_drain, now=now)
         Transaction.commit(self.transaction, plan.state)
         if plan.refusal:
@@ -247,7 +229,7 @@ class CacheRecovery:
 
     def request_stop(self) -> None:
         """Ask the manager to stop the cache behind a written barrier."""
-        stop_cache(self.cache, self.inputs.fault_kind(), self.barrier)
+        stop_cache(self.cache, self.inputs.observe_drain().fault_kind, self.barrier)
 
     def reclaim_after_accounting(self) -> None:
         """Retire a barrier an interrupted transaction left behind."""
@@ -313,7 +295,9 @@ class CacheRecovery:
                 case "stop":
                     self.request_stop()
                 case "account":
-                    return policy_core.accounting_result(self.cache.accounted_drain())
+                    return policy_core.accounting_result(
+                        accounting_fact(self.cache.accounted_drain())
+                    )
                 case "restart" | "retire":
                     return self._restart()
         except (LiveCacheWorkError, StoppedPopulatedCacheError) as error:
@@ -372,9 +356,9 @@ class CacheRecovery:
         except OSError as error:
             reason = f"cannot restore {self.barrier.path}: {error}"
             previous = self.state
-            failed = policy_core.failure(previous, now, reason)
-            Transaction.commit(self.transaction, failed)
-            report_failure(previous, self.state, self.metrics)
+            updated, failed = policy_core.restore_failed(previous, reason, now)
+            Transaction.commit(self.transaction, updated)
+            report_failure(previous, failed, self.metrics)
 
     def _finished(self, plan: policy_core.Plan, now: float) -> None:
         """Release permission only after a successful restart acknowledgement."""

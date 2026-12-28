@@ -1,4 +1,9 @@
-"""Replay partial recovery operations against scripted host feedback."""
+"""Replay recovery policy feedback across scripted host boundaries.
+
+The ``cache_recovery`` driver receives accepted, pending and failed results
+from scripted cache and manager ports; tests compare the ordered effects and
+the transaction snapshot after each result.
+"""
 
 import dataclasses as dc
 from pathlib import Path
@@ -11,8 +16,8 @@ from supervisor_helpers import one_slot_supervisor
 
 from buildlimits import cache_recovery, recovery_outlook
 from buildlimits import recovery_policy as policy
-from buildlimits.cache_recovery import CacheRecovery
 from buildlimits.recovery_starvation import StarvationReading
+from buildlimits.recovery_view import RecoveryView
 from buildlimits.server_watch import ServerWatch
 from buildlimits.systemd import SystemdError
 
@@ -104,8 +109,10 @@ def test_outlook_status_and_pending_queries_do_not_write(
     view = recovery_outlook.project(state, reading)
     status = recovery_outlook.describe(state, view, reading.now)
 
-    assert machine.outlook(reading.now) == view, "driver delegates to the same view"
-    assert machine.describe(reading.now) == status, "status is a pure projection"
+    assert machine.view.outlook(reading.now) == view, (
+        "driver delegates to the same view"
+    )
+    assert machine.view.describe(reading.now) == status, "status is a pure projection"
     assert machine.state == state, "queries preserve the transaction snapshot"
     assert not effect_calls, "queries do not hold or release cache composition"
     machine.metrics.emit.assert_not_called()
@@ -138,7 +145,7 @@ def test_watch_reads_live_snapshots_without_calling_the_driver(
         snapshot = transaction.state
         with (
             mock.patch.object(
-                CacheRecovery, "outlook", side_effect=AssertionError("driver query")
+                RecoveryView, "outlook", side_effect=AssertionError("driver query")
             ),
             mock.patch.object(machine.metrics, "emit") as emit,
             mock.patch.object(cache_recovery, "log") as journal,
@@ -160,7 +167,7 @@ def test_status_escapes_recovery_feedback_once(
 ) -> None:
     """Control characters cannot split or recolour a status line."""
     machine = scripted_machine(tmp_path, [gauges()]).machine
-    assert machine.describe(0.0)["last_fault"] is None, "no fault yet"
+    assert machine.view.describe(0.0)["last_fault"] is None, "no fault yet"
     reason = "cache\n\x1b[31mfailed \u2603"
     plan = policy.Plan(policy.State("accounting"), "account")
     machine = dc.replace(
@@ -170,6 +177,6 @@ def test_status_escapes_recovery_feedback_once(
         ),
     )
     assert machine.state.last_fault == reason, "retain the original observation"
-    assert machine.describe(0.0)["last_fault"] == reason, (
+    assert machine.view.describe(0.0)["last_fault"] == reason, (
         "internal projection keeps raw feedback"
     )

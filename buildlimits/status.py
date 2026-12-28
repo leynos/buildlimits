@@ -14,6 +14,7 @@ import typing as typ
 
 from buildlimits import admission_readiness, descriptors, drain_status, kache_guard
 from buildlimits.priority_policy import PriorityClass
+from buildlimits.recovery_view import RecoveryView
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -52,7 +53,7 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
     admission = supervisor.admission
     now = supervisor.clock()
     counts = admission.counts()
-    recovery = supervisor.recovery.describe(now)
+    recovery = RecoveryView.describe(supervisor.recovery.view, now)
     strays = _stray_kache_processes(supervisor)
     drain_action = drain_status.recovery_action(
         supervisor.server.drain,

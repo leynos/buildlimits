@@ -750,10 +750,15 @@ snapshot to the transaction constructor. Effect fakes are injected when the
 driver is constructed. The driver owns the mutable retained-drain clock. The
 watch receives only elapsed-time and invalidation callbacks. The watch and
 driver share `RecoveryInputs` to read admission counts, drain faults and root
-visibility. Each uses the current transaction snapshot and one
-`StarvationReading` from these inputs to call `recovery_outlook.project`. The
-watch reads the resulting pending flag without calling the driver or rendering
-status. `CacheRecovery.request` returns a typed acceptance outcome.
+visibility. The probe's `DrainState.recovery_observation` returns immutable
+`DrainEvidence`. `RecoveryInputs.observe_drain` reads the classification and
+zero-root proof together from that value. The watch uses the current
+transaction snapshot and one `StarvationReading` to call
+`recovery_outlook.project`, then reads the pending flag without calling the
+driver or rendering status. The read-only `RecoveryView` owns status projection
+over a transaction snapshot, shared inputs and an explicit monotonic reading;
+production status and command paths use `CacheRecovery.view`.
+`CacheRecovery.request` returns a typed acceptance outcome, and
 `recovery_command.request_status` projects the wire response afterwards. Fault
 text stays raw in internal projections and is escaped once by the status
 renderer. Root verdicts return their next clock value explicitly. The outcome
@@ -764,13 +769,15 @@ root.
 `recovery_policy.State` and `Plan` describe one transaction snapshot and the
 single operation selected for a poll. `Accepted`, `Pending` and `Failed` are
 the typed feedback variants, combined as `Result`, consumed by
-`recovery_policy.completed_state`. The policy reuses `recovery_starvation` and
+`recovery_policy.completed_state`. A `Plan` marks retained-drain age
+observations with `record_drain`; the driver applies only that requested clock
+update. `recovery_policy.restore_failed` schedules a failed barrier restoration
+and returns its reportable failure. The policy reuses `recovery_starvation` and
 `recovery_roots`, while `CacheRecovery` executes the selected manager and
-barrier effects. `recovery_outlook.describe` is the pure status projection over
-a state snapshot and its `Outlook` view. The projection preserves raw failed
-and pending diagnostics. The status renderer escapes them once. The ownership
-and transition boundary is recorded in
-[ADR 028](adrs/adr-0028-recovery-policy.md).
+barrier effects. The cache adapter converts the raw stopped-and-empty response
+through `cache_accounting.accounting_fact`; `recovery_policy.accounting_result`
+accepts only its typed evidence. The ownership and transition boundary is
+recorded in [ADR 028](adrs/adr-0028-recovery-policy.md).
 
 Start-up takes a singleton lock and passes the restart barrier:
 `startup.drain_slice` terminates every scope under the compilers slice and
@@ -1247,26 +1254,28 @@ otherwise the later of the cooldown and the stale remainder. `starvation` and
 trigger would not perform; `blocked` gates the stop, not the opening, and so
 has no part in it. `RetainedDrainAge.elapsed(now)` reads the drain's start
 without recording it, so describing the machine between ticks moves nothing.
-`CacheRecovery.describe` adds `automatic`, `opens_in` and `pending` from
-`recovery_outlook.outlook`, and `status_render` prints the idle line from
-`opens_in`, honouring an explicit `null`, and falls back to `cooling_for` only
-for a document without the key. `status.describe` calls
-`drain_status.recovery_action` with the watch's `DrainState` and its
-`automatic_recovery_pending` callback; the predicate reads the guidance live
-from `drain_guidance`: the mandatory text, or the fallback text for a live-work
-fault while recovery is pending. A readable live retention is not a failed
-check: it sets `drain_fault`, `drain_fault_kind` and the live-work action but
-not `drain_attempts`. The action reads as the fallback while automatic recovery
-is pending and as the operator command otherwise, so a manual policy or an
-exhausted outlook still names who must act. Guidance also appears for a live
-count that cannot be read, and for the stopped-populated and manager faults.
-`recovery_stop.request_stop(cache, fault_kind)` owns the one refusal that
-stands between a transaction and a stop: it raises `SystemdError` without
-stopping the cache when the last drain fault was a `manager` transport fault,
-because a cache whose state cannot be read must not be stopped, and otherwise
-queues the stop. `CacheRecovery.request_stop` delegates to it and the driver
-calls that method. The `DrainLoop` internal-error action involves no cache
-recovery and stays mandatory. Deferred: shortening
+`RecoveryView.outlook(now)` and `RecoveryView.describe(now)` project the
+transaction and the same reading without running host effects or changing state.
+`recovery_outlook.project` derives eligibility, and
+`recovery_outlook.describe` assembles status fields from that immutable result.
+`status_render` prints the idle line from `opens_in`, honouring an explicit
+`null`, and falls back to `cooling_for` only for a document without the key.
+`status.describe` calls `drain_status.recovery_action` with the watch's
+`DrainState` and its `automatic_recovery_pending` callback; the predicate reads
+the guidance live from `drain_guidance`: the mandatory text, or the fallback
+text for a live-work fault while recovery is pending. A readable live retention
+is not a failed check: it sets `drain_fault`, `drain_fault_kind` and the
+live-work action but not `drain_attempts`. The action reads as the fallback
+while automatic recovery is pending and as the operator command otherwise, so a
+manual policy or an exhausted outlook still names who must act. Guidance also
+appears for a live count that cannot be read, and for the stopped-populated and
+manager faults. `recovery_stop.request_stop(cache, fault_kind)` owns the one
+refusal that stands between a transaction and a stop: it raises `SystemdError`
+without stopping the cache when the last drain fault was a `manager` transport
+fault, because a cache whose state cannot be read must not be stopped, and
+otherwise queues the stop. `CacheRecovery.request_stop` delegates to it and the
+driver calls that method. The `DrainLoop` internal-error action involves no
+cache recovery and stays mandatory. Deferred: shortening
 `RECOVERY_STALE_DRAIN_SECONDS` when retention covers most of the pool.
 
 The automatic stop has a second, longer deadline. `recovery_policy._stop` first

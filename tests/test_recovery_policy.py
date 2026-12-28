@@ -122,6 +122,93 @@ def test_accounting_waits_for_positive_evidence(trigger: str) -> None:
     ), "positive accounting permits restart"
 
 
+def test_plan_requests_drain_recording_only_for_due_accounting() -> None:
+    """The plan owns when accounting polls refresh retained-drain age."""
+    reading = StarvationReading(
+        "sccache", "manual", 0.0, 10.0, gauges(), None, False, 0.0
+    )
+    due = policy.plan_tick(
+        policy.State("accounting", next_action=5.0), reading, visible=False
+    )
+    retained = policy.plan_tick(
+        policy.State("accounting", next_action=5.0),
+        dc.replace(reading, counts=gauges(server_drain=1)),
+        visible=False,
+    )
+    early = policy.plan_tick(
+        policy.State("accounting", next_action=11.0), reading, visible=False
+    )
+    other_phase = policy.plan_tick(
+        policy.State("stopping", next_action=5.0), reading, visible=False
+    )
+
+    assert due.operation == "account" and due.record_drain, (
+        "a due accounting read records the current drain"
+    )
+    assert retained.operation is None and retained.record_drain, (
+        "a due retained-drain observation still refreshes drain age"
+    )
+    assert not early.record_drain, "a backoff poll cannot refresh drain age"
+    assert not other_phase.record_drain, "other phases do not refresh drain age"
+
+
+def test_failed_barrier_restore_returns_retry_and_reportable_failure() -> None:
+    """A failed compensation is scheduled by policy without terminal cooldown."""
+    previous = policy.State(
+        "stopping",
+        attempts=policy.RECOVERY_FAILURE_LIMIT - 1,
+        next_action=5.0,
+        last_fault="earlier issue",
+    )
+    reason = "cannot restore recovery barrier"
+
+    next_state, reportable = policy.restore_failed(previous, reason, now=10.0)
+
+    assert next_state == reportable, "the scheduled failure is the reportable fact"
+    assert next_state.phase == "stopping", "compensation does not finish recovery"
+    assert next_state.attempts == policy.RECOVERY_FAILURE_LIMIT, (
+        "compensation failure spends one attempt"
+    )
+    assert next_state.last_fault == reason, "the barrier failure remains reportable"
+    assert next_state.next_action == pytest.approx(130.0), "retry uses bounded backoff"
+    assert next_state.cooling == previous.cooling, (
+        "compensation avoids terminal cooldown"
+    )
+    assert previous.attempts == policy.RECOVERY_FAILURE_LIMIT - 1, (
+        "policy leaves the prior transaction value unchanged"
+    )
+
+
+@pytest.mark.parametrize(
+    ("fact", "expected_type", "expected_reason"),
+    [
+        (policy.AccountingFact.EMPTY, policy.Accepted, None),
+        (
+            policy.AccountingFact.REMAINING,
+            policy.Failed,
+            "cache accounting did not prove emptiness",
+        ),
+        (
+            policy.AccountingFact.INVALID,
+            policy.Failed,
+            "invalid cache accounting observation",
+        ),
+    ],
+    ids=["empty", "remaining", "invalid"],
+)
+def test_accounting_policy_consumes_validated_facts(
+    fact: policy.AccountingFact,
+    expected_type: type[policy.Result],
+    expected_reason: str | None,
+) -> None:
+    """Only a typed empty fact authorizes restart after accounting."""
+    result = policy.accounting_result(fact)
+
+    assert isinstance(result, expected_type), "the fact selects typed feedback"
+    if isinstance(result, policy.Failed):
+        assert result.reason == expected_reason, "failure text explains the fact"
+
+
 def test_an_absent_operation_cannot_be_acknowledged() -> None:
     """An idle poll cannot accidentally advance the transaction."""
     with pytest.raises(ValueError, match="no recovery operation"):

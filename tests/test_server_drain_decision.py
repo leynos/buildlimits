@@ -4,6 +4,7 @@ import dataclasses as dc
 import typing as typ
 
 import pytest
+from supervisor_helpers import one_slot_supervisor
 from test_server_watch import FakeServer, _draining, _watch
 
 from buildlimits import server_drain
@@ -106,3 +107,61 @@ def test_a_probe_fault_propagates_without_recording() -> None:
     assert watch.drain.fault is None, "the decision did not record the fault"
     assert watch.drain.attempts == 0, "the decision did not spend an attempt"
     assert admission.tokens_held() == 1, "the decision did not release the token"
+
+
+def test_recovery_readers_follow_drain_state_without_running_effects() -> None:
+    """Recovery readers see each probe update without advancing recovery."""
+    with one_slot_supervisor() as scene:
+        watch = scene.supervisor.server
+        recovery = scene.supervisor.recovery
+        effects: list[object] = []
+        recovery.hold_cache = lambda seconds: effects.append(("hold", seconds))
+        recovery.release_cache = lambda: effects.append(("release",))
+        recovery.metrics = _NoMetrics()
+
+        watch.drain.kind = "live_work"
+        watch.drain.fault_roots = 0
+        zero_reading = recovery.inputs.reading(
+            recovery.transaction, scene.clock.time, 0.0
+        )
+
+        assert zero_reading.fault_kind == "live_work", "read the current fault"
+        assert zero_reading.zero_visible_roots, "read its zero-root proof"
+        assert not recovery.roots_are_visible(), "zero roots are not visible"
+
+        watch.drain.fault_roots = 2
+        visible_reading = recovery.inputs.reading(
+            recovery.transaction, scene.clock.time, 0.0
+        )
+
+        assert visible_reading.fault_kind == "live_work", "read the latest fault"
+        assert not visible_reading.zero_visible_roots, "withdraw the stale proof"
+        assert recovery.roots_are_visible(), "read the latest positive root count"
+
+        watch.drain.kind = "manager"
+        manager_reading = recovery.inputs.reading(
+            recovery.transaction, scene.clock.time, 0.0
+        )
+
+        assert manager_reading.fault_kind == "manager", "read the changed kind"
+        assert not manager_reading.zero_visible_roots, (
+            "manager fault has no zero-root proof"
+        )
+        assert not recovery.roots_are_visible(), "manager fault has no root proof"
+        assert not effects, "readers do not hold or release cache composition"
+
+
+def test_recovery_probe_evidence_is_an_immutable_snapshot() -> None:
+    """Later probe updates cannot revise evidence already passed to policy."""
+    from buildlimits.server_drain import DrainState
+
+    drain = DrainState(kind="live_work", fault_roots=0)
+    first = DrainState.recovery_observation(drain)
+    drain.kind = "manager"
+    second = DrainState.recovery_observation(drain)
+    assert first.fault_kind == "live_work" and first.zero_visible_roots, (
+        "the first observation preserves its original proof"
+    )
+    assert second.fault_kind == "manager" and not second.zero_visible_roots, (
+        "a fresh observation reflects the transport failure"
+    )

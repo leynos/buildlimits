@@ -213,7 +213,7 @@ def test_the_refusal_of_a_recovery_request_names_the_mode(
             )
             for _tick in range(3):
                 supervisor.recovery.tick(0.0)
-            assert supervisor.recovery.describe(0.0)["phase"] == "idle", (
+            assert supervisor.recovery.view.describe(0.0)["phase"] == "idle", (
                 "the transaction ran to its end in the mode that owns the cache"
             )
             assert marker.exists() is False, (
