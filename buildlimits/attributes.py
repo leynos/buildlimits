@@ -83,6 +83,8 @@ def capture() -> ProcessAttributes:
 def sample_compile_context() -> CompileContext:
     """Sample supervisor niceness and supported limits for one admission.
 
+    A failed host query propagates ``OSError`` to the admission boundary.
+
     Returns
     -------
     CompileContext

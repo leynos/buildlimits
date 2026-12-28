@@ -76,14 +76,6 @@ behaviour is described under
 
 _Table 1: What 0.2.0 adds._
 
-### Older compiler adapters
-
-Upgrade the adapter and supervisor together where possible. If an older adapter
-omits resource limits, the supervisor logs the count and names of limits the
-compiler will inherit if admission succeeds. If it cannot write that
-diagnostic, it refuses the request with `attributes`. Restore journal output or
-upgrade the adapter to send all supported limits.
-
 ### Priority admission
 
 Two optional configuration keys add opt-in priority admission. The default
