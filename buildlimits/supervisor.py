@@ -1,4 +1,7 @@
-"""Select the configured ``LocalPool`` or ``TokenPool`` behind ``PoolPort``."""
+"""Feed OS events to Admission on one selector thread.
+
+The supervisor selects LocalPool or TokenPool behind PoolPort.
+"""
 
 import contextlib
 import dataclasses
@@ -60,12 +63,9 @@ class SupervisorTelemetry:
     metrics : MetricsPort | None
         Event metrics; absent selects the no-op-safe default transport.
     tracer : JournalTracer | None
-        Operation spans; absent disables tracing for embedded use and tests.
+        Operation spans. Omit to disable tracing.
     routine_lines : RoutineLineWriter | None
-        The journal writer, holding the resolved routine-line setting and the
-        stream it governs; absent writes no routine line. The service entry
-        point resolves it from the start-up environment and passes it here, so
-        nothing below it consults the environment.
+        Service-resolved writer and stream. Omit to silence routine lines.
     """
 
     metrics: MetricsPort | None = None
