@@ -79,6 +79,13 @@ def test_query_cap_precedes_source_filter(snapshot: SnapshotAssertion) -> None:
     assert selected[0] == f"--output-fields={','.join(sorted(QUERY_FIELDS))}", (
         "fixed field whitelist"
     )
+    fields = set(selected[0].removeprefix("--output-fields=").split(","))
+    assert {
+        "BUILD_LIMITS_STOP_STAGE",
+        "BUILD_LIMITS_STOP_SECONDS",
+        "BUILD_LIMITS_STOP_PROGRESS_REASON",
+        "BUILD_LIMITS_STOP_PROGRESS_FAILURE_COUNT",
+    } <= fields, "journal queries need stop progress and publication failures"
     assert calls == snapshot(name="journal_command"), "bounded journal command"
     assert report(window) == snapshot, "bounded metrics snapshot"
 
