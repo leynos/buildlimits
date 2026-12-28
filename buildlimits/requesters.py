@@ -1,4 +1,8 @@
-"""Requests.observe() guards finish, terminal reply and metric work for requests."""
+"""Own requester connections and descriptors until the final reply.
+
+Requests.observe() uses RequestObservation and ObservationGuard to protect
+finish, terminal reply and metric work.
+"""
 
 import os
 import typing as typ
@@ -83,7 +87,6 @@ class Requests:
         self.selector = selector
         self.clock = clock
         self.lines = seen.lines if seen.lines is not None else RoutineLineWriter()
-        # Without a bound recovery trigger, refuse the operator request.
         self.recovery: cabc.Callable[[], dict[str, object]] | None = None
         self.pending: dict[int, Pending] = {}
         self._next_request = 1
@@ -156,8 +159,7 @@ class Requests:
         Pending | None
             The queued request, or ``None`` for status, recovery or refusal.
         """
-        # Received descriptors remain ours until registration commits ownership.
-        fds: list[int] = []
+        fds: list[int] = []  # Owned here until registration commits.
         conn, _address = listener.accept()
         try:
             conn.settimeout(REQUEST_READ_TIMEOUT)
@@ -188,7 +190,7 @@ class Requests:
                 case StatusRequest():
                     return answer_status(conn, fds, status)
                 case RecoverRequest():
-                    answer_recover(conn, fds, self.recovery)
+                    answer_recover(conn, fds, self.recovery)  # None refuses.
                     return None
                 case CompileRequest():
                     return self._admit(conn, request, fds)
@@ -364,11 +366,9 @@ class Requests:
         """Emit a terminal record, reclaiming ownership even if measurement fails."""
         try:
             with self.observe("request_finished"):
-                self._emit(
-                    **finished_fields(
-                        entry, self.clock(), outcome=outcome, reason=reason
-                    )
-                )
+                now = self.clock()
+                fields = finished_fields(entry, now, outcome=outcome, reason=reason)
+                self._emit(**fields)
         finally:
             self.forget(entry.request_id)
 
