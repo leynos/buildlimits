@@ -1,7 +1,7 @@
 """Retire a restart barrier that an interrupted recovery transaction left.
 
 A supervisor that dies mid-transaction leaves the barrier in place, and the
-managed unit's own ``ConditionPathExists=!`` is what reads it: a cache behind a
+selected backend's restart authority honours it: a cache behind a
 surviving barrier is never merely slow, its start is skipped outright. Only an
 accounted start-up can retire it, so this runs before the transaction state
 machine exists rather than as one of its steps — the next supervisor start has
@@ -10,7 +10,8 @@ obsolete.
 
 The barrier is cleared before the cache is started, because that proof is what
 made it obsolete: a refusal must not re-block a cache whose tokens admission
-already released. Two failures are the exception, and neither is fatal.
+already released. Managed sccache enforces this exclusion with its unit's
+``ConditionPathExists=!``. Two failures are the exception, and neither is fatal.
 
 - A barrier that cannot be inspected may hide one the unit still honours, so
   nothing is started and nothing is cleared: start and clear are each unsafe on
@@ -40,8 +41,8 @@ if typ.TYPE_CHECKING:
 def new_barrier(marker: Path) -> RecoveryBarrier:
     """Derive the barrier handle for a marker path.
 
-    The managed unit's ``ConditionPathExists=!`` and this handle read the same
-    file, so the path is the only fact a caller supplies; that is why the
+    The selected backend's restart authority and this handle read the same
+    marker, so the path is the only fact a caller supplies; that is why the
     transaction derives its handle here rather than accepting one.
 
     Parameters

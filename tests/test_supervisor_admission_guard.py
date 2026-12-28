@@ -59,6 +59,8 @@ def test_admission_reads_the_slice_for_strays_before_placing_the_group(
         slice_dir=slice_dir,
     )
     supervisor.groups = typ.cast("Groups", groups)
+    strays = kache_guard.Strays()
+    groups.guard = kache_guard.bind_observer(strays, supervisor.groups)
     supervisor.admission.groups["g1"] = Group(
         "g1", request_id=1, token=b"a", cached=True, state=GroupState.RUNNING
     )
@@ -67,7 +69,7 @@ def test_admission_reads_the_slice_for_strays_before_placing_the_group(
 
     supervisor._launch(1, "g1", cached=True)
 
-    assert groups.guard.pids == (4242,), (
+    assert strays.pids == (4242,), (
         "the launch itself took the reading; the poll never had to run"
     )
     assert len(lines) == 1, f"the reading reaches the journal: {lines}"

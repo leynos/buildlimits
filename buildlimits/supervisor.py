@@ -125,8 +125,9 @@ class Supervisor:
             self.selector,
             self.clock,
             self.backend,
-            guard=built.guard,
         )
+        if built.guard is not None:
+            self.groups.guard = built.guard(self.groups)
         self.server, self.recovery = supervisor_wiring.watch_and_recovery(wiring)
         self.pool: TokenPool | None = None
         self.listener: socket.socket | None = None
@@ -170,7 +171,8 @@ class Supervisor:
         """
         if (
             built.managed is not None
-            and built.managed.restart_barrier != self.settings.recovery_marker
+            and built.managed.restart_identity
+            != cache_backends.barrier_identity(self.settings.recovery_marker)
         ):
             msg = "detached cache must honour the supervisor restart barrier"
             raise ValueError(msg)

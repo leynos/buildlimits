@@ -13,16 +13,15 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits.cache_backend import CacheBackend, DirectCache
-from buildlimits.cache_guard import ContainmentObserver
 from buildlimits.cache_modes import is_cache
 from buildlimits.kache import Kache
-from buildlimits.kache_guard import Strays
+from buildlimits.kache_guard import Strays, bind_observer
 from buildlimits.sccache import ManagedSccache
 
 if typ.TYPE_CHECKING:
-    from buildlimits.cache_backend import DetachedCacheBackend
-    from buildlimits.config import SupervisorConfig
-    from buildlimits.systemd import UserManager
+    from pathlib import Path
+
+    from buildlimits import cache_backend, cache_guard, config, systemd
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -35,13 +34,13 @@ class Backends:
         The backend that composes admitted compiler groups and answers health.
     managed : DetachedCacheBackend | None
         Control and accounting for work that can outlive a group.
-    guard : ContainmentObserver | None
-        Optional observer for stray processes outside held scopes.
+    guard : Callable[[groups.Groups], ContainmentObserver] | None
+        Optional factory binding host observations to the group registry.
     """
 
     composition: CacheBackend
-    managed: DetachedCacheBackend | None = None
-    guard: ContainmentObserver | None = None
+    managed: cache_backend.DetachedCacheBackend | None = None
+    guard: cache_guard.ObserverFactory | None = None
 
     def __post_init__(self) -> None:
         """Validate control ownership.
@@ -57,7 +56,7 @@ class Backends:
             raise ValueError(msg)
 
 
-def select(settings: SupervisorConfig, manager: UserManager) -> Backends:
+def select(settings: config.SupervisorConfig, manager: systemd.UserManager) -> Backends:
     """Build the adapters for a configuration's ``cache_mode``.
 
     Parameters
@@ -76,7 +75,7 @@ def select(settings: SupervisorConfig, manager: UserManager) -> Backends:
     --------
     >>> from buildlimits.config import SupervisorConfig
     >>> settings = SupervisorConfig(cache_mode="direct")
-    >>> built = select(settings, typ.cast("UserManager", object()))
+    >>> built = select(settings, typ.cast("systemd.UserManager", object()))
     >>> built.composition.name, built.managed
     ('direct', None)
     """
@@ -91,9 +90,7 @@ def select(settings: SupervisorConfig, manager: UserManager) -> Backends:
         strays = Strays()
         return Backends(
             kache,
-            guard=ContainmentObserver(
-                strays.observe, strays.refresh, backend_name=kache.name
-            ),
+            guard=lambda groups: bind_observer(strays, groups),
         )
     managed = ManagedSccache(
         settings.sccache_unit,
@@ -103,3 +100,14 @@ def select(settings: SupervisorConfig, manager: UserManager) -> Backends:
         restart_barrier=settings.recovery_marker,
     )
     return Backends(managed, managed)
+
+
+def barrier_identity(path: Path | None) -> str | None:
+    """Identify the selected barrier, e.g. a configured marker's absolute name.
+
+    Returns
+    -------
+    str | None
+        Opaque identity compared only during adapter selection.
+    """
+    return None if path is None else str(path)

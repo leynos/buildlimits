@@ -50,6 +50,17 @@ class RemoteCache(cache_backend.DirectCache):
     broken: bool = False
     refuse_stop: bool = False
 
+    @property
+    def restart_identity(self) -> str | None:
+        """Identify the marker enforced by this test authority.
+
+        Returns
+        -------
+        str | None
+            The configured restart marker identity.
+        """
+        return cache_backends.barrier_identity(self.restart_barrier)
+
     def compose(
         self, argv: tuple[str, ...], env: cabc.Mapping[str, str]
     ) -> tuple[tuple[str, ...], dict[str, str]]:
@@ -153,12 +164,22 @@ def test_detached_composition_requires_its_own_control() -> None:
         "server_watch",
         "supervisor_wiring",
         "cache_guard",
+        "status",
+        "recovery_guidance",
+        "recovery_outlook",
+        "recovery_starvation",
+        "drain_guidance",
+        "groups",
+        "supervisor",
     ],
 )
 def test_cache_policies_do_not_import_concrete_adapters(module: str) -> None:
     """The composition root alone can wire a concrete cache adapter."""
     source = Path(cache_backends.__file__).with_name(f"{module}.py")
-    forbidden = {"sccache", "kache", "kache_guard", "systemd"}
+    forbidden = {"sccache", "kache", "kache_guard"}
+    # Compiler placement and supervisor composition still need the host manager.
+    if module not in {"groups", "supervisor"}:
+        forbidden.add("systemd")
     for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
         if isinstance(node, ast.ImportFrom):
             assert (node.module or "").split(".")[-1] not in forbidden, (
@@ -187,6 +208,9 @@ def test_reject_different_restart_barrier(
 ) -> None:
     """A watchdog watching the wrong marker cannot exclude a restart."""
     remote = RemoteCache(restart_barrier=tmp_path / "other")
+    assert remote.restart_identity != cache_backends.barrier_identity(
+        tmp_path / "hold"
+    ), "distinct restart authorities must not share an identity"
     with (
         pytest.raises(ValueError, match="restart barrier"),
         _selected(monkeypatch, tmp_path, remote),
