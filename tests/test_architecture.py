@@ -1,4 +1,10 @@
-"""Runtime dependency direction and replay checks for the admission package."""
+"""Check runtime dependency direction across the whole buildlimits package.
+
+Read tests/architecture.toml to classify policy, contract, application,
+adapter and composition modules. Use tests/import_graph_test_helpers.py to
+build the static import graph and check composition boundaries. Replay the
+recovery deadline from recorded inputs without consulting the host.
+"""
 
 import dataclasses
 import time
@@ -157,6 +163,7 @@ def test_runtime_dependencies_point_inward() -> None:
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
+        ("from buildlimits import device", {"buildlimits.device"}),
         ("import buildlimits.device", {"buildlimits.device"}),
         ("from .. import device", {"buildlimits.device"}),
         ("from .helper import read", {"buildlimits.device"}),
