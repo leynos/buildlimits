@@ -80,4 +80,5 @@ units or configuration.
 ## Archive configuration
 
 Archive `run` and `retain` refuse an explicitly selected `--config` file that
-is missing or unreadable. The read-only `inspect` command remains exempt.
+is missing or unreadable. The read-only `inspect` command accepts a missing
+file but rejects an unreadable or malformed file.

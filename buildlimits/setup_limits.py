@@ -23,3 +23,14 @@ def manager_limits(
         Hard ceiling and unit search paths in their original order.
     """
     return prlimit(pid, resource.RLIMIT_NOFILE)[1], [Path(root) for root in roots]
+
+
+def supports_descriptors(hard: int, minimum: int) -> bool:
+    """Interpret the kernel ceiling, e.g. infinity permits any minimum.
+
+    Returns
+    -------
+    bool
+        Whether the manager can grant the requested descriptor count.
+    """
+    return hard == resource.RLIM_INFINITY or hard >= minimum
