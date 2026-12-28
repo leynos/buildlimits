@@ -1492,10 +1492,10 @@ line. Once a request is queued, it keeps reporting progress and stays
 cancellable. A persistent refusal is an infrastructure error before admission;
 the adapter never bypasses admission to execute that compile request directly.
 
-Older adapters can omit resource limits. The supervisor warns before letting
-the compiler inherit those limits. If it cannot write the warning, it refuses
-the request with `attributes`. Check the supervisor's journal connection or
-upgrade the adapter to send all supported limits.
+Older adapters can omit resource limits. The supervisor logs the count before
+letting the compiler inherit those limits. If logging fails, it refuses the
+request with `attributes`. Check the supervisor's journal connection or upgrade
+the adapter to send all supported limits.
 
 A request whose complete, valid declaration needs more descriptors than the
 known total budget receives a final `descriptors` refusal naming the required
@@ -2341,6 +2341,7 @@ journal stream. A terminal or a redirected file never shows the prefix.
 
 | Line                                                                                   | Priority |
 | -------------------------------------------------------------------------------------- | -------- |
+| `caller attributes incomplete: ...` (omitted limits inherit supervisor values)         | info     |
 | `cache recovery needs operator action: ...`                                            | err      |
 | `drain requires operator action: ...` (mandatory guidance)                             | err      |
 | `internal error; draining before exit: ...`                                            | err      |

@@ -1,5 +1,7 @@
 """Tests for forking, holding and releasing launch children."""
 
+import dataclasses as dc
+import json
 import os
 import select
 import signal
@@ -14,6 +16,12 @@ import pytest
 from launch_helpers import plan, wait_reaped
 
 from buildlimits import launch
+from buildlimits.attributes import (
+    AttributePlan,
+    ProcessAttributes,
+    capture,
+    plan_attributes,
+)
 
 
 def _env() -> dict[str, str]:
@@ -31,6 +39,29 @@ def _spec(argv: tuple[str, ...], cwd: Path) -> launch.LaunchSpec:
         fd_targets=(),
         plan=plan(umask=0o22),
     )
+
+
+def _launch_and_capture_attributes(
+    tmp_path: Path, attribute_plan: AttributePlan
+) -> dict[str, object]:
+    """Launch a child that reports its observed process attributes."""
+    report = tmp_path / "attributes.json"
+    script = (
+        "import dataclasses, json; from pathlib import Path; "
+        "from buildlimits.attributes import capture; "
+        f"Path({str(report)!r}).write_text(json.dumps(dataclasses.asdict(capture())))"
+    )
+    spec = dc.replace(
+        _spec((sys.executable, "-c", script), tmp_path), plan=attribute_plan
+    )
+    child = launch.spawn_held(spec)
+    try:
+        child.release()
+        code, signal_number = launch.exit_of(_await_exec(child))
+        assert (code, signal_number) == (0, None), "child applied its launch plan"
+        return typ.cast("dict[str, object]", json.loads(report.read_text()))
+    finally:
+        child.close()
 
 
 def _open_fds() -> set[int]:
@@ -242,14 +273,7 @@ def test_the_two_child_waits_stay_inside_the_test_timeout(
 
 def test_exec_reproduces_the_complete_captured_attributes(tmp_path: Path) -> None:
     """The real launch path applies every sampled caller attribute before exec."""
-    import dataclasses
-    import json
-
-    from buildlimits.attributes import capture, plan_attributes
-
     current = capture()
-    if current.nice == 19:
-        pytest.skip("parent already has the lowest priority")
     limits = current.rlimits.copy()
     for name in ("RLIMIT_CORE", "RLIMIT_MEMLOCK"):
         soft, hard = limits[name]
@@ -258,27 +282,44 @@ def test_exec_reproduces_the_complete_captured_attributes(tmp_path: Path) -> Non
             break
     else:
         pytest.skip("no reducible core or locked memory allowance")
-    caller = dataclasses.replace(
-        current, umask=current.umask ^ 0o007, nice=current.nice + 1, rlimits=limits
+    caller = dc.replace(
+        current,
+        umask=current.umask ^ 0o007,
+        nice=min(19, current.nice + 1),
+        rlimits=limits,
     )
-    expected = dataclasses.asdict(caller)
-    report = tmp_path / "attributes.json"
-    script = (
-        "import dataclasses, json; from pathlib import Path; "
-        "from buildlimits.attributes import capture; "
-        f"Path({str(report)!r}).write_text(json.dumps(dataclasses.asdict(capture())))"
+    expected = dc.asdict(caller)
+    actual = _launch_and_capture_attributes(
+        tmp_path, plan_attributes(caller, current.nice, current.rlimits)
     )
-    spec = dataclasses.replace(
-        _spec((sys.executable, "-c", script), tmp_path),
-        plan=plan_attributes(caller, current.nice, current.rlimits),
+    assert actual == json.loads(json.dumps(expected)), (
+        "child attributes match the complete plan"
     )
-    child = launch.spawn_held(spec)
-    try:
-        child.release()
-        code, signal_number = launch.exit_of(_await_exec(child))
-        assert (code, signal_number) == (0, None), "child applied its launch plan"
-        assert json.loads(report.read_text()) == json.loads(json.dumps(expected)), (
-            "child attributes match the plan"
-        )
-    finally:
-        child.close()
+
+
+def test_partial_request_applies_supplied_limit_and_inherits_omitted_limit(
+    tmp_path: Path,
+) -> None:
+    """A partial request sets its supplied limit and inherits the supervisor's."""
+    current = capture()
+    nofile_soft, nofile_hard = current.rlimits["RLIMIT_NOFILE"]
+    assert nofile_soft > 32, "the launch process has safe room to lower RLIMIT_NOFILE"
+    supplied_nofile = nofile_soft - 1
+    caller = ProcessAttributes(
+        umask=current.umask ^ 0o007,
+        nice=current.nice,
+        rlimits={"RLIMIT_NOFILE": (supplied_nofile, nofile_hard)},
+    )
+    attribute_plan = plan_attributes(caller, current.nice, current.rlimits)
+
+    actual = _launch_and_capture_attributes(tmp_path, attribute_plan)
+    actual_limits = typ.cast("dict[str, list[int]]", actual["rlimits"])
+
+    assert actual["umask"] == caller.umask, "umask remains independent of niceness"
+    assert actual["nice"] == current.nice, "unchanged niceness does not gate launch"
+    assert actual_limits["RLIMIT_NOFILE"] == list(
+        attribute_plan.rlimits["RLIMIT_NOFILE"]
+    ), "the supplied nofile limit is applied"
+    assert actual_limits["RLIMIT_FSIZE"] == list(current.rlimits["RLIMIT_FSIZE"]), (
+        "an omitted file-size limit inherits the supervisor value"
+    )

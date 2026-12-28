@@ -1,4 +1,13 @@
-"""Plan reachable compiler attributes from portable caller and child values."""
+"""Plan reachable compiler attributes from portable caller and child values.
+
+Use ProcessAttributes and synthetic observations to test planning without
+accessing the operating system, /proc or the resource module. Compare limits
+with at_most and INFINITY. Use plan_limit for one resource and plan_attributes
+to produce an AttributePlan or raise AttributeRefusalError.
+
+The attributes module samples the host and re-exports this API.
+The request_validation module plans from the supplied supervisor sample.
+"""
 
 import dataclasses as dc
 import typing as typ

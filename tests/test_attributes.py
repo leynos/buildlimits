@@ -6,7 +6,7 @@ import resource
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from buildlimits import attribute_policy, attributes
@@ -14,6 +14,14 @@ from buildlimits.attribute_policy import at_most, plan_attributes, plan_limit
 from buildlimits.attributes import AttributeCaptureError, capture, current_umask
 
 limits = st.integers(min_value=attribute_policy.INFINITY, max_value=2**32)
+_LIMIT_NAMES = ("RLIMIT_CPU", "RLIMIT_FSIZE", "RLIMIT_NOFILE")
+_LIMIT_PAIR = st.tuples(limits, limits)
+_CALLER_LIMITS = st.dictionaries(
+    st.sampled_from((*_LIMIT_NAMES, "RLIMIT_UNKNOWN")), _LIMIT_PAIR, max_size=4
+)
+_CURRENT_LIMITS = st.dictionaries(
+    st.sampled_from(_LIMIT_NAMES), _LIMIT_PAIR, max_size=len(_LIMIT_NAMES)
+)
 
 
 @given(limits, limits, limits)
@@ -34,6 +42,56 @@ def test_planned_hard_limit_is_never_raised(soft: int, hard: int, current: int) 
         )
         return
     assert at_most(planned, current), "the planned hard limit is never raised"
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    caller=st.builds(
+        attribute_policy.ProcessAttributes,
+        umask=st.integers(min_value=0, max_value=0o7777),
+        nice=st.integers(min_value=-20, max_value=19),
+        rlimits=_CALLER_LIMITS,
+    ),
+    current_nice=st.integers(min_value=-20, max_value=19),
+    current_limits=_CURRENT_LIMITS,
+)
+@example(
+    caller=attribute_policy.ProcessAttributes(umask=0o1022, nice=0, rlimits={}),
+    current_nice=0,
+    current_limits={},
+)
+def test_plan_attributes_obeys_portable_reachability(
+    caller: attribute_policy.ProcessAttributes,
+    current_nice: int,
+    current_limits: dict[str, tuple[int, int]],
+) -> None:
+    """Refuse unreachable inputs and preserve the caller's attainable settings."""
+    should_refuse = caller.nice < current_nice or any(
+        name not in current_limits
+        or not at_most(soft, hard)
+        or not at_most(soft, current_limits[name][1])
+        for name, (soft, hard) in caller.rlimits.items()
+    )
+    if should_refuse:
+        with pytest.raises(attribute_policy.AttributeRefusalError):
+            plan_attributes(caller, current_nice, current_limits)
+        return
+
+    plan = plan_attributes(caller, current_nice, current_limits)
+    assert plan.umask == caller.umask & 0o777, (
+        "the wire mask contains only permission bits"
+    )
+    assert plan.nice == caller.nice, "a reachable priority is preserved"
+    assert plan.rlimits.keys() == caller.rlimits.keys(), "all caller limits are planned"
+    for name, (caller_soft, caller_hard) in caller.rlimits.items():
+        current_hard = current_limits[name][1]
+        planned_hard = (
+            caller_hard if at_most(caller_hard, current_hard) else current_hard
+        )
+        planned_soft, actual_hard = plan.rlimits[name]
+        assert planned_soft == caller_soft, "the caller soft limit is preserved"
+        assert actual_hard == planned_hard, "the hard limit is capped to reachability"
+        assert at_most(planned_soft, actual_hard), "soft never exceeds planned hard"
 
 
 def test_higher_priority_than_the_supervisor_is_refused() -> None:

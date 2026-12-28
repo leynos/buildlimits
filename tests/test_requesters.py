@@ -203,7 +203,14 @@ def test_accepted_attribute_omissions_are_explicit(
     from buildlimits.attributes import capture
 
     caller = capture()
-    supplied = caller if complete else ProcessAttributes(caller.umask, caller.nice, {})
+    omitted_name = next(iter(caller.rlimits))
+    partial_limits = caller.rlimits.copy()
+    del partial_limits[omitted_name]
+    supplied = (
+        caller
+        if complete
+        else ProcessAttributes(caller.umask, caller.nice, partial_limits)
+    )
     request = CompileRequest(("rustc",), "/", {}, supplied, (0,), "test")
     client = _send(listener, encode_request(request))
     with selectors.DefaultSelector() as selector:
@@ -215,9 +222,17 @@ def test_accepted_attribute_omissions_are_explicit(
                 "preserve all supplied limits"
             )
             diagnostic = capsys.readouterr().err
-            assert ("caller attributes incomplete:" in diagnostic) is not complete, (
-                "warn only on incomplete capture"
-            )
+            if complete:
+                assert "caller attributes incomplete:" not in diagnostic, (
+                    "complete capture needs no warning"
+                )
+            else:
+                assert (
+                    "caller attributes incomplete: 1 resource limit(s)" in diagnostic
+                ), "name the single omitted resource limit"
+                assert "inherit supervisor values" in diagnostic, (
+                    "explain where an omitted limit comes from"
+                )
         finally:
             requests.close_all()
             client.close()

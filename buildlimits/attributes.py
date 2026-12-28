@@ -1,14 +1,9 @@
 """Caller process attributes that a supervisor-forked compiler must inherit.
 
-The supervisor, not Cargo, forks each compiler, so without intervention the
-compiler would run with the supervisor's umask, niceness and resource limits.
-The adapter captures the caller's values; the launch child applies them before
-``exec``.
-
-An unprivileged process can lower a hard resource limit but not raise one,
-and can lower its priority but not raise it. :func:`plan_attributes` decides,
-without side effects, which caller attributes are reachable and refuses
-anything unreachable. A compiler never silently inherits supervisor attributes.
+The supervisor forks each compiler. Capture the caller's umask, niceness and
+resource limits and convert host values to portable values. The launch code
+applies the plan before exec. Re-export the API of buildlimits.attribute_policy,
+which owns planning and refusal. Omitted limits retain the supervisor values.
 """
 
 import os
