@@ -21,7 +21,6 @@ import typing as typ
 from buildlimits import (
     stop_report_publication,
     supervisor_observability,
-    supervisor_requests,
     supervisor_signals,
     supervisor_stop_report,
 )
@@ -70,23 +69,9 @@ def _begin_stop(supervisor: Supervisor) -> None:
     supervisor.stop_watch.begin(now)
     stage = supervisor.stop_watch.stage(now)
     if stage is not None:
-        failures: dict[type[Exception], int] = {}
-
-        def remember_failure(error_type: type[Exception]) -> None:
-            """Aggregate notification failures without retaining their text."""
-            failures[error_type] = failures.get(error_type, 0) + 1
-
-        supervisor_requests.notify_waiters(
-            supervisor.requests,
-            supervisor.admission.queue,
-            stage,
-            on_failure=remember_failure,
+        supervisor_stop_report.notify_stage(
+            supervisor, _report_sinks(supervisor), stage
         )
-        sinks = _report_sinks(supervisor)
-        for error_type, count in failures.items():
-            supervisor_stop_report.record_failure(
-                sinks, "notify", error_type, count=count
-            )
 
 
 def graceful_stop(supervisor: Supervisor) -> None:

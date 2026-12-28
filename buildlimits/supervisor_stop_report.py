@@ -89,16 +89,33 @@ def report_due(
         return
     stage, seconds = due
     _render_and_publish(supervisor, sinks, stage, seconds)
+    notify_stage(supervisor, sinks, stage)
+
+
+def notify_stage(supervisor: Supervisor, sinks: ReportSinks, stage: StopStage) -> None:
+    """Notify the queue at stop start and on each due report.
+
+    Defer diagnostics until all reachable waiters have had a turn. A fault
+    traversing the queue must not discard earlier delivery failures.
+    """
+    failures: dict[type[Exception], int] = {}
+
+    def remember_failure(error_type: type[Exception]) -> None:
+        """Aggregate notification failures without retaining their text."""
+        failures[error_type] = failures.get(error_type, 0) + 1
+
     boundary = stop_report_publication.FailureBoundary()
-    failures = 0
     with boundary:
-        failures = supervisor_requests.notify_waiters(
-            supervisor.requests, supervisor.admission.queue, stage
+        supervisor_requests.notify_waiters(
+            supervisor.requests,
+            supervisor.admission.queue,
+            stage,
+            on_failure=remember_failure,
         )
     if boundary.error_type is not None:
-        record_failure(sinks, "notify", boundary.error_type)
-    elif failures:
-        record_failure(sinks, "notify", OSError, count=failures)
+        remember_failure(boundary.error_type)
+    for error_type, count in failures.items():
+        record_failure(sinks, "notify", error_type, count=count)
 
 
 def record_failure(

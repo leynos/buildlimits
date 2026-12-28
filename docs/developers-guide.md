@@ -1228,9 +1228,11 @@ individual journal and metric sinks keep their own best-effort handling for
 `OSError`.
 
 Ordinary queued-reply send failures are still added to
-`Requests.failed_replies` for normal cancellation cleanup. The `notify` reason
-counts only unexpected `OSError`s that escape that path, aggregated after each
-waiter has been attempted.
+`Requests.failed_replies` for normal cancellation cleanup. At stop start and on
+each periodic report, the supervisor uses the same notification path. It
+attempts every queued adapter even when an earlier send raises an ordinary
+exception. After the last attempt it reports the unexpected failures under
+`notify`, grouped by exception class.
 
 Per-request records carry only request-specific fields. `request_admitted`
 holds the cache path, backend and `priority_class`; `request_finished` holds
