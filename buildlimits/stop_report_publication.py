@@ -5,15 +5,19 @@ its bounded failure result lets the command record a diagnostic without
 embedding exception messages or request identifiers.
 """
 
+import contextlib
 import dataclasses as dc
 import typing as typ
 
 from buildlimits import stop_report_policy
+from buildlimits.journal_priority import Priority
+from buildlimits.metrics_schema import MAX_COUNTER
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from types import TracebackType
 
+    from buildlimits.admission_state import Counts
     from buildlimits.stop_watch import StopStage
 
 
@@ -100,3 +104,73 @@ def publish(
         for boundary in (journal, metric_boundary)
         if boundary.error_type is not None
     )
+
+
+type _FailureReason = typ.Literal["claim", "render", "publish", "notify"]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ReportSinks:
+    """Journal and metric writers shared by report and failure records.
+
+    Attributes
+    ----------
+    journal_writer : Callable[..., None]
+        Journal boundary that accepts a message and priority.
+    metric : Callable[..., object]
+        Metric boundary for progress and bounded failure records.
+    """
+
+    journal_writer: cabc.Callable[..., None]
+    metric: cabc.Callable[..., object]
+
+
+def record_failure(
+    sinks: ReportSinks,
+    reason: _FailureReason,
+    error_type: type[BaseException],
+    *,
+    count: int = 1,
+) -> None:
+    """Record an identifier-free stop-report failure to independent sinks."""
+    with contextlib.suppress(Exception):
+        sinks.journal_writer(
+            f"stop report {reason} failed ({error_type.__name__})",
+            priority=Priority.WARNING,
+        )
+    with contextlib.suppress(Exception):
+        sinks.metric(
+            "stop_progress_failed",
+            stop_progress_reason=reason,
+            stop_progress_failure_count=min(count, MAX_COUNTER),
+        )
+
+
+def render_and_publish(
+    counts: cabc.Callable[[], Counts],
+    sinks: ReportSinks,
+    stage: StopStage,
+    seconds: float,
+) -> None:
+    """Render aggregate counts and report independent sink failures."""
+    boundary = FailureBoundary()
+    line = ""
+    with boundary:
+        line = stop_report_policy.waiting_line(stage, seconds, counts())
+    if boundary.error_type is not None:
+        record_failure(sinks, "render", boundary.error_type)
+        return
+
+    publication_failures: tuple[type[Exception], ...] = ()
+    boundary = FailureBoundary()
+    with boundary:
+        publication_failures = publish(
+            RenderedReport(stage, seconds, line),
+            sinks.journal_writer,
+            sinks.metric,
+        )
+    if boundary.error_type is not None:
+        record_failure(sinks, "publish", boundary.error_type)
+    else:
+        for error_type in publication_failures:
+            record_failure(sinks, "publish", error_type)

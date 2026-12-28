@@ -16,6 +16,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits import admission, effects, requesters, stop_watch
+    from buildlimits.supervisor_stop_report import ReportPort
 
 
 def cancel_failed(
@@ -45,7 +46,7 @@ def cancel_failed(
 
 
 def notify_waiters(
-    requests: requesters.Requests,
+    notify: cabc.Callable[[int, Queued], None],
     queue: cabc.Iterable[int],
     stage: stop_watch.StopStage,
     *,
@@ -62,7 +63,7 @@ def notify_waiters(
 
     Examples
     --------
-    ``notify_waiters(requests, queue, stage, on_failure=record_failure_type)``
+    ``notify_waiters(requests.notify, queue, stage, on_failure=record_failure_type)``
     still returns a count while reporting each exception class to the callback.
     """
     failures = 0
@@ -70,15 +71,45 @@ def notify_waiters(
         reply = Queued(position, stage.value)
         if on_failure is None:
             try:
-                requests.notify(request_id, reply)
+                notify(request_id, reply)
             except OSError:
                 failures += 1
             continue
 
         boundary = stop_report_publication.FailureBoundary()
         with boundary:
-            requests.notify(request_id, reply)
+            notify(request_id, reply)
         if boundary.error_type is not None:
             failures += 1
             on_failure(boundary.error_type)
     return failures
+
+
+def notify_stage(
+    port: ReportPort,
+    sinks: stop_report_publication.ReportSinks,
+    stage: stop_watch.StopStage,
+) -> None:
+    """Notify the queue at stop start and on each due report.
+
+    Defer diagnostics until all reachable waiters have had a turn. A fault
+    traversing the queue must not discard earlier delivery failures.
+    """
+    failures: dict[type[Exception], int] = {}
+
+    def remember_failure(error_type: type[Exception]) -> None:
+        """Aggregate notification failures without retaining their text."""
+        failures[error_type] = failures.get(error_type, 0) + 1
+
+    boundary = stop_report_publication.FailureBoundary()
+    with boundary:
+        notify_waiters(
+            port.notify,
+            port.queue,
+            stage,
+            on_failure=remember_failure,
+        )
+    if boundary.error_type is not None:
+        remember_failure(boundary.error_type)
+    for error_type, count in failures.items():
+        stop_report_publication.record_failure(sinks, "notify", error_type, count=count)

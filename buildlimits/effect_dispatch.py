@@ -6,6 +6,7 @@ the Admission state machine can remain independent of process and service I/O.
 
 import typing as typ
 
+from buildlimits import supervisor_shutdown
 from buildlimits.admission_state import GroupState
 from buildlimits.cache_modes import is_cache
 from buildlimits.effects import (
@@ -25,6 +26,7 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.request_state import Pending
     from buildlimits.supervisor import Supervisor
+    from buildlimits.supervisor_stop_report import ReportPort
 
 
 def effect_handlers(
@@ -50,7 +52,7 @@ def effect_handlers(
         ),
         NotifyQueued: lambda effect: supervisor.requests.notify(
             effect.request_id,
-            _queue_reply(supervisor, effect.position),
+            _queue_reply(supervisor_shutdown.report_port(supervisor), effect.position),
         ),
         NotifyFinished: lambda effect: supervisor.requests.finish(
             effect.request_id, effect.exit
@@ -114,7 +116,7 @@ def mark_health_cancellations(supervisor: Supervisor) -> None:
             entry.cancellation = "health"
 
 
-def _queue_reply(supervisor: Supervisor, position: int) -> Queued:
+def _queue_reply(port: ReportPort, position: int) -> Queued:
     """Attach the current stop stage to a queue-position update.
 
     Returns
@@ -122,5 +124,5 @@ def _queue_reply(supervisor: Supervisor, position: int) -> Queued:
     Queued
         Position and the stop stage sampled in the same event-loop turn.
     """
-    stage = supervisor.stop_watch.stage(supervisor.clock())
+    stage = port.watch.stage(port.clock())
     return Queued(position, "" if stage is None else stage.value)

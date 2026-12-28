@@ -6,14 +6,15 @@ from buildlimits.compiler_argv import compiler_argv
 from buildlimits.heartbeat import Heartbeat, crate_label, heartbeat_seconds
 
 
-def test_heartbeat_reports_stop_stage_and_clears_it_after_restart() -> None:
+@pytest.mark.parametrize("stage", ["draining", "slow", "blocked"])
+def test_heartbeat_reports_stop_stage_and_clears_it_after_restart(stage: str) -> None:
     """Queued heartbeat text reflects the stop and clears after admission resets."""
     now = [0.0]
     beat = Heartbeat("crate", 1.0, clock=lambda: now[0])
-    beat.queued(2, "blocked")
+    beat.queued(2, stage)
     now[0] = 2.0
-    assert "supervisor stop (blocked)" in str(beat.tick()), (
-        "the heartbeat names the blocked supervisor"
+    assert f"supervisor stop ({stage})" in str(beat.tick()), (
+        "the heartbeat names the current stop stage"
     )
     beat.queued(1, "")
     now[0] = 4.0

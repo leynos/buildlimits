@@ -318,28 +318,26 @@ class Supervisor:
     close = supervisor_shutdown.close
 
     def _tick(self) -> None:
+        """Run accounting and stop progress under the shutdown fault policy."""
+        supervisor_shutdown.tick(self, log)
+
+    def _advance_tick(self) -> None:
         """Advance draining groups, escalations and periodic checks."""
-        try:
-            supervisor_shutdown.honour_stop_request(self)
-            supervisor_shutdown.settle_graceful_stop(self)
-            self.pressure.resume(self.listener)
-            self._failed_replies()
-            if self._signals_read >= 0:
-                self._reap_leaders()
-            self.requests.prune_completed(self.admission.groups)
-            group_recovery.retry_termination(self.groups, self.admission)
-            group_recovery.empty_groups(self)
-            now = self.clock()
-            supervisor_polling.poll_services(self, now)
-            supervisor_observability.sample(self, now)
-            supervisor_observability.publish_due(self, now)
-            if not self.admission.healthy and not self.admission.groups:
-                self._shutdown()
-        finally:
-            # Keep reports active during drain faults and isolate their unwind.
-            if self.exit_status is None and self.stop_watch.started_at is not None:
-                report_sinks = supervisor_stop_report.ReportSinks(log, self._metric)
-                supervisor_stop_report.report_due(self, report_sinks)
+        supervisor_shutdown.honour_stop_request(self)
+        supervisor_shutdown.settle_graceful_stop(self)
+        self.pressure.resume(self.listener)
+        self._failed_replies()
+        if self._signals_read >= 0:
+            self._reap_leaders()
+        self.requests.prune_completed(self.admission.groups)
+        group_recovery.retry_termination(self.groups, self.admission)
+        group_recovery.empty_groups(self)
+        now = self.clock()
+        supervisor_polling.poll_services(self, now)
+        supervisor_observability.sample(self, now)
+        supervisor_observability.publish_due(self, now)
+        if not self.admission.healthy and not self.admission.groups:
+            self._shutdown()
 
     def _unhealthy(self, reason: str) -> None:
         """Stop admitting and drain everything after a pool failure."""

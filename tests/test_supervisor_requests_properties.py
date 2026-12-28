@@ -1,7 +1,5 @@
 """Property tests for stop-stage broadcasts to every queued adapter."""
 
-from unittest import mock
-
 from hypothesis import example, given
 from hypothesis import strategies as st
 
@@ -19,7 +17,6 @@ def test_notify_waiters_attempts_each_request_and_counts_every_exception(
     attempts: list[tuple[int, type[Exception] | None]],
 ) -> None:
     """Every queued request gets its position and every ordinary fault is counted."""
-    requests = mock.Mock()
     sent: list[tuple[int, Queued]] = []
     error_types: list[type[Exception]] = []
 
@@ -31,9 +28,8 @@ def test_notify_waiters_attempts_each_request_and_counts_every_exception(
         if error_type is not None:
             raise error_type("private transport detail")
 
-    requests.notify.side_effect = notify
     failure_count = supervisor_requests.notify_waiters(
-        requests,
+        notify,
         (request_id for request_id, _error in attempts),
         StopStage.BLOCKED,
         on_failure=error_types.append,
