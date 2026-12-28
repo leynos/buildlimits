@@ -775,5 +775,14 @@ groups still able to own it cover. `accounted_drain` keeps its
 stopped-and-empty meaning for start-up and the recovery transaction's
 accounting phase. The kache lifecycle in this record is unchanged.
 
+## Addendum: selected cache capabilities (2026-12-26)
+
+[ADR 025](adr-0025-selected-cache-capabilities.md) refines this decision by
+selecting composition, detached control and containment observation as backend
+capabilities. `ManagedSccache` is no longer the sole implementation of the
+detached lifecycle. The detached protocol no longer exposes a `unit` field;
+service-specific unit handling stays inside the sccache adapter. The original
+accounting guarantees and the in-scope kache policy remain in force.
+
 [issue-27]: https://github.com/leynos/buildlimits/issues/27
 [issue-30]: https://github.com/leynos/buildlimits/issues/30

@@ -1,4 +1,10 @@
-"""Contract checks for control ports independent of any service manager."""
+"""Exercise cache control and containment without a service manager.
+
+The remote test adapter extends ``DirectCache`` to exercise the ``CacheBackend``
+port, startup accounting and restart barriers. A selected containment
+observer supplies stray-process status independently of the display mode.
+The import checks keep concrete sccache and kache adapters out of policy.
+"""
 
 import ast
 import contextlib
