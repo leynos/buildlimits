@@ -101,8 +101,7 @@ class CacheRecovery:
     release_cache: cabc.Callable[[], None] = dc.field(
         default=lambda: None, kw_only=True
     )
-    # The transaction's own state is never a constructor argument, so no
-    # caller can pass a phase where the managed server belongs.
+    # Keep transaction state out of the constructor.
     _phase: Phase = dc.field(default="idle", init=False)
     _attempts: int = dc.field(default=0, init=False)
     _next_action: float = dc.field(default=0.0, init=False)
@@ -162,8 +161,7 @@ class CacheRecovery:
             return self.describe(now) | {"blocked": ""}
         reason = recovery_starvation.refusal(self.fault_kind())
         if not reason:
-            # Held now as well as on the first tick: a group composed between
-            # the two would be running when the stop is queued.
+            # Hold immediately to exclude new cache users before the first tick.
             self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
             self._begin(trigger, now)
         return self.describe(now) | {"blocked": reason}
@@ -330,9 +328,7 @@ class CacheRecovery:
 
     def _try_start(self, now: float) -> None:
         """Clear the barrier, restart the cache, and give up after the limit."""
-        # Released only once the start is accepted: a refused start leaves the
-        # server stopped, and a compiler composed then would start an
-        # unaccountable server of its own.
+        # Keep the hold on refusal so compilers cannot start an untracked server.
         try:
             self.barrier.clear()
             self.control.start()
