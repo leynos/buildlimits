@@ -825,9 +825,11 @@ Queue position updates use a separate read-only stage callable in
 
 `supervisor_stop_report.report_due(port, sinks)` claims the schedule and
 dispatches the due stage to two adapters. `stop_report_policy.waiting_line`
-formats the line. The publication adapter calls that formatter, attempts both
-sinks and records bounded failures. Then `supervisor_requests.notify_stage`
-broadcasts the stage and counts delivery failures by exception class.
+formats the line. For each reportable stage, `priority_for` looks up the
+`stop_progress` rule in `journal_priority` so the line and metric use the same
+priority. The publication adapter calls that formatter, attempts both sinks and
+records bounded failures. Then `supervisor_requests.notify_stage` broadcasts
+the stage and counts delivery failures by exception class.
 `stop_report_publication.FailureBoundary` catches ordinary exceptions from each
 sink independently. An explicit `False` metric result becomes a
 `MetricRejectedError` diagnostic. Each report failure is recorded without
@@ -840,7 +842,8 @@ queued adapter. It requires a failure callback and passes it each ordinary
 exception class without retaining the error. `Requests.notify` uses
 `timeout=0.0` for these replies so a stalled adapter cannot delay reporting or
 other queue progress. `Heartbeat.queued(position, stage)` refreshes the
-position and names the stop in heartbeat lines. An ordinary frame clears the
+position and names the stop in heartbeat lines. When `waiting_for` is `None`,
+`Heartbeat.tick()` uses the stored waiting reason. An ordinary frame clears the
 previous stop reason
 ([ADR 018](adrs/adr-0018-bounded-supervisor-stop-reporting.md)).
 
