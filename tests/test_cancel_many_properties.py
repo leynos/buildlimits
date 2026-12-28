@@ -14,7 +14,7 @@ from buildlimits.attributes import AttributePlan
 from buildlimits.effects import NotifyQueued, Terminate
 from buildlimits.pending_request import Pending
 from buildlimits.requesters import Requests
-from buildlimits.supervisor_requests import cancel_failed
+from buildlimits.supervisor_requests import cancel_failed, retire_failed
 
 
 @st.composite
@@ -124,7 +124,14 @@ def test_failed_replies_preserve_grouped_requesters(
         )
         retained = set(requests.pending) - failed_pending.intersection(admission.queue)
 
+        pending_before = set(requests.pending)
+        failures_before = requests.failed_replies.copy()
         effects = cancel_failed(requests, admission)
+        assert set(requests.pending) == pending_before, (
+            "planning never closes a requester"
+        )
+        assert requests.failed_replies == failures_before, "retirement is explicit"
+        retire_failed(requests, failures_before)
 
     assert effects == expected_effects, "return effects for the caller to apply"
     assert set(requests.pending) == retained, (

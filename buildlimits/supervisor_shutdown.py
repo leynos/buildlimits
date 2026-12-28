@@ -66,17 +66,10 @@ def request_graceful_stop(supervisor: Supervisor) -> None:
     supervisor._graceful_stop_requested = True
 
 
-def _begin_stop(
-    supervisor: Supervisor, sinks: stop_report_publication.ReportSinks
-) -> None:
-    """Start the watch once and announce its stage to queued requests."""
+def _begin_stop(supervisor: Supervisor, now: float) -> None:
+    """Record stop intent and start its schedule at the supplied instant."""
     supervisor._stopping = True
-    port = stop_report_wiring.report_port(supervisor)
-    now = port.clock()
-    port.watch.begin(now)
-    stage = port.watch.stage(now)
-    if stage is not None:
-        supervisor_stop_report.notify_stage(port, sinks, stage)
+    supervisor.stop_watch.begin(now)
 
 
 def graceful_stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
@@ -95,10 +88,12 @@ def graceful_stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> 
     """
     if supervisor.admission.closing or not supervisor.admission.healthy:
         return
-    _begin_stop(supervisor, stop_report_wiring.report_sinks(supervisor, journal))
-    stop_report_publication.announce(
-        stop_report_wiring.report_sinks(supervisor, journal), _GRACEFUL_STOP
+    sinks = stop_report_wiring.report_sinks(supervisor, journal)
+    _begin_stop(supervisor, supervisor.clock())
+    supervisor_stop_report.publish_start(
+        stop_report_wiring.report_port(supervisor), sinks
     )
+    stop_report_publication.announce(sinks, _GRACEFUL_STOP)
     notify_status(_STATUS)
     supervisor.emit_metric("health_changed", health="restarting")
     supervisor._apply(supervisor.admission.begin_closing())
@@ -177,7 +172,11 @@ def stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
     supervisor : Supervisor
         The supervisor to drain.
     """
-    _begin_stop(supervisor, stop_report_wiring.report_sinks(supervisor, journal))
+    sinks = stop_report_wiring.report_sinks(supervisor, journal)
+    _begin_stop(supervisor, supervisor.clock())
+    supervisor_stop_report.publish_start(
+        stop_report_wiring.report_port(supervisor), sinks
+    )
     if supervisor.admission.healthy:
         journal("stopping: draining every compiler group before exit")
         effects = supervisor.admission.health_failed()

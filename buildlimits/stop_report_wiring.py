@@ -21,9 +21,8 @@ def _attempt_progress(
     sinks = None
     boundary = stop_report_publication.FailureBoundary()
     with boundary:
-        if (
-            supervisor.exit_status is not None
-            or supervisor.stop_watch.started_at is None
+        if not supervisor_stop_report.can_report(
+            supervisor.stop_watch, supervisor.exit_status
         ):
             return
         sinks = report_sinks(supervisor, journal)

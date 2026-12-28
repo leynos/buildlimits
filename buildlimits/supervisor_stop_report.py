@@ -10,7 +10,7 @@ import collections.abc as cabc
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import stop_report_publication, supervisor_requests
+from buildlimits import stop_report_publication, stop_report_transport
 from buildlimits.stop_watch import StopBounds, StopStage, StopWatch
 
 if typ.TYPE_CHECKING:
@@ -103,9 +103,27 @@ def notify_stage(
 ) -> None:
     """Send the stage to every waiter, then record the collected failure classes."""
     failures: dict[type[Exception], int] = {}
-    for error_type in supervisor_requests.notify_waiters(
+    for error_type in stop_report_transport.notify_waiters(
         port.notify, port.queue, stage
     ):
         failures[error_type] = failures.get(error_type, 0) + 1
     for error_type, count in failures.items():
         stop_report_publication.record_failure(sinks, "notify", error_type, count=count)
+
+
+def can_report(watch: StopWatch, exit_status: int | None) -> bool:
+    """Check whether a begun stop still owns the service, e.g. before exit.
+
+    Returns
+    -------
+    bool
+        Whether reporting may attempt to claim a stage.
+    """
+    return exit_status is None and watch.started_at is not None
+
+
+def publish_start(port: ReportPort, sinks: stop_report_publication.ReportSinks) -> None:
+    """Publish the initial stage through an already bound port and sinks."""
+    stage = port.watch.stage(port.clock())
+    if stage is not None:
+        notify_stage(port, sinks, stage)

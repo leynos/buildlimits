@@ -251,7 +251,9 @@ class Supervisor:
     def _failed_replies(self) -> None:
         """Cancel disconnected requesters before any queued child can launch."""
         while self.requests.failed_replies:
+            failed = self.requests.failed_replies.copy()
             effects = supervisor_requests.cancel_failed(self.requests, self.admission)
+            supervisor_requests.retire_failed(self.requests, failed)
             self._apply(effects)
 
     def _connection_ready(self, request_id: int) -> None:

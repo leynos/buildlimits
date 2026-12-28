@@ -385,7 +385,7 @@ Each module owns one decision. This table is the single module inventory.
 | `stop_report_wiring`, `supervisor_stop_report`, `stop_watch`, `stop_bounds`        | `ReportPort`, stage scheduling and report orchestration                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `stop_report_policy`                                                               | `waiting_line`: counts-only stop wording                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `stop_report_publication`                                                          | `ReportSinks`, independent journal and metric writes, and bounded failure records                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `supervisor_requests`                                                              | Failed-reply cleanup through `cancel_failed`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `supervisor_requests`                                                              | Admission cancellation through `cancel_failed` and explicit connection retirement through `retire_failed`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `admission_cancellation`                                                           | Batched queue and group cancellation through `cancel_many`, shared by disconnect and failed-reply paths                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `supervisor_outcome_setup`, `supervisor_outcomes`                                  | Resource-free disabled shell and failure-isolated recording shell. `is_gate_due(progress, now, next_gate_at)` decides when the baseline gate may fire and replaces `supervisor_outcomes._is_gate_due`: with a baseline it is false until a launch in the attribution window has ended, and then it waits for the later of the recorder's next read and the gate time. `mint_generation()` returns a random 32-character lowercase hexadecimal token per supervisor process, path-free and host-free; `launch_payload(entry, salt, generation)` is the single constructor of a cached launch's `LaunchPayload`, including its `supervisor_generation` |
 | `supervisor_wiring`                                                                | Builds the cache watch and recovery machine, including their late-resolved mutual probes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -838,7 +838,7 @@ replacing the original accounting error. Status reads the stage without
 claiming the report and shows `none` outside a stop. No report terminates a
 group or sets an exit status.
 
-`supervisor_requests.notify_waiters` sends `Queued(position, stage)` to each
+`stop_report_transport.notify_waiters` sends `Queued(position, stage)` to each
 queued adapter. It returns each ordinary exception class after all reachable
 waiters have had a turn. The stop-report unit records those classes through its
 explicit sinks. The publication adapter appends the status command hint to the
@@ -850,13 +850,16 @@ stored waiting reason. An ordinary frame clears the previous stop reason
 ([ADR 018](adrs/adr-0018-bounded-supervisor-stop-reporting.md)).
 
 Failed-reply cleanup uses `supervisor_requests.cancel_failed(requests, state)`
-to cancel a cohort and return effects for the supervisor to apply. It delegates
-admission changes to `admission_cancellation.cancel_many`, which delegates
-queue and priority-ledger removal to `Admission.remove_requests`, marks group
-cancellation, then returns termination and queue-notification effects. Keep
-ordinary disconnects on the scalar cancellation API; batch failed replies
-before processing another compiler-pool event so surviving positions are
-published once.
+to cancel a cohort and return admission effects for the supervisor to apply.
+The supervisor then calls `retire_failed(requests, failed)` to close ungrouped
+requesters and acknowledge the same failure batch before applying those
+effects. This order keeps descriptor closure and requester telemetry explicit.
+It delegates admission changes to `admission_cancellation.cancel_many`, which
+delegates queue and priority-ledger removal to `Admission.remove_requests`,
+marks group cancellation, then returns termination and queue-notification
+effects. Keep ordinary disconnects on the scalar cancellation API; batch failed
+replies before processing another compiler-pool event so surviving positions
+are published once.
 
 Stop commands receive the journal writer at the supervisor boundary. The
 publication adapter owns initial announcement failures. The report unit claims
@@ -865,6 +868,14 @@ and dispatches stages while requester transport builds queue replies through
 omitted legacy values to `none`, matching status and metric observations.
 Normal queue frames continue to omit the optional field. `supervisor_telemetry`
 holds the existing observation inputs re-exported by `supervisor`.
+
+The dedicated `stop_report_transport` unit owns stage-bearing queue delivery.
+It returns failure classes and has no connection-cleanup responsibility.
+`supervisor_stop_report.can_report` owns eligibility after stop start and
+before exit. Wiring binds collaborators and delegates that decision. The
+stop-start command records intent and starts the watch, then a separate wiring
+call publishes its stage through the bound port. Graceful shutdown builds its
+report sinks once.
 
 ## 7. Launching a compiler
 
