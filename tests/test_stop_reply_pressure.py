@@ -19,7 +19,8 @@ def test_mixed_failed_queue_batches_position_updates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One thousand failures update responsive waiters once before reporting."""
-    supervisor, groups = build_running(tmp_path, lambda: 600.0)
+    now = 0.0
+    supervisor, groups = build_running(tmp_path, lambda: now)
     replies = []
     monkeypatch.setattr(
         Requests,
@@ -29,7 +30,9 @@ def test_mixed_failed_queue_batches_position_updates(
     line = mock.Mock()
     monkeypatch.setattr(supervisor_app, "log", line)
     try:
-        supervisor.stop_watch.begin(0)
+        supervisor.request_graceful_stop()
+        supervisor._tick()
+        now = 600.0
         for number in range(2, 2002):
             supervisor.requests.pending[number] = crate_pending(number)
             supervisor.admission.submit(number)

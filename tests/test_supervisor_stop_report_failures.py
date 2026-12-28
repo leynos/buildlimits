@@ -6,8 +6,13 @@ import pytest
 import test_supervisor_stop_report as reports
 from test_supervisor_stop_report import world as world
 
-from buildlimits import supervisor_shutdown, supervisor_stop_report
+from buildlimits import supervisor_shutdown
+from buildlimits.admission import Admission
 from buildlimits.journal_priority import Priority
+from buildlimits.replies import Queued
+from buildlimits.stop_report_publication import ReportSinks
+from buildlimits.supervisor_shutdown import report_port
+from buildlimits.supervisor_stop_report import report_due
 
 
 @pytest.fixture
@@ -28,13 +33,13 @@ def _sinks(
     *,
     journal_writer=None,
     metric=None,
-) -> supervisor_stop_report.ReportSinks:
+) -> ReportSinks:
     """Build explicit report sinks backed by the fixture's captured outputs."""
     if journal_writer is None:
         journal_writer = world.write_log
     if metric is None:
         metric = world.supervisor.metrics.emit
-    return supervisor_stop_report.ReportSinks(journal_writer, metric)
+    return ReportSinks(journal_writer, metric)
 
 
 def test_tick_reports_progress_and_notifies_waiters_together(
@@ -50,8 +55,6 @@ def test_tick_reports_progress_and_notifies_waiters_together(
         lambda request_id, reply: received.append((request_id, reply)),
     )
     world.tick_at(reports.DRAIN)
-
-    from buildlimits.replies import Queued
 
     assert world.lines[-1] == (
         Priority.WARNING,
@@ -80,8 +83,6 @@ def test_report_failures_are_recorded_and_do_not_skip_waiter_notifications(
     )
     sinks = _sinks(world)
     if operation == "render":
-        from buildlimits.admission import Admission
-
         monkeypatch.setattr(
             Admission,
             "counts",
@@ -89,7 +90,7 @@ def test_report_failures_are_recorded_and_do_not_skip_waiter_notifications(
         )
         expected_reason = "render"
     else:
-        sinks = supervisor_stop_report.ReportSinks(
+        sinks = ReportSinks(
             sinks.journal_writer,
             world.failing_metric(
                 "stop_progress", RuntimeError("private diagnostic detail")
@@ -98,9 +99,7 @@ def test_report_failures_are_recorded_and_do_not_skip_waiter_notifications(
         expected_reason = "publish"
 
     world.now[0] = reports.DRAIN
-    supervisor_stop_report.report_due(world.supervisor, sinks)
-
-    from buildlimits.replies import Queued
+    report_due(report_port(world.supervisor), sinks)
 
     assert received == [(73, Queued(0, "slow"))], "the waiter sees the due stage"
     failures = world.event_fields("stop_progress_failed")
@@ -127,8 +126,8 @@ def test_claim_failure_uses_the_explicit_injected_seam(
     sinks = _sinks(world)
     world.now[0] = reports.DRAIN
 
-    supervisor_stop_report.report_due(
-        world.supervisor,
+    report_due(
+        report_port(world.supervisor),
         sinks,
         claim=mock.Mock(side_effect=RuntimeError("private claim detail")),
     )
@@ -149,17 +148,15 @@ def test_claim_failure_uses_the_explicit_injected_seam(
 def _run_keyerror_case(
     world: reports.World,
     monkeypatch: pytest.MonkeyPatch,
-    sinks: supervisor_stop_report.ReportSinks,
+    sinks: ReportSinks,
     operation: str,
 ) -> None:
     """Inject one ordinary exception at the selected report boundary."""
-    from buildlimits.admission import Admission
-
     world.now[0] = reports.DRAIN
     match operation:
         case "claim":
-            supervisor_stop_report.report_due(
-                world.supervisor,
+            report_due(
+                report_port(world.supervisor),
                 sinks,
                 claim=mock.Mock(side_effect=KeyError("private claim detail")),
             )
@@ -171,7 +168,7 @@ def _run_keyerror_case(
                 mock.Mock(side_effect=KeyError("private render detail")),
             )
         case "publish":
-            sinks = supervisor_stop_report.ReportSinks(
+            sinks = ReportSinks(
                 sinks.journal_writer,
                 world.failing_metric(
                     "stop_progress", KeyError("private publish detail")
@@ -185,7 +182,7 @@ def _run_keyerror_case(
             )
         case _:
             raise AssertionError(f"unknown report operation: {operation}")
-    supervisor_stop_report.report_due(world.supervisor, sinks)
+    report_due(report_port(world.supervisor), sinks)
 
 
 @pytest.mark.parametrize("operation", ["claim", "render", "publish", "notify"])
@@ -195,8 +192,6 @@ def test_keyerror_at_each_report_boundary_is_contained(
     operation: str,
 ) -> None:
     """Every ordinary report exception is contained and recorded by category."""
-    from buildlimits.replies import Queued
-
     world = report_world
     sinks = _sinks(world)
     received: list[tuple[int, object]] = []
@@ -236,13 +231,13 @@ def test_keyerror_in_failure_sinks_is_suppressed_but_keyboard_interrupt_propagat
     world = report_world
     world.now[0] = reports.DRAIN
     broken_sink = mock.Mock(side_effect=KeyError("private sink detail"))
-    broken_sinks = supervisor_stop_report.ReportSinks(broken_sink, broken_sink)
+    broken_sinks = ReportSinks(broken_sink, broken_sink)
     claim = mock.Mock(side_effect=KeyError("private claim detail"))
-    supervisor_stop_report.report_due(world.supervisor, broken_sinks, claim=claim)
+    report_due(report_port(world.supervisor), broken_sinks, claim=claim)
 
     with pytest.raises(KeyboardInterrupt):
-        supervisor_stop_report.report_due(
-            world.supervisor,
+        report_due(
+            report_port(world.supervisor),
             broken_sinks,
             claim=mock.Mock(side_effect=KeyboardInterrupt),
         )
@@ -290,7 +285,7 @@ def test_journal_and_metric_oserrors_are_independently_reported(
         journal_writer=fail_report_line,
         metric=world.failing_metric("stop_progress", OSError("private metric detail")),
     )
-    supervisor_stop_report.report_due(world.supervisor, sinks)
+    report_due(report_port(world.supervisor), sinks)
 
     failures = world.event_fields("stop_progress_failed")
     expected = {"stop_progress_reason": "publish", "stop_progress_failure_count": 1}
@@ -331,8 +326,9 @@ def test_ordinary_journal_failure_still_attempts_progress_metric(
         world.write_log(message, priority=priority)
 
     world.now[0] = reports.DRAIN
-    supervisor_stop_report.report_due(
-        world.supervisor, _sinks(world, journal_writer=write)
+    report_due(
+        report_port(world.supervisor),
+        _sinks(world, journal_writer=write),
     )
     assert world.progress_records() == [("slow", reports.DRAIN)], "metric attempted"
     assert world.event_fields("stop_progress_failed") == [
@@ -370,8 +366,6 @@ def test_periodic_report_counts_mixed_failures_and_reaches_later_waiter(
     report_world: reports.World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One slow tick preserves queue positions and counts each failure class."""
-    from buildlimits.replies import Queued
-
     world = report_world
     errors = {73: OSError, 74: KeyError, 75: OSError}
     world.supervisor.admission.queue.extend([*errors, 76])
