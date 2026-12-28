@@ -41,7 +41,7 @@ def test_local_pool_conserves_capacity(slots: int, choices: list[bool]) -> None:
                 "wake reflects remaining demand and capacity"
             )
             if ready:
-                (grant,) = pool.events()
+                (grant,) = pool.collect_grants()
                 assert isinstance(grant, Token), "healthy pool grants a token"
                 assert grant.value not in held, "grant identities are unique"
                 held.add(grant.value)
@@ -107,14 +107,14 @@ def test_pending_grant_survives_cancellation(backend: str, tmp_path: Path) -> No
             late, cache_permitted=CachePermission.PERMITTED
         ) == [ReturnToken(late)], "late delivery returns exactly once"
         pool.give_back(late)
-        assert pool.is_same_device(), "pool identity is stable"
+        assert pool.budget_is_valid(), "pool identity is stable"
     pool.close()
 
 
 def _grant(pool: PoolPort) -> bytes:
     """Wait for a grant on either backend, failing on a read fault."""
     assert select.select([pool.wake_fd], [], [], 5)[0], "the selector wakes on delivery"
-    (event,) = pool.events()
+    (event,) = pool.collect_grants()
     assert isinstance(event, Token), "delivery succeeded"
     return event.value
 
@@ -134,6 +134,25 @@ def test_local_identity_is_injected() -> None:
         pool.give_back(grant)
 
 
+def test_collecting_without_demand_does_not_mint_a_grant() -> None:
+    """An unsolicited collection leaves identity and ownership untouched."""
+    identities: list[bytes] = []
+
+    def next_identity() -> bytes:
+        """Record each requested identity and return a stable value."""
+        identities.append(b"grant")
+        return identities[-1]
+
+    with contextlib.closing(LocalPool(1, grant_identity=next_identity)) as pool:
+        held_before = dict(pool._held)
+        generation_before = pool._generation
+
+        assert pool.collect_grants() == [], "no demand means no grant event"
+        assert pool._held == held_before, "the held-grant ledger stays unchanged"
+        assert pool._generation == generation_before, "the generation stays unchanged"
+        assert not identities, "the identity source is not called"
+
+
 def test_local_configuration_rejects_a_shared_device() -> None:
     """An explicit device cannot silently become an isolated budget."""
     with pytest.raises(config.ConfigError, match="device requires"):
@@ -147,13 +166,13 @@ def test_duplicate_identity_cannot_hide_a_held_grant() -> None:
         pool.request()
         original = _grant(pool)
         pool.request()
-        (failure,) = pool.events()
+        (failure,) = pool.collect_grants()
         assert isinstance(failure, PoolFailure), "a duplicate must not launch"
         pool.request()
         later = _grant(pool)
         assert later != original, "the fresh identity can still be issued"
         pool.request()
-        assert not pool.events(), "two grants exhaust the budget"
+        assert not pool.collect_grants(), "two grants exhaust the budget"
         pool.give_back(original)
         pool.give_back(later)
 
@@ -169,7 +188,7 @@ def test_stale_return_cannot_release_a_replayed_identity() -> None:
         with pytest.raises(OSError, match="unknown"):
             pool.give_back(stale)
         pool.request()
-        assert not pool.events(), "the current grant remains held"
+        assert not pool.collect_grants(), "the current grant remains held"
         pool.give_back(current)
 
 
@@ -182,6 +201,8 @@ def test_duplicate_demand_and_capacity_preserve_the_wake() -> None:
         held = _grant(pool)
         pool.request()
         os.write(pool._writer, b"!")
-        assert pool.events() == [], "capacity blocks delivery even on a stale wake"
+        assert pool.collect_grants() == [], (
+            "capacity blocks delivery even on a stale wake"
+        )
         assert os.read(pool.wake_fd, 1) == b"!", "wake was left unread"
         pool.give_back(held)

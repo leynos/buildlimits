@@ -175,6 +175,11 @@ def before_effects(supervisor: Supervisor) -> Publication:
     Admission already changed its ledger. Even when the clock fails, effects
     such as returning a delivered grant must still run.
 
+    Parameters
+    ----------
+    supervisor : Supervisor
+        Owner of the committed ledger and publication sinks.
+
     Returns
     -------
     Publication
@@ -202,12 +207,12 @@ def before_effects(supervisor: Supervisor) -> Publication:
 def _publish(
     supervisor: Supervisor, operation: str, attempt: cabc.Callable[[], Publication]
 ) -> Publication:
-    """Preserve the publication outcome across the shared diagnostic boundary.
+    """Preserve the publication outcome across the observation guard.
 
     Returns
     -------
     Publication
-        SUPPRESSED when an observation raised, otherwise the publisher result.
+        SUPPRESSED if observation failed, otherwise the publisher result.
     """
     with supervisor.requests.observe(operation):
         return attempt()

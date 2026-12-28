@@ -65,7 +65,7 @@ class LocalPool:
             with contextlib.suppress(BlockingIOError):
                 os.write(self._writer, b"!")
 
-    def events(self) -> list[PoolEvent]:
+    def collect_grants(self) -> list[PoolEvent]:
         """Deliver at most one grant per request, even after several returns.
 
         Returns
@@ -104,13 +104,13 @@ class LocalPool:
         del self._held[token]
         self._notify()
 
-    def is_same_device(self) -> bool:
-        """Check pool identity across the supervisor lifetime.
+    def budget_is_valid(self) -> bool:
+        """Check whether this local budget remains usable.
 
         Returns
         -------
         bool
-            Whether the pool remains open.
+            Whether the pool remains open and its budget remains valid.
         """
         return not self._closed
 

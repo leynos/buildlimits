@@ -12,8 +12,7 @@ import pytest
 from descriptor_helpers import still_open
 from pool_helpers import FakePool
 
-from buildlimits import cgroups, startup
-from buildlimits import supervisor as supervisor_module
+from buildlimits import cgroups, pool_factory, startup
 from buildlimits.config import SupervisorConfig
 from buildlimits.kache import Kache
 from buildlimits.protocol import (
@@ -120,7 +119,7 @@ def _started(mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Sta
         pipes.extend((read_end, write_end))
         return FakePool(wake_fd=read_end)
 
-    monkeypatch.setattr(supervisor_module, "TokenPool", fake_pool)
+    monkeypatch.setattr(pool_factory, "TokenPool", fake_pool)
     settings = SupervisorConfig(
         pool_backend="guildmaster",
         cache_mode=mode,

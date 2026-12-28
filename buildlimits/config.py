@@ -6,7 +6,6 @@ Sockets live under ``$XDG_RUNTIME_DIR`` to fit the Unix path limit.
 """
 
 import dataclasses as dc
-import os
 import tomllib
 import typing as typ
 from pathlib import Path
@@ -24,6 +23,8 @@ from buildlimits.outcome_retention import (
     DEFAULT_MAX_AGE_DAYS,
     LEGACY_MAX_BYTES,
 )
+from buildlimits.runtime_paths import runtime_dir as runtime_dir
+from buildlimits.runtime_paths import supervisor_socket as supervisor_socket
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -45,41 +46,6 @@ _KACHE_SOCKET_ERROR = "kache_socket must be set when cache_mode is 'kache'"
 
 class ConfigError(Exception):
     """The supervisor configuration is invalid."""
-
-
-def runtime_dir(env: cabc.Mapping[str, str] = os.environ) -> Path:
-    """Locate the per-user runtime directory for the supervisor's sockets.
-
-    Parameters
-    ----------
-    env : Mapping[str, str]
-        The environment to consult.
-
-    Returns
-    -------
-    Path
-        ``$XDG_RUNTIME_DIR/buildlimits``, or ``/run/user/<uid>/buildlimits``
-        when the variable is unset, as it can be in agent subprocesses.
-    """
-    base = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    return Path(base) / "buildlimits"
-
-
-def supervisor_socket(env: cabc.Mapping[str, str] = os.environ) -> Path:
-    """Locate the supervisor's socket.
-
-    Parameters
-    ----------
-    env : Mapping[str, str]
-        The environment to consult.
-
-    Returns
-    -------
-    Path
-        ``BUILD_LIMITS_SOCKET`` when set, otherwise the default path.
-    """
-    override = env.get("BUILD_LIMITS_SOCKET")
-    return Path(override) if override else runtime_dir(env) / "supervisor.sock"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -216,26 +182,54 @@ def load(path: Path | None, *, header_floor: int | None = None) -> SupervisorCon
     Returns
     -------
     SupervisorConfig
-        The validated configuration.
-
-    Raises
-    ------
-    ConfigError
-        If the file is malformed or a value is out of range.
+        The validated configuration. Invalid files raise ``ConfigError``.
 
     Examples
     --------
     >>> load(None).cache_mode
     'sccache'
     """
-    if path is None or not path.exists():
-        return validate(SupervisorConfig(), header_floor=header_floor)
-    try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as error:
-        msg = f"cannot read {path}: {error}"
-        raise ConfigError(msg) from error
-    return validate(from_mapping(raw), header_floor=header_floor)
+    return load_with_source(path, header_floor=header_floor)[0]
+
+
+def load_with_source(
+    path: Path | None, *, header_floor: int | None = None
+) -> tuple[SupervisorConfig, Path | None]:
+    """Load settings and identify the file actually used for this launch.
+
+    Parameters
+    ----------
+    path : Path | None
+        Optional supervisor TOML file.
+    header_floor : int | None
+        Minimum replacement header required by the encoder.
+
+    Returns
+    -------
+    tuple[SupervisorConfig, Path | None]
+        Validated settings and the source path, or ``None`` for defaults.
+
+    Raises
+    ------
+    ConfigError
+        If reading, parsing or validation fails.
+
+    Examples
+    --------
+    >>> load_with_source(None)[1] is None
+    True
+    """
+    if path is not None:
+        try:
+            raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pass
+        except (OSError, tomllib.TOMLDecodeError) as error:
+            msg = f"cannot read {path}: {error}"
+            raise ConfigError(msg) from error
+        else:
+            return validate(from_mapping(raw), header_floor=header_floor), path
+    return validate(SupervisorConfig(), header_floor=header_floor), None
 
 
 def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:

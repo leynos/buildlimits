@@ -409,6 +409,8 @@ Each module owns one decision. This table is the single module inventory.
 | `oom_rank`                                                                         | `raise_score` and `OomRanker`: raise a held launch child's `oom_score_adj` before release, never lowering it and journalling a failure once; ADR 016                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `relocation`, `descriptors`                                                        | Pure descriptor placement planner; inherited-descriptor cleanup and plan execution                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `attributes`                                                                       | The caller's umask, niceness and resource limits                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `pool_factory`                                                                     | Opens the configured token pool after restart accounting.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `runtime_paths`                                                                    | Resolves runtime paths shared by the supervisor and adapters.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `pool_port`                                                                        | Supervisor token-pool contract and grant events                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `local_pool`                                                                       | In-memory capacity and selector wake adapter for one supervisor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `pool`                                                                             | The token device, read on a thread of its own                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -3056,13 +3058,26 @@ the configuration cannot be read.
 
 ### Token pool contract
 
+The service uses `config.load_with_source` to get validated settings and the
+file they came from. A missing source triggers the fileless notice. A file
+created after loading cannot change that decision. Other callers can use
+`config.load` for settings alone. The shared runtime path functions live in
+`runtime_paths` and remain available through `config`.
+
+The service passes `pool_factory.open_pool` to `Supervisor.start`. The
+supervisor opens the pool only after the restart barrier and cache accounting
+succeed. Alternate composition roots can supply a factory with the same
+contract. Keep backend selection in the factory and grant handling in the
+supervisor.
+
 `buildlimits.pool_port` defines `PoolPort`, `Token`, `PoolFailure` and the
 `PoolEvent` union. The supervisor owns this port. Its `wake_fd` is registered
-with the selector, `request()` starts one outstanding demand, and `events()`
-collects grants or terminal errors without blocking the event loop.
-`give_back(token)` returns the original opaque bytes exactly once and raises
-`OSError` for an invalid return. `is_same_device()` checks continued budget
-identity. `close()` releases adapter resources after shutdown accounting.
+with the selector, `request()` starts one outstanding demand, and
+`collect_grants()` collects grants or terminal errors without blocking the
+event loop. `give_back(token)` returns the original opaque bytes exactly once
+and raises `OSError` for an invalid return. `budget_is_valid()` checks
+continued budget identity. `close()` releases adapter resources after shutdown
+accounting.
 
 `LocalPool` supplies a budget for one supervisor through an in-memory ledger
 and nonblocking pipe. Its optional `grant_identity` callable supplies opaque

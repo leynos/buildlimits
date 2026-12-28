@@ -75,7 +75,7 @@ class PoolLifecycle(RuleBasedStateMachine):
         """Wait for the reader's wake-up, then collect the pool's events."""
         ready, _, _ = select.select([self.opened.wake_fd], [], [], 5.0)
         assert ready, "the reader woke the loop"
-        return list(self.opened.events())
+        return list(self.opened.collect_grants())
 
     @precondition(lambda self: not self.is_closed and not self.is_blocked)
     @rule()
