@@ -300,12 +300,36 @@ def test_a_lapse_during_backoff_restarts_the_grace(tmp_path: Path) -> None:
     """A drain replaced between retries cannot inherit the first deadline."""
     cache = scripted_machine(tmp_path, [BUSY], roots=2)
     first = _stopping_with_a_hung_root(cache)
-    _tick_each_second(cache, first, 499)
+    before = _tick_each_second(cache, first, 499)
+    assert _waited(cache, before) == 499, "the first drain has accrued grace"
     cache.snapshot[0] = Counts(1, 1, 0, 1, 0, capacity=4, cached_moving=1)
     assert tick_phase(cache, first + 500) == "stopping", "retry is not due"
+    assert _waited(cache, first + 500) == 0, "an empty drain clears grace immediately"
     cache.snapshot[0] = QUIET
     _tick_each_second(cache, first + 500, 160)
     assert "stop" not in cache.cache.verbs, "replacement needs its own grace"
+
+
+def test_replacement_drain_starts_grace_only_at_the_next_attempt(
+    tmp_path: Path,
+) -> None:
+    """A retained group returns before the retry and waits its own full grace."""
+    cache = scripted_machine(tmp_path, [BUSY], roots=2)
+    first = _stopping_with_a_hung_root(cache)
+    _tick_each_second(cache, first, 499)
+    cache.snapshot[0] = Counts(0, 0, 0, 0, 0, capacity=4, cached_moving=0)
+    cache.machine.tick(first + 500)
+    cache.snapshot[0] = QUIET
+    assert tick_phase(cache, first + 501) == "stopping", "a new drain precedes retry"
+    assert _waited(cache, first + 501) == 0, "the new drain inherits no elapsed time"
+    retry = first + LAST_ATTEMPT_BEFORE_GRACE
+    cache.machine.tick(retry)
+    assert _waited(cache, retry) == 0, "the first eligible retry starts grace"
+    later = _tick_each_second(cache, retry, GRACE_SECONDS - 1)
+    assert _waited(cache, later) == GRACE_SECONDS - 1, "only new evidence counts"
+    assert not cache.cache.verbs, "the original deadline cannot authorize a stop"
+    cache.machine.tick(retry + GRACE_SECONDS)
+    assert cache.cache.verbs == ["stop"], "the replacement grace expires once"
 
 
 @pytest.mark.parametrize("lapse", ["unknown", "zero", "moving", "manager"])
