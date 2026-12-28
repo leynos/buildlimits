@@ -7,7 +7,7 @@ from unittest import mock
 from graceful_stop_helpers import build_running
 from request_helpers import crate_pending
 
-from buildlimits import supervisor_stop_report
+from buildlimits import supervisor as supervisor_app
 from buildlimits.replies import Queued
 from buildlimits.requesters import Requests
 
@@ -27,7 +27,7 @@ def test_mixed_failed_queue_batches_position_updates(
         lambda self, request, reply: replies.append((request, reply)),
     )
     line = mock.Mock()
-    monkeypatch.setattr(supervisor_stop_report, "log", line)
+    monkeypatch.setattr(supervisor_app, "log", line)
     try:
         supervisor.stop_watch.begin(0)
         for number in range(2, 2002):

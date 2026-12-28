@@ -1,4 +1,11 @@
-"""One supervisor with a running group and a waiting request, for stop tests."""
+"""Build a fake-host supervisor for graceful-stop and stop-report tests.
+
+``build_running`` wires the real ``Supervisor`` to fake cache and user-manager
+ports, one running group and one waiting request, then replaces group handling
+with ``RecordingGroups``. Tests use its controlled clock to drive stop ticks
+and inspect replies, metrics and termination requests without a live user
+manager.
+"""
 
 import dataclasses as dc
 import typing as typ

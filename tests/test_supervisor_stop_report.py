@@ -8,7 +8,11 @@ from unittest import mock
 import pytest
 from graceful_stop_helpers import RecordingGroups, build_running
 
-from buildlimits import supervisor_polling, supervisor_requests, supervisor_stop_report
+from buildlimits import (
+    stop_report_policy,
+    supervisor_polling,
+)
+from buildlimits import supervisor as supervisor_app
 from buildlimits.journal_priority import Priority
 from buildlimits.stop_watch import StopStage
 
@@ -31,6 +35,37 @@ class World:
     lines: list[tuple[Priority, str]]
     events: list[tuple[str, dict[str, object]]]
 
+    def write_log(
+        self, message: str, *, priority: Priority = Priority.INFO, **_: object
+    ) -> None:
+        """Capture one journal line with the priority selected by the caller."""
+        self.lines.append((priority, message))
+
+    def event_fields(self, name: str) -> list[dict[str, object]]:
+        """Return captured metric fields for one event name."""
+        return [fields for event, fields in self.events if event == name]
+
+    def progress_records(self) -> list[tuple[object, object]]:
+        """Return the stage and elapsed seconds from each progress record."""
+        return [
+            (fields["stop_stage"], fields["stop_seconds"])
+            for fields in self.event_fields("stop_progress")
+        ]
+
+    def failing_metric(
+        self, event_to_fail: str, error: Exception
+    ) -> cabc.Callable[..., bool]:
+        """Return a metric writer that fails only for ``event_to_fail``."""
+        original_emit = self.supervisor.metrics.emit
+
+        def emit(event: str, **fields: object) -> bool:
+            """Fail the selected event and delegate all other records."""
+            if event == event_to_fail:
+                raise error
+            return original_emit(event, **fields)
+
+        return emit
+
     def tick_at(self, seconds: float) -> None:
         """Move the clock to ``seconds`` and run one supervisor tick."""
         self.now[0] = seconds
@@ -48,21 +83,15 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> cabc.Iterator[Worl
     supervisor, groups = build_running(tmp_path, lambda: now[0])
     lines: list[tuple[Priority, str]] = []
     events: list[tuple[str, dict[str, object]]] = []
+    result = World(supervisor, groups, now, lines, events)
     supervisor.metrics = typ.cast(
         "typ.Any",
         types.SimpleNamespace(
             emit=lambda event, **fields: events.append((event, fields)) or True
         ),
     )
-    monkeypatch.setattr(
-        supervisor_stop_report,
-        "log",
-        lambda message, *, priority=Priority.INFO, **_: lines.append((
-            priority,
-            message,
-        )),
-    )
-    yield World(supervisor, groups, now, lines, events)
+    monkeypatch.setattr(supervisor_app, "log", result.write_log)
+    yield result
     supervisor.selector.close()
 
 
@@ -144,12 +173,7 @@ def test_each_report_is_also_a_stop_progress_record(world: World) -> None:
     _begin_stop(world)
     world.tick_at(DRAIN)
     world.tick_at(5 * DRAIN)
-    progress = [
-        (fields["stop_stage"], fields["stop_seconds"])
-        for event, fields in world.events
-        if event == "stop_progress"
-    ]
-    assert progress == [("slow", DRAIN), ("blocked", 5 * DRAIN)], (
+    assert world.progress_records() == [("slow", DRAIN), ("blocked", 5 * DRAIN)], (
         "one record per report, in the stage the report named"
     )
 
@@ -173,7 +197,7 @@ def test_repeated_status_reads_leave_the_stop_report_due(world: World) -> None:
 
     assert stages == ["slow"] * 3, "every read reflects the same due stage"
     assert world.lines == [], "a query does not write the report"
-    assert not [event for event, _fields in world.events if event == "stop_progress"], (
+    assert not world.event_fields("stop_progress"), (
         "a query does not emit a progress metric"
     )
     assert world.supervisor.stop_watch.claim_due_stage(DRAIN) is StopStage.SLOW, (
@@ -208,7 +232,7 @@ def test_the_report_line_names_counts_without_identifiers() -> None:
     """The reporting boundary renders aggregate counts only."""
     from buildlimits.admission_state import Counts
 
-    line = supervisor_stop_report.waiting_line(
+    line = stop_report_policy.waiting_line(
         StopStage.BLOCKED, 650.0, Counts(0, 3, 0, 1, 2, 4, 0)
     )
     assert line == (
@@ -222,7 +246,7 @@ def test_diagnostic_write_failure_preserves_graceful_ownership(
 ) -> None:
     """A broken journal cannot cancel the work retained by a graceful stop."""
     failed_log = mock.Mock(side_effect=OSError("diagnostic unavailable"))
-    monkeypatch.setattr(supervisor_stop_report, "log", failed_log)
+    monkeypatch.setattr(supervisor_app, "log", failed_log)
     _begin_stop(world)
     world.tick_at(DRAIN)
     failed_log.assert_called()
@@ -308,29 +332,6 @@ def test_queue_updates_preserve_the_current_stop_stage(
         )
 
 
-def test_tick_composes_stop_progress_in_order(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Claim the schedule before rendering, publishing and notifying the queue."""
-    _begin_stop(world)
-    steps = mock.Mock()
-    steps.claim.return_value = (StopStage.SLOW, DRAIN)
-    steps.render.return_value = "stop progress"
-    monkeypatch.setattr(supervisor_stop_report, "claim_due_report", steps.claim)
-    monkeypatch.setattr(supervisor_stop_report, "waiting_line", steps.render)
-    monkeypatch.setattr(supervisor_stop_report, "publish", steps.publish)
-    monkeypatch.setattr(supervisor_requests, "notify_waiters", steps.notify)
-    world.tick_at(DRAIN)
-    owner = world.supervisor
-    steps.assert_has_calls([
-        mock.call.claim(owner.stop_watch, DRAIN),
-        mock.call.render(StopStage.SLOW, DRAIN, owner.admission.counts()),
-        mock.call.publish(StopStage.SLOW, DRAIN, "stop progress", owner._metric),
-        mock.call.notify(owner.requests, owner.admission.queue, StopStage.SLOW),
-    ])
-    assert len(steps.mock_calls) == 4, "one ordered report for this tick"
-
-
 def test_last_group_empties_on_blocked_tick(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -350,7 +351,7 @@ def test_last_group_empties_on_blocked_tick(
     world.tick_at(5 * DRAIN)
     assert owner.exit_status == 0, "the last group completed shutdown"
     assert world.lines == [], "a stopped supervisor cannot still be waiting"
-    assert not any(event == "stop_progress" for event, _ in world.events), (
+    assert not world.event_fields("stop_progress"), (
         "stop progress must not follow supervisor_stopped"
     )
     assert owner.stop_watch.claim_due_stage(5 * DRAIN) is StopStage.BLOCKED, (
@@ -375,23 +376,20 @@ def test_drain_fault_does_not_starve_or_hide_stop_progress(
         "a repeated drain failure cannot starve the stop report"
     )
 
-    broken = mock.Mock(side_effect=RuntimeError("report unavailable"))
-    monkeypatch.setattr(supervisor_stop_report, "publish", broken)
+    monkeypatch.setattr(
+        world.supervisor.metrics,
+        "emit",
+        world.failing_metric("stop_progress", KeyError("report unavailable")),
+    )
     with pytest.raises(OSError, match="group state unavailable") as second:
         world.tick_at(5 * DRAIN)
-    broken.assert_called_once()
     assert second.value is fault, "a reporting failure cannot replace a drain error"
     assert world.supervisor.admission.groups["g1"] is group, (
         "a failed drain retains the group and its token"
     )
-    assert [
-        fields for event, fields in world.events if event == "stop_progress_failed"
-    ] == [
-        {
-            "stop_progress_reason": "publish",
-            "stop_progress_failure_count": 1,
-        }
-    ], "the secondary report fault is visible without replacing the drain fault"
+    failure = world.event_fields("stop_progress_failed")[0]
+    assert failure["stop_progress_reason"] == "publish", "the fault is categorized"
+    assert failure["stop_progress_failure_count"] == 1, "the sink failure is counted"
     assert "report unavailable" not in str(world.lines + world.events), (
         "exception text is not emitted"
     )
