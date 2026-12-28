@@ -12,7 +12,8 @@ waits is told to retry. ``SIGINT`` is the immediate stop: the queue is refused
 and every running group is terminated. Neither may exit before every compiler
 group has drained, and the exit status says which ending the process reached.
 The loop asks after every tick, so a stop that was requested while it was busy
-still takes effect on the tick that follows.
+still takes effect on the tick that follows. The stop_report_wiring module
+coordinates periodic reporting around these shutdown decisions.
 """
 
 import contextlib
@@ -20,10 +21,10 @@ import typing as typ
 
 from buildlimits import (
     stop_report_publication,
+    stop_report_wiring,
     supervisor_observability,
     supervisor_requests,
     supervisor_signals,
-    supervisor_stop_report,
 )
 from buildlimits.admission_state import GroupState
 from buildlimits.effects import Exit
@@ -32,8 +33,6 @@ from buildlimits.metrics import exit_outcome
 from buildlimits.service_readiness import notify_status
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
 
@@ -65,57 +64,17 @@ def request_graceful_stop(supervisor: Supervisor) -> None:
     supervisor._graceful_stop_requested = True
 
 
-def _report_progress(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
-    """Publish progress only while a stop still owns the service."""
-    if supervisor.exit_status is not None or not supervisor._stopping:
-        return
-    port = report_port(supervisor)
-    sinks = _report_sinks(supervisor, journal)
-    supervisor_stop_report.report_due(port, sinks)
-
-
-def tick(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
-    """Finish each accounting attempt with an independent progress attempt.
-
-    Repeated accounting failures must not starve reports. On that path the
-    drain loop must receive the original exception even if reporting fails.
-    Process-level interrupts bypass ordinary failure handling.
-    """
-    try:
-        supervisor._advance_tick()
-    except Exception:
-        with contextlib.suppress(Exception):
-            _report_progress(supervisor, journal)
-        raise
-    _report_progress(supervisor, journal)
-
-
-def report_port(supervisor: Supervisor) -> supervisor_stop_report.ReportPort:
-    """Bind the live stop observations and waiter transport for one turn.
-
-    Returns
-    -------
-    ReportPort
-        Narrow collaborators shared by stop progress and queue updates.
-    """
-    return supervisor_stop_report.ReportPort(
-        watch=supervisor.stop_watch,
-        clock=supervisor.clock,
-        counts=supervisor.admission.counts,
-        queue=supervisor.admission.queue,
-        notify=supervisor.requests.notify,
-    )
-
-
 def _begin_stop(supervisor: Supervisor) -> None:
     """Start the watch once and announce its stage to queued requests."""
     supervisor._stopping = True
-    port = report_port(supervisor)
+    port = stop_report_wiring.report_port(supervisor)
     now = port.clock()
     port.watch.begin(now)
     stage = port.watch.stage(now)
     if stage is not None:
-        supervisor_requests.notify_stage(port, _report_sinks(supervisor, log), stage)
+        supervisor_requests.notify_stage(
+            port, stop_report_wiring.report_sinks(supervisor, log), stage
+        )
 
 
 def graceful_stop(supervisor: Supervisor) -> None:
@@ -140,10 +99,12 @@ def graceful_stop(supervisor: Supervisor) -> None:
         log(_GRACEFUL_STOP)
     if boundary.error_type is not None:
         stop_report_publication.record_failure(
-            _report_sinks(supervisor, log), "publish", boundary.error_type
+            stop_report_wiring.report_sinks(supervisor, log),
+            "publish",
+            boundary.error_type,
         )
     notify_status(_STATUS)
-    supervisor._metric("health_changed", health="restarting")
+    supervisor.emit_metric("health_changed", health="restarting")
     supervisor._apply(supervisor.admission.begin_closing())
 
 
@@ -158,21 +119,6 @@ def honour_graceful_request(supervisor: Supervisor) -> None:
     if supervisor._graceful_stop_requested:
         supervisor._graceful_stop_requested = False
         graceful_stop(supervisor)
-
-
-def _report_sinks(
-    supervisor: Supervisor, journal: cabc.Callable[..., None]
-) -> stop_report_publication.ReportSinks:
-    """Inject journal and metric writers at the supervisor boundary.
-
-    Returns
-    -------
-    stop_report_publication.ReportSinks
-        Writers used for stop progress and bounded failure records.
-    """
-    return stop_report_publication.ReportSinks(
-        journal_writer=journal, metric=supervisor._metric
-    )
 
 
 def fail_placement(supervisor: Supervisor, entry: Pending, group_id: str) -> None:
@@ -237,7 +183,7 @@ def stop(supervisor: Supervisor) -> None:
     if supervisor.admission.healthy:
         log("stopping: draining every compiler group before exit")
         effects = supervisor.admission.health_failed()
-        supervisor._metric("health_changed", health="stopping")
+        supervisor.emit_metric("health_changed", health="stopping")
         supervisor._apply(effects)
 
 
@@ -308,7 +254,7 @@ def shutdown(supervisor: Supervisor) -> None:
     published = supervisor_observability.publish_final(supervisor)
     with contextlib.suppress(OSError):
         log(f"stopping: final gauge record {published.value}")
-    supervisor._metric(
+    supervisor.emit_metric(
         "supervisor_stopped", outcome=exit_outcome(Exit(code=supervisor.exit_status))
     )
 

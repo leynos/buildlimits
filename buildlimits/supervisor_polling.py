@@ -53,7 +53,7 @@ def _poll_pool(supervisor: Supervisor, now: float) -> None:
     pool: TokenPool | None = supervisor.pool
     if pool is not None and not pool.is_same_device():
         if supervisor.admission.healthy:
-            supervisor._metric("pool_failure", operation="device")
+            supervisor.emit_metric("pool_failure", operation="device")
         supervisor._unhealthy(f"{supervisor.settings.device} was replaced")
 
 

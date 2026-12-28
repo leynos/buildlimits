@@ -77,7 +77,7 @@ def configure(supervisor: Supervisor) -> ObservationPorts:
     # The running count rides on each record; the priority table warns on the
     # first and once per OOM_REFUSAL_WARNING_EVERY, so a storm stays quiet.
     supervisor.groups.oom_ranker.failure_observer = lambda reason, count: (
-        supervisor._metric(
+        supervisor.emit_metric(
             "oom_rank_failure", oom_rank_reason=reason, oom_rank_refusals=count
         )
     )

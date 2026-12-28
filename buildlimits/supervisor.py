@@ -15,6 +15,7 @@ from buildlimits import (
     group_recovery,
     startup,
     status,
+    stop_report_wiring,
     supervisor_accept,
     supervisor_observability,
     supervisor_outcome_setup,
@@ -142,7 +143,7 @@ class Supervisor:
         self._signals_previous: tuple[int, object] = (-1, None)  # restored on close
         self.loop = DrainLoop(
             sleep=self.timing.sleep,
-            failure_observer=lambda failures: self._metric(
+            failure_observer=lambda failures: self.emit_metric(
                 "internal_error", failures=failures
             ),
         )
@@ -215,7 +216,7 @@ class Supervisor:
             f"{self.settings.device}; cache mode {self.settings.cache_mode}"
         )
         notify_ready()
-        self._metric("supervisor_started", health="healthy")
+        self.emit_metric("supervisor_started", health="healthy")
 
     @property
     def _failures(self) -> int:
@@ -297,7 +298,7 @@ class Supervisor:
                 case Token(value=value):
                     self._apply(self.admission.token_arrived(value))
                 case PoolFailure(reason=reason):
-                    self._metric("pool_failure", operation="read")
+                    self.emit_metric("pool_failure", operation="read")
                     self._unhealthy(reason)
 
     def _watch_signals(self) -> None:
@@ -319,7 +320,7 @@ class Supervisor:
 
     def _tick(self) -> None:
         """Run accounting and stop progress under the shutdown fault policy."""
-        supervisor_shutdown.tick(self, log)
+        stop_report_wiring.tick(self, log, self._advance_tick)
 
     def _advance_tick(self) -> None:
         """Advance draining groups, escalations and periodic checks."""
@@ -348,7 +349,7 @@ class Supervisor:
         effects = self.admission.health_failed()
         with contextlib.suppress(OSError):
             log(f"unhealthy: {reason}; draining before exit", priority=Priority.WARNING)
-        self._metric("health_changed", health="unhealthy")
+        self.emit_metric("health_changed", health="unhealthy")
         self._apply(effects)
 
     def _apply(self, effects: list[Effect]) -> None:
@@ -374,10 +375,10 @@ class Supervisor:
         try:
             self.pool.give_back(token)
         except OSError as error:
-            self._metric("pool_failure", operation="return")
+            self.emit_metric("pool_failure", operation="return")
             self._unhealthy(f"returning a token failed: {error}")
 
-    def _metric(self, key: str, **fields: object) -> bool:
+    def emit_metric(self, key: str, **fields: object) -> bool:
         """Attach the current gauge snapshot and expose the sink acceptance.
 
         Returns
