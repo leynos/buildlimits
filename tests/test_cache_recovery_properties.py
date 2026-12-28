@@ -77,7 +77,7 @@ from buildlimits.recovery_guidance import GUIDANCE
 
 @dc.dataclass(slots=True)
 class SearchEvents(Events):
-    """Count actual refused retirements and polls inside retry backoff."""
+    """Count faulted restart attempts and token returns polled during backoff."""
 
     retirement_failed: int = 0
     backoff_interrupted: int = 0
@@ -119,12 +119,19 @@ class InterruptedRecovery(RecoveryMachine):
         if lapse == "refused":
             self.state.refuse = "start"
             self.tick_after(120 + offset)
-            self.search_events.retirement_failed += int(self.events.started > starts)
+            fault = self.machine.describe(self.clock)["last_fault"]
+            self.search_events.retirement_failed += int(
+                self.events.started > starts and fault is not None
+            )
             self.state.refuse = None
         else:
             self.tick_after(offset)
             remaining = self.machine.describe(self.clock)["retry_in"]
-            self.search_events.backoff_interrupted += int(remaining != _NO_RETRY)
+            self.search_events.backoff_interrupted += int(
+                lapse == "token"
+                and self.snapshot[0].server_drain == 0
+                and remaining != _NO_RETRY
+            )
 
         self.model.server_drain = 1
         self.model.roots = 2
@@ -212,7 +219,9 @@ def test_the_recovery_safety_contract_holds_for_any_interleaving(
     is what distinguishes this from the coverage note it replaces: a recorded
     count can be wrong, and asserting it is what would notice. A separate,
     cheaper search asserting reachability would establish it about a different
-    run, which is exactly the claim that was missing.
+    run, which is exactly the claim that was missing. The two rare interruption
+    events are checked in the initialized searches below because random rule
+    selection can omit either one from an otherwise valid unrestricted run.
     """
     seen: list[SearchEvents] = []
     run_state_machine_as_test(
