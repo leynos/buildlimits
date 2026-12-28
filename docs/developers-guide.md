@@ -383,6 +383,8 @@ Each module owns one decision. This table is the single module inventory.
 | `supervisor_polling`                                                               | Poll cadence and ordered server, pool and cache checks; no token-release decisions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `supervisor_signals`, `supervisor_shutdown`                                        | `SIGCHLD` self-pipe wake-up; graceful and immediate stop sequencing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `supervisor_stop_report`, `stop_watch`, `stop_bounds`                              | Stop clock, staged slow and blocked reports, and the numbers tying a stop to start-up                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `supervisor_requests`                                                              | Failed-reply cleanup through `cancel_failed` and queued-adapter notifications through `notify_waiters`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `admission_cancellation`                                                           | Batched queue and group cancellation through `cancel_many`, shared by disconnect and failed-reply paths                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `supervisor_outcome_setup`, `supervisor_outcomes`                                  | Resource-free disabled shell and failure-isolated recording shell. `is_gate_due(progress, now, next_gate_at)` decides when the baseline gate may fire and replaces `supervisor_outcomes._is_gate_due`: with a baseline it is false until a launch in the attribution window has ended, and then it waits for the later of the recorder's next read and the gate time. `mint_generation()` returns a random 32-character lowercase hexadecimal token per supervisor process, path-free and host-free; `launch_payload(entry, salt, generation)` is the single constructor of a cached launch's `LaunchPayload`, including its `supervisor_generation` |
 | `supervisor_wiring`                                                                | Builds the cache watch and recovery machine, including their late-resolved mutual probes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `supervisor_observability`                                                         | Wires cached pressure, periodic gauges and drain observation into existing owners                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -812,6 +814,15 @@ stalled adapter cannot delay reporting or other queue progress.
 in heartbeat lines. An ordinary frame clears the previous stop reason
 ([ADR 018](adrs/adr-0018-bounded-supervisor-stop-reporting.md)).
 
+Failed-reply cleanup uses
+`supervisor_requests.cancel_failed(requests, admission)` to cancel a cohort and
+return effects for the supervisor to apply. It delegates admission changes to
+`admission_cancellation.cancel_many`, which mutates the admission queue and
+group cancellation state, then returns termination and queue-notification
+effects. Keep ordinary disconnects on the scalar cancellation API; batch failed
+replies before processing another compiler-pool event so surviving positions
+are published once.
+
 ## 7. Launching a compiler
 
 `Groups.place` builds a `launch.LaunchSpec` and calls `launch.spawn_held`,
@@ -1200,6 +1211,17 @@ snapshots and are never summed. The metrics schema accepts `none`, `draining`,
 `slow` and `blocked` for `stop_stage`. Long-stop reports emit `stop_progress`
 only at `slow` or `blocked`, with elapsed `stop_seconds`.
 `journal_priority.RULES` assigns `warning` to `slow` and `err` to `blocked`.
+Exceptions that escape a report step emit `stop_progress_failed` with the closed
+`stop_progress_reason` tokens `claim`, `render`, `publish` or `notify`, and a
+capped `stop_progress_failure_count`. The warning journal line contains only
+the operation and exception class; it omits exception text and identifiers. The
+individual journal and metric sinks keep their own best-effort handling for
+`OSError`.
+
+Ordinary queued-reply send failures are still added to
+`Requests.failed_replies` for normal cancellation cleanup. The `notify` reason
+counts only unexpected `OSError`s that escape that path, aggregated after each
+waiter has been attempted.
 
 Per-request records carry only request-specific fields. `request_admitted`
 holds the cache path, backend and `priority_class`; `request_finished` holds
@@ -2952,7 +2974,13 @@ reason when the code it names changes.
   work added three kinds of entry: the type-checking preamble family, which
   names every module that guards its standard-library and domain annotations
   behind `if typ.TYPE_CHECKING`; this is the matching import-preamble family
-  used by those allow entries. The store-to-snapshot import prelude shared by
+  used by those allow entries. Two stop-report pairs have separate narrow
+  import-preamble allowances: `tests/test_supervisor_startup.py` with
+  `tests/graceful_stop_helpers.py` share supervisor, systemd and typing imports
+  to build a supervisor, while `tests/test_stop_blocked_systemd.py` with
+  `tests/test_restart_during_placement_systemd.py` share restart-world helper
+  and systemd-mark imports. Only imports match in each pair; no scenario logic
+  is shared. The store-to-snapshot import prelude shared by
   `tests/sccache_outcome_extraction.py` and `tests/predict_store_helpers.py`;
   and the row-builder call `tests/test_predict_evaluation.py` makes into
   `tests/test_predict_independence.py`'s helper. The prediction suites'
@@ -3066,12 +3094,3 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
-
-Requester failure cleanup uses `supervisor_requests.cancel_failed` at the
-supervisor ownership boundary. It receives the `Requests` and `Admission`
-objects and returns effects for `Supervisor._failed_replies` to apply.
-`admission_cancellation.cancel_many` mutates the supplied `Admission` and
-returns the cancellation effects; it is shared by that batch and the scalar
-`Admission.cancel` method. Keep ordinary disconnects on the scalar API and use
-batching for cohorts of already failed replies before processing another
-compiler-pool event.

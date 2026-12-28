@@ -384,3 +384,14 @@ def test_drain_fault_does_not_starve_or_hide_stop_progress(
     assert world.supervisor.admission.groups["g1"] is group, (
         "a failed drain retains the group and its token"
     )
+    assert [
+        fields for event, fields in world.events if event == "stop_progress_failed"
+    ] == [
+        {
+            "stop_progress_reason": "publish",
+            "stop_progress_failure_count": 1,
+        }
+    ], "the secondary report fault is visible without replacing the drain fault"
+    assert "report unavailable" not in str(world.lines + world.events), (
+        "exception text is not emitted"
+    )

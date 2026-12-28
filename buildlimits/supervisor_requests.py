@@ -3,9 +3,9 @@
 Ordinary disconnects share the same cancellation helper as failed replies.
 Cascading reply failures are cleaned before
 pool delivery can launch another child, with one position update per batch.
+Unexpected stop-stage send errors are counted after every waiter is attempted.
 """
 
-import contextlib
 import typing as typ
 
 from buildlimits.admission_cancellation import cancel_many
@@ -47,8 +47,19 @@ def notify_waiters(
     requests: requesters.Requests,
     queue: cabc.Iterable[int],
     stage: stop_watch.StopStage,
-) -> None:
-    """Send each queued adapter its current position and the stop stage."""
+) -> int:
+    """Send every queued adapter its current position and the stop stage.
+
+    Returns
+    -------
+    int
+        Number of unexpected ``OSError`` failures that escaped the normal
+        failed-reply path. Every waiter is attempted before the count returns.
+    """
+    failures = 0
     for position, request_id in enumerate(queue):
-        with contextlib.suppress(OSError):
+        try:
             requests.notify(request_id, Queued(position, stage.value))
+        except OSError:
+            failures += 1
+    return failures
