@@ -31,15 +31,13 @@ from pathlib import Path
 
 from buildlimits.journal import Journal
 from buildlimits.journal_priority import Priority
+from buildlimits.oom_scores import DEFAULT_SCORE as DEFAULT_SCORE
+from buildlimits.oom_scores import MAX_SCORE as MAX_SCORE
+from buildlimits.oom_scores import MIN_SCORE as MIN_SCORE
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-DEFAULT_SCORE = 800
-# The kernel's range is -1000 to 1000, but a negative score needs privilege and
-# would rank the compile *below* the control plane, so it is never valid here.
-MIN_SCORE = 0
-MAX_SCORE = 1000
 # A constant default, never rebound: a test that must not touch a live process
 # hands its own stand-in to :class:`OomRanker` instead of patching this.
 DEFAULT_PROC_ROOT = Path("/proc")

@@ -62,10 +62,12 @@ def _rejected(tmp_path: Path, text: str, fragment: str) -> None:
 
 
 def _rejected_exactly(tmp_path: Path, text: str, message: str) -> None:
-    """Write one document and assert the refusal is exactly ``message``."""
-    assert str(_refusal(tmp_path, text)) == message, (
-        "the refusal is the rule's own message"
+    """Retain the complete policy message and identify the loaded document."""
+    refusal = _refusal(tmp_path, text)
+    assert str(refusal) == f"invalid configuration {tmp_path / 's.toml'}: {message}", (
+        "identify the original file and policy error"
     )
+    assert str(refusal.__cause__) == message, "the policy retains its exact message"
 
 
 @pytest.mark.parametrize(
