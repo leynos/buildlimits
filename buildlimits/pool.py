@@ -100,7 +100,7 @@ class TokenPool:
         """
         return self._wake_read
 
-    def events(self) -> list[PoolEvent]:
+    def collect_grants(self) -> list[PoolEvent]:
         """Collect the events the reader thread has produced.
 
         Returns
@@ -181,8 +181,8 @@ class TokenPool:
             with contextlib.suppress(OSError):
                 os.close(self.fd)
 
-    def is_same_device(self) -> bool:
-        """Check that the device path still names the opened device.
+    def budget_is_valid(self) -> bool:
+        """Check whether the opened device still names the original budget.
 
         A guildmaster restart replaces ``/dev/guild`` with a new, full pool;
         the old handle then belongs to a pool that no longer exists.

@@ -15,8 +15,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 from pool_helpers import FakePool
 
-from buildlimits import startup
-from buildlimits import supervisor as supervisor_module
+from buildlimits import pool_factory, startup
 from buildlimits.admission import Admission, CachePermission
 from buildlimits.config import SupervisorConfig
 from buildlimits.metrics import Metrics
@@ -79,8 +78,8 @@ def test_start_opens_the_pool_and_registers_the_listener(
         pipe_fds.extend((read_end, write_end))
         return FakePool(wake_fd=read_end)
 
-    monkeypatch.setattr(supervisor_module, "TokenPool", _fake_pool)
-    monkeypatch.setattr(supervisor_module, "LocalPool", _fake_pool)
+    monkeypatch.setattr(pool_factory, "TokenPool", _fake_pool)
+    monkeypatch.setattr(pool_factory, "LocalPool", _fake_pool)
     settings = SupervisorConfig(
         pool_backend=backend,
         socket_path=tmp_path / "run" / "supervisor.sock",
@@ -336,7 +335,7 @@ def test_tick_preserves_periodic_poll_order(
 
     monkeypatch.setattr(type(supervisor.server), "release_drained_tokens", _server_poll)
     monkeypatch.setattr(type(supervisor.server), "refresh_cache_mode", _cache_poll)
-    monkeypatch.setattr(FakePool, "is_same_device", _device_poll)
+    monkeypatch.setattr(FakePool, "budget_is_valid", _device_poll)
     supervisor.pool = typ.cast("TokenPool", FakePool(wake_fd=-1))
     supervisor.clock = _clock
     supervisor._tick()

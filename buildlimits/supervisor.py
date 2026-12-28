@@ -13,6 +13,7 @@ from buildlimits import (
     config_priority,
     effect_dispatch,
     group_recovery,
+    pool_factory,
     startup,
     status,
     supervisor_accept,
@@ -32,9 +33,7 @@ from buildlimits.groups import Groups
 from buildlimits.journal import log
 from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
-from buildlimits.local_pool import LocalPool
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
-from buildlimits.pool import TokenPool
 from buildlimits.requesters import RequestObservation, Requests, listen
 from buildlimits.service_readiness import notify_ready
 from buildlimits.systemd import UserManager
@@ -115,7 +114,6 @@ class Supervisor:
         )
 
         built = cache_backends.select(settings, self.manager)
-        # Composition sites ask this object for argv, environment and capability.
         self.backend: CacheBackend = built.composition
         self.admission = Admission(
             cache_detached=not self.backend.in_scope_work,
@@ -185,13 +183,20 @@ class Supervisor:
             built.composition,
         )
 
-    def start(self, own_cgroup: PurePosixPath) -> None:
+    def start(
+        self,
+        own_cgroup: PurePosixPath,
+        *,
+        open_pool: pool_factory.Factory = pool_factory.open_pool,
+    ) -> None:
         """Pass the restart barrier, open the pool and start listening.
 
         Parameters
         ----------
         own_cgroup : PurePosixPath
             The supervisor's own control-group path.
+        open_pool : Callable
+            Open the selected pool after restart accounting.
         """
         root = startup.user_manager_root(own_cgroup)
         slice_dir = cgroups.directory(
@@ -203,11 +208,7 @@ class Supervisor:
         self.server.quiesce_live_cache(self.recovery.barrier, self.timing)
         self.server.drain_orphans()
         self.recovery.reclaim_after_accounting()
-        pool: PoolPort = (
-            LocalPool(self.settings.slots)
-            if self.settings.pool_backend == "local"
-            else TokenPool(self.settings.device)
-        )
+        pool = open_pool(self.settings)
         self.pool = pool
         self.selector.register(pool.wake_fd, selectors.EVENT_READ, "pool")
         self.listener = listen(self.settings.socket_path)
@@ -313,7 +314,7 @@ class Supervisor:
             delivery = supervisor_polling.PoolDelivery(
                 self.admission, self.server, self._apply, self._metric, self._unhealthy
             )
-            supervisor_polling.pool_events(delivery, self.pool.events())
+            supervisor_polling.pool_events(delivery, self.pool.collect_grants())
 
     def _watch_signals(self) -> None:
         """Wake the event loop on SIGCHLD through a self-pipe."""
@@ -326,7 +327,6 @@ class Supervisor:
         """Delegate scope placement to its focused workflow module."""
         supervisor_placement.launch(self, request_id, group_id, cached=cached)
 
-    # Bind the stop API here to keep its policy in supervisor_shutdown.
     request_stop = supervisor_shutdown.request_stop
     request_graceful_stop = supervisor_shutdown.request_graceful_stop
     stop = supervisor_shutdown.stop
