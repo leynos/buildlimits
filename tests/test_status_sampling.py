@@ -8,8 +8,8 @@ import pytest
 from graceful_stop_helpers import build_running
 
 from buildlimits import kache_guard, status, status_snapshot
-from buildlimits.cache_recovery import CacheRecovery
 from buildlimits.config import SupervisorConfig
+from buildlimits.recovery_view import RecoveryView
 
 if typ.TYPE_CHECKING:
     from buildlimits.admission_state import Counts
@@ -75,19 +75,19 @@ def test_recovery_and_status_share_one_counts_sample(
     supervisor, _groups = build_running(tmp_path, lambda: 10.0)
     counts = supervisor.admission.counts()
     observed = []
-    original = supervisor.recovery.outlook
+    original = supervisor.recovery.view.outlook
     monkeypatch.setattr(
         type(supervisor.admission),
         "counts",
         lambda self: observed.append(counts) or counts,
     )
 
-    def outlook(self: CacheRecovery, now: float, *, counts: Counts) -> Outlook:
+    def outlook(self: RecoveryView, now: float, *, counts: Counts) -> Outlook:
         """Record the exact sample recovery receives."""
         assert counts is observed[0], "reuse the initial sample"
         return original(now, counts=counts)
 
-    monkeypatch.setattr(CacheRecovery, "outlook", outlook)
+    monkeypatch.setattr(RecoveryView, "outlook", outlook)
     try:
         snapshot = status.sample(supervisor, 10.0)
         assert snapshot.pool.counts is counts, "report the same sample"
