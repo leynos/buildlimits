@@ -89,6 +89,8 @@ class DrainDecision:
     ----------
     reading : DrainObservation
         The visible work and stopped-empty proof the probe established.
+    observed_at : float
+        Monotonic time when the probe returned its reading.
     owners : int
         Cached groups that may still own a visible compiler tree.
     releases : tuple[Group, ...]
@@ -104,6 +106,7 @@ class DrainDecision:
     """
 
     reading: DrainObservation
+    observed_at: float
     owners: int
     releases: tuple[Group, ...]
     settling: server_release.SettleStarts
@@ -125,7 +128,7 @@ def drain_decision(
     groups: cabc.Sequence[Group],
     *,
     since: server_release.SettleStarts,
-    now: float,
+    clock: cabc.Callable[[], float],
 ) -> DrainDecision:
     """Decide what one cache reading releases from a group snapshot.
 
@@ -145,8 +148,8 @@ def drain_decision(
         The admission ledger at the same instant as the reading.
     since : SettleStarts
         The settle periods the previous successful reading left running.
-    now : float
-        The monotonic instant of the reading.
+    clock : callable
+        Sampled after the probe so manager latency cannot backdate a surplus.
 
     Returns
     -------
@@ -155,6 +158,7 @@ def drain_decision(
         still settling.
     """
     reading = read()
+    now = clock()
     held = list(groups)
     draining = [group for group in held if group.state is GroupState.SERVER_DRAIN]
     owners = server_release.owner_count(held)
@@ -163,7 +167,7 @@ def drain_decision(
     settlement = server_release.settled(selected, since, now=now, settle=settle)
     remaining = len(selected) < len(draining)
     return DrainDecision(
-        reading, owners, settlement.releases, settlement.since, remaining
+        reading, now, owners, settlement.releases, settlement.since, remaining
     )
 
 
@@ -202,8 +206,7 @@ def release_drained_tokens(
     if not waiting:
         _clear_drain_fault(state)
         return []
-    now = ports.clock()
-    if now < state.next_poll:
+    if ports.clock() < state.next_poll:
         return []
     groups = list(ports.ledger.groups.values())
     try:
@@ -213,13 +216,13 @@ def release_drained_tokens(
                 ports.probe.drain_observation,
                 groups,
                 since=state.settling_since,
-                now=now,
+                clock=ports.clock,
             ),
             pending=lambda decision: decision.reading.active_compiles > 0,
         )
     except CacheError as error:
         # An unknown load is not a low one, so it ends every settle period.
-        drain_metrics.record_settlement(ports, state.settling_since, now=now)
+        drain_metrics.record_settlement(ports, state.settling_since, now=ports.clock())
         state.settling_since = {}
         drain_metrics.record_load_state(
             ports.metrics,
@@ -237,15 +240,13 @@ def release_drained_tokens(
             ),
         )
         return []
-    return _apply_decision(state, decision, ports, now=now)
+    return _apply_decision(state, decision, ports)
 
 
 def _apply_decision(
     state: DrainState,
     decision: DrainDecision,
     ports: DrainCommandPorts,
-    *,
-    now: float,
 ) -> list[Effect]:
     """Apply a decision's release, metrics, journal and retention state.
 
@@ -265,8 +266,6 @@ def _apply_decision(
         The reading and the groups it selects.
     ports : DrainCommandPorts
         The narrow collaborators the command may use.
-    now : float
-        Monotonic instant of the reading.
 
     Returns
     -------
@@ -281,7 +280,7 @@ def _apply_decision(
     )
     _retire_query_state(state)
     elapsed = drain_metrics.record_settlement(
-        ports, state.settling_since, now=now, decision=decision
+        ports, state.settling_since, now=decision.observed_at, decision=decision
     )
     state.settling_since = decision.settling
     effects = ports.ledger.release_drained(decision.releases)
