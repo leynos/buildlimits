@@ -882,12 +882,14 @@ it unset. `sccache_cgroup.live_roots` reports an unreadable live root count as
 `ControlGroup` or `ActiveState` snapshot with `ValueError`.
 
 `server_drain.release_drained_tokens` runs once a second while a token waits in
-`SERVER_DRAIN`. The command calls `drain_decision(read, groups, *, since, now)`
-with `DrainState.settling_since` as `since` and the reading's monotonic instant
-as `now`. The `server_release.SettleStarts` alias maps group IDs to monotonic
-start times. The decision reads `drain_observation`, asks
-`server_release.releasable` which groups the reading covers and
-`server_release.settled` which of those have been covered for the settle
+`SERVER_DRAIN`. The command calls
+`drain_decision(read, groups, *, since, clock)` with
+`DrainState.settling_since` as `since`. The decision calls `read` once, then
+samples `clock`; the returned `DrainDecision.observed_at` is that monotonic
+instant, so probe latency cannot backdate the settle interval. The
+`server_release.SettleStarts` alias maps group IDs to monotonic start times.
+The decision asks `server_release.releasable` which groups the reading covers
+and `server_release.settled` which of those have been covered for the settle
 period, writing nothing. The resulting `server_release.Settlement` carries
 `releases` and `since`, passed on as `DrainDecision.releases` and
 `DrainDecision.settling`. The command applies exactly that selection through
@@ -912,6 +914,27 @@ kind and backs off. A release journals the observed roots and owners, and emits
 `drain_guidance.release_line` build that wording; both distinguish a verified
 stopped-and-empty proof from a live reading with visible compiler roots, and
 neither performs I/O.
+
+`drain_metrics.record_settlement(ports, previous, *, now, decision=None)`
+compares the prior `SettleStarts` with the latest decision, or records an
+interrupted run when `decision` is absent after a failed probe. It returns the
+longest completed settle wait in seconds, or zero when no group completed a
+wait. For each changed transition it emits the bounded `server_drain_settle`
+metric with an operation counter (`settle_started`, `settle_restarted` or
+`settle_released`), `settle_seconds`, `settling` and `settle_reason`. It also
+writes an INFO journal line with the operation, group count, elapsed seconds,
+current settling count and reason (`selected`, `failed`, `unselected`,
+`settled` or `verified_empty`). Unchanged polls emit nothing. The release
+record uses the returned wait as `server_drain_released.settle_seconds`. The
+metric and journal sinks suppress exceptions independently.
+
+`DrainDecision.release_reason` reports `verified_empty` for a verified
+stopped-and-empty service and `settled` for a live surplus that has waited long
+enough. The `settling` field holds the groups still waiting.
+`DrainDecision.remaining` means visible work exceeds owner coverage. The
+owner-poll regression uses `tests/fixtures/observe_owner_poll.py` to freeze
+settlement time after the first successful probe and observe a second client
+waiting on its jobserver.
 
 A failed reading is reported by `drain_faults.record_fault`. It records the
 fault kind on the `DrainState`, writes the fault line once per wording change,
