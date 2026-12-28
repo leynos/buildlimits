@@ -6,6 +6,10 @@ Proposed on 26 December 2026 for issue #141. This refines
 [ADR 006](adr-0006-kache-cache-backend.md) without changing its accounting
 rules.
 
+## Date
+
+2026-12-26.
+
 ## Context
 
 The supervisor constructed a managed sccache service even for direct and kache
