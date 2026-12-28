@@ -281,6 +281,10 @@ the first time, unless the pinned version or digest changes.
    reports `busy`. The service and timer are described under
    [Enforce retention without archiving](users-guide.md#enforce-retention-without-archiving).
 
+10. If you parse drain journal lines or alert on them, teach the parser to
+    accept the new `settle_started`, `settle_restarted` and `settle_released`
+    info lines. Allow for the five-second settle period before alerting.
+
 ## What does not need to change
 
 Existing configurations keep FIFO admission. Only setting
@@ -288,16 +292,24 @@ Existing configurations keep FIFO admission. Only setting
 cancellation are unchanged. Token accounting changes in one respect. A cached
 group's `SERVER_DRAIN` token now returns when attribution shows the visible
 work fits within what the other cached groups can own and that live surplus
-persists across successful readings for five seconds. A failed reading or a
-reading that loses the surplus restarts that interval. Verified stopped-and-
-empty evidence still releases immediately. The server does not need to stop
-(the "Drain release" row above and the
-[users' guide](users-guide.md#recover-a-retained-managed-cache)). The offline
-predictors read recorded outcomes and write report files of their own, so the
-prediction targets change nothing at all unless they are run. The journal
-change and the drain release are the changes an operator sees without opting
-in; the segmented store and the archiver start only when the history budget is
-raised above its 12 MiB default or set to `0`, which disables the byte bound.
+persists across successful readings for five seconds. This adds five seconds to
+an ordinary live release, plus any delay until the next poll. A failed reading
+or a reading that loses the surplus restarts that interval. Verified
+stopped-and-empty evidence still releases immediately. The server does not need
+to stop (the "Drain release" row above and the
+[users' guide](users-guide.md#recover-a-retained-managed-cache)).
+
+The `server_drain_settle` metric counts groups under the matching info-line
+name. `settle_seconds` records elapsed time and `settling` counts groups still
+waiting. The `settle_reason` values are `selected` for a new wait, `failed` or
+`unselected` for an interrupted wait, and `settled` or `verified_empty` for
+release. Unchanged polls emit nothing.
+
+Offline predictors read recorded outcomes and write their own reports. The
+prediction targets change nothing unless they run. The journal change and the
+drain release are the changes an operator sees without opting in; the segmented
+store and the archiver start only when the history budget is raised above its
+12 MiB default or set to `0`, which disables the byte bound.
 
 Resetting recorded outcomes is unchanged while the store keeps its default
 shape: stop the supervisor and delete `cache-outcomes.jsonl`. Once archiving is
