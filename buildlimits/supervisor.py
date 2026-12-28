@@ -276,14 +276,13 @@ class Supervisor:
     def _failed_replies(self) -> None:
         """Cancel disconnected requesters before any queued child can launch."""
         while self.requests.failed_replies:
-            supervisor_requests.cancel_failed(self)
+            effects = supervisor_requests.cancel_failed(self.requests, self.admission)
+            self._apply(effects)
 
     def _connection_ready(self, request_id: int) -> None:
         """Cancel a request whose requester has gone away."""
-        entry = self.requests.disconnected(request_id)
-        if entry is None:
-            return
-        self._cancel_pending(request_id)
+        if self.requests.disconnected(request_id) is not None:
+            self._cancel_pending(request_id)
 
     def _cancel_pending(self, request_id: int) -> None:
         """Cancel admission before forgetting an ungrouped recorded requester."""
@@ -317,7 +316,6 @@ class Supervisor:
         """Delegate scope placement to its focused workflow module."""
         supervisor_placement.launch(self, request_id, group_id, cached=cached)
 
-    # Bind the stop API here so shutdown policy stays in supervisor_shutdown.
     request_stop = supervisor_shutdown.request_stop
     request_graceful_stop = supervisor_shutdown.request_graceful_stop
     stop = supervisor_shutdown.stop
@@ -326,26 +324,25 @@ class Supervisor:
 
     def _tick(self) -> None:
         """Advance draining groups, escalations and periodic checks."""
-        supervisor_shutdown.honour_stop_request(self)
-        supervisor_shutdown.settle_graceful_stop(self)
-        self.pressure.resume(self.listener)
-        self._failed_replies()
-        if self._signals_read >= 0:
-            self._reap_leaders()
-        self.requests.prune_completed(self.admission.groups)
-        group_recovery.retry_termination(self.groups, self.admission)
-        group_recovery.empty_groups(self)
-        now = self.clock()
-        supervisor_polling.poll_services(self, now)
-        supervisor_observability.sample(self, now)
-        supervisor_observability.publish_due(self, now)
-        if due := supervisor_stop_report.claim_due_report(self.stop_watch, now):
-            line = supervisor_stop_report.waiting_line(*due, self.admission.counts())
-            supervisor_stop_report.publish(*due, line, self._metric)
-            queue = self.admission.queue
-            supervisor_requests.notify_waiters(self.requests, queue, due[0])
-        if not self.admission.healthy and not self.admission.groups:
-            self._shutdown()
+        try:
+            supervisor_shutdown.honour_stop_request(self)
+            supervisor_shutdown.settle_graceful_stop(self)
+            self.pressure.resume(self.listener)
+            self._failed_replies()
+            if self._signals_read >= 0:
+                self._reap_leaders()
+            self.requests.prune_completed(self.admission.groups)
+            group_recovery.retry_termination(self.groups, self.admission)
+            group_recovery.empty_groups(self)
+            now = self.clock()
+            supervisor_polling.poll_services(self, now)
+            supervisor_observability.sample(self, now)
+            supervisor_observability.publish_due(self, now)
+            if not self.admission.healthy and not self.admission.groups:
+                self._shutdown()
+        finally:
+            if self.exit_status is None and self.stop_watch.started_at is not None:
+                supervisor_observability.report_stop_progress(self)
 
     def _unhealthy(self, reason: str) -> None:
         """Stop admitting and drain everything after a pool failure."""

@@ -14,31 +14,39 @@ from buildlimits.replies import Queued
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.requesters import Requests
-    from buildlimits.stop_watch import StopStage
-    from buildlimits.supervisor import Supervisor
+    from buildlimits import admission, effects, requesters, stop_watch
 
 
-def cancel_failed(supervisor: Supervisor) -> None:
+def cancel_failed(
+    requests: requesters.Requests, state: admission.Admission
+) -> list[effects.Effect]:
     """Cancel one batch of failed connections with a single queue update.
+
+    Returns
+    -------
+    list[effects.Effect]
+        Effects for the supervisor to apply after retiring this batch. Any
+        failures caused by publishing new positions belong to the next batch.
 
     Examples
     --------
-    ``cancel_failed(supervisor)`` processes the failures known at entry.
+    ``cancel_failed(requests, state)`` returns an empty list when idle.
     """
-    requests = supervisor.requests
     failed = set(requests.failed_replies)
     retained = failed.intersection(requests.pending)
-    supervisor._apply(cancel_many(supervisor.admission, retained))
+    pending_effects = cancel_many(state, retained)
     for request in retained:
         entry = requests.pending.get(request)
         if entry is not None and entry.group_id is None:
             requests.cancel_queued(request)
     requests.failed_replies.difference_update(failed)
+    return pending_effects
 
 
 def notify_waiters(
-    requests: Requests, queue: cabc.Iterable[int], stage: StopStage
+    requests: requesters.Requests,
+    queue: cabc.Iterable[int],
+    stage: stop_watch.StopStage,
 ) -> None:
     """Send each queued adapter its current position and the stop stage."""
     for position, request_id in enumerate(queue):

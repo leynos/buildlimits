@@ -5,7 +5,9 @@ bounds that wait (ADR 001, ADR 018), so the only protection against a stop
 that silently hangs is to be loud about it. The schedule lives in
 :mod:`buildlimits.stop_watch`; the supervisor starts that clock on stop
 and composes the claim, rendering and publication steps here. Queue updates
-belong to the requester boundary.
+belong to the requester boundary. Keep waiting_line beside publication so
+the journal wording and priority for each stage can be reviewed together.
+Rendering takes a captured count snapshot and never advances the schedule.
 """
 
 import contextlib

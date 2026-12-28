@@ -8,6 +8,8 @@ short: slow arrives at two seconds and blocked at ten. Releasing the build must
 then let the stop finish cleanly, with the build's own exit status.
 """
 
+import os
+import select
 import subprocess
 
 import pytest
@@ -51,6 +53,20 @@ def _stop_lines(harness: Harness, label: str) -> list[dict[str, str]]:
 def _stage(harness: Harness) -> str:
     """Read the status document's stop stage."""
     return str(harness.status()["stop_stage"])
+
+
+def _capture_ready_stderr(
+    process: subprocess.Popen[bytes], captured: bytearray
+) -> None:
+    """Drain stderr bytes already written by a live adapter."""
+    stream = process.stderr
+    assert stream is not None, "the waiter must expose its captured stderr"
+    descriptor = stream.fileno()
+    while select.select([descriptor], [], [], 0)[0]:
+        chunk = os.read(descriptor, 65536)
+        if not chunk:
+            return
+        captured.extend(chunk)
 
 
 def test_a_stop_held_open_is_reported_slow_then_blocked_then_completes(
@@ -106,10 +122,22 @@ def test_a_stop_held_open_is_reported_slow_then_blocked_then_completes(
     assert waiter.poll() is None, (
         "the queued adapter still waits through a blocked stop"
     )
+    waiter_stderr = bytearray()
+    assert wait_for(
+        lambda: (
+            _capture_ready_stderr(waiter, waiter_stderr)
+            or b"supervisor stop (blocked)" in waiter_stderr
+        ),
+        timeout=30,
+    ), (
+        bytes(waiter_stderr).decode(errors="replace"),
+        full_journal(harness),
+    )
     release.write_text("go")
     status, err = finish(build)
     assert status == 5, f"the build ended with its own exit status: {err}"
     queued_status, queued_err = finish(waiter)
+    queued_err = bytes(waiter_stderr).decode(errors="replace") + queued_err
     assert queued_status == 7, queued_err
     assert "supervisor stop (blocked)" in queued_err, queued_err
     assert command.wait(timeout=90) == 0, command.stderr
