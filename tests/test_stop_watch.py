@@ -20,6 +20,10 @@ def test_the_bounds_follow_the_drain_timeout() -> None:
         10.0,
         1.0,
     ), "a short drain timeout shortens every stage"
+    long = StopBounds.from_drain_timeout(200.0)
+    assert long.interval == pytest.approx(60.0), (
+        "long drain intervals stay capped at one minute"
+    )
 
 
 @pytest.mark.parametrize(
@@ -70,9 +74,19 @@ def test_beginning_twice_keeps_the_first_start() -> None:
 
 
 def test_blocked_transition_interrupts_the_periodic_schedule() -> None:
-    """A stage boundary reports immediately even between periodic reports."""
-    watch = StopWatch(StopBounds.from_drain_timeout(130))
+    """A blocked stage reports before the next scheduled slow reminder."""
+    bounds = StopBounds.from_drain_timeout(125)
+    watch = StopWatch(bounds)
     watch.begin(0)
-    for second in range(650):
-        watch.claim_due_stage(second)
-    assert watch.claim_due_stage(650) is StopStage.BLOCKED, "the blocked report repeats"
+    next_reminder = bounds.warn_after
+    while next_reminder < bounds.blocked_after:
+        assert watch.claim_due_stage(next_reminder) is StopStage.SLOW, (
+            "each slow reminder follows the interval"
+        )
+        next_reminder += bounds.interval
+    assert next_reminder > bounds.blocked_after, (
+        "the blocked boundary falls between scheduled reminders"
+    )
+    assert watch.claim_due_stage(bounds.blocked_after) is StopStage.BLOCKED, (
+        "the changed stage interrupts the periodic schedule"
+    )

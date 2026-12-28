@@ -1,4 +1,8 @@
-"""Effect handlers shared only with the supervisor event loop."""
+"""Apply Admission effects at the supervisor's operating-system boundary.
+
+The event loop delegates launch, notification and termination effects here so
+the Admission state machine can remain independent of process and service I/O.
+"""
 
 import typing as typ
 

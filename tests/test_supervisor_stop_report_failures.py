@@ -314,3 +314,53 @@ def test_graceful_stop_log_failure_is_reported_without_changing_ownership(
     failure = world.event_fields("stop_progress_failed")[0]
     assert failure["stop_progress_reason"] == "publish", "the operation is bounded"
     assert failure["stop_progress_failure_count"] == 1, "the failure is counted"
+
+
+@pytest.mark.parametrize("error_type", [KeyError, RuntimeError])
+def test_ordinary_journal_failure_still_attempts_progress_metric(
+    report_world: reports.World,
+    error_type: type[Exception],
+) -> None:
+    """A broken journal encoder cannot suppress the independent metric sink."""
+    world = report_world
+
+    def write(message: str, *, priority: Priority = Priority.INFO) -> None:
+        """Reject progress but retain the bounded failure diagnostic."""
+        if message.startswith("stop slow:"):
+            raise error_type("private journal detail")
+        world.write_log(message, priority=priority)
+
+    world.now[0] = reports.DRAIN
+    supervisor_stop_report.report_due(
+        world.supervisor, _sinks(world, journal_writer=write)
+    )
+    assert world.progress_records() == [("slow", reports.DRAIN)], "metric attempted"
+    assert world.event_fields("stop_progress_failed") == [
+        {"stop_progress_reason": "publish", "stop_progress_failure_count": 1}
+    ], "publication failure remains bounded"
+    assert "private" not in str(world.lines + world.events), "exception text omitted"
+
+
+def test_rejected_progress_metric_reaches_the_failure_boundary(
+    report_world: reports.World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A False metric result survives the supervisor forwarding boundary."""
+    world = report_world
+    original = world.supervisor.metrics.emit
+
+    def emit(event: str, **fields: object) -> bool:
+        """Reject the progress record while accepting the failure diagnostic."""
+        return False if event == "stop_progress" else original(event, **fields)
+
+    monkeypatch.setattr(world.supervisor.metrics, "emit", emit)
+    world.tick_at(reports.DRAIN)
+    assert reports._expected("slow", 120) in world.lines_at(Priority.WARNING), (
+        "journal publication succeeds independently"
+    )
+    failures = world.event_fields("stop_progress_failed")
+    assert len(failures) == 1, "one rejection crosses the real supervisor sink"
+    assert failures[0]["stop_progress_reason"] == "publish", "bounded operation"
+    assert failures[0]["stop_progress_failure_count"] == 1, "one rejected record"
+    assert world.supervisor.admission.closing, "graceful ownership remains"
+    assert not world.groups.terminated, "report rejection kills no groups"

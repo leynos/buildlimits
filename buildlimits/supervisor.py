@@ -1,4 +1,4 @@
-"""Feed OS events to Admission on one selector thread; pool reads use another."""
+"""Feed OS events to Admission on one selector thread; select a PoolPort."""
 
 import contextlib
 import dataclasses
@@ -63,10 +63,8 @@ class SupervisorTelemetry:
     tracer : JournalTracer | None
         Operation spans; absent disables tracing for embedded use and tests.
     routine_lines : RoutineLineWriter | None
-        The journal writer, holding the resolved routine-line setting and the
-        stream it governs; absent writes no routine line. The service entry
-        point resolves it from the start-up environment and passes it here, so
-        nothing below it consults the environment.
+        Journal writer with the stream and setting resolved by the service at
+        start-up; absent writes no line. No lower layer consults the environment.
     """
 
     metrics: MetricsPort | None = None
@@ -86,8 +84,7 @@ class Supervisor:
     clock : Callable[[], float] | Clock
         Monotonic time; a Clock also supplies control-fault retry sleep.
     telemetry : SupervisorTelemetry | None
-        Failure-isolated metrics, operation spans and the journal's
-        routine-line setting; defaults to no tracing and no routine lines.
+        Failure-isolated metrics, spans and routine lines; both latter default off.
     """
 
     def __init__(
@@ -113,7 +110,6 @@ class Supervisor:
             if observations.routine_lines is not None
             else RoutineLineWriter()
         )
-
         built = cache_backends.select(settings, self.manager)
         # Composition sites ask this object for argv, environment and capability.
         self.backend: CacheBackend = built.composition
@@ -170,8 +166,7 @@ class Supervisor:
 
         Examples
         --------
-        ``self._cache_wiring(built).server`` is ``built.managed``, so recovery
-        always drives the very server the watch probes.
+        ``self._cache_wiring(built).server is built.managed``: recovery and watch agree.
         """
         return supervisor_wiring.Wiring(
             self.settings,
@@ -384,9 +379,15 @@ class Supervisor:
             self._metric("pool_failure", operation="return")
             self._unhealthy(f"returning a token failed: {error}")
 
-    def _metric(self, event: str, **fields: object) -> None:
-        """Attach the current gauge snapshot to one dispatch observation."""
-        self.metrics.emit(event, **gauge_fields(self.admission.counts()), **fields)
+    def _metric(self, key: str, **fields: object) -> bool:
+        """Attach the current gauge snapshot and expose the sink acceptance.
+
+        Returns
+        -------
+        bool
+            Whether the metric sink accepted the observation.
+        """
+        return self.metrics.emit(key, **gauge_fields(self.admission.counts()), **fields)
 
     def status(self) -> dict[str, object]:
         """Describe the supervisor's current state.
