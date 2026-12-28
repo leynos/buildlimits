@@ -4,7 +4,7 @@ Recovery transitions are replayable values so host effects stay in
 :mod:`buildlimits.cache_recovery`. Each poll passes an immutable
 :class:`State`, a starvation reading with admission gauges, and root visibility
 to :func:`plan_tick`, which selects at most one operation. After the driver
-executes that operation, :func:`complete` consumes the plan, typed
+executes that operation, :func:`completed_state` consumes the plan, typed
 :class:`Result` and observation time. The policy
 reuses :mod:`buildlimits.recovery_starvation` and
 :mod:`buildlimits.recovery_roots`. The focused replay and invariant tests live
@@ -162,8 +162,8 @@ def _stop(state: State, reading: StarvationReading, *, visible: bool) -> Plan:
     evidence = recovery_roots.RootsEvidence(
         state.trigger == "starved", reading.zero_visible_roots, visible
     )
-    verdict = recovery_roots.stop_verdict(grace, evidence, reading.now)
-    observed = dc.replace(state, roots_since=grace.since)
+    verdict, roots_since = recovery_roots.stop_verdict(grace, evidence, reading.now)
+    observed = dc.replace(state, roots_since=roots_since)
     if verdict == "waiting":
         reason = "the visible compiler roots proof lapsed before stopping"
         return Plan(observed, refusal=reason)
@@ -188,55 +188,34 @@ def failure(state: State, now: float, reason: str) -> State:
     )
 
 
-def complete(plan: Plan, result: Result, now: float) -> State:
-    """Apply one observation. A queued stop still needs accounting proof.
-
-    Returns
-    -------
-    State
-        Next state after the observation.
-    """
-    state = plan.state
-    match result:
-        case Pending():
-            return dc.replace(state, last_fault=result.reason[:400], next_action=now)
-        case Failed():
-            return complete_failed(plan, failure(state, now, result.reason), now)
-        case Accepted():
-            return _accepted(plan, now)
-
-
-def complete_failed(plan: Plan, failed: State, now: float) -> State:
-    """Apply one precomputed failed state to its operation plan.
-
-    Returns
-    -------
-    State
-        The failed state, or its terminal cooldown state at the retry limit.
-    """
-    if (
-        plan.operation in {"restart", "retire"}
-        and failed.attempts >= RECOVERY_FAILURE_LIMIT
-    ):
-        return _finish(failed, now)
-    return failed
-
-
 def completed_state(
     plan: Plan, result: Result, now: float
 ) -> tuple[State, State | None]:
-    """Return the next state and the failed attempt used for reporting.
+    """Apply one observation and return state plus reportable failure.
 
     Returns
     -------
     tuple[State, State | None]
-        The published state and, for failed feedback, its retry state before
-        any terminal cooldown is applied.
+        The next state and, for failed feedback, its retry state before any
+        terminal cooldown is applied. A queued stop still needs accounting
+        proof before restart.
     """
-    if isinstance(result, Failed):
-        failed = failure(plan.state, now, result.reason)
-        return complete_failed(plan, failed, now), failed
-    return complete(plan, result, now), None
+    state = plan.state
+    match result:
+        case Pending():
+            return dc.replace(
+                state, last_fault=result.reason[:400], next_action=now
+            ), None
+        case Failed():
+            failed = failure(state, now, result.reason)
+            if (
+                plan.operation in {"restart", "retire"}
+                and failed.attempts >= RECOVERY_FAILURE_LIMIT
+            ):
+                return _finish(failed, now), failed
+            return failed, failed
+        case Accepted():
+            return _accepted(plan, now), None
 
 
 def _accepted(plan: Plan, now: float) -> State:

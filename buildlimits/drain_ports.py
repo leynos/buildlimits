@@ -2,10 +2,10 @@
 
 Each protocol names one capability, not a whole collaborator: the cache probe
 that supplies one reading, the admission ledger that selects and releases
-tokens, the monotonic clock, the retained-drain age, the diagnostic journal,
-the probe observer and the operator-action outlook. :class:`DrainCommandPorts`
-bundles exactly those ports for one command call, so a caller can satisfy it
-with a handful of fakes instead of constructing
+tokens, the monotonic clock, retained-drain age invalidation, the diagnostic
+journal, the probe observer and the operator-action outlook.
+:class:`DrainCommandPorts` bundles exactly those ports for one command call, so
+a caller can satisfy it with a handful of fakes instead of constructing
 :class:`buildlimits.server_watch.ServerWatch`.
 """
 
@@ -62,14 +62,6 @@ class DrainObserverPort(typ.Protocol):
         ...
 
 
-class DrainAgePort(typ.Protocol):
-    """The retained-drain age the command can only break."""
-
-    def reset(self) -> None:
-        """Break the current run so a later drain starts its own age."""
-        ...
-
-
 class JournalPort(typ.Protocol):
     """The diagnostic sink the drain policy writes through."""
 
@@ -94,8 +86,8 @@ class DrainCommandPorts:
         Diagnostic sink for release and fault wording.
     clock : Callable[[], float]
         Monotonic time bounding probe retries and reading the release.
-    drain_age : DrainAgePort
-        The retained-drain age shared with the recovery trigger.
+    reset_drain_age : Callable[[], None]
+        Breaks the recovery-owned age so a later drain starts its own run.
     observer : DrainObserverPort
         Operation observer wrapping the probe; it never changes the result.
     automatic_recovery_pending : Callable[[], bool]
@@ -110,7 +102,7 @@ class DrainCommandPorts:
     metrics: MetricsPort
     journal: JournalPort
     clock: cabc.Callable[[], float]
-    drain_age: DrainAgePort
+    reset_drain_age: cabc.Callable[[], None]
     observer: DrainObserverPort
     automatic_recovery_pending: cabc.Callable[[], bool]
     cache_name: str

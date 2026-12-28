@@ -251,7 +251,7 @@ def _apply_decision(
         if released:
             # The remaining groups start a fresh stale proof rather than
             # inheriting the age of a group this reading released.
-            ports.drain_age.reset()
+            ports.reset_drain_age()
         _record_retention(
             state,
             decision,
@@ -262,7 +262,7 @@ def _apply_decision(
         if released:
             # The retained set is empty, so a later drain starts its own stale
             # proof rather than inheriting this one's age.
-            ports.drain_age.reset()
+            ports.reset_drain_age()
         _clear_drain_fault(state)
     return effects
 
