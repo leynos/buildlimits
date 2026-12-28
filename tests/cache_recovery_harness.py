@@ -116,7 +116,7 @@ class Harness:
         dict[str, object]
             The operator-facing phase, attempts and fault text.
         """
-        return self.supervisor.recovery.describe(self.now)
+        return self.supervisor.recovery.view.describe(self.now)
 
     @property
     def pool(self) -> FakePool:

@@ -100,12 +100,12 @@ def test_only_server_drain_groups_open_the_recovery_that_releases_them(
     supervisor, _groups = running
     supervisor.request_graceful_stop()
     supervisor._tick()
-    assert supervisor.recovery.describe(0.0)["phase"] == "idle", (
+    assert supervisor.recovery.view.describe(0.0)["phase"] == "idle", (
         "a running group is waited for, not recovered around"
     )
     supervisor.admission.groups["g1"].state = GroupState.SERVER_DRAIN
     supervisor._tick()
-    assert supervisor.recovery.describe(0.0)["phase"] == "quiescing", (
+    assert supervisor.recovery.view.describe(0.0)["phase"] == "quiescing", (
         "a server-drain-only supervisor opens the transaction that frees its tokens"
     )
 

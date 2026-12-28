@@ -12,6 +12,7 @@ in :mod:`tests.test_recovery_policy`.
 """
 
 import dataclasses as dc
+import enum
 import typing as typ
 
 from buildlimits import recovery_roots, recovery_starvation
@@ -58,6 +59,15 @@ class Plan:
     operation: Operation | None = None
     refusal: str = ""
     is_deadline: bool = False
+    record_drain: bool = False
+
+
+class AccountingFact(enum.Enum):
+    """Validated backend accounting evidence for the recovery policy."""
+
+    EMPTY = "empty"
+    REMAINING = "remaining"
+    INVALID = "invalid"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -83,7 +93,9 @@ type Result = Accepted | Pending | Failed
 
 
 def opening(state: State, trigger: str, now: float) -> State:
-    """Start an authorized transaction, e.g. a manual request enters quiescing.
+    """Start a transaction after the caller authorizes it.
+
+    For example, an accepted manual request enters quiescing.
 
     Returns
     -------
@@ -110,7 +122,11 @@ def plan_tick(state: State, reading: StarvationReading, *, visible: bool) -> Pla
     if state.phase == "stopping":
         return _stop(state, reading, visible=visible)
     if state.phase == "accounting":
-        return Plan(state, None if reading.counts.server_drain else "account")
+        return Plan(
+            state,
+            None if reading.counts.server_drain else "account",
+            record_drain=True,
+        )
     return Plan(state, "restart")
 
 
@@ -188,6 +204,21 @@ def failure(state: State, now: float, reason: str) -> State:
     )
 
 
+def restore_failed(state: State, reason: str, now: float) -> tuple[State, State]:
+    """Schedule a failed barrier restoration and return its reportable state.
+
+    The restoration failure spends one retry just like other host failures,
+    but it does not apply the restart or retirement terminal limit.
+
+    Returns
+    -------
+    tuple[State, State]
+        The next transaction state and the failure state to report.
+    """
+    failed = failure(state, now, reason)
+    return failed, failed
+
+
 def completed_state(
     plan: Plan, result: Result, now: float
 ) -> tuple[State, State | None]:
@@ -262,16 +293,19 @@ def _finish(state: State, now: float) -> State:
     )
 
 
-def accounting_result(remaining: object) -> Result:
-    """Require the backend's integer zero evidence, rejecting false or absent data.
+def accounting_result(fact: AccountingFact) -> Result:
+    """Translate validated accounting evidence into recovery feedback.
 
     Returns
     -------
     Result
-        Acceptance only for a proven empty service, otherwise a retryable fault.
+        Acceptance only for proven emptiness, otherwise a retryable fault.
     """
-    if isinstance(remaining, bool) or not isinstance(remaining, int):
-        return Failed("invalid cache accounting observation")
-    if remaining:
-        return Failed("cache accounting did not prove emptiness")
-    return Accepted()
+    match fact:
+        case AccountingFact.EMPTY:
+            return Accepted()
+        case AccountingFact.REMAINING:
+            return Failed("cache accounting did not prove emptiness")
+        case AccountingFact.INVALID:
+            return Failed("invalid cache accounting observation")
+    typ.assert_never(fact)

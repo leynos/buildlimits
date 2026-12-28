@@ -25,7 +25,7 @@ with no caller boundary between them.
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import drain_guidance, drain_metrics, server_release
+from buildlimits import drain_guidance, drain_metrics, drain_status, server_release
 from buildlimits.admission import Group, GroupState, ReturnToken
 from buildlimits.cache_backend import CacheError, DrainObservation
 from buildlimits.drain_faults import record_fault
@@ -33,6 +33,7 @@ from buildlimits.drain_guidance import FAULT_PREFIXES, FaultKind
 from buildlimits.drain_ports import DrainFaultPorts
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import gauge_fields
+from buildlimits.recovery_starvation import DrainEvidence
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -73,6 +74,16 @@ class DrainState:
     next_poll: float = 0.0
     fault_roots: int | None = None
     load_unknown: bool = False
+
+    def recovery_observation(self) -> DrainEvidence:
+        """Capture the probe classification and its zero-root evidence together.
+
+        Returns
+        -------
+        DrainEvidence
+            Fresh values, e.g. a manager fault cannot carry a zero-root proof.
+        """
+        return DrainEvidence(self.kind, drain_status.zero_visible_roots(self))
 
 
 @dc.dataclass(frozen=True, slots=True)

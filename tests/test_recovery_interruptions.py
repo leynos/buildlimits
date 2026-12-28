@@ -1,4 +1,9 @@
-"""Generate interrupted recovery histories across retries and fresh supervisors."""
+"""Generate recovery interruptions across retries and supervisor restarts.
+
+The ``cache_recovery`` driver runs against scripted cache and manager ports;
+generated histories check injected calls, retry state and the durable barrier
+before a fresh supervisor reaches the pool boundary.
+"""
 
 import tempfile
 import typing as typ

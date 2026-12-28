@@ -1,6 +1,12 @@
-"""Construct independent readers of the same drain and transaction state."""
+"""Build the cache watch and recovery driver from shared transaction state.
+
+The watch and ``CacheRecovery`` share one ``Transaction`` and retained-drain
+age. This module owns construction only; recovery policy stays in
+``recovery_policy`` and host effects stay in ``cache_recovery``.
+"""
 
 import dataclasses as dc
+import functools as ft
 import typing as typ
 
 from buildlimits import drain_status, recovery_outlook, server_drain
@@ -80,8 +86,7 @@ def watch_and_recovery(
     inputs = RecoveryInputs(
         counts=wiring.admission.counts,
         # Read live: recovery asks on every step, not once per fault.
-        fault_kind=lambda: drain.kind,
-        zero_visible_roots=lambda: drain_status.zero_visible_roots(drain),
+        observe_drain=drain.recovery_observation,
         cache_mode=settings.cache_mode,
     )
 
@@ -119,7 +124,7 @@ def watch_and_recovery(
         server,
         settings.recovery_marker,
         inputs=inputs,
-        roots_are_visible=lambda: drain_status.roots_are_visible(drain),
+        roots_are_visible=ft.partial(drain_status.roots_are_visible, drain),
         metrics=wiring.metrics,
         hold_cache=watch.hold_cache,
         release_cache=watch.release_cache,

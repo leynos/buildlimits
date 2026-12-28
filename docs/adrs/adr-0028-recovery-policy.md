@@ -14,22 +14,12 @@ poll difficult to reproduce without a running supervisor.
 
 ## Decision
 
-Use one transaction cell with immutable state and one recovery-owned
-retained-drain clock. The drain probe requests invalidation through a reset
-callback on release. Recovery records the remaining count on idle and
-accounting ticks and retires the clock when an automatic transaction loses its
-premise. The watch owns permission to use the cache. Admission owns grants and
-tokens throughout. Neither the status reader nor the outcome recorder writes
-any of these facts.
-
-The transaction constructor accepts an initial snapshot for replay.
-`Transaction.commit` publishes completed observations. Commands return a typed
-acceptance result and the caller projects the response afterwards. Root
-verdicts return their next clock value. Stale-warning policy returns a decision
-and the driver records its announcement and writes the journal. Internal status
-keeps raw fault text, with escaping applied once by the renderer. The single
-`completed_state` function returns both the next state and any failed attempt
-needed for reporting.
+Use one transaction cell with immutable state and one shared retained-drain
+clock. The drain probe resets that clock on release. Recovery records the
+remaining count on idle and accounting ticks and retires the clock when an
+automatic transaction loses its premise. The watch owns permission to use the
+cache. Admission owns grants and tokens throughout. Neither the status reader
+nor the outcome recorder writes any of these facts.
 
 The supervisor serializes requests, drain observations and recovery ticks. An
 operator request applies the existing refusal rule. The automatic trigger uses
@@ -97,9 +87,43 @@ alongside a permitted policy module.
 
 The coarse state machine advances beyond backoff to exercise every phase.
 Complement it with generated polling instants strictly between the last two
-grace attempts in `tests/test_recovery_backoff_interruption.py`. In
+grace attempts in `tests/test_recovery_roots_deadline.py`. In
 `tests/test_recovery_interruptions.py`, generate histories of refused barrier
 writes, invalid accounting, failed clearance and repeated supervisor startup
 with an unavailable manager. Each example checks the injected calls, retry
 state and durable marker before allowing a fresh supervisor with a verified
 empty cache to reach the pool boundary. The test stops before opening a pool.
+
+## Addendum dated 2026-12-28
+
+The ratified decision remains in force. This addendum records implementation
+refinements made during review and corrects the replay-test map.
+
+`Transaction` accepts an initial immutable snapshot for replay, and
+`Transaction.commit` publishes policy-selected snapshots. Recovery commands
+return a typed acceptance outcome; `recovery_command.request_status` projects
+the response after the call. Root verdicts return their next clock value, and
+the stale-warning policy returns a decision for the driver to apply. Internal
+status retains raw fault text; the renderer escapes it once. The single
+`recovery_policy.completed_state` function returns the next state and any
+failed attempt needed for reporting.
+
+Read-only status projection belongs to `RecoveryView`, which reads the shared
+transaction and inputs and delegates projection to `recovery_outlook`. The
+production status and command paths use `CacheRecovery.view`; the driver no
+longer owns `describe` or `outlook`. `Plan.record_drain` marks when the driver
+records retained-drain age. `recovery_policy.restore_failed` returns the
+scheduled snapshot and reportable failure after a failed barrier restoration.
+The cache adapter converts raw accounting responses with
+`cache_accounting.accounting_fact`; `recovery_policy.accounting_result`
+consumes the resulting typed fact.
+
+Module-level `journal.log` remains the deliberate driver and reporter effect
+boundary. The implementation keeps that journal call at module scope instead of
+injecting a journal port; pure policy and projection code remains independent
+of the journal.
+
+The generated polling-instant coverage between the final grace attempts lives in
+`tests/test_recovery_backoff_interruption.py`. The broader phase and host
+feedback coverage remains in `tests/test_recovery_roots_deadline.py`,
+`tests/test_recovery_feedback.py` and `tests/test_recovery_interruptions.py`.
