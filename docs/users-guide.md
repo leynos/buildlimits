@@ -1325,6 +1325,13 @@ The two duration variables take seconds. A value that does not parse, or is not
 a finite positive number, is ignored as if it were unset, so a mistyped setting
 falls back to the default instead of failing the build.
 
+If a supervisor restart interrupts a request that was already queued, the
+adapter starts a fresh unavailability window because that time was spent
+waiting for admission. A restart refusal without an interrupted queued request
+keeps the original deadline. The
+[adapter retry rules](developers-guide.md#adapter-retry-and-unavailability)
+describe this distinction.
+
 ### Build-tree leases
 
 rust-cleanup's `rust-cleanup-lease` launcher holds a lock on each build tree
@@ -1929,7 +1936,9 @@ failed operation and exception class, then records `stop_progress_failed` with
 aggregates multiple unexpected notification errors. The diagnostic omits
 exception text and request or group identifiers. A queued adapter that has gone
 away still uses the normal failed-reply cleanup path; its send failure is not
-counted as a stop-report failure.
+counted as a stop-report failure. A failed journal write still allows the
+supervisor to send the progress metric. A rejected metric appears as
+`MetricRejectedError` in the journal when logging is available.
 
 `build-limits-status` shows the same stage as `stop_stage` (`none` outside a
 stop) and leads with a `stop blocked` or `stop slow` line. Nothing is killed

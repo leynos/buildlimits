@@ -19,6 +19,7 @@ import contextlib
 import typing as typ
 
 from buildlimits import (
+    stop_report_publication,
     supervisor_observability,
     supervisor_requests,
     supervisor_signals,
@@ -69,12 +70,22 @@ def _begin_stop(supervisor: Supervisor) -> None:
     supervisor.stop_watch.begin(now)
     stage = supervisor.stop_watch.stage(now)
     if stage is not None:
-        failures = supervisor_requests.notify_waiters(
-            supervisor.requests, supervisor.admission.queue, stage
+        failures: dict[type[Exception], int] = {}
+
+        def remember_failure(error_type: type[Exception]) -> None:
+            """Aggregate notification failures without retaining their text."""
+            failures[error_type] = failures.get(error_type, 0) + 1
+
+        supervisor_requests.notify_waiters(
+            supervisor.requests,
+            supervisor.admission.queue,
+            stage,
+            on_failure=remember_failure,
         )
-        if failures:
+        sinks = _report_sinks(supervisor)
+        for error_type, count in failures.items():
             supervisor_stop_report.record_failure(
-                _report_sinks(supervisor), "notify", OSError, count=failures
+                sinks, "notify", error_type, count=count
             )
 
 
@@ -95,11 +106,12 @@ def graceful_stop(supervisor: Supervisor) -> None:
     if supervisor.admission.closing or not supervisor.admission.healthy:
         return
     _begin_stop(supervisor)
-    try:
+    boundary = stop_report_publication.FailureBoundary()
+    with boundary:
         log(_GRACEFUL_STOP)
-    except OSError as error:
+    if boundary.error_type is not None:
         supervisor_stop_report.record_failure(
-            _report_sinks(supervisor), "publish", type(error)
+            _report_sinks(supervisor), "publish", boundary.error_type
         )
     notify_status(_STATUS)
     supervisor._metric("health_changed", health="restarting")

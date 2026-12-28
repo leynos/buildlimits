@@ -1,4 +1,8 @@
-"""Own requester connections and descriptors until the final reply."""
+"""Own requester connections and descriptors until the final reply.
+
+Requests.observe() guards finish, terminal-reply and metric work with the
+RequestObservation and ObservationGuard collaborators.
+"""
 
 import contextlib
 import os

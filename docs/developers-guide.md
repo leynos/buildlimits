@@ -799,10 +799,11 @@ interval (`min(60, drain / 2)`) from the one configured drain timeout, and
 the blocked-stage factor and maximum repeat interval.
 `tests/test_stop_bounds_contract.py` checks the schedule against the configured
 drain timeout and adapter patience. Both stop modes start the watch and notify
-the queue from `supervisor_shutdown._begin_stop`; a non-zero notification
-failure count is recorded as a `notify` failure. An `OSError` while writing the
-initial graceful-stop line is recorded as `publish`. In `Supervisor._tick()`'s
-`finally` block, the supervisor calls
+the queue from `supervisor_shutdown._begin_stop`. Its callback counts ordinary
+notification exceptions by class, so a failed notification does not prevent
+later attempts. Each class produces a `notify` failure count. An ordinary
+exception while writing the initial graceful-stop line is recorded as
+`publish`. In `Supervisor._tick()`'s `finally` block, the supervisor calls
 `supervisor_stop_report.report_due(self, sinks)` while `exit_status` is unset
 and the stop watch has started. This still runs when a drain check fails, but
 does not claim a report after shutdown has set its exit status. `report_due`
@@ -810,10 +811,13 @@ calls `claim_due_report` through `_claim_due`; for a due stage,
 `_render_and_publish` uses `stop_report_policy.waiting_line` and
 `stop_report_publication.publish`, then `supervisor_requests.notify_waiters`
 sends updated positions and stage to queued adapters. The injected
-`ReportSinks` carry the journal writer and metric callable. Each report failure
-is recorded without replacing the original accounting error. Status reads the
-stage without claiming the report and shows `none` outside a stop. No report
-terminates a group or sets an exit status.
+`ReportSinks` carry the journal writer and metric callable.
+`stop_report_publication.FailureBoundary` catches ordinary exceptions from each
+sink independently. An explicit `False` metric result becomes a
+`MetricRejectedError` diagnostic. Each report failure is recorded without
+replacing the original accounting error. Status reads the stage without
+claiming the report and shows `none` outside a stop. No report terminates a
+group or sets an exit status.
 
 `supervisor_requests.notify_waiters` sends `Queued(position, stage)` to each
 queued adapter. `Requests.notify` uses `timeout=0.0` for these replies so a
@@ -1680,6 +1684,8 @@ error is escaped to ASCII and then limited to 240 characters. `as_document`
 turns a reading into the `units` object of the status document, and
 `UnitReader` names the zero-argument callable that produces a reading.
 
+### Status CLI entry point
+
 `status_cli.entry_point()` supplies `unit_faults.read_units` to
 `status_cli.main(argv, query, *, units)`. The supervisor query defaults to
 `status_client.query`. Passing `units=None` explicitly reads no units, so a
@@ -2108,6 +2114,8 @@ itself; every failure becomes `RustdocError`. `adapter.connect` dials through a
 limit once queued, but gives up after `BUILD_LIMITS_UNAVAILABLE_SECS` when no
 supervisor answers; a pre-recording `busy` refusal is retried with jittered
 backoff under that deadline, through `timing.RetryWait`.
+
+### Adapter retry and unavailability
 
 A supervisor restart is invisible to a request that was not yet admitted. The
 supervisor refuses what waits as `restarting` when it stops, and a connection
