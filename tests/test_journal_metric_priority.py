@@ -42,6 +42,10 @@ def test_a_record_carries_the_priority_of_its_meaning(
     """The existing record gains a PRIORITY, with no new line or identifier."""
     sent = _priority_sent(tmp_path, event, fields)
     assert sent["PRIORITY"] == expected, f"{event} {fields} -> {sent['PRIORITY']}"
+    if event == "stop_progress":
+        assert float(sent["BUILD_LIMITS_STOP_SECONDS"]) == pytest.approx(
+            fields["stop_seconds"]
+        ), "the journal preserves elapsed stop time in seconds"
 
 
 def test_the_priority_never_changes_the_record_fields(

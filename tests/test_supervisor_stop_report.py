@@ -193,8 +193,10 @@ def test_repeated_status_reads_leave_the_stop_report_due(world: World) -> None:
     _begin_stop(world)
     world.now[0] = DRAIN
 
+    before = dc.replace(world.supervisor.stop_watch)
     stages = [world.supervisor.status()["stop_stage"] for _ in range(3)]
 
+    assert world.supervisor.stop_watch == before, "status leaves the watch unchanged"
     assert stages == ["slow"] * 3, "every read reflects the same due stage"
     assert world.lines == [], "a query does not write the report"
     assert not world.event_fields("stop_progress"), (
