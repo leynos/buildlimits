@@ -125,7 +125,7 @@ def test_a_permitted_observation_allows_a_cached_launch() -> None:
     admission.submit(1, cacheable=True)
 
     launch = _launched(admission)
-    assert launch.cached is True, "no permission port means the reading stands alone"
+    assert launch.cached is True, "a permitted observation enables a cached launch"
 
 
 def test_a_clean_exit_leaves_composition_decisions_to_server_accounting() -> None:
