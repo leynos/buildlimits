@@ -6,10 +6,18 @@ package assets and probe readers so preview never inspects the host manager.
 
 import dataclasses as dc
 import io
+import resource
 from pathlib import Path
 from unittest import mock
 
-from buildlimits import setup_cli, setup_host, setup_manager, setup_options
+from buildlimits import (
+    setup_cli,
+    setup_host,
+    setup_manager,
+    setup_options,
+    setup_prerequisites,
+    setup_render,
+)
 
 
 def test_preview_uses_injected_environment_and_output(tmp_path: Path) -> None:
@@ -59,10 +67,43 @@ def test_preview_and_host_validation_do_not_activate(tmp_path: Path) -> None:
     assert setup_cli.main(["--render"], inputs=inputs, output=io.StringIO()) == 0, (
         "preview remains inert"
     )
-    probe = setup_manager.HostProbe(
-        lambda: True, lambda: True, lambda _: True, lambda _: True
-    )
+    probe = _available_host()
     setup_host.validate_prerequisites(setup_options.arguments([]), probe)
     units = tmp_path / "units"
     setup_host.validate_manager(units, (65536, [units]), inputs.assets)
     activate.assert_not_called()
+
+
+def test_plan_without_cli_parser(tmp_path: Path) -> None:
+    """Planning, rendering and validation accept the same typed choices."""
+    options = setup_options.SetupOptions(slots=4)
+    inputs = dc.replace(setup_cli.system_inputs(), home=tmp_path, env={})
+    plan = setup_cli.compose_plan(options, inputs)
+    fields = setup_render.asset_fields(
+        options,
+        None,
+        setup_cli.installed_scripts(inputs.records("buildlimits"), history=False),
+    )
+    assert plan.files == setup_render.render(
+        options, tmp_path / ".config", fields, inputs.assets
+    ), "direct rendering agrees with the composed plan"
+    probe = _available_host()
+    assert setup_prerequisites.host_problem(options, probe) is None, (
+        "direct mode needs no cache"
+    )
+    setup_host.validate_manager(
+        plan.units, (resource.RLIM_INFINITY, [plan.units]), inputs.assets
+    )
+
+
+def _available_host() -> setup_manager.HostProbe:
+    """Supply positive observations for direct-mode planning and validation.
+
+    Returns
+    -------
+    setup_manager.HostProbe
+        A host with all prerequisites available.
+    """
+    return setup_manager.HostProbe(
+        lambda: True, lambda: True, lambda _: True, lambda _: True
+    )

@@ -29,7 +29,6 @@ from buildlimits.setup_contract import ASSETS, SetupError
 from buildlimits.setup_scripts import installed_scripts
 
 if typ.TYPE_CHECKING:
-    import argparse
     import collections.abc as cabc
 
     from buildlimits.setup_manager import HostProbe
@@ -71,7 +70,7 @@ class Plan:
     assets: Path
 
 
-def compose_plan(options: argparse.Namespace, inputs: Inputs) -> Plan:
+def compose_plan(options: setup_options.SetupOptions, inputs: Inputs) -> Plan:
     """Resolve one invocation without publishing files.
 
     Returns

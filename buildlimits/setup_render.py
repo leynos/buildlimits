@@ -14,9 +14,10 @@ from buildlimits.setup_contract import ARCHIVE_UNIT, CACHE_UNIT, SetupError
 from buildlimits.setup_options import cache_mode
 
 if typ.TYPE_CHECKING:
-    import argparse
     import collections.abc as cabc
     from pathlib import Path
+
+    from buildlimits.setup_options import SetupOptions
 
 
 def argument(path: Path) -> str:
@@ -38,7 +39,7 @@ def argument(path: Path) -> str:
     return json.dumps(str(path), ensure_ascii=False).replace("%", "%%")
 
 
-def _settings(options: argparse.Namespace, binary: Path | None) -> dict[str, str]:
+def _settings(options: SetupOptions, binary: Path | None) -> dict[str, str]:
     """Render the selected configuration from resolved paths only.
 
     Returns
@@ -59,7 +60,7 @@ def _settings(options: argparse.Namespace, binary: Path | None) -> dict[str, str
     }
 
 
-def _render_options(options: argparse.Namespace, binary: Path | None) -> list[str]:
+def _render_options(options: SetupOptions, binary: Path | None) -> list[str]:
     """Format optional TOML settings, e.g. an explicit cache daemon.
 
     Returns
@@ -84,7 +85,7 @@ def _render_options(options: argparse.Namespace, binary: Path | None) -> list[st
     return lines
 
 
-def _history_settings(options: argparse.Namespace) -> list[str]:
+def _history_settings(options: SetupOptions) -> list[str]:
     """Select archive settings, e.g. recording with a 30-day retention.
 
     Returns
@@ -101,7 +102,7 @@ def _history_settings(options: argparse.Namespace) -> list[str]:
 
 
 def render(
-    options: argparse.Namespace, root: Path, fields: dict[str, str], assets: Path
+    options: SetupOptions, root: Path, fields: dict[str, str], assets: Path
 ) -> dict[Path, str]:
     """Render the selected configuration and units from the installed wheel.
 
@@ -122,7 +123,7 @@ def render(
 
 
 def asset_fields(
-    options: argparse.Namespace, binary: Path | None, scripts: cabc.Mapping[str, Path]
+    options: SetupOptions, binary: Path | None, scripts: cabc.Mapping[str, Path]
 ) -> dict[str, str]:
     """Quote installer paths for systemd, including e.g. a user-site script.
 
@@ -136,7 +137,7 @@ def asset_fields(
     return fields
 
 
-def _include_asset(asset: Path, options: argparse.Namespace) -> bool:
+def _include_asset(asset: Path, options: SetupOptions) -> bool:
     """Select optional templates, for example history adds an archive timer.
 
     Returns

@@ -3142,14 +3142,18 @@ prerequisite validation, activation, manager validation and publication, in
 that order. It sends output to the supplied stream. Preview never invokes
 resource observations or the activation dependency.
 
-`setup_options` validates operator choices. `setup_render` produces file
-contents from the supplied assets. `setup_contract` owns the shared error,
-asset directory and optional unit names. `setup_host.validate_prerequisites`
-queries resource availability, and `setup_host.validate_manager` checks an
-already sampled descriptor ceiling and unit path. Neither activates a manager.
-`setup_install` owns publication, with `_requires_publication` validating a
-destination before deciding whether it needs a write. It refuses conflicts
-before writing and exclusively links complete files into place.
+`setup_options.arguments` converts validated command-line arguments into a
+frozen `SetupOptions` value shared by planning, rendering and host checks. Only
+the parser handles the argument namespace. The `setup_limits` adapter
+interprets the kernel sentinel for unlimited descriptors. `setup_render`
+produces file contents from the supplied assets. `setup_contract` owns the
+shared error, asset directory and optional unit names.
+`setup_host.validate_prerequisites` queries resource availability, and
+`setup_host.validate_manager` checks an already sampled descriptor ceiling and
+unit path. Neither activates a manager. `setup_install` owns publication, with
+`_requires_publication` validating a destination before deciding whether it
+needs a write. It refuses conflicts before writing and exclusively links
+complete files into place.
 
 `setup_conflicts.check_units` checks fragments and inherited drop-ins.
 `setup_prerequisites` converts missing observations into actionable messages.

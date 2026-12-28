@@ -5,6 +5,7 @@ these option helpers. Failures raise SetupError before rendering or writes.
 """
 
 import argparse
+import dataclasses as dc
 import typing as typ
 from pathlib import Path
 
@@ -14,12 +15,25 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
-def arguments(argv: cabc.Sequence[str] | None) -> argparse.Namespace:
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class SetupOptions:
+    """Standalone choices, e.g. SetupOptions(slots=4) previews four slots."""
+
+    slots: int = 2
+    render: bool = False
+    apply: bool = False
+    guildmaster: Path | None = None
+    sccache: bool = False
+    kache: Path | None = None
+    history: bool = False
+
+
+def arguments(argv: cabc.Sequence[str] | None) -> SetupOptions:
     """Parse setup options, for example --slots 4 selects four local slots.
 
     Returns
     -------
-    argparse.Namespace
+    SetupOptions
         Validated option combinations.
     """
     parser = argparse.ArgumentParser(prog="build-limits-setup")
@@ -40,7 +54,7 @@ def arguments(argv: cabc.Sequence[str] | None) -> argparse.Namespace:
     for path in (options.guildmaster, options.kache):
         if path and not path.is_absolute():
             parser.error("device and socket paths must be absolute")
-    return options
+    return SetupOptions(**vars(options))
 
 
 def resolve_cache(mode: str, which: cabc.Callable[[str], str | None]) -> Path | None:
@@ -65,7 +79,7 @@ def resolve_cache(mode: str, which: cabc.Callable[[str], str | None]) -> Path | 
     return Path(executable).absolute()
 
 
-def cache_mode(options: argparse.Namespace) -> str:
+def cache_mode(options: SetupOptions) -> str:
     """Select cache mode, e.g. a configured socket selects kache.
 
     Returns

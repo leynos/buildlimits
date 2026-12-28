@@ -8,12 +8,11 @@ limit readings belong to setup_activation and setup_limits respectively.
 import typing as typ
 
 if typ.TYPE_CHECKING:
-    import argparse
-
     from buildlimits.setup_manager import HostProbe
+    from buildlimits.setup_options import SetupOptions
 
 
-def host_problem(options: argparse.Namespace, probe: HostProbe) -> str | None:
+def host_problem(options: SetupOptions, probe: HostProbe) -> str | None:
     """Find the first host issue, for example reporting unavailable cgroups.
 
     Returns
@@ -27,7 +26,7 @@ def host_problem(options: argparse.Namespace, probe: HostProbe) -> str | None:
     return _backend_problem(options, probe)
 
 
-def _backend_problem(options: argparse.Namespace, probe: HostProbe) -> str | None:
+def _backend_problem(options: SetupOptions, probe: HostProbe) -> str | None:
     """Explain why the selected optional backend cannot be used.
 
     Returns
