@@ -106,7 +106,7 @@ def watch_and_recovery(
         clock=wiring.clock,
         metrics=wiring.metrics,
         automatic_recovery_pending=automatic_recovery_pending,
-        drain_age=drain_age,
+        reset_drain_age=drain_age.reset,
     )
     # Installed once the watch exists, because the permission it answers for
     # cannot be read before then. A bound method rather than a closure or a

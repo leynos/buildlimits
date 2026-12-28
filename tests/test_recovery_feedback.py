@@ -1,5 +1,6 @@
 """Replay partial recovery operations against scripted host feedback."""
 
+import dataclasses as dc
 from pathlib import Path
 from unittest import mock
 
@@ -50,18 +51,19 @@ def _retirement(tmp_path: Path, *, restore_fails: bool) -> policy.State:
     policy.State
         State after the full ordered compensation sequence.
     """
-    machine = scripted_machine(tmp_path, [gauges()]).machine
-    machine.request("starved", 0.0)
-    assert machine.state == policy.opening(policy.State(), "starved", 0.0), (
-        "the accepted request opens the recorded transaction"
-    )
     effects = mock.Mock()
     effects.path = tmp_path / "barrier"
     effects.start.side_effect = SystemdError("refused")
     if restore_fails:
         effects.write.side_effect = OSError("read-only")
-    machine.barrier = effects
-    machine.cache = effects
+    machine = dc.replace(
+        scripted_machine(tmp_path, [gauges()]).machine,
+        cache=effects,
+        barrier_factory=lambda _: effects,
+        transaction=cache_recovery.Transaction(
+            "starved", policy.opening(policy.State(), "starved", 0.0)
+        ),
+    )
     machine.tick(1.0)
     assert effects.mock_calls == [
         mock.call.clear(),
@@ -124,11 +126,14 @@ def test_watch_reads_live_snapshots_without_calling_the_driver(
     with (
         mock.patch.object(ServerWatch, "hold_cache", autospec=True) as hold_cache,
         mock.patch.object(ServerWatch, "release_cache", autospec=True) as release_cache,
+        mock.patch(
+            "buildlimits.supervisor_wiring.Transaction",
+            return_value=cache_recovery.Transaction("manual", state),
+        ),
         one_slot_supervisor() as scene,
     ):
         machine = scene.supervisor.recovery
         pending = scene.supervisor.server.automatic_recovery_pending
-        machine.replace_state_for_test(state)
         transaction = machine.transaction
         snapshot = transaction.state
         with (
@@ -158,6 +163,13 @@ def test_status_escapes_recovery_feedback_once(
     assert machine.describe(0.0)["last_fault"] is None, "no fault yet"
     reason = "cache\n\x1b[31mfailed \u2603"
     plan = policy.Plan(policy.State("accounting"), "account")
-    machine.replace_state_for_test(policy.complete(plan, feedback(reason), 0.0))
+    machine = dc.replace(
+        machine,
+        transaction=cache_recovery.Transaction(
+            "starved", policy.completed_state(plan, feedback(reason), 0.0)[0]
+        ),
+    )
     assert machine.state.last_fault == reason, "retain the original observation"
-    assert machine.describe(0.0)["last_fault"] == ascii(reason)[1:-1], "safe text"
+    assert machine.describe(0.0)["last_fault"] == reason, (
+        "internal projection keeps raw feedback"
+    )

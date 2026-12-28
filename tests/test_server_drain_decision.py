@@ -1,5 +1,6 @@
 """The drain poll reads a decision before any command applies it."""
 
+import dataclasses as dc
 import typing as typ
 
 import pytest
@@ -68,16 +69,30 @@ def test_a_retention_decision_writes_nothing() -> None:
     assert admission.tokens_held() == 1, "the decision did not release the token"
 
 
-def test_a_decision_does_not_age_the_clock() -> None:
-    """The read-only decision records no drain age."""
-    watch, _ = _read_only_watch(FakeServer(load=1))
-    watch.drain_age.record(1, now=0.0)
+def test_a_decision_does_not_reset_drain_age() -> None:
+    """The read-only decision cannot reset recovery-owned drain age."""
+    resets: list[None] = []
+    watch = dc.replace(
+        _watch(FakeServer(load=1), _draining(b"a")),
+        reset_drain_age=lambda: resets.append(None),
+    )
 
     _decide(watch)
 
-    assert watch.drain_age.since == pytest.approx(0.0), (
-        "the decision left the clock alone"
+    assert not resets, "the decision has no reset capability"
+
+
+def test_a_standalone_watch_forwards_the_reset_callback() -> None:
+    """A complete release uses the callback supplied to the watch."""
+    resets: list[None] = []
+    watch = dc.replace(
+        _watch(FakeServer(load=0), _draining(b"a")),
+        reset_drain_age=lambda: resets.append(None),
     )
+
+    watch.release_drained_tokens()
+
+    assert resets == [None], "the watch forwards release invalidation"
 
 
 def test_a_probe_fault_propagates_without_recording() -> None:

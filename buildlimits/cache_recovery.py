@@ -46,12 +46,29 @@ if typ.TYPE_CHECKING:
     from buildlimits.recovery_starvation import StarvationReading
 
 
+@dc.dataclass(frozen=True, slots=True)
+class RequestOutcome:
+    """Whether a command opened recovery, e.g. a repeated request joins it."""
+
+    opened: bool
+    blocked: str = ""
+
+
 @dc.dataclass(slots=True)
 class Transaction:
     """Driver-owned state cell read by recovery guidance and the watch."""
 
     policy: str
-    _state: policy_core.State = dc.field(default_factory=policy_core.State)
+    initial_state: dc.InitVar[policy_core.State | None] = None
+    _state: policy_core.State = dc.field(init=False)
+
+    def __post_init__(self, initial_state: policy_core.State | None) -> None:
+        """Start from an explicit snapshot, e.g. State("stopping") on replay."""
+        self._state = initial_state or policy_core.State()
+
+    def commit(self, state: policy_core.State) -> None:
+        """Publish the next snapshot, e.g. after accepted host feedback."""
+        self._state = state
 
     @property
     def state(self) -> policy_core.State:
@@ -107,7 +124,7 @@ class RecoveryInputs:
 
 @dc.dataclass(slots=True)
 class CacheRecovery:
-    """Stop, account for, and restart the managed cache as one transaction.
+    """Drive one recovery transaction.
 
     Parameters
     ----------
@@ -122,8 +139,7 @@ class CacheRecovery:
     inputs : RecoveryInputs
         Shared admission and drain observations for the driver and watch.
     roots_are_visible : Callable[[], bool]
-        Whether the probe established a visible root; unknown answers False,
-        so it never starts the stop's grace.
+        Whether the probe established a visible root; unknown answers False.
     metrics : MetricsPort
         Failure-isolated port for recovery transitions.
     hold_cache : Callable[[float], None]
@@ -134,8 +150,7 @@ class CacheRecovery:
         composition on a fresh probe. A refused restart keeps it: a group
         composed with a server that did not come back is unaccounted.
     drain_age : RetainedDrainAge
-        The retained-drain age shared with the server watch, so a partial
-        release restarts the clock the trigger reads.
+        The driver-owned clock invalidated by cache release callbacks.
     """
 
     transaction: Transaction
@@ -155,25 +170,19 @@ class CacheRecovery:
     drain_age: recovery_starvation.RetainedDrainAge = dc.field(
         default_factory=recovery_starvation.RetainedDrainAge, kw_only=True
     )
-    # Derived from ``marker``: the one fact the unit's own condition reads.
+    barrier_factory: cabc.Callable[[Path], RecoveryBarrier] = dc.field(
+        default=new_barrier, kw_only=True
+    )
     barrier: RecoveryBarrier = dc.field(init=False)
 
     def __post_init__(self) -> None:
         """Derive the barrier handle from the marker path."""
-        self.barrier = new_barrier(self.marker)
+        self.barrier = self.barrier_factory(self.marker)
 
     @property
     def state(self) -> policy_core.State:
         """Read the current immutable transaction snapshot."""
         return self.transaction.state
-
-    def replace_state_for_test(self, state: policy_core.State) -> None:
-        """Seed one immutable state snapshot for a focused driver test."""
-        self.transaction._state = state
-
-    def _commit_state(self, state: policy_core.State) -> None:
-        """Publish one immutable snapshot through the driver-owned cell."""
-        self.transaction._state = state
 
     def outlook(self, now: float) -> recovery_outlook.Outlook:
         """Observe automatic recovery eligibility without advancing the machine.
@@ -198,31 +207,23 @@ class CacheRecovery:
         """
         return recovery_outlook.describe(self.state, self.outlook(now), now)
 
-    def request(self, trigger: str, now: float) -> dict[str, object]:
+    def request(self, trigger: str, now: float) -> RequestOutcome:
         """Open one transaction, or report the running one.
-
-        Parameters
-        ----------
-        trigger : str
-            ``starved`` for the automatic policy, ``manual`` for an operator.
-        now : float
-            Current monotonic time.
 
         Returns
         -------
-        dict[str, object]
-            The transaction's description plus ``blocked``: empty when it is
-            running, otherwise why it must not start.
+        RequestOutcome
+            The opening or refusal result.
         """
         if self.state.phase != "idle":
-            return self.describe(now) | {"blocked": ""}
+            return RequestOutcome(opened=False)
         reason = recovery_starvation.refusal(self.inputs.fault_kind())
         if not reason:
             # Held now as well as on the first tick: a group composed between
             # the two would be running when the stop is queued.
             self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
             self._begin(trigger, now)
-        return self.describe(now) | {"blocked": reason}
+        return RequestOutcome(opened=not reason, blocked=reason)
 
     def tick(self, now: float) -> None:
         """Drive one synchronous operation, committing only its returned result."""
@@ -238,7 +239,7 @@ class CacheRecovery:
         )
         if self.state.phase == "accounting" and now >= self.state.next_action:
             self.drain_age.record(reading.counts.server_drain, now=now)
-        self._commit_state(plan.state)
+        Transaction.commit(self.transaction, plan.state)
         if plan.refusal:
             self._apply(plan, policy_core.Failed(plan.refusal), now)
         elif plan.operation is not None:
@@ -260,7 +261,17 @@ class CacheRecovery:
         reading = self.inputs.reading(
             self.transaction, now, self.drain_age.elapsed(now)
         )
-        recovery_guidance.warn_if_stale(self.drain_age, reading)
+        decision = recovery_guidance.warn_if_stale(
+            reading, is_announced=self.drain_age.is_announced
+        )
+        self.drain_age.is_announced = decision.is_announced
+        if decision.should_announce:
+            with contextlib.suppress(OSError):
+                log(
+                    "tokens have been held for visible cache work for "
+                    f"{reading.drain_age:.0f}s and no recovery is opening for them",
+                    priority=Priority.WARNING,
+                )
         reason = recovery_starvation.starvation(reading)
         if reason is not None:
             self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
@@ -272,7 +283,8 @@ class CacheRecovery:
 
     def _begin(self, trigger: str, now: float, reason: str = "") -> None:
         """Open one transaction and announce it once, with the reason if known."""
-        self._commit_state(policy_core.opening(self.state, trigger, now))
+        opened = policy_core.opening(self.state, trigger, now)
+        Transaction.commit(self.transaction, opened)
         self.metrics.emit(
             "cache_recovery",
             **gauge_fields(self.inputs.counts()),
@@ -333,7 +345,7 @@ class CacheRecovery:
         """Feed the result back before publishing the next phase."""
         previous = plan.state
         updated, failed = policy_core.completed_state(plan, result, now)
-        self._commit_state(updated)
+        Transaction.commit(self.transaction, updated)
         if failed is not None:
             report_failure(previous, failed, self.metrics)
             if plan.operation == "retire" and updated.phase != "idle":
@@ -360,7 +372,8 @@ class CacheRecovery:
         except OSError as error:
             reason = f"cannot restore {self.barrier.path}: {error}"
             previous = self.state
-            self._commit_state(policy_core.failure(previous, now, reason))
+            failed = policy_core.failure(previous, now, reason)
+            Transaction.commit(self.transaction, failed)
             report_failure(previous, self.state, self.metrics)
 
     def _finished(self, plan: policy_core.Plan, now: float) -> None:

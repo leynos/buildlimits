@@ -37,6 +37,7 @@ from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, gauge_fields
 from buildlimits.pool import PoolFailure, Token, TokenPool
+from buildlimits.recovery_command import request_status
 from buildlimits.requesters import RequestObservation, Requests, listen
 from buildlimits.service_readiness import notify_ready
 from buildlimits.supervisor_telemetry import SupervisorTelemetry as SupervisorTelemetry
@@ -185,9 +186,7 @@ class Supervisor:
         self.outcomes, self.groups.labels = supervisor_outcomes.build_shell(self)
         supervisor_outcomes.start_labels(self)
         if not self.backend.in_scope_work:
-            self.requests.recovery = lambda: self.recovery.request(
-                "manual", self.clock()
-            )
+            self.requests.recovery = lambda: request_status(self.recovery, self.clock())
         self.requests.descriptors.configure(slots=self.settings.slots)
         log(
             f"admitting up to {self.settings.slots} compiler group(s) from "

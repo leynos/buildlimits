@@ -32,6 +32,7 @@ from buildlimits.protocol import (
     recv_frame,
     send_frame,
 )
+from buildlimits.recovery_command import request_status
 from buildlimits.requesters import listen
 
 if typ.TYPE_CHECKING:
@@ -163,8 +164,8 @@ def _serve(owned: contextlib.ExitStack, supervisor: Supervisor) -> Path:
     supervisor.listener = owned.enter_context(listen(path))
     # The supervisor binds this port once it owns a managed cache; a test that
     # drives its own event loop has to bind it the same way.
-    supervisor.requests.recovery = lambda: supervisor.recovery.request(
-        "manual", supervisor.clock()
+    supervisor.requests.recovery = lambda: request_status(
+        supervisor.recovery, supervisor.clock()
     )
     return path
 

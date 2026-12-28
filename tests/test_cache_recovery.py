@@ -93,7 +93,9 @@ def test_duplicate_requests_join_the_running_transaction(
     first = harness.supervisor.recovery.request("manual", harness.now)
     harness.advance(4)
     second = harness.supervisor.recovery.request("manual", harness.now)
-    assert second == first, "the second request joins the first transaction"
+    assert first.opened and not second.opened and not second.blocked, (
+        "the second request joins the first transaction"
+    )
 
 
 def test_failed_stops_keep_tokens_and_the_barrier_with_bounded_backoff(
@@ -145,7 +147,7 @@ def test_a_request_under_a_running_compiler_waits_to_stop(
     harness.cache.visible_roots = 2
 
     document = supervisor.recovery.request("manual", harness.now)
-    assert not document["blocked"], "a running cached group does not refuse it"
+    assert not document.blocked, "a running cached group does not refuse it"
     harness.tick()
     assert harness.marker.exists(), "the barrier is written beside the compile"
     harness.tick()
