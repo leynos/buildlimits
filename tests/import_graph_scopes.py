@@ -199,26 +199,13 @@ def _attempt(
         outgoing = _merge(outgoing, result)
     if not node.finalbody:
         return [(node, aliases), *visits], outgoing
-    final, result = _suite(
-        node.finalbody, _merge(outgoing, exceptional), stable, class_body=class_body
-    )
-    return [(node, aliases), *visits, *final], _continued(node, outgoing, result)
-
-
-def _continued(
-    node: ast.Try | ast.TryStar, outgoing: Aliases, result: Aliases
-) -> Aliases:
-    """Exclude exceptional paths that cannot fall through the final suite.
-
-    Returns
-    -------
-    Aliases
-        Normal bindings updated only where the final suite writes a name.
-    """
-    written = _bound_names(node.finalbody)
-    continued = _unshadowed(written, outgoing)
-    continued.update({k: v for k, v in result.items() if k in written})
-    return continued
+    exceptional = _merge(outgoing, exceptional)
+    final, result = _suite(node.finalbody, outgoing, stable, class_body=class_body)
+    # A conditional assignment can preserve an incoming binding. Check uses
+    # with both inputs, but carry only the normal result past finally.
+    if exceptional != outgoing:
+        final = _suite(node.finalbody, exceptional, stable, class_body=class_body)[0]
+    return [(node, aliases), *visits, *final], result
 
 
 def _matching(

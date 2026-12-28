@@ -82,6 +82,27 @@ def test_captured_guard(tmp_path: Path, binding: str) -> None:
             "def decode():\n if enabled:\n  from pathlib import Path\n  return Path('a').read_text()",
             True,
         ),
+        # Interrupted imports reach finally but cannot fall through it, even
+        # when only one arm of the cleanup replaces the constructor.
+        *[
+            (
+                f"""def run(replace):
+    try:
+        from pathlib import Path
+        prepare()
+        Path = fake
+    finally:
+        {cleanup}
+    return Path('a').read_text()
+""",
+                False,
+            )
+            for cleanup in (
+                "cleanup()",
+                "if replace: Path = fake",
+                "if replace: Path = another_decoder",
+            )
+        ],
         ("decode = lambda P: P().read_text()", False),
         ("def decode(): return P('a').read_text()", True),
         ("class C:\n P = None\n def run(self): return P('a').read_text()", True),
@@ -227,23 +248,3 @@ bl = Path = None"""
     )
     assert ".build_shell" in exception_uses(path, "supervisor_outcome_setup"), target
     assert "filesystem.read_text" in runtime_imports(path, "buildlimits", set()), target
-
-
-def test_unhandled_exception_does_not_reach_the_next_statement(tmp_path: Path) -> None:
-    """An interrupted path reaches finally but cannot fall through it."""
-    path = tmp_path / "policy.py"
-    path.write_text(
-        """def run():
-    try:
-        from pathlib import Path
-        prepare()
-        Path = fake
-    finally:
-        cleanup()
-    return Path('a').read_text()
-""",
-        encoding="utf-8",
-    )
-    assert "filesystem.read_text" not in runtime_imports(path, "buildlimits", set()), (
-        "only the normal path can reach the shadowed constructor"
-    )

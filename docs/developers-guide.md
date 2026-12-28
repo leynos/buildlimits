@@ -3049,20 +3049,22 @@ conditional branches, exception handlers, loops, context managers and match
 cases. Exception handlers and `finally` suites can see imports from
 intermediate statements, even when a later statement replaces the name. The
 scanner combines these possibilities conservatively within each lexical scope.
-Only a name that denotes the typing guard on every path can hide an import from
-the runtime checks. The [graph checks](../tests/import_graph_test_helpers.py)
-use those bindings to recognize `TYPE_CHECKING` guards, local `Path`
-constructors and package-qualified access on composition exceptions. An
-assignment or replacement import invalidates the guard for subsequent
-statements. Function bodies can run later, so the scanner retains their guarded
-imports when a later module statement can rebind the guard's name. When a
-parameter or local binding shadows a guard, the scanner retains that scope's
-imports. A nested function's bindings do not affect its enclosing scope. The
-graph flags direct calls to `read_text`, `read_bytes`, `write_text`,
-`write_bytes` and `iterdir` on an imported `pathlib.Path` constructor result.
-Lexical transformations and like-named decoder methods remain valid. This
-representative check cannot follow arbitrary values, prove purity or see
-dynamic imports. Keep these graph helpers confined to architectural tests.
+After `finally`, only bindings from normal completion continue to the next
+statement. Only a name that denotes the typing guard on every path can hide an
+import from the runtime checks. The
+[graph checks](../tests/import_graph_test_helpers.py) use those bindings to
+recognize `TYPE_CHECKING` guards, local `Path` constructors and
+package-qualified access on composition exceptions. An assignment or
+replacement import invalidates the guard for subsequent statements. Function
+bodies can run later, so the scanner retains their guarded imports when a later
+module statement can rebind the guard's name. When a parameter or local binding
+shadows a guard, the scanner retains that scope's imports. A nested function's
+bindings do not affect its enclosing scope. The graph flags direct calls to
+`read_text`, `read_bytes`, `write_text`, `write_bytes` and `iterdir` on an
+imported `pathlib.Path` constructor result. Lexical transformations and
+like-named decoder methods remain valid. This representative check cannot
+follow arbitrary values, prove purity or see dynamic imports. Keep these graph
+helpers confined to architectural tests.
 
 Check each import into composition, including the first crossing on a path
 through a re-export. Four existing callers of `supervisor_outcome_setup` share
