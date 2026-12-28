@@ -10,6 +10,7 @@ import dataclasses as dc
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argument vectors, never a shell.
 
 from buildlimits.bus_properties import BusQueryError, service_properties
+from buildlimits.scope_placement import PlacementError
 
 type Runner = cabc.Callable[[cabc.Sequence[str]], subprocess.CompletedProcess[str]]
 
@@ -190,13 +191,16 @@ class UserManager:
 
         Raises
         ------
-        SystemdError
+        PlacementError
             If the manager refuses the scope.
         """
-        result = self.runner(start_scope_argv(unit, pid, slice_unit))
+        try:
+            result = self.runner(start_scope_argv(unit, pid, slice_unit))
+        except SystemdError as error:
+            raise PlacementError(str(error)) from error
         if result.returncode != 0:
             msg = f"cannot create {unit}: {result.stderr.strip()}"
-            raise SystemdError(msg)
+            raise PlacementError(msg)
 
     def show(self, unit: str, *properties: str) -> dict[str, str]:
         """Read unit properties.

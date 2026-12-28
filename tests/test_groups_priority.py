@@ -15,7 +15,7 @@ from buildlimits import groups as groups_module
 from buildlimits.groups import Groups, Running
 from buildlimits.journal_priority import Priority
 from buildlimits.launch import HeldChild
-from buildlimits.systemd import SystemdError
+from buildlimits.scope_placement import PlacementError
 
 
 class _Child:
@@ -74,7 +74,7 @@ def test_a_scope_that_cannot_be_made_is_an_error(
 ) -> None:
     """A child that cannot be placed in its scope is written at error priority."""
     monkeypatch.setattr(launch, "spawn_held", lambda _spec: _Child())
-    manager = _BrokenManager(SystemdError("cannot create the scope"))
+    manager = _BrokenManager(PlacementError("cannot create the scope"))
     _placing_groups(selector, manager).place(
         _entry(cacheable=False), "g1", cached=False
     )

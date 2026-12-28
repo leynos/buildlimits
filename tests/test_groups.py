@@ -16,7 +16,7 @@ from buildlimits.config import SupervisorConfig
 from buildlimits.groups import Groups, Running
 from buildlimits.kache import Kache
 from buildlimits.sccache import ManagedSccache
-from buildlimits.systemd import SystemdError
+from buildlimits.scope_placement import PlacementError
 
 if typ.TYPE_CHECKING:
     from buildlimits.launch import HeldChild
@@ -237,7 +237,7 @@ def test_a_child_that_cannot_start_fails_the_launch(
 
 @pytest.mark.parametrize(
     "error",
-    [OSError(24, "Too many open files"), SystemdError("cannot create the scope")],
+    [OSError(24, "Too many open files"), PlacementError("cannot create the scope")],
     ids=["os-error", "systemd-error"],
 )
 def test_a_scope_that_cannot_be_made_abandons_the_child(

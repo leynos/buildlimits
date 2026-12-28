@@ -23,7 +23,7 @@ from buildlimits.journal_priority import Priority
 from buildlimits.oom_rank import OomRanker, warning_ranker
 from buildlimits.request_collector import scope_unit
 from buildlimits.request_labels import NO_LABELS
-from buildlimits.systemd import SystemdError
+from buildlimits.scope_placement import PlacementError
 from buildlimits.utc_text import utc_now
 
 if typ.TYPE_CHECKING:
@@ -35,7 +35,7 @@ if typ.TYPE_CHECKING:
     from buildlimits.group_compose import LaunchCommand
     from buildlimits.request_labels import LabelSource
     from buildlimits.requesters import Pending
-    from buildlimits.systemd import UserManager
+    from buildlimits.scope_placement import ScopePlacement
 
 SCOPE_MOVE_TIMEOUT = 5.0
 
@@ -81,7 +81,7 @@ class Groups:
     ----------
     settings : SupervisorConfig
         The supervisor's configuration.
-    manager : UserManager
+    manager : ScopePlacement
         The user manager port, which creates scopes.
     selector : selectors.BaseSelector
         The event loop's selector, which watches each launch child's error
@@ -108,7 +108,7 @@ class Groups:
     """
 
     settings: SupervisorConfig
-    manager: UserManager
+    manager: ScopePlacement
     selector: selectors.BaseSelector
     clock: cabc.Callable[[], float]
     backend: CacheBackend = dc.field(default_factory=DirectCache)
@@ -385,7 +385,7 @@ class Groups:
         try:
             self.manager.start_scope(unit, child.pid, self.settings.compilers_slice)
             joined = cgroups.wait_for_membership(child.pid, unit, SCOPE_MOVE_TIMEOUT)
-        except (SystemdError, OSError) as error:
+        except (PlacementError, OSError) as error:
             return str(error)
         if not joined:
             return f"the launch child did not join {unit}"

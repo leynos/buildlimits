@@ -178,7 +178,7 @@ def test_cache_policies_do_not_import_concrete_adapters(module: str) -> None:
     source = Path(cache_backends.__file__).with_name(f"{module}.py")
     forbidden = {"sccache", "kache", "kache_guard"}
     # Compiler placement and supervisor composition still need the host manager.
-    if module not in {"groups", "supervisor"}:
+    if module != "supervisor":
         forbidden.add("systemd")
     for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
         if isinstance(node, ast.ImportFrom):
@@ -280,7 +280,9 @@ def test_alternate_admission_and_drain(
         kind = watch.drain_fault_kind
         assert kind is not None, "control fault is visible"
         refusal = recovery_starvation.refusal(kind)
-        assert refusal and "manager transport" not in refusal, "avoid transport guesses"
+        assert refusal and "cache state is unreadable" in refusal, (
+            "restore access to unreadable state"
+        )
         assert "sccache" not in drain_guidance.MANDATORY_ACTIONS[kind], (
             "avoid product guesses"
         )
@@ -319,7 +321,9 @@ def _recover_retained(
         "outstanding work remains covered"
     )
     advice = drain_guidance.MANDATORY_ACTIONS[kind]
-    assert "outstanding work" in advice, "describe the remote queue without a cgroup"
+    assert "backend verifies completion" in advice, (
+        "retained work requires completion proof"
+    )
     assert "control group" not in advice, "no local service implementation is implied"
 
     remote.load = 0

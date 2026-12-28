@@ -2,7 +2,7 @@
 
 A supervisor that dies mid-transaction leaves the barrier in place, and the
 selected backend's restart authority honours it: a cache behind a
-surviving barrier is never merely slow, its start is skipped outright. Only an
+surviving barrier cannot restart until exclusion is retired. Only an
 accounted start-up can retire it, so this runs before the transaction state
 machine exists rather than as one of its steps — the next supervisor start has
 just proved the cache stopped and empty, which is what makes the barrier
@@ -13,11 +13,11 @@ made it obsolete: a refusal must not re-block a cache whose tokens admission
 already released. Managed sccache enforces this exclusion with its unit's
 ``ConditionPathExists=!``. Two failures are the exception, and neither is fatal.
 
-- A barrier that cannot be inspected may hide one the unit still honours, so
+- A barrier that cannot be inspected may hide active restart exclusion, so
   nothing is started and nothing is cleared: start and clear are each unsafe on
   evidence that cannot be read.
-- A barrier that cannot be cleared would have its start skipped by the unit's
-  own condition, so nothing is queued.
+- A barrier that cannot be cleared still excludes a restart, so nothing is
+  queued.
 
 Both are reported rather than guessed at, because the operator who sees no
 cache must be told why instead of inferring it from a supervisor quietly
@@ -117,7 +117,7 @@ def reclaim_after_accounting(
         stale = False
     except OSError as error:
         # Start and clear are both unsafe here. An unreadable path may hide a
-        # barrier the unit can still see, so a start issued now would be
+        # barrier still enforced by the restart authority. A start could be
         # accepted and then skipped; it may equally be a barrier already gone
         # with an unreadable parent, where a clear would fail anyway. Leaving
         # the file alone fails closed: nothing returns the cache to work whose

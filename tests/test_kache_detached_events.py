@@ -32,6 +32,7 @@ from cache_recovery_helpers import (
     manager_for,
 )
 from request_helpers import crate_pending
+from scoped_cache_watch import selected_watch
 
 from buildlimits import effect_dispatch, status, status_render
 from buildlimits.admission import Admission
@@ -165,13 +166,7 @@ def _watch(
     ServerWatch
         The watch a kache supervisor would hold.
     """
-    return ServerWatch(
-        None,
-        admission,
-        "kache",
-        typ.cast("CacheBackend", server),
-        metrics=metrics,
-    )
+    return selected_watch("kache", admission, typ.cast("CacheBackend", server), metrics)
 
 
 def _machine(
