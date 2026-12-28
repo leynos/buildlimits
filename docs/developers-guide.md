@@ -1192,13 +1192,13 @@ cannot confirm a visible root. The two policies share that arithmetic but keep
 separate `since` state, so resetting one clock does not reset the other's
 start. The accounting observation retires the age when a transaction releases
 the drain, so a drain that returns before the next idle tick starts its own
-clock. A retirement that gives up because the restart keeps failing
-(the retirement operation) retires the age too. A partial release also
-restarts the age for the groups that remain: the trigger cannot identify which
-token the reading returned, so a newer drain never inherits an older one's
-staleness proof. The age is sound for the remaining token: attribution has
-already returned everything below the cached groups' capacity, so a token still
-held after the stale limit is covering work no owner can explain.
+clock. A retirement that gives up because the restart keeps failing (the
+retirement operation) retires the age too. A partial release also restarts the
+age for the groups that remain: the trigger cannot identify which token the
+reading returned, so a newer drain never inherits an older one's staleness
+proof. The age is sound for the remaining token: attribution has already
+returned everything below the cached groups' capacity, so a token still held
+after the stale limit is covering work no owner can explain.
 `recovery_starvation.refusal` decides whether a transaction may open at all,
 and refuses only on a faulted manager transport. `blocked` decides whether the
 stop must wait, and adds the cached-moving clause. Opening early is safe
