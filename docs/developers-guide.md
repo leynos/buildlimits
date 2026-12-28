@@ -412,7 +412,8 @@ Each module owns one decision. This table is the single module inventory.
 | `pool`                                                                             | The token device, read on a thread of its own                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `sccache`, `sccache_cgroup`, `server_watch`                                        | The managed cache's reachability, control-group reads and accounting; `SERVER_DRAIN` release                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `cache_backend`, `cache_backends`, `cache_modes`                                   | The backend protocols, the composition root that turns a mode into adapters, and the vocabulary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `kache`, `kache_guard`, `compiler_argv`                                            | The in-scope cache's composition and health; stray-process reports; leading cache-layer removal                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `cache_guard`                                                                      | Application-level process-containment observation for the selected cache backend                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `kache`, `kache_guard`, `compiler_argv`                                            | The in-scope cache's composition and health; kache process identification; leading cache-layer removal                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `server_drain`, `drain_ports`, `drain_status`, `drain_faults`, `server_release`    | The `SERVER_DRAIN` lifecycle, the narrow ports its command reads, the read-only guidance and root predicates, the fault report and its retry budget, and the attribution rule that selects the groups a visible-work reading releases                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `cache_recovery`, `recovery_*`                                                     | The recovery transaction, its barrier, reclamation, trigger and guidance                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `cache_quiesce`                                                                    | Start-up stop of a live managed cache under the barrier, before the strict accounting                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -751,8 +752,9 @@ the managed cache to be accounted stopped and empty, or raises
 before that, `cache_quiesce.quiesce_live_cache` stops a cache the manager
 reports live: start-up holds the singleton lock and has terminated every
 compiler scope, so no admitted group can use it. It writes the barrier, queues
-the stop and polls `accounted_drain` for up to 45 seconds; it never reads a
-count or an idle CPU as proof, and it leaves the barrier for
+the stop and polls `require_empty` for up to 45 seconds. Only an exact integer
+zero proves that the service is stopped and empty; non-zero, malformed and
+faulted answers cannot pass the barrier. It leaves the barrier for
 `reclaim_after_accounting` to retire. A stopped cache that holds processes, a
 state the manager cannot report and a stop that does not complete all still
 reach `drain_orphans` or fail start-up with exit 2. On success the supervisor
@@ -842,17 +844,14 @@ exists to catch exactly that, by driving `select` with a non-default setting
 and asking the adapter what it would actually run.
 
 [ADR 025](adrs/adr-0025-selected-cache-capabilities.md) defines selection.
-`Backends` checks that the same object supplies composition and control when
-work can outlive a scope. An in-scope deployment has no control port.
-`ServerWatch` retains the configured name for messages. The selected backend's
-`enabled` flag determines whether to probe it and whether a fallback notice is
-relevant.
-
-When integrating the architecture inventory from #163, classify
-`buildlimits.cache_guard` as application code. Remove the `server_watch`
-exception from the concrete import check once it imports
-`StartupAccountingError` from `cache_backend` and has no dependency on
-`sccache`. The capability tests enforce that boundary independently.
+`Backends` checks that the same object supplies composition and detached
+control when work can outlive a scope. An in-scope backend must have no
+detached control; a detached backend must supply itself as that control port.
+`admission_for` derives admission's detached-work policy from the selected
+backend's `in_scope_work` capability. `DetachedCacheBackend.restart_barrier`
+names the exclusion marker its restart authority honours. `ServerWatch` retains
+the configured name for messages. The selected backend's `enabled` flag
+determines whether to probe it and whether a fallback notice is relevant.
 
 `CacheBackend` is what admission needs: `compose(argv, env)` returns the
 composed vector and environment, `is_reachable()` answers health,
@@ -862,14 +861,16 @@ journal and status wording, and `in_scope_work` states the capability.
 `accounted_drain`, `drain_observation`, `stop` and `start`. The adapter
 translates control refusals into `CacheError`. `drain_observation` returns a
 `DrainObservation`: a live service's visible compiler trees, or the verified
-stopped-and-empty proof. `accounted_drain` keeps the stricter startup and
-recovery meaning and refuses a live service. `DirectCache` implements the first
-with no cache and `ManagedSccache` implements both; `Kache` implements only the
-first, and its absence from the second is the type-level statement that an
-in-scope cache has no managed service to drain or stop. The drain, quiesce and
-recovery paths annotate `DetachedCacheBackend`, not `ManagedSccache`, so that
-statement is enforced by the type checker: one of them reaching for a member
-only the sccache adapter has would fail `make typecheck`.
+stopped-and-empty proof. `require_empty` is the strict accounting helper used
+at start-up and recovery: only exact integer zero is accepted. The restart
+barrier declared by `DetachedCacheBackend.restart_barrier` must be honoured by
+every start path. `DirectCache` implements the composition protocol with no
+cache; `ManagedSccache` implements both protocols, and `Kache` implements only
+composition. This is the type-level statement that an in-scope cache has no
+managed service to drain or stop. The drain, quiesce and recovery paths annotate
+`DetachedCacheBackend`, not `ManagedSccache`, so that statement is enforced by
+the type checker: one of them reaching for a member only the sccache adapter
+has would fail `make typecheck`.
 
 `ManagedSccache` takes a keyword-only `root_counter`, default `None`, which
 resolves `proc_trees.count_children` at call time. It is the seam a test or a
@@ -1120,13 +1121,11 @@ not `drain_attempts`. The action reads as the fallback while automatic recovery
 is pending and as the operator command otherwise, so a manual policy or an
 exhausted outlook still names who must act. Guidance also appears for a live
 count that cannot be read, and for the stopped-populated and manager faults.
-`recovery_stop.request_stop(cache, fault_kind)` owns the one refusal that
-stands between a transaction and a stop: it raises `SystemdError` without
-stopping the cache when the last drain fault was a `manager` transport fault,
-because a cache whose state cannot be read must not be stopped, and otherwise
-queues the stop. `CacheRecovery.request_stop` delegates to it and `_try_stop`
-calls that method. The `DrainLoop` internal-error action involves no cache
-recovery and stays mandatory. Deferred: shortening
+`recovery_stop.request_stop(cache, fault_kind)` refuses to stop the cache when
+the last drain fault means its state is unreadable. It raises `CacheError` and
+otherwise queues the stop. `CacheRecovery.request_stop` delegates to it and
+`_try_stop` calls that method. The `DrainLoop` internal-error action involves
+no cache recovery and stays mandatory. Deferred: shortening
 `RECOVERY_STALE_DRAIN_SECONDS` when retention covers most of the pool.
 
 The automatic stop has a second, longer deadline. `_try_stop` first applies
