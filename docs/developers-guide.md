@@ -393,7 +393,7 @@ Each module owns one decision. This table is the single module inventory.
 | `request_observation`                                                              | The metric and journal dependencies one request table reports through                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `descriptor_policy`, `descriptor_budget`                                           | Pure budget arithmetic; OS sampling, retention accounting and status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `listener_pressure`                                                                | Listener backpressure after accept-time exhaustion                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `groups`, `group_drain`, `group_exec`, `group_recovery`                            | Compiler scopes; terminate, escalate and empty checks; the exec-failure read, written at error priority; consumed-exit recovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `groups`, `group_drain`, `group_exec`, `group_recovery`, `scope_placement`         | Compiler scopes; terminate, escalate and empty checks; the exec-failure read, written at error priority; consumed-exit recovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `compiler_shim`                                                                    | Generates the per-compiler POSIX shell shim sccache runs; refuses rustup proxies (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `compiler_resolution`                                                              | Adapter-side resolution of a rustup proxy to its concrete compiler (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `request_marker`                                                                   | Parses and bounds the per-request marker files the shim writes (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -848,7 +848,7 @@ and asking the adapter what it would actually run.
 control when work can outlive a scope. An in-scope backend must have no
 detached control; a detached backend must supply itself as that control port.
 `admission_for` derives admission's detached-work policy from the selected
-backend's `in_scope_work` capability. `DetachedCacheBackend.restart_barrier`
+backend's `in_scope_work` capability. `DetachedCacheBackend.restart_identity`
 names the exclusion marker its restart authority honours. `ServerWatch` retains
 the configured name for messages. The selected backend's `enabled` flag
 determines whether to probe it and whether a fallback notice is relevant.
@@ -863,7 +863,7 @@ translates control refusals into `CacheError`. `drain_observation` returns a
 `DrainObservation`: a live service's visible compiler trees, or the verified
 stopped-and-empty proof. `require_empty` is the strict accounting helper used
 at start-up and recovery: only exact integer zero is accepted. The restart
-barrier declared by `DetachedCacheBackend.restart_barrier` must be honoured by
+barrier declared by `DetachedCacheBackend.restart_identity` must be honoured by
 every start path. `DirectCache` implements the composition protocol with no
 cache; `ManagedSccache` implements both protocols, and `Kache` implements only
 composition. This is the type-level statement that an in-scope cache has no
@@ -933,9 +933,11 @@ compares the configured marker identity before sharing the port with recovery.
 The marker path remains private to its adapter and the restart authority.
 
 `supervisor` constructs the host adapters and `groups` places compiler children
-in host scopes. Their user-manager dependencies serve these host operations.
-The architecture checks therefore inspect their cache policy separately from
-pure policy modules, which cannot import a concrete cache or service manager.
+through `scope_placement.ScopePlacement`. The systemd adapter translates scope
+creation failures to `PlacementError`, preserving diagnostics and their cause.
+The supervisor retains the user manager at its composition boundary. Cache
+policy checks forbid service-manager imports in `groups` and inspect the
+supervisor's capability wiring separately from adapter construction.
 
 To add a backend:
 

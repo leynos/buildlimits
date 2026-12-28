@@ -13,6 +13,7 @@ health checked and the value the group runs are the two halves that must
 agree.
 """
 
+import contextlib
 import typing as typ
 from pathlib import Path
 from unittest import mock
@@ -134,3 +135,26 @@ def test_the_configured_daemon_and_store_reach_a_kache_group() -> None:
     assert env["KACHE_CACHE_DIR"] == "/var/cache/kache", (
         "the group writes the store health checked"
     )
+
+
+@pytest.mark.parametrize("mode", ["direct", "kache"])
+def test_supervisor_does_not_construct_detached_control(mode: str) -> None:
+    """The real composition root shares no detached port for in-scope work."""
+    from buildlimits.supervisor import Supervisor
+
+    with mock.patch.object(
+        cache_backends,
+        "ManagedSccache",
+        side_effect=AssertionError("unexpected detached service"),
+    ):
+        with contextlib.closing(
+            Supervisor(SupervisorConfig(cache_mode=mode))
+        ) as supervisor:
+            assert supervisor.server.server is None, (
+                "no detached service owns the watch"
+            )
+            assert supervisor.recovery.cache is None, "recovery has no detached service"
+            supervisor.server.drain_orphans()
+            assert supervisor.server.release_drained_tokens() == [], (
+                "no detached tokens can be released"
+            )

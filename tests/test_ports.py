@@ -14,6 +14,7 @@ from hypothesis import strategies as st
 from buildlimits import bus_properties, config, sccache_cgroup, systemd
 from buildlimits.proc_trees import count_children, parent_pid
 from buildlimits.sccache import ManagedSccache, SccacheError
+from buildlimits.scope_placement import PlacementError
 from buildlimits.systemd import SystemdError, UserManager
 
 
@@ -164,7 +165,7 @@ def test_scopes_are_created_with_the_process_and_slice() -> None:
 def test_manager_failures_raise() -> None:
     """A refused request is an error naming the unit."""
     runner = FakeRunner(returncode=1, stderr="Access denied")
-    with pytest.raises(SystemdError, match=r"u\.scope.*Access denied"):
+    with pytest.raises(PlacementError, match=r"u\.scope.*Access denied"):
         UserManager(runner).start_scope("u.scope", 1, "s.slice")
     with pytest.raises(SystemdError):
         UserManager(runner).show("x.service", "MainPID")
@@ -178,7 +179,7 @@ def test_manager_failures_raise() -> None:
     ],
     ids=["missing", "timeout"],
 )
-def test_a_manager_that_cannot_be_reached_is_a_systemd_error(
+def test_a_manager_that_cannot_be_reached_is_a_placement_error(
     monkeypatch: pytest.MonkeyPatch, failure: Exception
 ) -> None:
     """A command that cannot start or finish fails like a refusal."""
@@ -188,9 +189,12 @@ def test_a_manager_that_cannot_be_reached_is_a_systemd_error(
         raise failure
 
     monkeypatch.setattr(systemd.subprocess, "run", fail)
-    with pytest.raises(SystemdError, match=r"cannot run busctl") as caught:
+    with pytest.raises(PlacementError, match=r"cannot run busctl") as caught:
         UserManager().start_scope("u.scope", 1, "s.slice")
-    assert caught.value.__cause__ is failure, "the original failure is the cause"
+    assert isinstance(caught.value.__cause__, SystemdError), "manager error retained"
+    assert caught.value.__cause__.__cause__ is failure, (
+        "the original transport failure remains chained"
+    )
 
 
 def test_properties_are_parsed() -> None:

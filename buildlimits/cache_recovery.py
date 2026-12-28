@@ -55,9 +55,9 @@ class CacheRecovery:
         ``manual`` acts only on operator request; ``starved`` also opens on
         starved cache work.
     cache : DetachedCacheBackend | None
-        The managed server, whose control verbs queue jobs.
+        The selected detached backend, whose control verbs manage its work.
     marker : Path
-        The restart barrier; the unit refuses to start while the file exists,
+        The restart barrier honoured by the selected restart authority,
         so no cache returns before its work is accounted.
     counts : Callable[[], Counts]
         Reads the admission gauges; this machine never advances them.
