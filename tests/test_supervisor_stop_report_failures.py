@@ -364,3 +364,35 @@ def test_rejected_progress_metric_reaches_the_failure_boundary(
     assert failures[0]["stop_progress_failure_count"] == 1, "one rejected record"
     assert world.supervisor.admission.closing, "graceful ownership remains"
     assert not world.groups.terminated, "report rejection kills no groups"
+
+
+def test_periodic_report_counts_mixed_failures_and_reaches_later_waiter(
+    report_world: reports.World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One slow tick preserves queue positions and counts each failure class."""
+    from buildlimits.replies import Queued
+
+    world = report_world
+    errors = {73: OSError, 74: KeyError, 75: OSError}
+    world.supervisor.admission.queue.extend([*errors, 76])
+    received: list[tuple[int, Queued]] = []
+
+    def notify(request_id: int, reply: Queued) -> None:
+        """Reject the first three deliveries before accepting the last."""
+        if request_id in errors:
+            raise errors[request_id]("private")
+        received.append((request_id, reply))
+
+    monkeypatch.setattr(world.supervisor.requests, "notify", notify)
+    world.tick_at(reports.DRAIN)
+
+    assert received == [(76, Queued(3, "slow"))], "retain the original position"
+    failures = world.event_fields("stop_progress_failed")
+    assert [
+        (fields["stop_progress_reason"], fields["stop_progress_failure_count"])
+        for fields in failures
+    ] == [("notify", 2), ("notify", 1)], "count each class in first-seen order"
+    assert world.lines_at(Priority.WARNING)[-2:] == [
+        "stop report notify failed (OSError)",
+        "stop report notify failed (KeyError)",
+    ], "journal only the exception classes"
