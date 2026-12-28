@@ -1,4 +1,4 @@
-"""Opt-in proof of handle reclamation on a dedicated one-slot Guildmaster."""
+"""Verify TokenPool reclamation with two supervisors and a real Guildmaster."""
 
 import contextlib
 import os

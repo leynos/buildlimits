@@ -7,6 +7,7 @@ import socket
 import subprocess
 import typing as typ
 from pathlib import PurePosixPath
+from unittest import mock
 
 import pytest
 from descriptor_helpers import still_open
@@ -35,6 +36,57 @@ if typ.TYPE_CHECKING:
 OWN_CGROUP = PurePosixPath(
     "/user.slice/user-1000.slice/user@1000.service/app.slice/s.service"
 )
+
+
+def test_guildmaster_open_pool_propagates_construction_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The selected shared backend cannot silently become a local budget."""
+    failure = OSError("guildmaster device could not be opened")
+    token_pool = mock.Mock(side_effect=failure)
+    local_pool = mock.Mock()
+    monkeypatch.setattr(pool_factory, "TokenPool", token_pool)
+    monkeypatch.setattr(pool_factory, "LocalPool", local_pool)
+    settings = SupervisorConfig(pool_backend="guildmaster", device=tmp_path / "guild")
+
+    with pytest.raises(OSError, match="guildmaster device could not be opened"):
+        pool_factory.open_pool(settings)
+
+    token_pool.assert_called_once_with(settings.device)
+    local_pool.assert_not_called()
+
+
+def test_guildmaster_start_fails_closed_when_device_cannot_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing shared device leaves the real supervisor unopened."""
+    monkeypatch.setattr(startup, "drain_slice", lambda *_args: 0)
+    monkeypatch.setattr(cgroups, "directory", lambda _path: tmp_path / "compilers")
+    monkeypatch.setattr(Kache, "is_reachable", lambda _self: False)
+    local_pool = mock.Mock(wraps=pool_factory.LocalPool)
+    monkeypatch.setattr(pool_factory, "LocalPool", local_pool)
+    jobs: list[list[str]] = []
+    settings = SupervisorConfig(
+        pool_backend="guildmaster",
+        device=tmp_path / "missing-guild",
+        cache_mode="direct",
+        socket_path=tmp_path / "guild.sock",
+    )
+    supervisor = Supervisor(
+        settings,
+        UserManager(lambda argv: _manager(argv, jobs)),
+        clock=lambda: 0.0,
+    )
+
+    try:
+        with pytest.raises(FileNotFoundError):
+            supervisor.start(OWN_CGROUP)
+
+        assert supervisor.pool is None, "no pool is installed after the open fails"
+        assert supervisor.listener is None, "no listener opens after the pool fails"
+        local_pool.assert_not_called()
+    finally:
+        supervisor.close()
 
 
 def _refusing_runner(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:

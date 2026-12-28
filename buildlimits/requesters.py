@@ -1,4 +1,4 @@
-"""Own requester connections and descriptors until the final reply."""
+"""Requests.observe() guards finish, terminal reply and metric work for requests."""
 
 import os
 import typing as typ

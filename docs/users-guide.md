@@ -165,6 +165,10 @@ With no file, local admission also applies. A file without `pool_backend` keeps
 the legacy Guildmaster behaviour, even if the file is empty. Set
 `pool_backend = "guildmaster"` explicitly for deployments sharing `/dev/guild`.
 Only this backend accepts `device`. An inaccessible device prevents start-up.
+The supervisor never falls back to a local budget if Guildmaster fails. After
+start-up, a replaced device and a failed identity check both stop new
+admissions. A failed check means the supervisor could not verify the device.
+Check the configured path and permissions before assuming it was replaced.
 Neither mode counts unwrapped compilers.
 
 Before upgrading, check the deployed configuration on every supervisor,
