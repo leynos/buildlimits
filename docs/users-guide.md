@@ -1922,13 +1922,14 @@ in their heartbeat lines. They keep waiting while the supervisor accounts for
 retained compiler work. The status command describes the accounting wait for
 graceful and immediate stops.
 
-If an exception escapes a stop-report operation, the supervisor writes a
-warning with the failed operation and exception class, then records
-`stop_progress_failed` with `stop_progress_reason` (`claim`, `render`,
-`publish` or `notify`) and the number of failures in that report pass. The
-diagnostic omits exception text and request or group identifiers. A queued
-adapter that has gone away still uses the normal failed-reply cleanup path; its
-send failure is not counted as a stop-report failure.
+Stop-reporting failures are isolated. The supervisor writes a warning with the
+failed operation and exception class, then records `stop_progress_failed` with
+`stop_progress_reason` (`claim`, `render`, `publish` or `notify`) and
+`stop_progress_failure_count`. The count is one for a failed operation, or
+aggregates multiple unexpected notification errors. The diagnostic omits
+exception text and request or group identifiers. A queued adapter that has gone
+away still uses the normal failed-reply cleanup path; its send failure is not
+counted as a stop-report failure.
 
 `build-limits-status` shows the same stage as `stop_stage` (`none` outside a
 stop) and leads with a `stop blocked` or `stop slow` line. Nothing is killed
@@ -2334,36 +2335,36 @@ The native metric records carry the priority in journald's `PRIORITY` field.
 The tables below name each state and the priority it is written at. Every other
 state is written at info (6).
 
-| Event                   | State                                                                                                   | Priority | Meaning                                                                           |
-| ----------------------- | ------------------------------------------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------- |
-| `cache_recovery`        | `recovery_exhaustions` > 0                                                                              | err      | A recovery step ran out of retries; an operator must act.                         |
-| `cache_recovery`        | `recovery_failures` > 0                                                                                 | err      | A recovery transaction ended with an unresolved fault.                            |
-| `cache_recovery`        | `recovery_stale_openings` > 0                                                                           | warning  | A recovery opened because a `SERVER_DRAIN` token was held past its threshold.     |
-| `cache_recovery`        | `recovery_roots_deadline_stops` > 0                                                                     | warning  | The cache was stopped on the roots deadline instead of the proof.                 |
-| `cache_recovery`        | `recovery_attempts` > 0                                                                                 | warning  | A recovery step failed and will be retried.                                       |
-| `cache_recovery`        | `phase` = `quiescing`                                                                                   | warning  | A recovery transaction opened.                                                    |
-| `cache_recovery`        | `recovery_completions` > 0                                                                              | notice   | A recovery transaction completed.                                                 |
-| `drain_progress`        | `drain_state` = `failed`                                                                                | warning  | A drain fault opened.                                                             |
-| `drain_progress`        | `drain_state` = `recovered`                                                                             | notice   | A drain fault cleared.                                                            |
-| `server_drain_released` | always                                                                                                  | notice   | Tokens held for detached work were returned.                                      |
-| `health_changed`        | `health` = `unhealthy`                                                                                  | warning  | Admission is blocked by an unhealthy state.                                       |
-| `stop_progress`         | `stop_stage` = `slow`                                                                                   | warning  | A stop has waited longer than the drain timeout for running groups.               |
-| `stop_progress`         | `stop_stage` = `blocked`                                                                                | err      | A stop has waited five drain timeouts; an operator must look.                     |
-| `stop_progress_failed`  | always                                                                                                  | warning  | The supervisor could not complete a stop-report operation.                        |
-| `cache_reachability`    | `reachable` = `0`                                                                                       | warning  | The cache became unreachable and builds compile directly.                         |
-| `pool_failure`          | always                                                                                                  | warning  | The token pool failed to read, return or poll a token.                            |
-| `internal_error`        | always                                                                                                  | err      | The control loop failed and the supervisor is draining.                           |
-| `oom_rank_failure`      | `oom_rank_refusals` is 1 or a multiple of 100                                                           | warning  | A compile ran with its inherited `oom_score_adj` because the ranking was refused. |
-| `accept_pressure`       | `accept_state` = `paused`                                                                               | warning  | The listener paused for descriptor pressure.                                      |
-| `accept_pressure`       | `accept_state` = `resume_failed`                                                                        | err      | The listener could not be resumed.                                                |
-| `request_finished`      | `reason` = `launch_failed`                                                                              | err      | The supervisor could not place a compiler group in a scope.                       |
-| `cache_quiesce`         | `quiesce_outcome` = `refused`, `timed_out`                                                              | warning  | A live cache could not be stopped at start-up.                                    |
-| `outcome_store`         | `store_reason` = `corrupt`, `save_failed`, `seal_failed`, `unreadable`                                  | err      | The outcome store cannot be read or written.                                      |
-| `outcome_store`         | `store_reason` = `archive_backlog`, `clock_skew`, `salt_unavailable`, `version_mismatch`                | warning  | The outcome store is degraded but still writing.                                  |
-| `archive_run`           | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                      | warning  | The archive run did not complete.                                                 |
-| `archive_run`           | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable` | warning  | The archive run met a fault, even if the run itself completed.                    |
-| `retention_run`         | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                      | warning  | The retention run did not complete.                                               |
-| `retention_run`         | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable` | warning  | The retention run met a fault, even if the run itself completed.                  |
+| Event                   | State                                                                                                   | Priority | Meaning                                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------- |
+| `cache_recovery`        | `recovery_exhaustions` > 0                                                                              | err      | A recovery step ran out of retries; an operator must act.                                 |
+| `cache_recovery`        | `recovery_failures` > 0                                                                                 | err      | A recovery transaction ended with an unresolved fault.                                    |
+| `cache_recovery`        | `recovery_stale_openings` > 0                                                                           | warning  | A recovery opened because a `SERVER_DRAIN` token was held past its threshold.             |
+| `cache_recovery`        | `recovery_roots_deadline_stops` > 0                                                                     | warning  | The cache was stopped on the roots deadline instead of the proof.                         |
+| `cache_recovery`        | `recovery_attempts` > 0                                                                                 | warning  | A recovery step failed and will be retried.                                               |
+| `cache_recovery`        | `phase` = `quiescing`                                                                                   | warning  | A recovery transaction opened.                                                            |
+| `cache_recovery`        | `recovery_completions` > 0                                                                              | notice   | A recovery transaction completed.                                                         |
+| `drain_progress`        | `drain_state` = `failed`                                                                                | warning  | A drain fault opened.                                                                     |
+| `drain_progress`        | `drain_state` = `recovered`                                                                             | notice   | A drain fault cleared.                                                                    |
+| `server_drain_released` | always                                                                                                  | notice   | Tokens held for detached work were returned.                                              |
+| `health_changed`        | `health` = `unhealthy`                                                                                  | warning  | Admission is blocked by an unhealthy state.                                               |
+| `stop_progress`         | `stop_stage` = `slow`                                                                                   | warning  | A stop has waited longer than the drain timeout for running groups.                       |
+| `stop_progress`         | `stop_stage` = `blocked`                                                                                | err      | A stop has waited five drain timeouts; an operator must look.                             |
+| `stop_progress_failed`  | always                                                                                                  | warning  | A stop diagnostic failed; check `stop_progress_reason` and `stop_progress_failure_count`. |
+| `cache_reachability`    | `reachable` = `0`                                                                                       | warning  | The cache became unreachable and builds compile directly.                                 |
+| `pool_failure`          | always                                                                                                  | warning  | The token pool failed to read, return or poll a token.                                    |
+| `internal_error`        | always                                                                                                  | err      | The control loop failed and the supervisor is draining.                                   |
+| `oom_rank_failure`      | `oom_rank_refusals` is 1 or a multiple of 100                                                           | warning  | A compile ran with its inherited `oom_score_adj` because the ranking was refused.         |
+| `accept_pressure`       | `accept_state` = `paused`                                                                               | warning  | The listener paused for descriptor pressure.                                              |
+| `accept_pressure`       | `accept_state` = `resume_failed`                                                                        | err      | The listener could not be resumed.                                                        |
+| `request_finished`      | `reason` = `launch_failed`                                                                              | err      | The supervisor could not place a compiler group in a scope.                               |
+| `cache_quiesce`         | `quiesce_outcome` = `refused`, `timed_out`                                                              | warning  | A live cache could not be stopped at start-up.                                            |
+| `outcome_store`         | `store_reason` = `corrupt`, `save_failed`, `seal_failed`, `unreadable`                                  | err      | The outcome store cannot be read or written.                                              |
+| `outcome_store`         | `store_reason` = `archive_backlog`, `clock_skew`, `salt_unavailable`, `version_mismatch`                | warning  | The outcome store is degraded but still writing.                                          |
+| `archive_run`           | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                      | warning  | The archive run did not complete.                                                         |
+| `archive_run`           | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable` | warning  | The archive run met a fault, even if the run itself completed.                            |
+| `retention_run`         | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                      | warning  | The retention run did not complete.                                                       |
+| `retention_run`         | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable` | warning  | The retention run met a fault, even if the run itself completed.                          |
 
 An `unsettled` archive run warns every time it happens, because one run cannot
 know whether the previous one was also unsettled; a repeat shows as repeated

@@ -22,6 +22,7 @@ from buildlimits import (
     supervisor_observability,
     supervisor_requests,
     supervisor_signals,
+    supervisor_stop_report,
 )
 from buildlimits.admission_state import GroupState
 from buildlimits.effects import Exit
@@ -68,9 +69,13 @@ def _begin_stop(supervisor: Supervisor) -> None:
     supervisor.stop_watch.begin(now)
     stage = supervisor.stop_watch.stage(now)
     if stage is not None:
-        supervisor_requests.notify_waiters(
+        failures = supervisor_requests.notify_waiters(
             supervisor.requests, supervisor.admission.queue, stage
         )
+        if failures:
+            supervisor_stop_report.record_failure(
+                _report_sinks(supervisor), "notify", OSError, count=failures
+            )
 
 
 def graceful_stop(supervisor: Supervisor) -> None:
@@ -90,8 +95,12 @@ def graceful_stop(supervisor: Supervisor) -> None:
     if supervisor.admission.closing or not supervisor.admission.healthy:
         return
     _begin_stop(supervisor)
-    with contextlib.suppress(OSError):
+    try:
         log(_GRACEFUL_STOP)
+    except OSError as error:
+        supervisor_stop_report.record_failure(
+            _report_sinks(supervisor), "publish", type(error)
+        )
     notify_status(_STATUS)
     supervisor._metric("health_changed", health="restarting")
     supervisor._apply(supervisor.admission.begin_closing())
@@ -108,6 +117,19 @@ def honour_graceful_request(supervisor: Supervisor) -> None:
     if supervisor._graceful_stop_requested:
         supervisor._graceful_stop_requested = False
         graceful_stop(supervisor)
+
+
+def _report_sinks(supervisor: Supervisor) -> supervisor_stop_report.ReportSinks:
+    """Inject journal and metric writers at the supervisor boundary.
+
+    Returns
+    -------
+    supervisor_stop_report.ReportSinks
+        Writers used for stop progress and bounded failure records.
+    """
+    return supervisor_stop_report.ReportSinks(
+        journal_writer=log, metric=supervisor._metric
+    )
 
 
 def fail_placement(supervisor: Supervisor, entry: Pending, group_id: str) -> None:
