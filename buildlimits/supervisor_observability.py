@@ -5,13 +5,14 @@ never opens resources or changes admission, launch or shutdown decisions. The
 gauge write is named at each call site --- :func:`sample` folds a reading,
 :func:`publish_due` writes when the cadence permits, and :func:`publish_final`
 writes the last interval before shutdown --- so a reader can see where records
-come from.
+come from. Stop reports remain independent of drain accounting failures.
 """
 
 import contextlib
 import dataclasses as dc
 import typing as typ
 
+from buildlimits import supervisor_requests, supervisor_stop_report
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.listener_pressure import ListenerPressure
 from buildlimits.metrics_pressure import (
@@ -165,3 +166,23 @@ def _publish(publish: cabc.Callable[[], Publication]) -> Publication:
     with contextlib.suppress(Exception):
         return publish()
     return Publication.SUPPRESSED
+
+
+def report_stop_progress(supervisor: Supervisor) -> None:
+    """Attempt a due report without masking a control-loop failure.
+
+    The supervisor calls this only during an unfinished stop. For example,
+    a failed group probe still permits a blocked report on its deadline.
+    """
+    # This runs during exception unwinding. A secondary diagnostic fault
+    # must never replace the accounting error handled by the drain loop.
+    with contextlib.suppress(Exception):
+        due = supervisor_stop_report.claim_due_report(
+            supervisor.stop_watch, supervisor.clock()
+        )
+        if due is None:
+            return
+        admission = supervisor.admission
+        line = supervisor_stop_report.waiting_line(*due, admission.counts())
+        supervisor_stop_report.publish(*due, line, supervisor._metric)
+        supervisor_requests.notify_waiters(supervisor.requests, admission.queue, due[0])

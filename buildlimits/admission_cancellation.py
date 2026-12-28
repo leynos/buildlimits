@@ -1,7 +1,7 @@
-"""Pure cancellation shared by single disconnects and failed-reply batches.
+"""Batch cancellation shared by single disconnects and failed-reply batches.
 
-This helper owns no state. Admission retains its queue, priority ledger and
-compiler groups. Batch callers publish positions once after removing all known
+cancel_many mutates the supplied Admission queue, priority ledger and compiler
+groups. It returns effects to publish positions once after removing all known
 disconnected waiters, preserving compiler ownership until ordinary accounting.
 """
 
