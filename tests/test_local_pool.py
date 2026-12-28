@@ -249,3 +249,18 @@ def test_duplicate_demand_and_capacity_preserve_the_wake() -> None:
         )
         available = _grant(pool)
         pool.give_back(available)
+
+
+def test_stale_wake_is_preserved_at_capacity() -> None:
+    """A readable pipe cannot grant extra capacity or lose a pending wake."""
+    with contextlib.closing(LocalPool(1)) as pool:
+        pool.request()
+        held = _grant(pool)
+        pool.request()
+        # Inject a stale notification through the public pipe on Linux.
+        Path(f"/proc/self/fd/{pool.wake_fd}").write_bytes(b"!")
+        assert select.select([pool.wake_fd], [], [], 0)[0], "the wake is readable"
+        assert not pool.collect_grants(), "the held grant exhausts capacity"
+        assert os.read(pool.wake_fd, 1) == b"!", "the stale wake remains unread"
+        pool.give_back(held)
+        pool.give_back(_grant(pool))
