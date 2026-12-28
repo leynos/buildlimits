@@ -341,8 +341,10 @@ class Supervisor:
             if not self.admission.healthy and not self.admission.groups:
                 self._shutdown()
         finally:
+            # A failed drain probe must not starve the blocked-stop heartbeat.
+            # Reporting isolates its own faults while the probe error unwinds.
             if self.exit_status is None and self.stop_watch.started_at is not None:
-                supervisor_observability.report_stop_progress(self)
+                supervisor_stop_report.report_due(self)
 
     def _unhealthy(self, reason: str) -> None:
         """Stop admitting and drain everything after a pool failure."""

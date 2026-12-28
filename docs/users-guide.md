@@ -1922,6 +1922,14 @@ in their heartbeat lines. They keep waiting while the supervisor accounts for
 retained compiler work. The status command describes the accounting wait for
 graceful and immediate stops.
 
+If an exception escapes a stop-report operation, the supervisor writes a
+warning with the failed operation and exception class, then records
+`stop_progress_failed` with `stop_progress_reason` (`claim`, `render`,
+`publish` or `notify`) and the number of failures in that report pass. The
+diagnostic omits exception text and request or group identifiers. A queued
+adapter that has gone away still uses the normal failed-reply cleanup path; its
+send failure is not counted as a stop-report failure.
+
 `build-limits-status` shows the same stage as `stop_stage` (`none` outside a
 stop) and leads with a `stop blocked` or `stop slow` line. Nothing is killed
 because a stop is blocked: wait for the groups to finish, or send `SIGINT` as
@@ -2341,6 +2349,7 @@ state is written at info (6).
 | `health_changed`        | `health` = `unhealthy`                                                                                  | warning  | Admission is blocked by an unhealthy state.                                       |
 | `stop_progress`         | `stop_stage` = `slow`                                                                                   | warning  | A stop has waited longer than the drain timeout for running groups.               |
 | `stop_progress`         | `stop_stage` = `blocked`                                                                                | err      | A stop has waited five drain timeouts; an operator must look.                     |
+| `stop_progress_failed`  | always                                                                                                  | warning  | The supervisor could not complete a stop-report operation.                        |
 | `cache_reachability`    | `reachable` = `0`                                                                                       | warning  | The cache became unreachable and builds compile directly.                         |
 | `pool_failure`          | always                                                                                                  | warning  | The token pool failed to read, return or poll a token.                            |
 | `internal_error`        | always                                                                                                  | err      | The control loop failed and the supervisor is draining.                           |
