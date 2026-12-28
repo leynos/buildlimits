@@ -35,9 +35,9 @@ class OutcomeDependencies:
         Process environment the store path and statistics child read.
     writer : OutcomeStorePort | None
         Store writer, or the one the shell builds from the settings.
-    statistics : StatisticsPort | None
+    statistics : StatisticsPort
         Validated counter source for this backend.
-    server : ServerProcessPort | None
+    server : ServerProcessPort
         Generation probe for the same server.
     reaper : ChildReaper | None
         Helper reaper, or a fresh one owned by the shell.

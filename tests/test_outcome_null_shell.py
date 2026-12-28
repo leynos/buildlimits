@@ -11,7 +11,8 @@ from unittest import mock
 
 import pytest
 
-from buildlimits import supervisor_outcomes
+from buildlimits import supervisor_outcome_setup, supervisor_outcomes
+from buildlimits.outcome_queries import PeerServerProcess, SccacheStatistics
 from buildlimits.request_labels import NO_LABELS, RequestLabels
 from buildlimits.supervisor_outcome_setup import FailedOutcomeShell, GroupEnding
 from buildlimits.supervisor_outcomes import build_shell, start_labels
@@ -75,7 +76,7 @@ def test_the_wiring_returns_the_unstarted_label_source_to_the_caller(
     tmp_path: Path,
 ) -> None:
     """Only sccache recording labels requests; the caller installs and starts it."""
-    seen: list[object] = []
+    seen: list[OutcomeDependencies] = []
 
     class _Shell:
         """A shell that only records the label source it was given."""
@@ -84,16 +85,40 @@ def test_the_wiring_returns_the_unstarted_label_source_to_the_caller(
             self, _supervisor: object, *, dependencies: OutcomeDependencies
         ) -> None:
             """Keep the dependencies' label source."""
-            seen.append(dependencies.labels)
+            seen.append(dependencies)
 
     monkeypatch.setattr(supervisor_outcomes, "OutcomeShell", _Shell)
     supervisor = _recording_supervisor(tmp_path, "sccache")
 
-    shell, labels = build_shell(typ.cast("Supervisor", supervisor))
+    with mock.patch.object(
+        supervisor_outcome_setup, "RequestLabels", wraps=RequestLabels
+    ) as labels_factory:
+        shell, labels = build_shell(typ.cast("Supervisor", supervisor))
 
     assert isinstance(shell, _Shell), "the active shell was built"
-    assert seen == [labels], "the shell reports the same source the groups will use"
+    assert len(seen) == 1, "the shell receives one complete dependency set"
+    dependencies = seen[0]
+    assert dependencies.labels is labels, "the shell and caller share one label source"
     assert isinstance(labels, RequestLabels), labels
+    assert labels_factory.call_args_list == [
+        mock.call(supervisor.settings.socket_path.parent, supervisor.groups.process_id)
+    ], "labels use the supervisor runtime directory and process id"
+    assert isinstance(dependencies.statistics, SccacheStatistics), (
+        "sccache recording owns the statistics child"
+    )
+    assert dependencies.statistics._environment["SCCACHE_SERVER_UDS"] == str(
+        supervisor.settings.sccache_socket
+    ), "the statistics child connects to the configured sccache server"
+    assert isinstance(dependencies.server, PeerServerProcess), (
+        "sccache recording owns the server-generation probe"
+    )
+    assert dependencies.server._socket_path == supervisor.settings.sccache_socket, (
+        "the server probe uses the same configured socket"
+    )
+    assert dependencies.reaper is not None, "the composition root owns one reaper"
+    assert dependencies.statistics._reaper is dependencies.reaper, (
+        "the statistics child uses the shell's shared reaper"
+    )
     assert not (tmp_path / "run" / "markers").exists(), "a builder starts nothing"
     assert supervisor.groups.labels == "untouched", "build_shell assigns nothing"
 

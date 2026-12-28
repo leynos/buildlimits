@@ -161,6 +161,11 @@ def test_fake_sccache_client_returns_validated_statistics(tmp_path: Path) -> Non
     assert result.version == "0.14.0", (
         "the fixture version reaches the parser unchanged"
     )
+    assert result.compile_requests == 15917, (
+        "the adapter preserves the fixture's compile request count"
+    )
+    assert result.cache_hits == 7047, "the adapter preserves the fixture's hit count"
+    assert result.cache_misses == 2387, "the adapter preserves the fixture's miss count"
     statistics.close(ticket)
     statistics.close(ticket)
 

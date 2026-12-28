@@ -432,9 +432,10 @@ while recording remains off. Set `cache_outcomes = "record"` only after that
 build is active. To downgrade, set the option to `off` and restart gracefully;
 remove the key before downgrading to a build that predates this setting. When a
 new sccache version produces `unsupported_version`, add the version and its
-fixtures to `SUPPORTED_SCCACHE_VERSIONS` in the recorder as one change and run
-`make test-sccache-host` against it. The host check runs for every supported
-version instead of skipping, so merge that change only once the check passes.
+fixtures to `SUPPORTED_SCCACHE_VERSIONS` in `buildlimits/outcome_queries.py` as
+one change and run `make test-sccache-host` against it. The host check runs for
+every supported version instead of skipping, so merge that change only once the
+check passes.
 
 If the opt-in real-binary check cannot run, follow
 [ADR 005's private real-binary fallback procedure](adrs/adr-0005-cache-outcome-recording.md#d9-keep-the-real-binary-check-private-and-non-blocking).

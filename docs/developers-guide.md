@@ -580,21 +580,24 @@ Each module owns one decision. This table is the single module inventory.
 _Table 2: Package modules._
 
 Four seams let a test replace one resource boundary without a live host.
-`OutcomeDependencies` groups the optional collaborators the enabled shell
-accepts — `environment`, `writer`, `statistics`, `server`, `reaper` and
-`wall_clock` — and each defaults to `None`, meaning the shell builds its own.
-`OutcomeRecorder` takes two callables of its own: `wall_clock`, which stamps
-the moment a port result became known so a reading's evidence and the recorder
-share one time source, and `generation_digest`, which turns the server identity
-the port read into the salted correlation key a row carries. The digest seam is
-a callback rather than a captured value because the store salt arrives
-asynchronously; a shell without one states no generation rather than an unkeyed
-one. `PeerServerProcess` accepts a `generation_port` that returns the server
-identity directly, which is how a test proves a generation-change refusal
-without a restarting process. `predict.accounting.HistoryLoss` is the value,
-not a seam: it records what closed history an extraction could and could not
-see, so a test can state an active-only read, a failed inventory or a retention
-floor without constructing a store.
+`OutcomeDependencies` requires `statistics` and `server`, the ports that read
+validated counters and identify the same server generation. Its optional
+overrides are `environment`, `writer`, `reaper`, `wall_clock` and
+`supervisor_generation`. `labels` is optional too and defaults to a source that
+never labels. The shell builds the optional resource collaborators it needs
+when their overrides are omitted. `OutcomeRecorder` takes two callables of its
+own: `wall_clock`, which stamps the moment a port result became known so a
+reading's evidence and the recorder share one time source, and
+`generation_digest`, which turns the server identity the port read into the
+salted correlation key a row carries. The digest seam is a callback rather than
+a captured value because the store salt arrives asynchronously; a shell without
+one states no generation rather than an unkeyed one. `PeerServerProcess`
+accepts a `generation_port` that returns the server identity directly, which is
+how a test proves a generation-change refusal without a restarting process.
+`predict.accounting.HistoryLoss` is the value, not a seam: it records what
+closed history an extraction could and could not see, so a test can state an
+active-only read, a failed inventory or a retention floor without constructing
+a store.
 
 Outcome recording is a shell around those decisions. `supervisor_placement`
 calls `outcomes.launched` only after `Groups.release` succeeds. For an emptied
@@ -2338,10 +2341,10 @@ differs should carry its own rule rather than bend that one.
 
 `make test-sccache-host` sets `BUILD_LIMITS_SCCACHE_HOST_CHECK=1` and selects
 the `sccache_host_check` marker. The real-binary test requires Linux and a
-binary whose version is in the recorder's `SUPPORTED_SCCACHE_VERSIONS` set, so
-adding a version there makes the check run against it rather than skip; pytest
-skips that test when either precondition is absent. It compares its readings
-with the committed JSONL fixture. Set
+binary whose version is in `SUPPORTED_SCCACHE_VERSIONS` in
+`buildlimits/outcome_queries.py`, so adding a version there makes the check run
+against it rather than skip; pytest skips that test when either precondition is
+absent. It compares its readings with the committed JSONL fixture. Set
 `BUILD_LIMITS_SCCACHE_REGENERATE_FIXTURE=1` to replace the fixture, then review
 the resulting diff before committing it.
 
