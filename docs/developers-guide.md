@@ -2185,7 +2185,7 @@ not infer their lifetime from admission tokens. Keep this check inside
 placement, before the launch barrier opens. For cross-project tests set
 `BUILD_LIMITS_LEASE_LAUNCHER` to the `rust-cleanup-lease` installed in the
 matching clean editable checkout. The integration test pins rust-cleanup to
-`5591bd3aec3970001877e83fd81cdf458f140aae`. It checks the checkout revision,
+`130c70dde91c4e8a51a22ccbae945ae8219fa024`. It checks the checkout revision,
 working tree, launcher interpreter, editable source metadata and console entry
 point before running real scopes.
 
@@ -2196,7 +2196,7 @@ acceptance test from the Buildlimits checkout.
 RUST_CLEANUP_CHECKOUT="$HOME/src/rust-cleanup"
 git clone git@github.com:leynos/rust-cleanup.git "$RUST_CLEANUP_CHECKOUT"
 git -C "$RUST_CLEANUP_CHECKOUT" checkout --detach \
-  5591bd3aec3970001877e83fd81cdf458f140aae
+  130c70dde91c4e8a51a22ccbae945ae8219fa024
 make -C "$RUST_CLEANUP_CHECKOUT" build
 BUILD_LIMITS_LEASE_LAUNCHER="$RUST_CLEANUP_CHECKOUT/.venv/bin/rust-cleanup-lease" \
   make test-systemd-user
