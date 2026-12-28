@@ -1104,14 +1104,14 @@ error number. Disabled outcome sections stay absent. Projection allocates fresh
 JSON containers so a consumer cannot edit the next report.
 
 `status.describe` calls `status.sample` and `status_snapshot.project` to build
-the status document from the supervisor's own state:
-capacity, held tokens, the queue, groups, health, whether the supervisor is
-`restarting` (closing for a graceful stop), the last `drain_fault` and its
-`drain_fault_kind` (`live_work`, `stopped_populated` or `manager`), the
-`descriptors` gauges, the `stop_stage` field and the `cache_recovery`
-transaction document. `stop_stage` is `none` outside a stop, then `draining`,
-`slow` or `blocked` as the stop progresses. `status._stop_stage` derives the
-value from the stop watch, and `status.describe` includes it in the document.
+the status document from the supervisor's own state: capacity, held tokens, the
+queue, groups, health, whether the supervisor is `restarting` (closing for a
+graceful stop), the last `drain_fault` and its `drain_fault_kind` (`live_work`,
+`stopped_populated` or `manager`), the `descriptors` gauges, the `stop_stage`
+field and the `cache_recovery` transaction document. `stop_stage` is `none`
+outside a stop, then `draining`, `slow` or `blocked` as the stop progresses.
+`status._stop_stage` derives the value from the stop watch, and
+`status.describe` includes it in the document.
 
 A live reading that leaves a token held records a `live_work` fault naming the
 visible roots and the cached groups that could own them; attribution has
