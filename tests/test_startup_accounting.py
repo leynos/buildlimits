@@ -6,8 +6,7 @@ from pathlib import PurePosixPath
 import pytest
 from cache_unit_fake import CacheUnit, FakeClock
 
-from buildlimits import startup
-from buildlimits import supervisor as supervisor_module
+from buildlimits import pool_factory, startup
 from buildlimits.config import SupervisorConfig
 from buildlimits.sccache import SccacheError
 from buildlimits.supervisor import Supervisor
@@ -43,8 +42,8 @@ def test_a_cache_that_will_not_stop_refuses_before_pool_or_listener(
 
     clock = FakeClock()
     monkeypatch.setattr(startup, "drain_slice", lambda *_args: 0)
-    monkeypatch.setattr(supervisor_module, "TokenPool", pool)
-    monkeypatch.setattr(supervisor_module, "LocalPool", pool)
+    monkeypatch.setattr(pool_factory, "TokenPool", pool)
+    monkeypatch.setattr(pool_factory, "LocalPool", pool)
     settings = SupervisorConfig(
         pool_backend=backend,
         socket_path=tmp_path / "run" / "supervisor.sock",
@@ -81,8 +80,9 @@ def test_service_distinguishes_operator_accounting_from_retryable_startup(
         def __init__(self, _settings: SupervisorConfig, *, telemetry: object) -> None:
             """Keep this fault fixture independent of real admission resources."""
 
-        def start(self, _own: PurePosixPath) -> None:
+        def start(self, _own: PurePosixPath, *, open_pool: object) -> None:
             """Raise the selected deterministic startup failure."""
+            assert callable(open_pool), "pool creation is deferred"
             if sticky:
                 msg = "operator accounting required"
                 raise StartupAccountingError(msg)

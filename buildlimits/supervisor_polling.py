@@ -57,7 +57,7 @@ def _poll_pool(supervisor: Supervisor, now: float) -> None:
         return
     supervisor._next_health_poll = now + HEALTH_POLL_SECONDS
     pool: PoolPort | None = supervisor.pool
-    if pool is not None and not pool.is_same_device():
+    if pool is not None and not pool.budget_is_valid():
         if supervisor.admission.healthy:
             supervisor._metric("pool_failure", operation="device")
         supervisor._unhealthy(f"{supervisor.settings.device} was replaced")

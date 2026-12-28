@@ -83,9 +83,7 @@ class Requests:
         self.selector = selector
         self.clock = clock
         self.lines = seen.lines if seen.lines is not None else RoutineLineWriter()
-        # Opening one cache-recovery transaction for a recovery request. The
-        # supervisor binds the operator trigger and its clock, so a supervisor
-        # without a cache answers the request with a refusal instead.
+        # Without a bound recovery trigger, refuse the operator request.
         self.recovery: cabc.Callable[[], dict[str, object]] | None = None
         self.pending: dict[int, Pending] = {}
         self._next_request = 1
@@ -95,6 +93,11 @@ class Requests:
 
     def observe(self, operation: str) -> ObservationGuard:
         """Return a guard sharing this supervisor's bounded warning budget.
+
+        Parameters
+        ----------
+        operation : str
+            Fixed observation name used for metrics and warning suppression.
 
         Returns
         -------
@@ -112,10 +115,8 @@ class Requests:
         int
             Descriptors retained by pending requests, independently of tokens.
         """
-        return sum(
-            len(entry.fds) + int(entry.conn is not None)
-            for entry in self.pending.values()
-        )
+        entries = self.pending.values()
+        return sum(len(e.fds) + int(e.conn is not None) for e in entries)
 
     def prune_completed(self, groups: cabc.Container[str]) -> None:
         """Retain descriptions only while admission still owns their tokens.
@@ -153,9 +154,7 @@ class Requests:
         Returns
         -------
         Pending | None
-            The queued compile request, or ``None`` for status, recovery or
-            refusal. A recovery request runs through :attr:`recovery`, which
-            the supervisor sets once its managed cache exists.
+            The queued request, or ``None`` for status, recovery or refusal.
         """
         # Received descriptors remain ours until registration commits ownership.
         fds: list[int] = []
@@ -350,7 +349,13 @@ class Requests:
             )
 
     def cancel_queued(self, request_id: int) -> None:
-        """Finish a disconnected request which was never admitted."""
+        """Finish a disconnected request which was never admitted.
+
+        Parameters
+        ----------
+        request_id : int
+            Pending request to finish, if still queued.
+        """
         entry = self.pending.get(request_id)
         if entry is not None:
             self._finished(entry, outcome="cancelled")
