@@ -3044,7 +3044,9 @@ Run `uv run pytest tests/test_architecture.py` for focused checks. Normal
 checks. The runtime graph follows static imports, re-exports and nested package
 initializers. It excludes the already loaded package root from implicit edges.
 The [scope walker](../tests/import_graph_scopes.py) records import aliases in
-statement order within each suite. The
+statement order within each suite. After a conditional, either branch can
+supply an import. Only a name that denotes the typing guard on every path can
+hide an import from the runtime checks. The
 [graph checks](../tests/import_graph_test_helpers.py) use those bindings to
 recognize `TYPE_CHECKING` guards, local `Path` constructors and
 package-qualified access on composition exceptions. An assignment or

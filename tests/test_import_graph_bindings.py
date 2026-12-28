@@ -16,6 +16,11 @@ if typ.TYPE_CHECKING:
 @pytest.mark.parametrize(
     ("source", "visible"),
     [
+        ("if flag:\n from typing import TYPE_CHECKING as TC\nif TC: import os", True),
+        (
+            "if flag:\n from typing import TYPE_CHECKING as TC\nelse:\n from typing import TYPE_CHECKING as TC\nif TC: import os",
+            False,
+        ),
         ("from typing import TYPE_CHECKING as TC, cast as TC\nif TC: import os", True),
         ("from typing import cast as TC, TYPE_CHECKING as TC\nif TC: import os", False),
         ("import typing as t, sys as t\nif t.TYPE_CHECKING: import os", True),
@@ -124,3 +129,37 @@ def test_composition_access(tmp_path: Path, source: str, markers: set[str]) -> N
     path = tmp_path / "caller.py"
     path.write_text(source, encoding="utf-8")
     assert exception_uses(path, "supervisor_outcome_setup") == markers, source
+
+
+@pytest.mark.parametrize(
+    ("other", "after", "expected"),
+    [
+        ("return None", "pass", True),
+        ("return None", "bl = P = fake", False),
+        ("bl = P = fake", "pass", True),
+        ("import unrelated as bl, another as P", "pass", True),
+    ],
+)
+def test_conditional_imports(
+    tmp_path: Path, other: str, after: str, *, expected: bool
+) -> None:
+    """An import on one branch can reach a use after the conditional."""
+    path = tmp_path / "policy.py"
+    path.write_text(
+        f"""def load(enabled):
+    if enabled:
+        import buildlimits as bl
+        from pathlib import Path as P
+    else:
+        {other}
+    {after}
+    return bl.supervisor_outcome_setup.build_shell(), P('a').read_text()
+""",
+        encoding="utf-8",
+    )
+    assert (
+        "filesystem.read_text" in runtime_imports(path, "buildlimits", set())
+    ) == expected, f"Path binding after {other!r} and {after!r}"
+    assert (
+        ".build_shell" in exception_uses(path, "supervisor_outcome_setup")
+    ) == expected, f"Package binding after {other!r} and {after!r}"

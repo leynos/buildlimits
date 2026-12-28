@@ -14,7 +14,7 @@ from import_graph_scopes import executable, resolve
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-    from import_graph_scopes import Visit
+    from import_graph_scopes import Aliases, Visit
 
 PACKAGE = "buildlimits"
 
@@ -125,17 +125,13 @@ def runtime_imports(path: Path, package: str, modules: set[str]) -> set[str]:
         match node:
             case ast.Call(
                 func=ast.Attribute(value=ast.Call(func=constructor), attr=method)
-            ) if (
-                method
-                in {
-                    "read_text",
-                    "read_bytes",
-                    "write_text",
-                    "write_bytes",
-                    "iterdir",
-                }
-                and resolve(constructor, aliases) == "pathlib.Path"
-            ):
+            ) if method in {
+                "read_text",
+                "read_bytes",
+                "write_text",
+                "write_bytes",
+                "iterdir",
+            } and "pathlib.Path" in resolve(constructor, aliases):
                 names.add(f"filesystem.{method}")
             case ast.Import():
                 names.update(alias.name for alias in node.names)
@@ -188,7 +184,7 @@ def _from_access(node: ast.ImportFrom, module: str) -> set[str]:
     return set()
 
 
-def _module_reference(node: ast.AST, aliases: dict[str, str], module: str) -> bool:
+def _module_reference(node: ast.AST, aliases: Aliases, module: str) -> bool:
     """Identify both bare and package-qualified references.
 
     Returns
@@ -198,9 +194,8 @@ def _module_reference(node: ast.AST, aliases: dict[str, str], module: str) -> bo
     """
     if isinstance(node, ast.Name):
         return node.id == module
-    return (
-        isinstance(node, ast.Attribute)
-        and resolve(node, aliases) == f"{PACKAGE}.{module}"
+    return isinstance(node, ast.Attribute) and f"{PACKAGE}.{module}" in resolve(
+        node, aliases
     )
 
 

@@ -12,39 +12,43 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
-def _bindings(statement: ast.stmt) -> dict[str, str]:
+type Aliases = dict[str, frozenset[str]]
+
+
+def _bindings(statement: ast.stmt) -> Aliases:
     """Resolve import aliases in order so the final binding wins.
 
     Returns
     -------
-    dict[str, str]
+    Aliases
         Local names mapped to their absolute source.
     """
     match statement:
         case ast.Import(names=names):
             return {
-                alias.asname or alias.name.partition(".")[0]: (
+                alias.asname or alias.name.partition(".")[0]: frozenset({
                     alias.name if alias.asname else alias.name.partition(".")[0]
-                )
+                })
                 for alias in names
             }
         case ast.ImportFrom(level=0, module=module, names=names):
             return {
-                alias.asname or alias.name: f"{module}.{alias.name}" for alias in names
+                alias.asname or alias.name: frozenset({f"{module}.{alias.name}"})
+                for alias in names
             }
     return {}
 
 
-def resolve(node: ast.AST, aliases: dict[str, str]) -> str:
+def resolve(node: ast.AST, aliases: Aliases) -> set[str]:
     """Resolve the root of a dotted reference at its use site.
 
     Returns
     -------
-    str
-        The imported name with its attribute suffix, or an empty string.
+    set[str]
+        Possible qualified names, including an empty marker for unknown roots.
     """
     root, dot, suffix = ast.unparse(node).partition(".")
-    return aliases[root] + dot + suffix if root in aliases else ""
+    return {name + dot + suffix if name else "" for name in aliases.get(root, ())}
 
 
 def _last_bindings(bindings: list[set[str]]) -> dict[str, int]:
@@ -58,7 +62,7 @@ def _last_bindings(bindings: list[set[str]]) -> dict[str, int]:
     return {name: index for index, names in enumerate(bindings) for name in names}
 
 
-type Visit = tuple[ast.AST, dict[str, str]]
+type Visit = tuple[ast.AST, Aliases]
 
 
 def executable(tree: ast.Module) -> cabc.Iterator[Visit]:
@@ -69,36 +73,67 @@ def executable(tree: ast.Module) -> cabc.Iterator[Visit]:
     Visit
         Executable nodes with their visible aliases.
     """
-    yield from _suite(tree.body, {}, {})
+    yield from _suite(tree.body, {}, {})[0]
 
 
 def _suite(
     statements: list[ast.stmt],
-    aliases: dict[str, str],
-    stable: dict[str, str],
+    aliases: Aliases,
+    stable: Aliases,
     *,
     class_body: bool = False,
-) -> cabc.Iterator[Visit]:
+) -> tuple[list[Visit], Aliases]:
     """Apply local imports and subsequent replacements in statement order.
 
-    Yields
-    ------
-    Visit
-        Each statement with its own snapshot of the current bindings.
+    Returns
+    -------
+    tuple[list[Visit], Aliases]
+        Executable nodes and the bindings at the end of the suite.
     """
+    visits: list[Visit] = []
     bindings = [_bound_names([statement]) for statement in statements]
     last = _last_bindings(bindings)
     for index, statement in enumerate(statements):
+        if isinstance(statement, ast.If):
+            branch, aliases = _conditional(
+                statement, aliases, stable, class_body=class_body
+            )
+            visits.extend(branch)
+            continue
         aliases = _unshadowed(bindings[index], aliases)
         aliases.update(_bindings(statement))
         if not class_body:
             # Nested functions can observe later rebinding of a captured name.
             stable = {k: v for k, v in aliases.items() if last.get(k, -1) <= index}
-        yield from _runtime_nodes(statement, aliases, stable)
+        visits.extend(_runtime_nodes(statement, aliases, stable))
+    return visits, aliases
+
+
+def _conditional(
+    node: ast.If, aliases: Aliases, stable: Aliases, *, class_body: bool
+) -> tuple[list[Visit], Aliases]:
+    """Merge alternative bindings without multiplying execution paths.
+
+    Returns
+    -------
+    tuple[list[Visit], Aliases]
+        Executable branches and names visible after the conditional.
+    """
+    visits: list[Visit] = [(node, aliases), *_runtime_nodes(node.test, aliases, stable)]
+    alternative, other = _suite(node.orelse, aliases, stable, class_body=class_body)
+    if resolve(node.test, aliases) == {"typing.TYPE_CHECKING"}:
+        return visits + alternative, other
+    branch, body = _suite(node.body, aliases, stable, class_body=class_body)
+    # A missing name on one arm cannot prove a typing guard on every path.
+    unknown = frozenset({""})
+    return visits + branch + alternative, {
+        name: body.get(name, unknown) | other.get(name, unknown)
+        for name in body.keys() | other.keys()
+    }
 
 
 def _runtime_nodes(
-    node: ast.AST, aliases: dict[str, str], stable: dict[str, str]
+    node: ast.AST, aliases: Aliases, stable: Aliases
 ) -> cabc.Iterator[Visit]:
     """Preserve lexical bindings across class bodies and skip typing guards.
 
@@ -108,12 +143,6 @@ def _runtime_nodes(
         Executable nodes paired with the aliases visible at each use.
     """
     yield node, aliases
-    if (
-        isinstance(node, ast.If)
-        and resolve(node.test, aliases) == "typing.TYPE_CHECKING"
-    ):
-        yield from _suite(node.orelse, aliases, stable)
-        return
     if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
         stable = _unshadowed(_bound_names(ast.iter_child_nodes(node)), stable)
         aliases = stable
@@ -121,7 +150,7 @@ def _runtime_nodes(
         if isinstance(child, list):
             yield from _suite(
                 child, aliases, stable, class_body=isinstance(node, ast.ClassDef)
-            )
+            )[0]
         else:
             yield from _runtime_nodes(child, aliases, stable)
 
@@ -190,12 +219,12 @@ def _bound_names(scope: cabc.Iterable[ast.AST]) -> set[str]:
     return bindings
 
 
-def _unshadowed(bindings: set[str], aliases: dict[str, str]) -> dict[str, str]:
+def _unshadowed(bindings: set[str], aliases: Aliases) -> Aliases:
     """Filter imports by the bindings introduced in this scope.
 
     Returns
     -------
-    dict[str, str]
+    Aliases
         Aliases whose names remain untouched.
     """
     return {k: v for k, v in aliases.items() if k not in bindings}
