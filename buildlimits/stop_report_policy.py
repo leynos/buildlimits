@@ -2,18 +2,16 @@
 
 The command unit in :mod:`buildlimits.supervisor_stop_report` claims stages
 and delegates the counts-only line and priority decision here. Publication
-adapters use :func:`priority_for` so journal policy has one owner.
+adapters use :func:`priority_for` to consult the shared journal rules.
 """
 
 import typing as typ
 
-from buildlimits.journal_priority import Priority
+from buildlimits.journal_priority import Priority, metric_priority
 from buildlimits.stop_watch import StopStage
 
 if typ.TYPE_CHECKING:
     from buildlimits.admission_state import Counts
-
-_PRIORITY = {StopStage.SLOW: Priority.WARNING, StopStage.BLOCKED: Priority.ERR}
 
 
 def priority_for(stage: StopStage) -> Priority:
@@ -22,9 +20,21 @@ def priority_for(stage: StopStage) -> Priority:
     Returns
     -------
     Priority
-        The warning priority for slow, or error priority for blocked.
+        The journal rule for the matching stop progress metric.
+
+    Raises
+    ------
+    KeyError
+        A draining stop has no report.
+
+    Examples
+    --------
+    >>> priority_for(StopStage.SLOW).name
+    'WARNING'
     """
-    return _PRIORITY[stage]
+    if stage is StopStage.DRAINING:
+        raise KeyError(stage)
+    return metric_priority("stop_progress", {"stop_stage": stage.value})
 
 
 def waiting_line(stage: StopStage, seconds: float, counts: Counts) -> str:
