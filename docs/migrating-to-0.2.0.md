@@ -64,7 +64,7 @@ behaviour is described under
 | Dependencies       | Runtime and development set                       | Unchanged; the checker is an external pinned binary                                                                                  |
 | CI                 | Pull-request and release                          | Adds a fidelity job per pull request and a nightly run                                                                               |
 | Journal lines      | One line per admission and per finish             | Routine lines only when requested                                                                                                    |
-| Drain release      | A token after verified stopped-and-empty only     | Attribution from the live compiler-tree count, with the stop proof kept for start-up and recovery                                    |
+| Drain release      | A token after verified stopped-and-empty only     | A live surplus must persist across successful readings for five seconds; verified stopped-and-empty still releases immediately       |
 | Drain progress     | One `drain_progress` record per drain success     | Repeated successes summarized                                                                                                        |
 | Journal priority   | Every record and line at priority 6               | Fault, recovery and archive states at warning, error or notice; see [Journal priorities](users-guide.md#journal-priorities)          |
 | Status units       | Supervisor state only                             | Adds failed `buildlimits-*` units and pending jobs (`units` in `--json`)                                                             |
@@ -287,8 +287,11 @@ Existing configurations keep FIFO admission. Only setting
 `admission_priority = "gating"` changes the order. Cache composition and
 cancellation are unchanged. Token accounting changes in one respect. A cached
 group's `SERVER_DRAIN` token now returns when attribution shows the visible
-work fits within what the other cached groups can own, without stopping the
-server (the "Drain release" row above and the
+work fits within what the other cached groups can own and that live surplus
+persists across successful readings for five seconds. A failed reading or a
+reading that loses the surplus restarts that interval. Verified stopped-and-
+empty evidence still releases immediately. The server does not need to stop
+(the "Drain release" row above and the
 [users' guide](users-guide.md#recover-a-retained-managed-cache)). The offline
 predictors read recorded outcomes and write report files of their own, so the
 prediction targets change nothing at all unless they are run. The journal

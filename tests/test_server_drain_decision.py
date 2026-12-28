@@ -21,7 +21,7 @@ def _decide(
         watch.server.drain_observation,
         list(watch.admission.groups.values()),
         since=since or {},
-        now=10.0,
+        clock=lambda: 10.0,
     )
 
 

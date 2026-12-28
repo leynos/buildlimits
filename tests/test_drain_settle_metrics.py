@@ -127,3 +127,32 @@ def test_verified_release_reports_proof(prior_wait: bool) -> None:
     assert "verified stopped and empty" in fakes.journal.lines[-1], "journal proof"
     if prior_wait:
         assert "reason=verified_empty" in fakes.journal.lines[-2], "wait ended early"
+
+
+def test_slow_probe_cannot_backdate_a_surplus() -> None:
+    """Manager latency before the first observation earns no settlement time."""
+    fakes = Fakes(now=[0.0])
+
+    class SlowFirstProbe(FakeProbe):
+        """Spend two seconds obtaining the first reading."""
+
+        def drain_observation(self) -> DrainObservation:
+            """Advance the clock before returning the initial surplus."""
+            if not self.calls:
+                fakes.now[0] += 2.0
+            return super().drain_observation()
+
+    probe = SlowFirstProbe(DrainObservation(0, is_verified_empty=False))
+    ports = fakes.ports(probe, FakeLedger({"private": _drained("private", b"a")}))
+    state = DrainState()
+    assert not release_drained_tokens(state, ports), "the first surplus starts a run"
+    fakes.now[0] = 5.0
+    assert not release_drained_tokens(state, ports), "only three seconds observed"
+    fakes.now[0] = 7.0
+    assert release_drained_tokens(state, ports) == [ReturnToken(b"a")], "five seconds"
+    durations = [
+        fields["settle_seconds"]
+        for event, fields in fakes.metrics.events
+        if event == "server_drain_settle"
+    ]
+    assert durations == [0, 5], "telemetry uses the same observation times"

@@ -35,7 +35,7 @@ def observe(waiting: str, observed: str, config: str) -> None:
         groups: cabc.Sequence[Group],
         *,
         since: SettleStarts,
-        now: float,
+        clock: cabc.Callable[[], float],
     ) -> server_drain.DrainDecision:
         """Mark the vulnerable one-owner reading only after the client waits.
 
@@ -44,11 +44,22 @@ def observe(waiting: str, observed: str, config: str) -> None:
         DrainDecision
             The unchanged production decision.
         """
-        nonlocal frozen
-        if frozen is None:
-            frozen = now
+
+        def settlement_clock() -> float:
+            """Freeze the first completed reading for the overlap assertion.
+
+            Returns
+            -------
+            float
+                The time sampled after the first successful probe.
+            """
+            nonlocal frozen
+            if frozen is None:
+                frozen = clock()
+            return frozen
+
         armed = Path(waiting).exists()
-        decision = original(read, groups, since=since, now=frozen)
+        decision = original(read, groups, since=since, clock=settlement_clock)
         covered = decision.owners == 1 and decision.reading.active_compiles == 1
         if armed and covered:
             Path(observed).touch()
