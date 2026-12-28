@@ -55,6 +55,7 @@ ledger it fills in :mod:`cache_recovery_events`.
 """
 
 import dataclasses as dc
+import functools
 import tempfile
 from pathlib import Path
 
@@ -64,7 +65,12 @@ from cache_recovery_helpers import CacheState
 from cache_recovery_state_machine import RecoveryMachine
 from hypothesis import settings
 from hypothesis import strategies as st
-from hypothesis.stateful import precondition, rule, run_state_machine_as_test
+from hypothesis.stateful import (
+    initialize,
+    precondition,
+    rule,
+    run_state_machine_as_test,
+)
 
 from buildlimits.recovery_guidance import GUIDANCE
 
@@ -132,7 +138,25 @@ class InterruptedRecovery(RecoveryMachine):
 _NO_RETRY = pytest.approx(0.0)
 
 
-# Every control event the contract quantifies over. The guards are properties
+class RecoveryFromInterruption(InterruptedRecovery):
+    """Start with a required interruption, then search arbitrary continuations."""
+
+    def __init__(self, tmp_path: Path, lapse: str) -> None:
+        """Select the opening transition independently of generated timing."""
+        super().__init__(Path(tempfile.mkdtemp(dir=tmp_path)))
+        self.lapse = lapse
+
+    @initialize(offset=st.integers(1, 29), retry=st.integers(121, 599))
+    def start_interrupted(self, offset: int, retry: int) -> None:
+        """Check the actual opening event before later rules can mask its absence."""
+        self.interrupt_grace(self.lapse, offset, retry)
+        if self.lapse == "refused":
+            assert self.search_events.retirement_failed == 1, "observe refused restart"
+        else:
+            assert self.search_events.backoff_interrupted == 1, "poll during backoff"
+
+
+# Control events required in the unrestricted search. The guards are properties
 # of an action, so a search that never performs one would satisfy them all
 # without testing any: a run that never opened a transaction, never stopped the
 # cache and never restarted it is an empty prefix of the contract rather than a
@@ -179,11 +203,17 @@ def test_the_recovery_safety_contract_holds_for_any_interleaving(
 
     assert seen, "the search ran at least one example to read a ledger from"
     totals = {event: sum(getattr(ledger, event) for ledger in seen) for event in EVENTS}
-    totals["retirement_failed"] = sum(row.retirement_failed for row in seen)
-    totals["backoff_interrupted"] = sum(row.backoff_interrupted for row in seen)
     assert all(count > 0 for count in totals.values()), (
         f"the search never reached every event the guards judge: {totals}"
     )
+
+    # Random rule selection can miss a rare interruption entirely. Keep the
+    # unrestricted search above and exercise both openings with the same guards.
+    for lapse in ("refused", "token"):
+        run_state_machine_as_test(
+            functools.partial(RecoveryFromInterruption, tmp_path, lapse),
+            settings=settings(max_examples=10, stateful_step_count=60, deadline=None),
+        )
 
 
 def _recording_machine(tmp_path: Path, seen: list[SearchEvents]) -> RecoveryMachine:
