@@ -51,7 +51,7 @@ class DrainLoop:
     ----------
     sleep : Callable[[float], None]
         Wait between control-loop failures without changing exit authority.
-    failure_observer : Callable[[int], None] | None
+    failure_observer : Callable[[int], object] | None
         Observe each counted fault through a failure-isolated metrics port.
     drain_metrics : DrainMetrics | None
         Shared operation observer with no authority to release tokens.
@@ -61,7 +61,7 @@ class DrainLoop:
         self,
         *,
         sleep: cabc.Callable[[float], None] = SYSTEM_CLOCK.sleep,
-        failure_observer: cabc.Callable[[int], None] | None = None,
+        failure_observer: cabc.Callable[[int], object] | None = None,
         drain_metrics: DrainMetrics | None = None,
     ) -> None:
         """Start without failures or an operator recovery requirement."""

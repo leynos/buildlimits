@@ -23,52 +23,11 @@ from buildlimits.metrics_schema import MAX_COUNTER
 from buildlimits.stop_watch import StopBounds, StopStage, StopWatch
 
 if typ.TYPE_CHECKING:
-    from types import TracebackType
-
     from buildlimits.config import SupervisorConfig
     from buildlimits.supervisor import Supervisor
 
 type _ReportClaim = cabc.Callable[[StopWatch, float], tuple[StopStage, float] | None]
 type _FailureReason = typ.Literal["claim", "render", "publish", "notify"]
-
-
-@dc.dataclass(slots=True)
-class _FailureBoundary:
-    """Capture ordinary exceptions while leaving process-level interrupts up.
-
-    The boundary retains only the exception class. Its message may contain
-    request, group or filesystem details that must not reach diagnostics.
-    """
-
-    error_type: type[Exception] | None = None
-
-    def __enter__(self) -> _FailureBoundary:
-        """Return this capture for one operation.
-
-        Returns
-        -------
-        _FailureBoundary
-            This empty capture.
-        """
-        return self
-
-    def __exit__(
-        self,
-        _exception_type: type[BaseException] | None,
-        error: BaseException | None,
-        _traceback: TracebackType | None,
-    ) -> bool:
-        """Capture ``Exception`` subclasses but propagate other base errors.
-
-        Returns
-        -------
-        bool
-            True for an ordinary exception captured here; false otherwise.
-        """
-        if isinstance(error, Exception):
-            self.error_type = type(error)
-            return True
-        return False
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -79,7 +38,7 @@ class ReportSinks:
     ----------
     journal_writer : Callable[..., None]
         Journal boundary that accepts a message and priority.
-    metric : Callable[..., None]
+    metric : Callable[..., object]
         Metric boundary for progress and bounded failure records.
     """
 
@@ -130,7 +89,7 @@ def report_due(
         return
     stage, seconds = due
     _render_and_publish(supervisor, sinks, stage, seconds)
-    boundary = _FailureBoundary()
+    boundary = stop_report_publication.FailureBoundary()
     failures = 0
     with boundary:
         failures = supervisor_requests.notify_waiters(
@@ -174,7 +133,7 @@ def _claim_due(
         The due stage and elapsed duration, or no report after a quiet tick
         or a contained fault.
     """
-    boundary = _FailureBoundary()
+    boundary = stop_report_publication.FailureBoundary()
     due = None
     with boundary:
         due = claim(supervisor.stop_watch, supervisor.clock())
@@ -191,7 +150,7 @@ def _render_and_publish(
     seconds: float,
 ) -> None:
     """Render aggregate counts and report independent sink failures."""
-    boundary = _FailureBoundary()
+    boundary = stop_report_publication.FailureBoundary()
     line = ""
     with boundary:
         line = stop_report_policy.waiting_line(
@@ -201,8 +160,8 @@ def _render_and_publish(
         record_failure(sinks, "render", boundary.error_type)
         return
 
-    publication_failures: tuple[type[OSError], ...] = ()
-    boundary = _FailureBoundary()
+    publication_failures: tuple[type[Exception], ...] = ()
+    boundary = stop_report_publication.FailureBoundary()
     with boundary:
         publication_failures = stop_report_publication.publish(
             stop_report_publication.RenderedReport(stage, seconds, line),

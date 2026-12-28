@@ -97,6 +97,12 @@ def test_queued_reply_preserves_stop_stage(stage: str) -> None:
     )
 
 
+def test_an_unstaged_queued_reply_omits_stop_stage_from_its_wire_payload() -> None:
+    """Ordinary queue frames omit the optional stop-stage field."""
+    payload = json.loads(encode_reply(Queued(position=2))[4:])
+    assert "stop_stage" not in payload, "an unstaged queue has no wire field"
+
+
 def test_status_request_round_trips() -> None:
     """A status request carries no payload."""
     assert decode_request(encode_request(StatusRequest())[4:]) == StatusRequest(), (

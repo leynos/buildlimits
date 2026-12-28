@@ -8,6 +8,7 @@ Unexpected stop-stage send errors are counted after every waiter is attempted.
 
 import typing as typ
 
+from buildlimits import stop_report_publication
 from buildlimits.admission_cancellation import cancel_many
 from buildlimits.replies import Queued
 
@@ -47,19 +48,37 @@ def notify_waiters(
     requests: requesters.Requests,
     queue: cabc.Iterable[int],
     stage: stop_watch.StopStage,
+    *,
+    on_failure: cabc.Callable[[type[Exception]], None] | None = None,
 ) -> int:
     """Send every queued adapter its current position and the stop stage.
 
     Returns
     -------
     int
-        Number of unexpected ``OSError`` failures that escaped the normal
-        failed-reply path. Every waiter is attempted before the count returns.
+        Number of failures handled at this boundary. Without ``on_failure``,
+        only ``OSError`` is handled and other exceptions propagate. With the
+        callback, every ordinary exception is counted and its type is reported.
+
+    Examples
+    --------
+    ``notify_waiters(requests, queue, stage, on_failure=record_failure_type)``
+    still returns a count while reporting each exception class to the callback.
     """
     failures = 0
     for position, request_id in enumerate(queue):
-        try:
-            requests.notify(request_id, Queued(position, stage.value))
-        except OSError:
+        reply = Queued(position, stage.value)
+        if on_failure is None:
+            try:
+                requests.notify(request_id, reply)
+            except OSError:
+                failures += 1
+            continue
+
+        boundary = stop_report_publication.FailureBoundary()
+        with boundary:
+            requests.notify(request_id, reply)
+        if boundary.error_type is not None:
             failures += 1
+            on_failure(boundary.error_type)
     return failures
