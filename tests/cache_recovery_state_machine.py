@@ -3,18 +3,9 @@
 :class:`RecoveryMachine` drives the real
 :class:`~buildlimits.cache_recovery.CacheRecovery` over the scripted cache
 from :mod:`cache_recovery_machines` and the model from
-:mod:`cache_recovery_model`. It lives beside its test rather than inside it for
-the same reason the machine under test lives in its own module: the search
-carries the contract, the ledger and the recorded refusals, and a reader
-following one of those should not have to read past the other two.
-
-The machine also records the *events* each rule produced, which is what makes a
-passing search evidence about the contract rather than about an empty prefix of
-it. A search whose rules never open a transaction, never stop the cache and
-never restart it would satisfy every guard in the contract vacuously: each
-guard is a property of an action, and an action never taken has no property.
-:class:`~cache_recovery_events.Events` is the ledger those counts land in; the
-test module asserts they are non-zero across the generated run.
+:mod:`cache_recovery_model`. The test module checks the event counts in
+:class:`~cache_recovery_events.Events` across the generated run. A guard
+that never saw its action would otherwise pass vacuously.
 """
 
 import typing as typ
@@ -33,12 +24,7 @@ if typ.TYPE_CHECKING:
 
     from cache_recovery_helpers import CacheState
 
-# How far the hand-driven clock moves per step. It must exceed the longest
-# backoff (``RECOVERY_MAX_RETRY_SECONDS``), or a transaction that faults once
-# would never be due again and the search would stop reaching its guards — the
-# exact vacuity :func:`test_the_search_reaches_every_event_it_judges` guards
-# against. The retry schedule itself is exercised by the scripted tests; here
-# the point is to reach every phase and every refusal, not to time the retries.
+# Ordinary ticks exceed the maximum retry. Interruptions also visit backoff.
 STEP_SECONDS = 200.0
 
 # The roots grace as a literal, so a shorter production deadline is a
@@ -136,9 +122,9 @@ class RecoveryMachine(RuleBasedStateMachine):
         self.roots[0] = self.model.roots
         self.state.active = self.model.active
 
-    def _advance(self) -> None:
-        """Move the clock past any backoff and ask for one due step."""
-        self.clock += STEP_SECONDS
+    def _advance(self, delay: float = STEP_SECONDS) -> None:
+        """Move the clock by the selected delay and poll once."""
+        self.clock += delay
         self.machine.tick(self.clock)
 
     def _serve_the_restart_to_its_ending(self) -> None:
@@ -184,23 +170,30 @@ class RecoveryMachine(RuleBasedStateMachine):
 
     @rule()
     def tick(self) -> None:
-        """Advance the transaction by one due step and check its guards.
+        """Advance past backoff and check the guards at the moment of issue."""
+        self.tick_after(STEP_SECONDS)
 
-        The stop's two preconditions are asserted here rather than as
-        invariants because they are properties of the moment the verb was
-        issued, not of the run afterwards: a group admitted *after* a lawful
-        stop must not retroactively count as having been interrupted. The
-        model is read before the step, which is exactly the snapshot the
-        transaction's own ``_blocked`` guard reads from ``counts``.
-        """
+    def _observe_grace(self, phase: str, delay: float) -> None:
+        """Track uninterrupted evidence independently of the recovery clock."""
+        visible = bool(self.model.roots) and not (
+            self.model.moving or self.model.manager_faulted
+        )
+        retained = phase == "stopping" and self.model.server_drain > 0
+        # A poll during backoff can break a run but cannot start a new one.
+        due = self.machine.describe(self.clock + delay)["retry_in"] == _NO_RETRY
+        self._calm.record_run(
+            is_running=retained and visible and (due or self._calm.since is not None),
+            now=self.clock + delay,
+        )
+
+    def tick_after(self, delay: float) -> None:
+        """Check one poll, including observations between scheduled retries."""
         moved = self.model.moving
         faulted = self.model.manager_faulted
         unproven = self.model.roots != 0
         before = self._moment()
-        is_calm = self._phase() != "idle" and not (moved or faulted)
-        self._calm.record_run(is_running=is_calm, now=self.clock + STEP_SECONDS)
-
-        self._advance()
+        self._observe_grace(before.phase, delay)
+        self._advance(delay)
         self._check_the_ending(before.phase)
         self._note(before)
         # A tick opens a transaction only through the automatic trigger, so an
@@ -223,9 +216,7 @@ class RecoveryMachine(RuleBasedStateMachine):
                     "grace had passed"
                 )
                 self.events.stopped_on_deadline += 1
-        # The scripted manager settles the service on every control call, so
-        # the model takes the cache's running state from the double rather
-        # than assuming the job's effect.
+        # Read the scripted outcome instead of assuming the job succeeded.
         self.model.active = self.state.active
 
     @rule(running=st.integers(min_value=0, max_value=MAX_GROUPS))
@@ -330,12 +321,8 @@ class RecoveryMachine(RuleBasedStateMachine):
     def a_busy_drain_goes_stale(self) -> None:
         """Hold a retained drain under cached work until only its age can act.
 
-        The staleness proof needs one retention unbroken for 300 seconds while
-        the prompt proof is absent, and the other rules reset the drain far
-        more often than two uninterrupted ticks occur. As with
-        :meth:`restart_runs_out`, this rule takes the draw out of the search's
-        hands so the stale opening is reached on purpose. Each tick still goes
-        through :meth:`tick`, so the stop's guards judge every step it takes.
+        Keep the drain for 300 seconds without prompt proof. Other rules
+        usually interrupt it sooner. Each tick still checks the stop guards.
         """
         # Start from the starving reading, then defeat its prompt proof.
         self.starve()
@@ -353,13 +340,24 @@ class RecoveryMachine(RuleBasedStateMachine):
         roots visible across several due stop attempts, a run the search is
         unlikely to draw; each tick still goes through :meth:`tick`.
         """
+        self.hold_hung_root(ticks=8)
+
+    def hold_hung_root(self, *, ticks: int) -> bool:
+        """Poll a stale drain with no moving group.
+
+        Returns
+        -------
+        bool
+            Whether visible-root grace can still be interrupted.
+        """
         self.a_busy_drain_goes_stale()
         self.model.running = 0
         self.model.draining = 0
         self.model.manager_faulted = False
         self._sync()
-        for _ in range(8):
+        for _ in range(ticks):
             self.tick()
+        return self._phase() == "stopping" and self._calm.since is not None
 
     @invariant()
     def no_start_is_queued_behind_a_live_barrier(self) -> None:

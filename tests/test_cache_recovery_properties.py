@@ -26,12 +26,14 @@ Two are invariants over the run, checked after every rule:
   due — so the operator's answer does not depend on when it happens to be
   asked.
 
-Two are properties of the moment a verb is issued or an ending observed, which
+Other checks are properties of the moment a verb is issued or an ending observed, which
 is why they are asserted as each step is served rather than as invariants: a
 group admitted after a lawful stop must not retroactively count as
 interrupted, and the phase a transaction reports after it ends must be read
 while the ending is the one under observation.
 
+- automatic stops with visible roots require uninterrupted grace on the
+  current drain, including observations during retry backoff;
 - no stop is issued while a compiler group is moving, which is the guard that
   stops admission being able to interrupt a compile;
 - no stop is issued while the manager transport is faulted, which is the guard
@@ -52,20 +54,83 @@ The search itself lives in :mod:`cache_recovery_state_machine`, and the event
 ledger it fills in :mod:`cache_recovery_events`.
 """
 
+import dataclasses as dc
 import tempfile
-import typing as typ
 from pathlib import Path
 
 import pytest
+from cache_recovery_events import Events
 from cache_recovery_helpers import CacheState
 from cache_recovery_state_machine import RecoveryMachine
 from hypothesis import settings
-from hypothesis.stateful import run_state_machine_as_test
+from hypothesis import strategies as st
+from hypothesis.stateful import precondition, rule, run_state_machine_as_test
 
 from buildlimits.recovery_guidance import GUIDANCE
 
-if typ.TYPE_CHECKING:
-    from cache_recovery_events import Events
+
+@dc.dataclass(slots=True)
+class SearchEvents(Events):
+    """Count actual refused retirements and polls inside retry backoff."""
+
+    retirement_failed: int = 0
+    backoff_interrupted: int = 0
+
+
+class InterruptedRecovery(RecoveryMachine):
+    """Generate interruptions once a visible drain has earned some grace."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        """Keep all events in the ledger collected by the search."""
+        super().__init__(tmp_path)
+        self.search_events = SearchEvents()
+        self.events = self.search_events
+
+    @precondition(lambda self: self._phase() == "idle")
+    @rule(
+        lapse=st.sampled_from((
+            "token",
+            "refused",
+            "unknown",
+            "zero",
+            "moving",
+            "manager",
+        )),
+        offset=st.integers(1, 29),
+        retry=st.integers(121, 599),
+    )
+    def interrupt_grace(self, lapse: str, offset: int, retry: int) -> None:
+        """Break a visible run during backoff or at a refused retirement."""
+        if not self.hold_hung_root(ticks=3):
+            return
+
+        self.model.server_drain = int(lapse not in {"token", "refused"})
+        self.model.roots = {"unknown": None, "zero": 0}.get(lapse, 2)
+        self.model.running = int(lapse == "moving")
+        self.model.manager_faulted = lapse == "manager"
+        self._sync()
+        starts = self.events.started
+        if lapse == "refused":
+            self.state.refuse = "start"
+            self.tick_after(120 + offset)
+            self.search_events.retirement_failed += int(self.events.started > starts)
+            self.state.refuse = None
+        else:
+            self.tick_after(offset)
+            remaining = self.machine.describe(self.clock)["retry_in"]
+            self.search_events.backoff_interrupted += int(remaining != _NO_RETRY)
+
+        self.model.server_drain = 1
+        self.model.roots = 2
+        self.model.manager_faulted = False
+        self.group_moves(0)
+        self.tick_after(retry)
+        for _ in range(3):
+            self.tick()
+
+
+_NO_RETRY = pytest.approx(0.0)
+
 
 # Every control event the contract quantifies over. The guards are properties
 # of an action, so a search that never performs one would satisfy them all
@@ -74,7 +139,13 @@ if typ.TYPE_CHECKING:
 # proof of it. Each is asserted non-zero below against the ledger the run
 # filled. It is a tuple rather than a set so the failure message names the
 # missing events in the order the contract introduces them.
-EVENTS = ("opened", "stopped", "started", "opened_stale", "stopped_on_deadline")
+EVENTS = (
+    "opened",
+    "stopped",
+    "started",
+    "opened_stale",
+    "stopped_on_deadline",
+)
 
 
 # Two hundred examples of sixty steps each write the recovery barrier file at
@@ -100,7 +171,7 @@ def test_the_recovery_safety_contract_holds_for_any_interleaving(
     cheaper search asserting reachability would establish it about a different
     run, which is exactly the claim that was missing.
     """
-    seen: list[Events] = []
+    seen: list[SearchEvents] = []
     run_state_machine_as_test(
         lambda: _recording_machine(tmp_path, seen),
         settings=settings(max_examples=200, stateful_step_count=60, deadline=None),
@@ -108,19 +179,21 @@ def test_the_recovery_safety_contract_holds_for_any_interleaving(
 
     assert seen, "the search ran at least one example to read a ledger from"
     totals = {event: sum(getattr(ledger, event) for ledger in seen) for event in EVENTS}
+    totals["retirement_failed"] = sum(row.retirement_failed for row in seen)
+    totals["backoff_interrupted"] = sum(row.backoff_interrupted for row in seen)
     assert all(count > 0 for count in totals.values()), (
         f"the search never reached every event the guards judge: {totals}"
     )
 
 
-def _recording_machine(tmp_path: Path, seen: list[Events]) -> RecoveryMachine:
+def _recording_machine(tmp_path: Path, seen: list[SearchEvents]) -> RecoveryMachine:
     """Build one example's machine and keep the ledger it fills.
 
     Parameters
     ----------
     tmp_path : Path
         The directory this example's transaction runs in.
-    seen : list[Events]
+    seen : list[SearchEvents]
         The ledgers already collected; this example's is appended to it.
 
     Returns
@@ -129,8 +202,8 @@ def _recording_machine(tmp_path: Path, seen: list[Events]) -> RecoveryMachine:
         The machine the search drives, whose ``events`` the caller reads once
         the example has run.
     """
-    machine = RecoveryMachine(Path(tempfile.mkdtemp(dir=tmp_path)))
-    seen.append(machine.events)
+    machine = InterruptedRecovery(Path(tempfile.mkdtemp(dir=tmp_path)))
+    seen.append(machine.search_events)
     return machine
 
 
@@ -183,10 +256,9 @@ def test_the_invariants_name_the_guards_they_protect() -> None:
 #
 #   * deleting the grace test from ``roots_verdict`` (so visible roots hold an
 #     automatic stop for ever) leaves ``stopped_on_deadline`` at zero, which the
-#     non-vacuity assertion rejects. A grace shortened to 400 seconds is *not*
-#     rejected here, because the model's calm clock starts a tick earlier than
-#     the production one and the 200-second step is coarse; the scripted
-#     boundary tests in :mod:`test_recovery_roots_deadline` pin the value.
+#     non-vacuity assertion rejects. The model now starts the clock
+#     at the first eligible stop attempt. The scripted boundary tests in
+#     :mod:`test_recovery_roots_deadline` pin the exact expiry.
 #
 # One mutation that the search does *not* reject is worth naming, because the
 # reason is a property of the design rather than a gap: deleting the manager

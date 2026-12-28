@@ -1,8 +1,8 @@
 """Recover shared admission when detached cache work retains its tokens.
 
-When attribution cannot return a token, recovery blocks new cache users,
-retries the stop, and requires stopped-and-empty proof before accounting.
-The visible-root deadline authorizes only the stop.
+Attribution returns tokens when detached work ends. For retained tokens,
+recovery blocks new cache users and retries the stop. Visible-root grace
+permits only a stop. Accounting still requires stopped-and-empty proof.
 """
 
 import contextlib

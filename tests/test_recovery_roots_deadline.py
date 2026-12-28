@@ -13,6 +13,7 @@ constant is a disagreement rather than a tidy update.
 import typing as typ
 
 import pytest
+from cache_recovery_harness import hold_drained_group
 from cache_recovery_machines import scripted_machine, tick_phase
 from cache_recovery_scenarios import busy_supervisor, retained_counts
 
@@ -352,3 +353,35 @@ def test_a_single_observation_breaks_grace_during_backoff(
     assert not cache.cache.verbs, "the fresh grace starts on the retry at 540"
     cache.machine.tick(first + 1140)
     assert cache.cache.verbs == ["stop"], "a fresh uninterrupted grace expires"
+
+
+def test_supervisor_waits_for_replacement_after_refused_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused restart cannot carry the first drain's grace to its successor."""
+    with busy_supervisor(tmp_path, monkeypatch) as harness:
+        groups = harness.supervisor.admission.groups
+        harness.tick()
+        harness.advance(STALE_SECONDS)
+        harness.tick()
+        del groups["g2"]
+        for _ in range(2):
+            harness.advance(1.0)
+            harness.tick()
+        assert harness.described()["phase"] == "stopping", "the barrier is written"
+
+        del groups["g1"]
+        harness.cache.refuse = "start"
+        harness.advance(400.0)
+        harness.tick()
+        assert "start" in harness.cache.verbs, "retirement requested a restart"
+        assert harness.described()["phase"] == "stopping", "the restart was refused"
+
+        harness.cache.refuse = None
+        hold_drained_group(harness.supervisor, "replacement")
+        harness.advance(GRACE_SECONDS - 400.0)
+        harness.tick()
+        assert "stop" not in harness.cache.verbs, "the old deadline has lapsed"
+        harness.advance(GRACE_SECONDS)
+        harness.tick()
+        assert harness.cache.verbs.count("stop") == 1, "the new deadline fires"
