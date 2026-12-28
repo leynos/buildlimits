@@ -18,10 +18,11 @@ from buildlimits import (
     group_recovery,
     launch,
     supervisor_placement,
+    supervisor_wiring,
 )
-from buildlimits.admission import Group
+from buildlimits.admission import Admission, Effect, Group, GroupState
 from buildlimits.config import SupervisorConfig
-from buildlimits.effects import Exit, Launch
+from buildlimits.effects import Exit, Launch, ReturnToken, Terminate
 from buildlimits.group_control import PlacementInputs, Population
 from buildlimits.groups import Groups
 from buildlimits.utc_text import utc_now
@@ -29,7 +30,7 @@ from buildlimits.utc_text import utc_now
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits import groups, pending_request, protocol
+    from buildlimits import pending_request, protocol
     from buildlimits import supervisor as runtime
     from buildlimits.groups import Running
     from buildlimits.oom_rank import OomRanker
@@ -110,7 +111,7 @@ class Control:
         assert self.placed.group_id == group_id, "probe the admitted scope only"
         return self.observation
 
-    def advance(self, draining: cabc.Set[str]) -> list[str]:
+    def advance(self, draining: cabc.Container[str]) -> list[str]:
         """Escalate and probe the fake receipt using production drain policy."""
         assert isinstance(self.placed, Receipt), "drain requires a placed group"
         return group_drain.advance(self, [self.placed], draining, self.now)
@@ -121,63 +122,104 @@ class Control:
         self.removed.append(group_id)
 
 
+class Lifecycle:
+    """Admission and ports for a scripted lifecycle without a supervisor."""
+
+    def __init__(self, control: Control) -> None:
+        """Keep only admission, requests and effects needed by one launch."""
+        self.control = control
+        self.admission = Admission()
+        self.pending = {1: crate_pending(1)}
+        self.returned: list[bytes] = []
+        self.endings: list[object] = []
+
+    def apply(self, effects: list[Effect]) -> None:
+        """Serve token and termination effects without an event loop."""
+        for effect in effects:
+            match effect:
+                case ReturnToken(token=token):
+                    self.returned.append(token)
+                case Terminate(group_id=group_id):
+                    self.control.terminate(group_id)
+
+    def launch_failed(self, group_id: str) -> None:
+        """Return ownership using admission's production transition."""
+        self.apply(self.admission.launch_failed(group_id))
+
+    def notify(self, request_id: int, reply: protocol.Admitted) -> None:
+        """Observe the reply without transport or selector resources."""
+        self.control.order.append("notify")
+
+    def empty(self) -> None:
+        """Bind the same explicit drain ports that composition supplies."""
+        ports = group_recovery.EmptyPorts(
+            self.admission.groups.__getitem__,
+            self.admission.group_emptied,
+            self.apply,
+            self.endings.append,
+            lambda *_: None,
+        )
+        draining = {
+            key
+            for key, group in self.admission.groups.items()
+            if group.state is GroupState.DRAINING
+        }
+        group_recovery.empty_groups(draining, self.control, ports)
+
+
 @contextlib.contextmanager
 def _launched(
-    supervisor: runtime.Supervisor,
+    lifecycle: Lifecycle,
     control: Control,
     *,
     cached: bool,
     connected: bool = True,
-) -> cabc.Generator[pool_helpers.FakePool]:
-    """Keep the request connection alive while the caller drives the lifecycle."""
-    supervisor.groups = typ.cast("groups.Groups", control)
-    pool = pool_helpers.attach_pool(supervisor)
-    entry = crate_pending(1)
-    supervisor.requests.pending[1] = entry
-    supervisor.admission.groups["g1"] = Group("g1", 1, b"a", cached=cached)
+) -> cabc.Generator[Lifecycle]:
+    """Keep the request connection alive while the caller drives its ports."""
+    entry = lifecycle.pending[1]
+    lifecycle.admission.groups["g1"] = Group("g1", 1, b"a", cached=cached)
     client, connection = socket.socketpair()
     with client, connection:
         entry.conn = connection if connected else None
-        inputs = PlacementInputs(utc_now, lambda: None, control.cache_notice)
-        supervisor_placement.launch(
-            supervisor, Launch(1, "g1", cached), control, inputs
+        ports = supervisor_placement.LaunchPorts(
+            lifecycle.pending.__getitem__,
+            lifecycle.notify,
+            lambda: 0.0,
+            lambda: "none",
+            lambda _entry, gid: lifecycle.launch_failed(gid),
+            lifecycle.launch_failed,
+            lambda _entry, **_kw: None,
+            lambda *_, **_kw: None,
         )
-        yield pool
+        inputs = PlacementInputs(utc_now, lambda: None, control.cache_notice)
+        supervisor_placement.launch(ports, Launch(1, "g1", cached), control, inputs)
+        yield lifecycle
 
 
 @pytest.mark.parametrize("cached", [False, True], ids=["direct", "detached-cache"])
-def test_placement_reply_release_exit_and_verified_empty(
-    supervisor: runtime.Supervisor, monkeypatch: pytest.MonkeyPatch, cached: bool
-) -> None:
+def test_placement_reply_release_exit_and_verified_empty(cached: bool) -> None:
     """A leader exit and unknown probes retain ownership through final cleanup."""
     control = Control()
-    notify = supervisor.requests.notify
-
-    def record_reply(request_id: int, reply: protocol.Reply) -> None:
-        """Record the reply before invoking its production transport."""
-        control.order.append("notify")
-        notify(request_id, reply)
-
-    monkeypatch.setattr(supervisor.requests, "notify", record_reply)
-    with _launched(supervisor, control, cached=cached) as pool:
+    lifecycle = Lifecycle(control)
+    with _launched(lifecycle, control, cached=cached) as pool:
         assert control.order == ["cache_notice", "notify", "release"], (
             "notify the requester before release"
         )
         assert not pool.returned, "the running group still owns its token"
         assert isinstance(control.placed, Receipt), "placement returned a held receipt"
         if cached:
-            supervisor._apply(supervisor.admission.cancel(1))
+            lifecycle.apply(lifecycle.admission.cancel(1))
             deadline = control.placed.kill_at
-            supervisor._apply(supervisor.admission.cancel(1))
+            lifecycle.apply(lifecycle.admission.cancel(1))
             assert control.placed.kill_at == deadline, (
                 "repeat cancellation retains deadline"
             )
         control.exits.append((control.placed, Exit(code=0)))
         group_recovery.reap_leaders(
-            control, supervisor.admission, lambda _: None, supervisor._apply
+            control, lifecycle.admission, lambda _: None, lifecycle.apply
         )
         group_recovery.reap_leaders(
-            control, supervisor.admission, lambda _: None, supervisor._apply
+            control, lifecycle.admission, lambda _: None, lifecycle.apply
         )
         assert control.order.count("terminate") == (2 if cached else 1), (
             "leader exit is consumed once after any repeated cancellation"
@@ -185,28 +227,27 @@ def test_placement_reply_release_exit_and_verified_empty(
         control.now = 1.0
         for observation in (Population.UNKNOWN, Population.POPULATED):
             control.observation = observation
-            group_recovery.empty_groups(supervisor, lambda *_: None)
+            lifecycle.empty()
             assert not pool.returned, "no proof of emptiness yet"
         control.observation = Population.EMPTY
-        group_recovery.empty_groups(supervisor, lambda *_: None)
-        group_recovery.empty_groups(supervisor, lambda *_: None)
+        lifecycle.empty()
+        lifecycle.empty()
         assert control.removed == ["g1"], "scope resources close once"
         assert control.order.count("kill") == 1, "escalation is armed once"
         assert pool.returned == ([] if cached else [b"a"]), (
             "only direct work returns its token after scope drain"
         )
         if cached:
-            assert "g1" in supervisor.admission.groups, (
-                "detached work retains its token"
-            )
+            assert "g1" in lifecycle.admission.groups, "detached work retains its token"
 
 
 @pytest.mark.parametrize("failure", ["place", "reply", "release"])
 def test_failed_held_lifecycle_returns_ownership_once(
-    supervisor: runtime.Supervisor, monkeypatch: pytest.MonkeyPatch, failure: str
+    monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     """No compiler is released after placement, reply or release failure."""
     control = Control()
+    lifecycle = Lifecycle(control)
     if failure == "place":
         control.placed = None
 
@@ -219,13 +260,13 @@ def test_failed_held_lifecycle_returns_ownership_once(
     if failure == "release":
         monkeypatch.setattr(control, "release", fail_release)
     with _launched(
-        supervisor, control, cached=False, connected=failure != "reply"
+        lifecycle, control, cached=False, connected=failure != "reply"
     ) as pool:
         assert "release" not in control.order, (
             "a failed launch cannot release the child"
         )
         assert pool.returned == [b"a"], "failed held launch returns exactly one token"
-        assert "g1" not in supervisor.admission.groups, (
+        assert "g1" not in lifecycle.admission.groups, (
             "failed launch clears the admission record"
         )
         assert control.abandoned == ([] if failure == "place" else ["g1"]), (
@@ -337,12 +378,7 @@ def test_real_groups_keep_placement_and_abandonment_order(
     client, connection = socket.socketpair()
     with client, connection:
         entry.conn = connection if scenario.connected else None
-        supervisor_placement.launch(
-            supervisor,
-            Launch(1, "g1", False),
-            groups,
-            PlacementInputs(utc_now, lambda: None, groups.cache_notice),
-        )
+        supervisor_wiring.launch_group(supervisor, 1, "g1", cached=False)
 
     assert order == list(scenario.expected), (
         "the held child follows the selected lifecycle"

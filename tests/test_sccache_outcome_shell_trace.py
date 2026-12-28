@@ -102,9 +102,7 @@ def _compile_invocation(
     shell = world.shell
     entry = cached_entry()
     launch = admitted_launch(world.admission, request_id)
-    mark_admission(
-        typ.cast("typ.Any", world.supervisor), entry, world.supervisor.groups.wall_clock
-    )
+    mark_admission(world.supervisor.clock, entry, world.supervisor.groups.wall_clock)
     shell.launched(entry, launch.group_id)
     result = _run_compile(
         _compile_command(tools.executable, tools.source, tools.output, metadata),

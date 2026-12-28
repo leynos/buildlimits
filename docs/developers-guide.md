@@ -406,6 +406,7 @@ Each module owns one decision. This table is the single module inventory.
 | `request_collector`                                                                                                                                                           | Allocates, reads once and removes each labelled group's marker; owns `scope_unit`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `request_fallbacks`                                                                                                                                                           | The shared tally of requests left to the counter window, by closed reason                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `supervisor_placement`                                                                                                                                                        | Admitted compiler placement, terminal scope outcome and stop-mode classification                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `supervisor_placement`, `placement_observation`                                                                                                                               | Explicit placement workflow and its separate tracing wrapper                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `launch`, `launch_setup`                                                                                                                                                      | Held launch child and bounded setup diagnostics                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `oom_rank`                                                                                                                                                                    | `raise_score` and `OomRanker`: raise a held launch child's `oom_score_adj` before release, never lowering it and journalling a failure once; ADR 016                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `relocation`, `descriptors`                                                                                                                                                   | Pure descriptor placement planner; inherited-descriptor cleanup and plan execution                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -644,6 +645,12 @@ selector. Use the small protocols in `group_control` only for compiler groups.
 Placement returns an opaque held receipt. Composition also binds
 `PlacementInputs`, whose callbacks supply the guard observation, UTC sample and
 cache notice without exposing the group registry to the placement workflow.
+`supervisor_placement.LaunchPorts` supplies request lookup, notification,
+decision clocks, stop-mode observation and admission failure callbacks.
+Admission and release observations have separate callbacks.
+`placement_observation.observe` surrounds the workflow with tracing, including
+exceptional exits and the strongest stop mode observed during placement. The
+composition edge `supervisor_wiring.launch_group` binds those dependencies.
 Notify the requester before release. A failed reply abandons the child, while
 failed release performs its own cleanup. The adapter owns descriptors, scope
 membership verification, compiler ranking, labels and shutdown cleanup
@@ -657,12 +664,17 @@ Linux probes propagate read errors to the existing retry loop. Neither an
 unknown observation nor successful signalling establishes emptiness.
 
 The lifecycle port reports leader exits separately from empty draining scopes.
-Evidence collection is supplied separately to the recovery workflow, so it does
-not reach through the resource owner into its label collector. Only after a
-verified empty observation does the supervisor remove the group and report it
-to admission. Admission alone decides whether to return the token or retain it
-for detached work. Shutdown closes remaining child handles without making an
-empty observation.
+`group_recovery.empty_groups` accepts the draining identifiers and a
+`DrainControl`. Its `EmptyPorts` contains admission lookup, empty-transition
+and effect callbacks, outcome recording and evidence collection. The
+composition root supplies these collaborators. Tests can therefore drive the
+lifecycle with admission and deterministic fakes, without a supervisor or
+selector. Evidence collection is supplied separately to the recovery workflow,
+so it does not reach through the resource owner into its label collector. Only
+after a verified empty observation does the supervisor remove the group and
+report it to admission. Admission alone decides whether to return the token or
+retain it for detached work. Shutdown closes remaining child handles without
+making an empty observation.
 
 ## 5. Admission core
 
