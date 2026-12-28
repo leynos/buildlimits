@@ -1,4 +1,12 @@
-"""Observe fixed drain operations without deciding when work is safe to release."""
+"""Emit drain and settlement metrics and journal records.
+
+When :mod:`buildlimits.server_drain` applies a decision, :func:`record_load_state`
+tracks whether cache load is known and :func:`record_settlement` reports
+changes to the waiting groups. :mod:`buildlimits.server_release` defines
+``SettleStarts`` and decides when a surplus has settled. This module makes no
+release decisions. It suppresses sink failures so that a broken journal or
+metrics sink cannot prevent a token return.
+"""
 
 import contextlib
 import typing as typ

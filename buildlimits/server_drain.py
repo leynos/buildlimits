@@ -5,7 +5,9 @@ cache and the admission ledger and returns what should happen without writing
 anything; :func:`release_drained_tokens` applies that decision, including the
 admission release, metrics, journal and retry state. :class:`DrainState` holds
 the probe's mutable bookkeeping, so the command mutates an explicit object
-rather than private fields of the watch.
+rather than private fields of the watch. Its ``settling_since`` mapping tracks
+the start of each uninterrupted live surplus across readings. Only a verified
+stopped-and-empty cache can bypass the five-second settle period.
 
 The command acts only through
 :class:`buildlimits.drain_ports.DrainCommandPorts`: the cache probe, the
