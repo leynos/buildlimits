@@ -1,6 +1,6 @@
 """Run bounded release clients through the command allowlist.
 
-`run_command` and `require_success` provide the subprocess boundary used by
+`run_command` and `require_success` provide the gh and curl boundary used by
 `release_assets_cli` and `release_recovery`. `download_pypi_file` uses the
 fixed HTTPS arguments from `release_curl`, then checks bytes with
 `release_assets.sha256_file`. Client execution and downloads are effects;
@@ -31,7 +31,7 @@ _CATALOGUE = ProgramCatalogue(
 
 
 class Result(typ.NamedTuple):
-    """Captured process output, normalized for Falcon's release driver."""
+    """Captured process output, normalized for the Buildlimits release driver."""
 
     returncode: int
     stdout: str

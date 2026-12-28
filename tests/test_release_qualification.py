@@ -1,4 +1,9 @@
-"""Check the evidence required before files may enter the trusted publisher."""
+"""Check the evidence required before files may enter the trusted publisher.
+
+These tests supply local archives to release_inventory and invalid index
+entries to release_assets. They enforce the build and staging checks in
+release.yml without uploading distributions.
+"""
 
 import base64
 import hashlib
