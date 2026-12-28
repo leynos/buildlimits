@@ -75,7 +75,13 @@ def is_toolchain_query(
 
     driver = workspace_driver(normalized)
     identity = _observe_identity(driver, env, cwd)
-    return is_normalized_query(normalized, env, identity)
+    flags = env.get("DYLINT_RUSTFLAGS", "")
+    return is_normalized_query(
+        normalized,
+        identity,
+        wrapper_configured="RUSTC_WORKSPACE_WRAPPER" in env,
+        dylint_flags_present=not isinstance(flags, str) or bool(flags.strip()),
+    )
 
 
 def _observe_identity(

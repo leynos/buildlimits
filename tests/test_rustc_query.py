@@ -308,27 +308,41 @@ def test_configured_query_policy(
     argv: tuple[str, ...], identity: WrapperIdentity, expected: bool
 ) -> None:
     """Only supported wrapper shapes can use evidence from a configured path."""
-    env = {"RUSTC_WORKSPACE_WRAPPER": "/synthetic/driver"}
-    assert is_normalized_query(argv, env, identity) is expected, (
-        "the verdict depends only on the supplied arguments and evidence"
-    )
+    assert (
+        is_normalized_query(
+            argv, identity, wrapper_configured=True, dylint_flags_present=False
+        )
+        is expected
+    ), "the verdict depends only on the supplied arguments and evidence"
 
 
 def test_unconfigured_driver_needs_no_path_evidence() -> None:
     """Without a configured wrapper, the recognized driver grammar suffices."""
     argv = ("clippy-driver", "rustc", "-vV")
-    assert is_normalized_query(argv, {}, WrapperIdentity.NOT_CONFIGURED), (
-        "an unconfigured driver has no configured path to verify"
-    )
+    assert is_normalized_query(
+        argv,
+        WrapperIdentity.NOT_CONFIGURED,
+        wrapper_configured=False,
+        dylint_flags_present=False,
+    ), "an unconfigured driver has no configured path to verify"
 
 
 def test_verified_dylint_driver_cannot_bypass_injected_flags() -> None:
     """Path identity cannot account for extra compiler arguments."""
     argv = ("dylint-driver", "rustc", "-vV")
-    env = {
-        "RUSTC_WORKSPACE_WRAPPER": "/synthetic/dylint-driver",
-        "DYLINT_RUSTFLAGS": "-Ctarget-cpu=native",
-    }
-    assert not is_normalized_query(argv, env, WrapperIdentity.VERIFIED), (
-        "the injected arguments still require admission"
+    assert not is_normalized_query(
+        argv,
+        WrapperIdentity.VERIFIED,
+        wrapper_configured=True,
+        dylint_flags_present=True,
+    ), "the injected arguments still require admission"
+
+
+@pytest.mark.parametrize("driver", ["clippy-driver", "dylint-driver"])
+@pytest.mark.parametrize("setting", ["", "   "])
+def test_empty_wrapper_setting_keeps_admission(driver: str, setting: str) -> None:
+    """An explicitly empty wrapper is configured but cannot be verified."""
+    env = {"RUSTC_WORKSPACE_WRAPPER": setting, "PATH": ""}
+    assert not is_toolchain_query((driver, "rustc", "-vV"), env, "/"), (
+        "a present but unresolved setting cannot authorize a bypass"
     )

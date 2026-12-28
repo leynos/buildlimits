@@ -127,6 +127,45 @@ def cargo_probe(target: str | None = None) -> list[str]:
     return arguments
 
 
+QUERY_RESTS = [
+    "-V",
+    "--version",
+    "-vV",
+    "--verbose",
+    "--print=cfg",
+    "--print=sysroot",
+    "--print=file-names",
+    "--print=crate-root-lint-levels",
+    "-",
+    "--crate-name",
+    "___",
+    "--crate-type",
+    "bin",
+    "--print=split-debuginfo",
+    "--target",
+    "x86_64-unknown-linux-gnu",
+    "lib.rs",
+    "--emit=link",
+    "-o",
+    "@args",
+    "-Ctarget-cpu=native",
+    "native-static-libs",
+    "unknown-token",
+]
+_SAFE_QUERY_ARGS = [
+    ["-V"],
+    ["--version", "--verbose"],
+    ["-vV"],
+    ["--print=cfg"],
+    ["--print=target-features"],
+    ["--print=cfg", "--print=sysroot"],
+    cargo_probe("x86_64-unknown-linux-gnu"),
+]
+SAFE_QUERY_STRATEGY = st.one_of(
+    _safe_query_arguments(), st.sampled_from(_SAFE_QUERY_ARGS)
+)
+
+
 def temporary_executable(path: Path, source: str = "#!/bin/sh\nexit 0\n") -> Path:
     """Create a hermetic executable path for wrapper identity tests.
 

@@ -2150,13 +2150,18 @@ same review. Never strip a flag, and never turn the grammar into a deny-list.
 
 The module boundaries follow those grammars: `rustc_query.py` exports
 `is_toolchain_query` and normalizes compiler argv. This adapter acquires one
-`WrapperIdentity` observation per invocation. The pure
-`rustc_query_workspace.py` policy combines that evidence with the normalized
-arguments and environment facts. `rustc_query_grammar.py` recognizes direct
-rustc version and print forms; `rustc_cargo_probe.py` owns Cargo's stdin probe
-grammar; and `rustc_probe_flags.py` owns the flags that grammar tolerates.
-These parsers remain private to adapter admission. They are not general
-validation helpers for compile commands.
+`WrapperIdentity` observation per invocation. It passes the normalized
+arguments, identity and two booleans to `is_normalized_query` in
+`rustc_query_workspace.py`. The adapter sets `wrapper_configured` when the
+wrapper key is present, even when empty. It sets `dylint_flags_present` for
+non-blank or malformed flag values. The policy receives no environment mapping
+and performs no filesystem lookups.
+
+`rustc_query_grammar.py` recognizes direct rustc version and print forms;
+`rustc_cargo_probe.py` owns Cargo's stdin probe grammar; and
+`rustc_probe_flags.py` owns the flags that grammar tolerates. These parsers
+remain private to adapter admission. They are not general validation helpers
+for compile commands.
 
 The compiler identity is either a basename of `rustc`, or exactly one
 `clippy-driver` or `dylint-driver` followed by an inner executable whose
@@ -2255,7 +2260,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `rustc_query_host_observations.py`        | Compact host acceptance evidence and package-cache lock-wait observations                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `rustc_query_host_support.py`             | Private Cargo fixtures, held-token barriers and captured command output                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `rustc_query_probe_records.py`            | `ProbeRecord` and JSON-line parsing for completed timing-shim observations                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `rustc_query_support.py`                  | `cargo_probe` and `temporary_executable` for rustc query and property tests                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `rustc_query_support.py`                  | Shared query argument strategies, `cargo_probe` and `temporary_executable` for adapter and policy tests                                                                                                                                                                                                                                                                                                                                                                                                |
 | `rustc_query_timing_shim.py`              | Sibling-adapter timing shim with JSON-line probe records                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `package_cache_registry.py`               | `LoopbackRegistry` and `registry_project`: a one-crate sparse registry on loopback for package-cache scenarios                                                                                                                                                                                                                                                                                                                                                                                         |
 | `package_cache_probe_gate.py`             | `ProbeGate`, whose `install` writes a `RUSTC_WRAPPER` that parks each Cargo probe, and `sample_locks`, which briefly takes each free package-cache lock to see which are held                                                                                                                                                                                                                                                                                                                          |

@@ -1,13 +1,16 @@
-"""Decide toolchain-query eligibility from normalized argv and observed identity."""
+"""Decide toolchain-query eligibility from normalized argv and observed identity.
+
+Apply the pure admission policy for Clippy and Dylint workspace drivers.
+Classify normalized arguments and typed facts without filesystem access.
+Use the WrapperIdentity observed by buildlimits.rustc_query, which calls
+is_normalized_query. Delegate argument parsing to is_query from
+buildlimits.rustc_query_grammar.
+"""
 
 import enum
-import typing as typ
 from pathlib import PurePath
 
 from buildlimits.rustc_query_grammar import is_query
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
 
 WORKSPACE_DRIVERS = frozenset({"clippy-driver", "dylint-driver"})
 WORKSPACE_ARGV_MINIMUM = 3
@@ -46,9 +49,17 @@ def workspace_driver(argv: tuple[str, ...]) -> str | None:
 
 
 def is_normalized_query(
-    argv: tuple[str, ...], env: cabc.Mapping[str, str], identity: WrapperIdentity
+    argv: tuple[str, ...],
+    identity: WrapperIdentity,
+    *,
+    wrapper_configured: bool,
+    dylint_flags_present: bool,
 ) -> bool:
-    """Classify normalized arguments without probing the execution environment.
+    """Classify normalized arguments using the adapter's observations.
+
+    Require verified identity for a configured wrapper and no configuration
+    otherwise. Reject Dylint queries with injected flags. Direct rustc queries
+    depend only on the argument grammar.
 
     Returns
     -------
@@ -57,7 +68,10 @@ def is_normalized_query(
 
     Examples
     --------
-    >>> is_normalized_query(("rustc", "-vV"), {}, WrapperIdentity.NOT_CONFIGURED)
+    >>> is_normalized_query(
+    ...     ("rustc", "-vV"), WrapperIdentity.NOT_CONFIGURED,
+    ...     wrapper_configured=False, dylint_flags_present=False,
+    ... )
     True
     """
     if argv and PurePath(argv[0]).name == "rustc":
@@ -67,23 +81,11 @@ def is_normalized_query(
         return False
     expected = (
         WrapperIdentity.VERIFIED
-        if "RUSTC_WORKSPACE_WRAPPER" in env
+        if wrapper_configured
         else WrapperIdentity.NOT_CONFIGURED
     )
     if identity is not expected:
         return False
-    if PurePath(driver).name == "dylint-driver" and _has_dylint_flags(env):
+    if PurePath(driver).name == "dylint-driver" and dylint_flags_present:
         return False
     return is_query(argv[2:], has_driver=True)
-
-
-def _has_dylint_flags(env: cabc.Mapping[str, str]) -> bool:
-    """Detect Dylint flags that can add unclassified compiler arguments.
-
-    Returns
-    -------
-    bool
-        Whether non-whitespace flags are present.
-    """
-    flags = env.get("DYLINT_RUSTFLAGS", "")
-    return not isinstance(flags, str) or bool(flags.strip())
