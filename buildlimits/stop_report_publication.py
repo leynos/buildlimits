@@ -205,3 +205,12 @@ def priority_for(stage: StopStage) -> Priority:
     if stage is StopStage.DRAINING:
         raise KeyError(stage)
     return metric_priority("stop_progress", {"stop_stage": stage.value})
+
+
+def announce(sinks: ReportSinks, message: str) -> None:
+    """Publish the initial stop announcement and contain a failed writer."""
+    boundary = FailureBoundary()
+    with boundary:
+        sinks.journal_writer(message)
+    if boundary.error_type is not None:
+        record_failure(sinks, "publish", boundary.error_type)

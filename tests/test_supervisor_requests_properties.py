@@ -3,7 +3,7 @@
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from buildlimits import supervisor_stop_report
+from buildlimits import supervisor_requests
 from buildlimits.replies import Queued
 from buildlimits.stop_watch import StopStage
 
@@ -27,7 +27,7 @@ def test_notify_waiters_attempts_each_request_and_counts_every_exception(
         if error_type is not None:
             raise error_type("private transport detail")
 
-    error_types = supervisor_stop_report.notify_waiters(
+    error_types = supervisor_requests.notify_waiters(
         notify,
         (request_id for request_id, _error in attempts),
         StopStage.BLOCKED,

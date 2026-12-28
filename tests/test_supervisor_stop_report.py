@@ -8,10 +8,7 @@ from unittest import mock
 import pytest
 from graceful_stop_helpers import RecordingGroups, build_running
 
-from buildlimits import (
-    stop_report_policy,
-    supervisor_polling,
-)
+from buildlimits import stop_report_policy, supervisor_polling
 from buildlimits import supervisor as supervisor_app
 from buildlimits.journal_priority import Priority
 from buildlimits.stop_watch import StopStage
@@ -35,10 +32,10 @@ class World:
     lines: list[tuple[Priority, str]]
     events: list[tuple[str, dict[str, object]]]
 
-    def write_log(
-        self, message: str, *, priority: Priority = Priority.INFO, **_: object
-    ) -> None:
+    def write_log(self, message: str, **fields: object) -> None:
         """Capture one journal line with the priority selected by the caller."""
+        priority = fields.get("priority", Priority.INFO)
+        assert isinstance(priority, Priority), "the journal requires a typed priority"
         self.lines.append((priority, message))
 
     def event_fields(self, name: str) -> list[dict[str, object]]:
@@ -90,7 +87,13 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> cabc.Iterator[Worl
             emit=lambda event, **fields: events.append((event, fields)) or True
         ),
     )
-    monkeypatch.setattr(supervisor_app, "log", result.write_log)
+
+    def journal(message: str, **fields: object) -> None:
+        """Record progress and failure diagnostics, excluding startup notices."""
+        if message.startswith("stop "):
+            result.write_log(message, **fields)
+
+    monkeypatch.setattr(supervisor_app, "log", journal)
     yield result
     supervisor.selector.close()
 
@@ -302,9 +305,9 @@ def test_failed_initial_diagnostic_preserves_ownership(
     """The first graceful-stop line has the same isolation as periodic lines."""
     from unittest import mock
 
-    from buildlimits import supervisor_shutdown
+    from buildlimits import supervisor as supervisor_module
 
-    monkeypatch.setattr(supervisor_shutdown, "log", mock.Mock(side_effect=OSError))
+    monkeypatch.setattr(supervisor_module, "log", mock.Mock(side_effect=OSError))
     _begin_stop(world)
     assert world.groups.terminated == [], "a broken initial diagnostic cancels no group"
     assert world.supervisor.admission.closing, "the graceful stop still begins"

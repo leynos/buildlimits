@@ -31,9 +31,8 @@ def test_ordinary_waiter_failures_are_recorded_and_later_waiters_are_attempted(
         received.append(request_id)
 
     monkeypatch.setattr(world.supervisor.requests, "notify", notify)
-    monkeypatch.setattr(supervisor_shutdown, "log", world.write_log)
 
-    supervisor_shutdown.graceful_stop(world.supervisor)
+    supervisor_shutdown.graceful_stop(world.supervisor, world.write_log)
 
     assert received == survivors, "later waiters are still notified in queue order"
     assert world.supervisor.admission.closing, "the graceful stop still begins"
@@ -72,9 +71,7 @@ def test_keyerror_in_graceful_announcement_preserves_group_ownership(
             raise KeyError("private journal detail")
         lines.append((priority, message))
 
-    monkeypatch.setattr(supervisor_shutdown, "log", write_log)
-
-    supervisor_shutdown.graceful_stop(world.supervisor)
+    supervisor_shutdown.graceful_stop(world.supervisor, write_log)
 
     assert world.supervisor.admission.closing, "the graceful stop still begins"
     assert not world.groups.terminated, "announcement failure kills no group"

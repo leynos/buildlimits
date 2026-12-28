@@ -18,18 +18,16 @@ from buildlimits.effects import (
     Shutdown,
     Terminate,
 )
-from buildlimits.protocol import Queued
+from buildlimits.replies import queued_reply
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.request_state import Pending
-    from buildlimits.stop_watch import StopStage
-    from buildlimits.supervisor import Supervisor
+    from buildlimits import protocol, request_state, stop_watch, supervisor
 
 
 def effect_handlers(
-    supervisor: Supervisor,
+    supervisor: supervisor.Supervisor,
 ) -> dict[type, cabc.Callable[[typ.Any], None]]:
     """Map each effect type to the method that carries it out.
 
@@ -66,7 +64,9 @@ def effect_handlers(
     }
 
 
-def record_admitted(supervisor: Supervisor, entry: Pending, *, cached: bool) -> None:
+def record_admitted(
+    supervisor: supervisor.Supervisor, entry: request_state.Pending, *, cached: bool
+) -> None:
     """Observe placement before the admission reply releases the compiler.
 
     Parameters
@@ -98,7 +98,7 @@ def record_admitted(supervisor: Supervisor, entry: Pending, *, cached: bool) -> 
     )
 
 
-def mark_health_cancellations(supervisor: Supervisor) -> None:
+def mark_health_cancellations(supervisor: supervisor.Supervisor) -> None:
     """Preserve first cancellation causes and already ended leader results.
 
     Parameters
@@ -118,8 +118,8 @@ def mark_health_cancellations(supervisor: Supervisor) -> None:
 
 
 def _queue_reply(
-    read_stage: cabc.Callable[[], StopStage | None], position: int
-) -> Queued:
+    read_stage: cabc.Callable[[], stop_watch.StopStage | None], position: int
+) -> protocol.Queued:
     """Attach the current stop stage to a queue-position update.
 
     Returns
@@ -128,4 +128,4 @@ def _queue_reply(
         Position and the stop stage sampled in the same event-loop turn.
     """
     stage = read_stage()
-    return Queued(position, "" if stage is None else stage.value)
+    return queued_reply(position, stage)

@@ -6,7 +6,7 @@ import pytest
 import test_supervisor_stop_report as reports
 from test_supervisor_stop_report import world as world
 
-from buildlimits import supervisor_shutdown
+from buildlimits import supervisor as supervisor_module
 from buildlimits.admission import Admission
 from buildlimits.journal_priority import Priority
 from buildlimits.replies import Queued
@@ -300,7 +300,7 @@ def test_graceful_stop_log_failure_is_reported_without_changing_ownership(
 ) -> None:
     """A failed initial stop line is visible while graceful ownership remains."""
     monkeypatch.setattr(
-        supervisor_shutdown, "log", mock.Mock(side_effect=OSError("private log detail"))
+        supervisor_module, "log", mock.Mock(side_effect=OSError("private log detail"))
     )
     reports._begin_stop(world, is_graceful=True)
 

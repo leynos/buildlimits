@@ -16,6 +16,8 @@ import time
 import typing as typ
 from pathlib import Path
 
+from buildlimits.stop_watch import StopStage
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -146,7 +148,7 @@ class Heartbeat:
         self.ahead = position
         self.waiting_for = (
             f"the supervisor stop ({stage})"
-            if stage in {"draining", "slow", "blocked"}
+            if stage in {stage.value for stage in StopStage}
             else "a compile slot"
         )
 

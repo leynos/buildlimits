@@ -1,7 +1,6 @@
 """Feed OS events to Admission on one selector thread; select a PoolPort."""
 
 import contextlib
-import dataclasses
 import selectors
 import time
 import typing as typ
@@ -35,10 +34,11 @@ from buildlimits.groups import Groups
 from buildlimits.journal import log
 from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
-from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
+from buildlimits.metrics import Metrics, gauge_fields
 from buildlimits.pool import PoolFailure, Token, TokenPool
 from buildlimits.requesters import RequestObservation, Requests, listen
 from buildlimits.service_readiness import notify_ready
+from buildlimits.supervisor_telemetry import SupervisorTelemetry as SupervisorTelemetry
 from buildlimits.systemd import UserManager
 from buildlimits.timing import Clock, as_clock
 
@@ -49,28 +49,7 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.admission import Effect
     from buildlimits.cache_backend import CacheBackend
-    from buildlimits.tracing import JournalTracer
 TICK_SECONDS = 0.1
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class SupervisorTelemetry:
-    """Observation ports shared by one supervisor instance.
-
-    Attributes
-    ----------
-    metrics : MetricsPort | None
-        Event metrics; absent selects the no-op-safe default transport.
-    tracer : JournalTracer | None
-        Operation spans; absent disables tracing for embedded use and tests.
-    routine_lines : RoutineLineWriter | None
-        Journal writer with the stream and setting resolved by the service at
-        start-up; absent writes no line. No lower layer consults the environment.
-    """
-
-    metrics: MetricsPort | None = None
-    tracer: JournalTracer | None = None
-    routine_lines: RoutineLineWriter | None = None
 
 
 class Supervisor:
@@ -242,7 +221,7 @@ class Supervisor:
 
     def _dispatch(self, tag: object) -> None:
         """Route one ready descriptor to its handler."""
-        supervisor_shutdown.honour_stop_request(self)
+        supervisor_shutdown.honour_stop_request(self, log)
         match tag:
             case "listener":
                 self._accept()
@@ -314,7 +293,15 @@ class Supervisor:
 
     request_stop = supervisor_shutdown.request_stop
     request_graceful_stop = supervisor_shutdown.request_graceful_stop
-    stop = supervisor_shutdown.stop
+
+    def stop(self) -> None:
+        """Begin shutdown with the supervisor journal boundary."""
+        supervisor_shutdown.stop(self, log)
+
+    def _honour_stop_request(self) -> None:
+        """Serve signal intent with the supervisor journal boundary."""
+        supervisor_shutdown.honour_stop_request(self, log)
+
     _shutdown = supervisor_shutdown.shutdown
     close = supervisor_shutdown.close
 
@@ -324,7 +311,7 @@ class Supervisor:
 
     def _advance_tick(self) -> None:
         """Advance draining groups, escalations and periodic checks."""
-        supervisor_shutdown.honour_stop_request(self)
+        supervisor_shutdown.honour_stop_request(self, log)
         supervisor_shutdown.settle_graceful_stop(self)
         self.pressure.resume(self.listener)
         self._failed_replies()

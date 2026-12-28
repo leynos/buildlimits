@@ -33,6 +33,8 @@ from buildlimits.metrics import exit_outcome
 from buildlimits.service_readiness import notify_status
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
 
@@ -77,7 +79,7 @@ def _begin_stop(
         supervisor_stop_report.notify_stage(port, sinks, stage)
 
 
-def graceful_stop(supervisor: Supervisor) -> None:
+def graceful_stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
     """Let running groups finish, launch nothing more, then exit.
 
     No token is requested from here on, no running group is terminated, and
@@ -93,22 +95,18 @@ def graceful_stop(supervisor: Supervisor) -> None:
     """
     if supervisor.admission.closing or not supervisor.admission.healthy:
         return
-    _begin_stop(supervisor, stop_report_wiring.report_sinks(supervisor, log))
-    boundary = stop_report_publication.FailureBoundary()
-    with boundary:
-        log(_GRACEFUL_STOP)
-    if boundary.error_type is not None:
-        stop_report_publication.record_failure(
-            stop_report_wiring.report_sinks(supervisor, log),
-            "publish",
-            boundary.error_type,
-        )
+    _begin_stop(supervisor, stop_report_wiring.report_sinks(supervisor, journal))
+    stop_report_publication.announce(
+        stop_report_wiring.report_sinks(supervisor, journal), _GRACEFUL_STOP
+    )
     notify_status(_STATUS)
     supervisor.emit_metric("health_changed", health="restarting")
     supervisor._apply(supervisor.admission.begin_closing())
 
 
-def honour_graceful_request(supervisor: Supervisor) -> None:
+def honour_graceful_request(
+    supervisor: Supervisor, journal: cabc.Callable[..., None]
+) -> None:
     """Begin the graceful stop a signal handler asked for, if one is pending.
 
     Parameters
@@ -118,7 +116,7 @@ def honour_graceful_request(supervisor: Supervisor) -> None:
     """
     if supervisor._graceful_stop_requested:
         supervisor._graceful_stop_requested = False
-        graceful_stop(supervisor)
+        graceful_stop(supervisor, journal)
 
 
 def fail_placement(supervisor: Supervisor, entry: Pending, group_id: str) -> None:
@@ -144,7 +142,7 @@ def fail_placement(supervisor: Supervisor, entry: Pending, group_id: str) -> Non
     group_id : str
         The admission group that was never launched.
     """
-    honour_stop_request(supervisor)
+    supervisor._honour_stop_request()
     if supervisor.admission.winding_down:
         entry.exec_error = None
     supervisor._apply(supervisor.admission.launch_failed(group_id))
@@ -171,7 +169,7 @@ def settle_graceful_stop(supervisor: Supervisor) -> None:
         supervisor.recovery.request("manual", supervisor.clock())
 
 
-def stop(supervisor: Supervisor) -> None:
+def stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
     """Begin an orderly shutdown, draining every group first.
 
     Parameters
@@ -179,9 +177,9 @@ def stop(supervisor: Supervisor) -> None:
     supervisor : Supervisor
         The supervisor to drain.
     """
-    _begin_stop(supervisor, stop_report_wiring.report_sinks(supervisor, log))
+    _begin_stop(supervisor, stop_report_wiring.report_sinks(supervisor, journal))
     if supervisor.admission.healthy:
-        log("stopping: draining every compiler group before exit")
+        journal("stopping: draining every compiler group before exit")
         effects = supervisor.admission.health_failed()
         supervisor.emit_metric("health_changed", health="stopping")
         supervisor._apply(effects)
@@ -209,7 +207,9 @@ def settle_token_request(supervisor: Supervisor) -> None:
         supervisor.timing.sleep(TOKEN_SETTLE_SECONDS)
 
 
-def honour_stop_request(supervisor: Supervisor) -> None:
+def honour_stop_request(
+    supervisor: Supervisor, journal: cabc.Callable[..., None]
+) -> None:
     """Begin the stop a signal handler asked for, on the event loop.
 
     The graceful request is honoured first, so that a graceful and an
@@ -223,10 +223,10 @@ def honour_stop_request(supervisor: Supervisor) -> None:
     supervisor : Supervisor
         The supervisor whose pending stop request is honoured.
     """
-    honour_graceful_request(supervisor)
+    honour_graceful_request(supervisor, journal)
     if supervisor._stop_requested:
         supervisor._stop_requested = False
-        stop(supervisor)
+        stop(supervisor, journal)
 
 
 def shutdown(supervisor: Supervisor) -> None:

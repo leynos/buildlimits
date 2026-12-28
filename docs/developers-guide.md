@@ -838,7 +838,7 @@ replacing the original accounting error. Status reads the stage without
 claiming the report and shows `none` outside a stop. No report terminates a
 group or sets an exit status.
 
-`supervisor_stop_report.notify_waiters` sends `Queued(position, stage)` to each
+`supervisor_requests.notify_waiters` sends `Queued(position, stage)` to each
 queued adapter. It returns each ordinary exception class after all reachable
 waiters have had a turn. The stop-report unit records those classes through its
 explicit sinks. The publication adapter appends the status command hint to the
@@ -857,6 +857,14 @@ cancellation, then returns termination and queue-notification effects. Keep
 ordinary disconnects on the scalar cancellation API; batch failed replies
 before processing another compiler-pool event so surviving positions are
 published once.
+
+Stop commands receive the journal writer at the supervisor boundary. The
+publication adapter owns initial announcement failures. The report unit claims
+and dispatches stages while requester transport builds queue replies through
+`replies.queued_reply`. The decoder rejects unknown stages and normalizes
+omitted legacy values to `none`, matching status and metric observations.
+Normal queue frames continue to omit the optional field. `supervisor_telemetry`
+holds the existing observation inputs re-exported by `supervisor`.
 
 ## 7. Launching a compiler
 

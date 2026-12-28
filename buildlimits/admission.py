@@ -225,9 +225,8 @@ class Admission(Gauges):
         Returns
         -------
         list[Effect]
-            Nothing for a waiting request, which is simply removed; a
-            termination for a running group, which keeps its token until
-            it drains.
+            Surviving waiters receive updated positions. A running group
+            receives termination and retains its token until it drains.
         """
         return cancel_many(self, {request_id})
 

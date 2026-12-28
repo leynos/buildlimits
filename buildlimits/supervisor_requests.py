@@ -5,10 +5,14 @@ One batch updates queue positions once while retaining running group ownership.
 
 import typing as typ
 
+from buildlimits import stop_report_publication
 from buildlimits.admission_cancellation import cancel_many
+from buildlimits.replies import Queued, queued_reply
 
 if typ.TYPE_CHECKING:
-    from buildlimits import admission, effects, requesters
+    import collections.abc as cabc
+
+    from buildlimits import admission, effects, requesters, stop_watch
 
 
 def cancel_failed(
@@ -35,3 +39,29 @@ def cancel_failed(
             requests.cancel_queued(request)
     requests.failed_replies.difference_update(failed)
     return pending_effects
+
+
+def notify_waiters(
+    notify: cabc.Callable[[int, Queued], None],
+    queue: cabc.Iterable[int],
+    stage: stop_watch.StopStage,
+) -> tuple[type[Exception], ...]:
+    """Attempt every waiter, e.g. one failed send still permits the next.
+
+    Returns
+    -------
+    tuple[type[Exception], ...]
+        Failure classes in occurrence order, including a failed queue traversal.
+    """
+    failures: list[type[Exception]] = []
+    traversal = stop_report_publication.FailureBoundary()
+    with traversal:
+        for position, request_id in enumerate(queue):
+            boundary = stop_report_publication.FailureBoundary()
+            with boundary:
+                notify(request_id, queued_reply(position, stage))
+            if boundary.error_type is not None:
+                failures.append(boundary.error_type)
+    if traversal.error_type is not None:
+        failures.append(traversal.error_type)
+    return tuple(failures)

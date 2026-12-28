@@ -65,42 +65,56 @@ def test_queue_update_reads_only_the_current_stage() -> None:
     supervisor.requests.notify.assert_called_once_with(17, Queued(3, "slow"))
 
 
-@pytest.mark.parametrize("binding_fails", [False, True])
 @pytest.mark.parametrize("accounting_fails", [False, True])
 def test_progress_fault_is_recorded_without_masking_accounting(
     report_world: reports.World,
-    monkeypatch: pytest.MonkeyPatch,
     *,
     accounting_fails: bool,
-    binding_fails: bool,
 ) -> None:
-    """A reporting fault preserves running work and any accounting exception."""
+    """Injected accounting and writer failures preserve compiler ownership."""
     world = report_world
     group = world.supervisor.admission.groups["g1"]
-    fault = mock.Mock(side_effect=ValueError("private"))
-    if binding_fails:
-        monkeypatch.setattr(stop_report_wiring, "report_sinks", fault)
-    else:
-        monkeypatch.setattr(supervisor_stop_report, "report_due", fault)
+    world.now[0] = reports.DRAIN
+    accounting = OSError("accounting")
+
+    def advance() -> None:
+        """Model the accounting operation independently of the reporting unit."""
+        if accounting_fails:
+            raise accounting
+
+    def journal(message: str, **fields: object) -> None:
+        """Fail the progress line while recording its bounded diagnostic."""
+        if message.startswith("stop slow:"):
+            raise ValueError("private")
+        world.write_log(message, **fields)
+
     if accounting_fails:
-        accounting = OSError("accounting")
-        monkeypatch.setattr(
-            world.supervisor, "_advance_tick", mock.Mock(side_effect=accounting)
-        )
         with pytest.raises(OSError, match="accounting") as raised:
-            world.tick_at(reports.DRAIN)
-        assert raised.value is accounting, "the loop needs its original failure"
+            stop_report_wiring.tick(world.supervisor, journal, advance)
+        assert raised.value is accounting, "retain the original accounting fault"
     else:
-        world.tick_at(reports.DRAIN)
-    assert world.supervisor.admission.groups["g1"] is group, "retain the same group"
-    assert not world.groups.terminated, "a report cannot cancel a compiler"
-    assert world.supervisor.exit_status is None, "the service is still draining"
+        stop_report_wiring.tick(world.supervisor, journal, advance)
+    assert world.supervisor.admission.groups["g1"] is group, "retain group ownership"
+    assert not world.groups.terminated, "reporting cannot cancel the compiler"
+    assert world.supervisor.exit_status is None, "the service keeps draining"
     assert world.lines_at(Priority.WARNING) == [
         "stop report publish failed (ValueError)"
-    ], "bound the diagnostic"
-    failures = world.event_fields("stop_progress_failed")
-    if binding_fails:
-        assert not failures, "only the journal is available before binding"
-        return
-    assert len(failures) == 1, "record one failure"
-    assert failures[0]["stop_progress_reason"] == "publish", "use the bounded reason"
+    ], "bound the writer failure diagnostic"
+
+
+@pytest.mark.parametrize("seconds", [reports.DRAIN, 5 * reports.DRAIN])
+def test_status_document_cannot_claim_a_due_report(
+    report_world: reports.World, seconds: float
+) -> None:
+    """Reading either due stage preserves every field of the stop schedule."""
+    import dataclasses as dc
+
+    from buildlimits import status
+
+    world = report_world
+    world.now[0] = seconds
+    before = dc.replace(world.supervisor.stop_watch)
+    document = status.describe(world.supervisor)
+    expected = StopStage.SLOW if seconds == reports.DRAIN else StopStage.BLOCKED
+    assert document["stop_stage"] == expected.value, "show the observed stage"
+    assert world.supervisor.stop_watch == before, "leave the entire watch unchanged"

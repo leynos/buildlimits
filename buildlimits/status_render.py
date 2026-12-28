@@ -12,6 +12,7 @@ from buildlimits.status_render_outcomes import outcome_lines
 from buildlimits.status_render_retention import retention_lines
 from buildlimits.status_render_units import unit_lines
 from buildlimits.status_sections import section_of
+from buildlimits.stop_watch import StopStage
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -92,7 +93,7 @@ def _stop_lines(state: cabc.Mapping[str, object]) -> list[str]:
         supervisor is too old to report a stage.
     """
     stage = state.get("stop_stage")
-    if stage not in {"slow", "blocked"}:
+    if stage not in {StopStage.SLOW.value, StopStage.BLOCKED.value}:
         return []
     wait = "waiting for compiler groups to finish accounting"
     return [f"stop {stage}: {wait}, and the journal names the counts"]
