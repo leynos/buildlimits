@@ -840,7 +840,7 @@ resources, higher priority or a soft limit beyond the supervisor's hard limit.
 Only the launch child applies the plan. The production adapter captures every
 resource supported by its platform. Legacy callers may supply a partial limit
 map. To preserve their existing planning results, the request boundary accepts
-that map and emits a bounded diagnostic with the number of omitted limits. When
+that map and reports the count and sorted names of omitted limits. When
 admission succeeds, those omitted limits inherit the supervisor values. If the
 warning cannot be written, admission refuses the request with `attributes`
 before registration and releases its descriptors. The diagnostic carries no

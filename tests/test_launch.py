@@ -335,26 +335,33 @@ def test_partial_request_applies_supplied_limit_and_inherits_omitted_limit(
     )
 
 
-def test_attribute_capture_abandons_a_child_when_the_wait_times_out(
+def test_timed_out_unreleased_child_is_abandoned_and_reaped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A failed bounded wait abandons its still-unreaped launch child."""
-    from unittest import mock
+    """A timeout before release abandons and reaps the real launch child."""
+    marker = tmp_path / "marker"
+    script = f"from pathlib import Path; Path({str(marker)!r}).touch()"
+    child = launch.spawn_held(_spec((sys.executable, "-c", script), tmp_path))
+    pid = child.pid
 
-    child = mock.Mock(spec=launch.HeldChild, reaped=False)
-    timeout = mock.Mock(
-        side_effect=AssertionError("child was not reaped within the test deadline")
-    )
-    monkeypatch.setattr(launch, "spawn_held", lambda _spec: child)
-    monkeypatch.setattr(sys.modules[__name__], "_await_exec", timeout)
-
-    current = capture()
-    with pytest.raises(AssertionError, match="was not reaped"):
-        _launch_and_capture_attributes(
-            tmp_path,
-            plan_attributes(current, current.nice, current.rlimits),
+    try:
+        # Keep the real child behind its barrier while the capture helper
+        # exercises its timeout and owns the first attempt at cleanup.
+        monkeypatch.setattr(launch, "spawn_held", lambda _spec: child)
+        monkeypatch.setattr(launch.HeldChild, "release", lambda _self: None)
+        monkeypatch.setattr(select, "select", lambda *_args: ([], [], []))
+        current = capture()
+        with pytest.raises(AssertionError, match="did not become readable"):
+            _launch_and_capture_attributes(
+                tmp_path, plan_attributes(current, current.nice, current.rlimits)
+            )
+        assert child.reaped, "timeout cleanup reaps the real child"
+        assert child.barrier is None and child.errors is None, (
+            "abandonment closes both launch descriptors"
         )
-
-    timeout.assert_called_once_with(child)
-    child.abandon.assert_called_once_with()
-    child.close.assert_not_called()
+        assert not marker.exists(), "the unreleased child never runs its command"
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    finally:
+        if not child.reaped:
+            child.abandon()

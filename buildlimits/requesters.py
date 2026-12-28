@@ -208,13 +208,13 @@ class Requests:
         if isinstance(plan, CompileRefusal):
             self._rejected(plan.reason)
             return refuse_unrecorded(conn, fds, Refused(plan.reason, plan.message))
-        omitted = len(current_limits.keys() - request.attributes.rlimits.keys())
+        omitted = sorted(current_limits.keys() - request.attributes.rlimits.keys())
         if omitted:
             try:
                 log(
-                    f"caller attributes incomplete: {omitted} resource limit(s); "
-                    "omitted limits will inherit supervisor values "
-                    "if admission succeeds",
+                    f"caller attributes incomplete: {len(omitted)} resource limit(s): "
+                    f"{', '.join(omitted)}; omitted limits will inherit "
+                    "supervisor values if admission succeeds",
                     priority=Priority.WARNING,
                 )
             except OSError:

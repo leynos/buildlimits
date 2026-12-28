@@ -190,10 +190,21 @@ def test_attribute_policy_depends_only_on_portable_types() -> None:
 def test_sampler_converts_native_infinity(monkeypatch: pytest.MonkeyPatch) -> None:
     """Exercise native conversion even on hosts where infinity already equals -1."""
     monkeypatch.setattr(resource, "RLIM_INFINITY", 999)
-    monkeypatch.setattr(resource, "getrlimit", lambda _number: (42, 999))
+
+    def getrlimit(number: int) -> tuple[int, int]:
+        """Return both infinite limits for NOFILE and a finite soft limit otherwise."""
+        if number == resource.RLIMIT_NOFILE:
+            return 999, 999
+        return 42, 999
+
+    monkeypatch.setattr(resource, "getrlimit", getrlimit)
     sampled = attributes.current_limits()
-    assert sampled["RLIMIT_NOFILE"] == (42, attribute_policy.INFINITY), (
-        "portable hard limit"
+    assert sampled["RLIMIT_NOFILE"] == (
+        attribute_policy.INFINITY,
+        attribute_policy.INFINITY,
+    ), "both native infinite limits use the portable infinity value"
+    assert sampled["RLIMIT_FSIZE"] == (42, attribute_policy.INFINITY), (
+        "a finite soft limit passes through while the hard limit is converted"
     )
     assert all(hasattr(resource, name) for name in sampled), "only supported limits"
 

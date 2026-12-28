@@ -216,7 +216,7 @@ def test_accepted_attribute_omissions_are_explicit(
     monkeypatch.setattr(requesters, "log", capture_diagnostic)
     caller = capture()
     partial_limits = caller.rlimits.copy()
-    partial_limits.popitem()
+    omitted = partial_limits.popitem()[0]
     supplied = (
         caller
         if complete
@@ -238,6 +238,7 @@ def test_accepted_attribute_omissions_are_explicit(
                 assert len(diagnostics) == 1, "one bounded diagnostic is written"
                 message, priority = diagnostics[0]
                 assert priority is Priority.WARNING, "partial capture is a warning"
+                assert omitted in message, "identify the missing host limit"
                 assert "caller attributes incomplete: 1 resource limit(s)" in message, (
                     "name the single omitted resource limit"
                 )
