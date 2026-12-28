@@ -332,7 +332,7 @@ class Supervisor:
             self._reap_leaders()
         self.requests.prune_completed(self.admission.groups)
         group_recovery.retry_termination(self.groups, self.admission)
-        group_recovery.empty_groups(self, self.groups.labels.take)
+        supervisor_wiring.empty_groups(self)
         now = self.clock()
         supervisor_polling.poll_services(self, now)
         supervisor_observability.sample(self, now)

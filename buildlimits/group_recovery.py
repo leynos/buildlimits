@@ -4,6 +4,7 @@ Only the supervisor uses these operations. Admission remains the token owner;
 the OS group port retains processes until their scopes are verified empty.
 """
 
+import dataclasses as dc
 import typing as typ
 
 from buildlimits import supervisor_outcome_setup
@@ -12,11 +13,10 @@ from buildlimits.admission import GroupState
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.admission import Admission, Effect
+    from buildlimits.admission import Admission, Effect, Group
     from buildlimits.effects import Exit
     from buildlimits.group_control import DrainControl, LeaderControl
     from buildlimits.outcome_request_label import RequestEvidence
-    from buildlimits.supervisor import Supervisor
 
 
 def reap_leaders(
@@ -79,9 +79,21 @@ def retry_termination(groups: LeaderControl, admission: Admission) -> None:
             groups.retry_termination(group.group_id)
 
 
+@dc.dataclass(frozen=True, slots=True)
+class EmptyPorts:
+    """Admission and outcome callbacks, e.g. apply serves returned token effects."""
+
+    lookup: cabc.Callable[[str], Group]
+    emptied: cabc.Callable[[str], list[Effect]]
+    apply: cabc.Callable[[list[Effect]], None]
+    record: cabc.Callable[[supervisor_outcome_setup.GroupEnding], None]
+    take_evidence: cabc.Callable[[str, Exit | None], RequestEvidence | None]
+
+
 def empty_groups(
-    supervisor: Supervisor,
-    take_evidence: cabc.Callable[[str, Exit | None], RequestEvidence | None],
+    draining: cabc.Set[str],
+    control: DrainControl,
+    ports: EmptyPorts,
 ) -> None:
     """Remove verified empty scopes, then report their captured outcome facts.
 
@@ -89,20 +101,14 @@ def empty_groups(
     admission entry. Outcome observation runs only after the admission effects
     have returned any token, so it has no authority over the next launch.
     """
-    draining = {
-        group.group_id
-        for group in supervisor.admission.groups.values()
-        if group.state is GroupState.DRAINING
-    }
-    control: DrainControl = supervisor.groups
     for group_id in control.advance(draining):
-        group = supervisor.admission.groups[group_id]
+        group = ports.lookup(group_id)
         ending = supervisor_outcome_setup.GroupEnding(
             group_id,
             is_cached=group.cached,
             is_clean=not group.may_orphan_server_work,
-            evidence=take_evidence(group_id, group.exit),
+            evidence=ports.take_evidence(group_id, group.exit),
         )
         control.remove(group_id)
-        supervisor._apply(supervisor.admission.group_emptied(group_id))
-        supervisor.outcomes.emptied(ending)
+        ports.apply(ports.emptied(group_id))
+        ports.record(ending)

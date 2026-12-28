@@ -1,8 +1,10 @@
 """Admission traces stay identical with the recording shell on or off."""
 
 import ast
+import socket
 import typing as typ
 from pathlib import Path
+from unittest import mock
 
 from admission_drain_helpers import release_for
 from differential_trace_test_helpers import (
@@ -14,10 +16,13 @@ from differential_trace_test_helpers import (
 from import_graph_test_helpers import package_closure
 from outcome_shell_test_support import OutcomeWorldOptions, make_outcome_world
 
-from buildlimits.admission import Launch
+from buildlimits import group_recovery, supervisor_placement
+from buildlimits.admission import Admission, Effect, Group, GroupState, Launch
 from buildlimits.effects import Exit, ReturnToken
+from buildlimits.group_control import PlacementInputs
 from buildlimits.outcome_recorder_types import Querying
 from buildlimits.supervisor_outcome_setup import GroupEnding
+from buildlimits.utc_text import utc_now
 
 ROOT = Path(__file__).parents[1]
 _ADMISSION_MODULES = (
@@ -169,18 +174,73 @@ def test_decision_module_closure_excludes_outcome_recording() -> None:
     assert not leaked, f"decision modules transitively reach recording code: {leaked}"
 
 
-def test_outcome_hooks_follow_the_admission_effects() -> None:
-    """The two integration hooks run after release and empty accounting."""
-    placement = (ROOT / "buildlimits/supervisor_placement.py").read_text(
-        encoding="utf-8"
+def test_launch_observation_follows_scope_release() -> None:
+    """A real placement workflow must release before its launch observer runs."""
+    order: list[str] = []
+    entry = cached_entry()
+    receipt = mock.Mock(exec_error=None)
+    control = mock.Mock()
+    control.place.return_value = receipt
+    control.release.side_effect = lambda _receipt: order.append("release") or True
+
+    def launched(_entry: object, _group: str, *, cached: bool) -> None:
+        """Observe the completed release through the explicit recorder port."""
+        order.append("launched")
+
+    ports = supervisor_placement.LaunchPorts(
+        lambda _: entry,
+        mock.Mock(),
+        lambda: 0.0,
+        lambda: "none",
+        mock.Mock(),
+        mock.Mock(),
+        mock.Mock(),
+        launched,
     )
-    recovery = (ROOT / "buildlimits/group_recovery.py").read_text(encoding="utf-8")
-    assert placement.index("control.release(running)") < placement.index(
-        "supervisor.outcomes.launched(entry, group_id)"
-    ), "launch observation follows scope release"
-    assert recovery.index("supervisor._apply(supervisor.admission.group_emptied") < (
-        recovery.index("supervisor.outcomes.emptied(ending)")
-    ), "ending observation follows admission's empty effect"
+    inputs = PlacementInputs(utc_now, lambda: None, lambda *_args, **_kw: "")
+    client, connection = socket.socketpair()
+    with client, connection:
+        entry.conn = connection
+        result = supervisor_placement.launch(
+            ports, Launch(1, "g1", True), control, inputs
+        )
+    assert result[0] == "admitted", "the scenario must reach successful release"
+    assert order == ["release", "launched"], "launch observation follows scope release"
+
+
+def test_empty_observation_follows_admission_effects() -> None:
+    """Outcome observation sees the token returned by the real empty transition."""
+    admission = Admission()
+    admission.groups["g1"] = Group(
+        "g1", 1, b"+", cached=False, state=GroupState.DRAINING
+    )
+    returned: list[bytes] = []
+    order: list[str] = []
+    control = mock.Mock()
+    control.advance.return_value = ["g1"]
+
+    def apply(effects: list[Effect]) -> None:
+        """Serve the returned token before allowing the outcome hook to run."""
+        returned.extend(
+            effect.token for effect in effects if isinstance(effect, ReturnToken)
+        )
+        order.append("applied")
+
+    def record(_ending: GroupEnding) -> None:
+        """Observe the completed admission transition and its token effect."""
+        assert "g1" not in admission.groups, "admission already removed the group"
+        assert returned == [b"+"], "the token effect ran before outcome observation"
+        order.append("emptied")
+
+    ports = group_recovery.EmptyPorts(
+        admission.groups.__getitem__,
+        admission.group_emptied,
+        apply,
+        record,
+        lambda *_: None,
+    )
+    group_recovery.empty_groups({"g1"}, control, ports)
+    assert order == ["applied", "emptied"], "ending observation follows empty effects"
 
 
 def test_admission_trace_is_identical_with_the_full_shell_on_and_off(

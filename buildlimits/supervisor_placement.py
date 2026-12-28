@@ -1,127 +1,101 @@
-"""Place admitted compiler groups and record bounded scope outcomes."""
+"""Place admitted groups through explicit request, admission and observation ports.
 
+supervisor_wiring binds these callbacks. Tracing is recorded separately around
+this workflow, while the placement receipt remains owned until release.
+"""
+
+import dataclasses as dc
 import typing as typ
 
-from buildlimits import effect_dispatch, group_control, supervisor_shutdown
-from buildlimits.journal import admitted_line
+from buildlimits import group_control
 from buildlimits.protocol import Admitted
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from buildlimits.effects import Launch
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
 
 
+class AdmissionRecorder(typ.Protocol):
+    """Observe admission before notification, e.g. emit queue wait metrics."""
+
+    def __call__(self, entry: Pending, /, *, cached: bool) -> None:
+        """Record the selected cache path without releasing the held child."""
+        ...
+
+
+class LaunchRecorder(typ.Protocol):
+    """Observe release, e.g. record the routine line and launch outcome."""
+
+    def __call__(self, entry: Pending, group_id: str, /, *, cached: bool) -> None:
+        """Record a released child without controlling admission."""
+        ...
+
+
+@dc.dataclass(frozen=True, slots=True)
+class LaunchPorts:
+    """Dependencies for one admission, e.g. lookup resolves its pending request."""
+
+    lookup: cabc.Callable[[int], Pending]
+    notify: cabc.Callable[[int, Admitted], None]
+    clock: cabc.Callable[[], float]
+    stop_mode: cabc.Callable[[], str]
+    fail_placement: cabc.Callable[[Pending, str], None]
+    launch_failed: cabc.Callable[[str], None]
+    admitted: AdmissionRecorder
+    launched: LaunchRecorder
+
+
 def launch[Receipt: group_control.Held](
-    supervisor: Supervisor,
+    ports: LaunchPorts,
     effect: Launch,
     control: group_control.Placement[Receipt],
     inputs: group_control.PlacementInputs,
-) -> None:
-    """Start an admitted compiler inside its transient systemd scope."""
-    request_id, group_id, cached = effect.request_id, effect.group_id, effect.cached
-    span = (
-        None
-        if supervisor.tracer is None
-        else supervisor.tracer.start("scope_placement")
-    )
-    outcome = "failed"
-    failure_category = "internal_error"
-    stop_mode = placement_stop_mode(supervisor)
-    try:
-        entry = supervisor.requests.pending[request_id]
-        # This handler is the first code that runs after admission decided to
-        # grant the token and launch the group. Read both clocks here, before
-        # any placement work, so the recorded decision boundary is the moment
-        # the decision was applied rather than a later execution timestamp.
-        mark_admission(supervisor, entry, inputs.wall_clock)
-        # Read the slice before placing this group, so the reading describes
-        # the state the group is admitted into rather than one that already
-        # includes it. The poll alone would leave up to a poll interval in
-        # which a stray from an earlier group is invisible; admission is when
-        # the supervisor is about to make the same promise again.
-        inputs.refresh_guard()
-        running = control.place(entry, group_id, cached=cached)
-        if running is None:
-            stop_mode = placement_stop_mode(supervisor)
-            supervisor_shutdown.fail_placement(supervisor, entry, group_id)
-            stop_mode = placement_stop_mode(supervisor, stop_mode)
-            outcome = "restarting" if stop_mode == "graceful" else "launch_failed"
-            failure_category = "scope_placement"
-            return
-        # The requester learns of admission before the compiler can write.
-        notice = inputs.cache_notice(entry, cached=cached)
-        effect_dispatch.record_admitted(supervisor, entry, cached=cached)
-        supervisor.requests.notify(request_id, Admitted(group_id, cached, notice))
-        if entry.conn is None:
-            control.abandon_held(running)
-            outcome = "requester_gone"
-            failure_category = "requester_unavailable"
-        elif control.release(running) is False:
-            outcome = "release_failed"
-            failure_category = "launch_release"
-        else:
-            supervisor.routine_lines.write(
-                admitted_line(entry, cached=cached, cache_name=supervisor.backend.name),
-                routine=True,
-            )
-            supervisor.outcomes.launched(entry, group_id)
-            outcome = "admitted"
-            failure_category = "none"
-            return
-        entry.exec_error = running.exec_error
-        supervisor._apply(supervisor.admission.launch_failed(group_id))
-    finally:
-        if span is not None:
-            span.finish(
-                outcome=outcome,
-                failure_category=failure_category,
-                stop_mode=placement_stop_mode(supervisor, stop_mode),
-            )
-
-
-def mark_admission(
-    supervisor: Supervisor,
-    entry: Pending,
-    wall_clock: group_control.WallClock,
-) -> None:
-    """Capture the one moment the admission decision is applied.
-
-    The monotonic and UTC readings are taken together, before any placement
-    work such as the stray-process guard or the fork. A later reading would
-    timestamp process launch rather than the decision an offline predictor must
-    reproduce. Direct callers of :meth:`Groups.place` that have not marked an
-    admission keep their previous behaviour: placement fills both values only
-    when they are absent.
-
-    Parameters
-    ----------
-    supervisor : Supervisor
-        Owner of the monotonic clock.
-    wall_clock : WallClock
-        UTC clock supplied by the placement owner.
-    entry : Pending
-        The admitted request whose decision moment is being recorded.
-    """
-    entry.admitted = supervisor.clock()
-    entry.admitted_at = wall_clock()
-
-
-def placement_stop_mode(supervisor: Supervisor, previous: str = "none") -> str:
-    """Classify only fixed stop state for the scope-placement span.
+) -> tuple[str, str, str]:
+    """Place and reply before release, e.g. a lost requester abandons its receipt.
 
     Returns
     -------
-    str
-        One of ``none``, ``graceful`` or ``immediate``.
+    tuple[str, str, str]
+        The outcome, diagnostic category and observed stop mode.
     """
-    if previous == "immediate" or supervisor._stop_requested:
-        return "immediate"
-    if previous == "graceful":
-        return "graceful"
-    if supervisor._graceful_stop_requested or supervisor.admission.closing:
-        return "graceful"
-    return "none"
+    request_id, group_id, cached = effect.request_id, effect.group_id, effect.cached
+    entry = ports.lookup(request_id)
+    mark_admission(ports.clock, entry, inputs.wall_clock)
+    inputs.refresh_guard()
+    running = control.place(entry, group_id, cached=cached)
+    if running is None:
+        mode = ports.stop_mode()
+        ports.fail_placement(entry, group_id)
+        mode = max(
+            (mode, ports.stop_mode()), key=("none", "graceful", "immediate").index
+        )
+        outcome = "restarting" if mode == "graceful" else "launch_failed"
+        return outcome, "scope_placement", mode
+    notice = inputs.cache_notice(entry, cached=cached)
+    ports.admitted(entry, cached=cached)
+    ports.notify(request_id, Admitted(group_id, cached, notice))
+    if entry.conn is None:
+        control.abandon_held(running)
+        outcome, category = "requester_gone", "requester_unavailable"
+    elif control.release(running) is False:
+        outcome, category = "release_failed", "launch_release"
+    else:
+        ports.launched(entry, group_id, cached=cached)
+        return "admitted", "none", ports.stop_mode()
+    entry.exec_error = running.exec_error
+    ports.launch_failed(group_id)
+    return outcome, category, ports.stop_mode()
+
+
+def mark_admission(
+    clock: cabc.Callable[[], float], entry: Pending, wall_clock: group_control.WallClock
+) -> None:
+    """Capture paired decision clocks before placement, e.g. before guard reads."""
+    entry.admitted = clock()
+    entry.admitted_at = wall_clock()
 
 
 def exec_outcome(supervisor: Supervisor, group_id: str) -> None:
