@@ -42,7 +42,7 @@ def _next_events(pool: TokenPool, timeout: float = 5.0) -> list[PoolEvent]:
     """Wait for the reader thread to wake the loop, then collect its events."""
     ready, _writable, _errored = select.select([pool.wake_fd], [], [], timeout)
     assert ready, "the reader thread woke the event loop"
-    return pool.events()
+    return pool.collect_grants()
 
 
 def test_tokens_are_read_only_on_request(
@@ -98,12 +98,12 @@ def test_a_replaced_device_is_detected(tmp_path: Path) -> None:
     os.mkfifo(fifo)
     pool = TokenPool(fifo)
     try:
-        assert pool.is_same_device(), "the opened device is still in place"
+        assert pool.budget_is_valid(), "the opened device is still in place"
         fifo.unlink()
         os.mkfifo(fifo)
-        assert not pool.is_same_device(), "a new device at the same path differs"
+        assert not pool.budget_is_valid(), "a new device at the same path differs"
         fifo.unlink()
-        assert not pool.is_same_device(), "a missing device differs"
+        assert not pool.budget_is_valid(), "a missing device differs"
     finally:
         pool.close()
 
@@ -129,7 +129,7 @@ def test_pool_read_failure_is_one_dispatch_metric(metrics, metric_sink) -> None:
     class FailedPool:
         """Expose one read failure through the real supervisor boundary."""
 
-        def events(self) -> list[PoolFailure]:
+        def collect_grants(self) -> list[PoolFailure]:
             """Return the read failure."""
             return [PoolFailure("secret device error")]
 

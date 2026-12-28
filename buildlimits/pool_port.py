@@ -51,7 +51,7 @@ class PoolPort(typ.Protocol):
         """Request one grant without blocking the loop."""
         ...
 
-    def events(self) -> list[PoolEvent]:
+    def collect_grants(self) -> list[PoolEvent]:
         """Collect outstanding grants or terminal errors."""
         ...
 
@@ -59,7 +59,7 @@ class PoolPort(typ.Protocol):
         """Return the unchanged identity or raise OSError."""
         ...
 
-    def is_same_device(self) -> bool:
+    def budget_is_valid(self) -> bool:
         """Report whether the original budget remains valid."""
         ...
 

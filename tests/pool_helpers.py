@@ -65,7 +65,7 @@ class FakePool:
         """Record that the owner released the pool; the double holds nothing."""
         self.is_closed = True
 
-    def events(self) -> list[PoolEvent]:
+    def collect_grants(self) -> list[PoolEvent]:
         """Return and clear the scripted events.
 
         Returns
@@ -79,8 +79,8 @@ class FakePool:
     def request(self) -> None:
         """Count a token request and the borrow it is about to receive.
 
-        A request yields exactly one token through :meth:`events`, so counting
-        the borrow here keeps the outstanding balance in step with the returns
+        A request yields exactly one token through :meth:`collect_grants`, so
+        counting the borrow here keeps the outstanding balance in step with the returns
         a supervisor records, and the maximum is what a conservation assertion
         compares against the configured capacity.
         """
@@ -106,7 +106,7 @@ class FakePool:
         self.returned.append(token)
         self.outstanding -= 1
 
-    def is_same_device(self) -> bool:
+    def budget_is_valid(self) -> bool:
         """Count a device check and report the scripted identity.
 
         Returns

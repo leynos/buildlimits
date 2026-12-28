@@ -75,17 +75,17 @@ def test_grant_reuse_after_unlaunched_request(pool: PoolPort, ending: str) -> No
     next_grant = _grant(pool)
     assert not admission.groups, "no compiler owns the returned grant"
     pool.give_back(next_grant)
-    assert pool.is_same_device(), "ordinary lifecycle preserves backend readiness"
+    assert pool.budget_is_valid(), "ordinary lifecycle preserves backend readiness"
 
 
 def test_local_pool_fails_closed_after_close() -> None:
     """Closing a local pool invalidates readiness and prevents fresh grants."""
     selected = LocalPool(1)
     selected.close()
-    assert not selected.is_same_device(), "a closed pool cannot report readiness"
+    assert not selected.budget_is_valid(), "a closed pool cannot report readiness"
     with pytest.raises(OSError, match="closed"):
         selected.request()
-    assert not selected.events(), "closed demand cannot mint capacity"
+    assert not selected.collect_grants(), "closed demand cannot mint capacity"
 
 
 @pytest.mark.parametrize("slots", [0, -1])
@@ -107,7 +107,7 @@ def test_held_grant_drains_before_backend_closes(pool: PoolPort, ending: str) ->
     assert not any(isinstance(effect, ReturnToken) for effect in effects), (
         "neither shutdown nor fault can return an occupied grant"
     )
-    assert pool.is_same_device(), "the owned budget stays ready during drain"
+    assert pool.budget_is_valid(), "the owned budget stays ready during drain"
     effects = admission.group_emptied("g1")
     returns = [effect.token for effect in effects if isinstance(effect, ReturnToken)]
     assert returns == [grant], "verified emptiness returns exactly its owned grant"
@@ -115,5 +115,5 @@ def test_held_grant_drains_before_backend_closes(pool: PoolPort, ending: str) ->
     assert Shutdown() in effects, "the drained supervisor can now exit"
     assert not admission.groups, "shutdown has no remaining group ownership"
     pool.close()
-    assert not pool.is_same_device(), "a closed backend cannot report readiness"
+    assert not pool.budget_is_valid(), "a closed backend cannot report readiness"
     pool.close()
