@@ -856,6 +856,15 @@ Portable policy imports also work without Unix resource and descriptor modules.
 Package-level public exports retain their existing names and resolve their
 implementations lazily.
 
+Keep partial-capture warnings in the journal. A complete capture emits none.
+Each partial request reaching registration emits one, including retries that
+later receive `busy`. A thousand such attempts therefore produce a thousand
+warnings. The supported names bound each message, but request volume has no
+fixed bound. During an upgrade, check journal rate limits and repair clients
+that repeatedly omit limits. The journal identifies which limits need repair. A
+counter would count attempts without identifying the affected limits or
+establishing whether the compiler ran.
+
 ### 7.1. The cache backend seam
 
 A cache backend is what turns the bare compiler invocation into the one the

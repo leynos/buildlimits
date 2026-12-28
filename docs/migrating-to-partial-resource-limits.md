@@ -37,7 +37,8 @@ journal path before retrying the build.
 
 ## Review partial-capture warnings
 
-The warning lists omitted resource names in sorted order. For example:
+The supervisor writes one line with omitted resource names in sorted order. The
+example wraps that line for readability.
 
 <!-- tested-example: buildlimits-partial-limit-warning -->
 ```plaintext
