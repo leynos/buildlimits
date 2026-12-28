@@ -1,4 +1,4 @@
-"""Conservation and migration at the supervisor's token boundary."""
+"""Exercise LocalPool conservation and the supervisor's migration defaults."""
 
 import contextlib
 import os

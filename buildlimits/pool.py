@@ -186,16 +186,15 @@ class TokenPool:
 
         A guildmaster restart replaces ``/dev/guild`` with a new, full pool;
         the old handle then belongs to a pool that no longer exists.
+        A failed path stat propagates as ``OSError``, keeping a missing or
+        inaccessible path distinct from a successfully observed replacement.
 
         Returns
         -------
         bool
             Whether the path still resolves to the device held open.
         """
-        try:
-            stat = self.path.stat()
-        except OSError:
-            return False
+        stat = self.path.stat()
         identity = (stat.st_dev, stat.st_ino, stat.st_rdev)
         with self._lifecycle:
             return not self._is_closing and identity == self.identity

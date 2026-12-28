@@ -8,6 +8,11 @@ that writes the supervisor's journal lines.
 :class:`buildlimits.supervisor.Supervisor` builds the bundle and ``Requests``
 receives it. An absent field uses the default the class documentation describes,
 so a caller supplies only what it wants to observe.
+
+``ObservationGuard`` isolates ordinary exceptions raised during one observation.
+It attempts an ``observation_failure`` metric for each failure and warns only
+once per operation. Request processing continues. Control signals outside
+``Exception`` propagate to the caller.
 """
 
 import contextlib

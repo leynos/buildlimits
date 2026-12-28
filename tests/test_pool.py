@@ -1,6 +1,7 @@
 """Tests for the token pool's reader thread and device checks."""
 
 import contextlib
+import errno
 import os
 import select
 import threading
@@ -103,7 +104,24 @@ def test_a_replaced_device_is_detected(tmp_path: Path) -> None:
         os.mkfifo(fifo)
         assert not pool.budget_is_valid(), "a new device at the same path differs"
         fifo.unlink()
-        assert not pool.budget_is_valid(), "a missing device differs"
+        with pytest.raises(FileNotFoundError) as failure:
+            pool.budget_is_valid()
+        assert failure.value.errno == errno.ENOENT, "missing is an I/O failure"
+    finally:
+        pool.close()
+
+
+def test_budget_identity_check_propagates_permission_error(tmp_path: Path) -> None:
+    """An inaccessible device is not reported as a replacement."""
+    fifo = tmp_path / "guild"
+    os.mkfifo(fifo)
+    pool = TokenPool(fifo)
+    permission_error = PermissionError(errno.EACCES, "permission denied", str(fifo))
+    try:
+        with mock.patch.object(type(fifo), "stat", side_effect=permission_error):
+            with pytest.raises(PermissionError) as failure:
+                pool.budget_is_valid()
+        assert failure.value.errno == errno.EACCES, "permission errors stay visible"
     finally:
         pool.close()
 
