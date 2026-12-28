@@ -82,7 +82,9 @@ def sample(supervisor: Supervisor, now: float) -> Snapshot:
     counts = admission.counts()
     server = supervisor.server
     recovery = recovery_outlook.RecoverySnapshot(
-        now, supervisor.recovery.view.transaction.state, supervisor.recovery.view.outlook(now, counts=counts)
+        now,
+        supervisor.recovery.view.transaction.state,
+        supervisor.recovery.view.outlook(now, counts=counts),
     )
     drain_action = drain_status.recovery_action(
         server.drain, is_pending=lambda: recovery.outlook.pending

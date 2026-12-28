@@ -85,7 +85,12 @@ class RecoveryInputs:
     cache_mode: str = dc.field(default="sccache", kw_only=True)
 
     def reading(
-        self, transaction: Transaction, now: float, drain_age: float, *, counts: Counts | None = None
+        self,
+        transaction: Transaction,
+        now: float,
+        drain_age: float,
+        *,
+        counts: Counts | None = None,
     ) -> StarvationReading:
         """Read every input of the automatic trigger at one instant.
 

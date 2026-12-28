@@ -1147,7 +1147,7 @@ authoritative and never consume the rendered document.
 `recovery_outlook.RecoverySnapshot` holds `now`, the immutable
 `recovery_policy.State` and its typed `Outlook`. Keep it free of JSON keys and
 presentation rounding. `status_snapshot.recovery_document` owns that mapping
-and is also used by `CacheRecovery.describe`, so the status and operator reply
+and is also used by `RecoveryView.describe`, so the status and operator reply
 keep the same recovery fields. The sampler converts retained group labels and
 directories to `str | None` before constructing `Compiler` read models.
 
@@ -1171,14 +1171,14 @@ error number. Disabled outcome sections stay absent. Projection allocates fresh
 JSON containers so a consumer cannot edit the next report.
 
 `status.describe` calls `status.sample` and `status_snapshot.project` to build
-the status document from the supervisor's own state:
-capacity, held tokens, the queue, groups, health, whether the supervisor is
-`restarting` (closing for a graceful stop), the last `drain_fault` and its
-`drain_fault_kind` (`live_work`, `stopped_populated` or `manager`), the
-`descriptors` gauges, the `stop_stage` field and the `cache_recovery`
-transaction document. `stop_stage` is `none` outside a stop, then `draining`,
-`slow` or `blocked` as the stop progresses. `status._stop_stage` derives the
-value from the stop watch, and `status.describe` includes it in the document.
+the status document from the supervisor's own state: capacity, held tokens, the
+queue, groups, health, whether the supervisor is `restarting` (closing for a
+graceful stop), the last `drain_fault` and its `drain_fault_kind` (`live_work`,
+`stopped_populated` or `manager`), the `descriptors` gauges, the `stop_stage`
+field and the `cache_recovery` transaction document. `stop_stage` is `none`
+outside a stop, then `draining`, `slow` or `blocked` as the stop progresses.
+`status._stop_stage` derives the value from the stop watch, and
+`status.describe` includes it in the document.
 
 A live reading that leaves a token held records a `live_work` fault naming the
 visible roots and the cached groups that could own them; attribution has

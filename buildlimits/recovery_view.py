@@ -13,8 +13,8 @@ from buildlimits import recovery_outlook, status_snapshot
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.cache_recovery import RecoveryInputs, Transaction
     from buildlimits.admission import Counts
+    from buildlimits.cache_recovery import RecoveryInputs, Transaction
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -25,7 +25,9 @@ class RecoveryView:
     inputs: RecoveryInputs
     elapsed: cabc.Callable[[float], float]
 
-    def outlook(self, now: float, *, counts: Counts | None = None) -> recovery_outlook.Outlook:
+    def outlook(
+        self, now: float, *, counts: Counts | None = None
+    ) -> recovery_outlook.Outlook:
         """Read eligibility at one instant without issuing an operation.
 
         Returns
@@ -33,7 +35,9 @@ class RecoveryView:
         recovery_outlook.Outlook
             Pending work and eligibility.
         """
-        reading = self.inputs.reading(self.transaction, now, self.elapsed(now), counts=counts)
+        reading = self.inputs.reading(
+            self.transaction, now, self.elapsed(now), counts=counts
+        )
         return recovery_outlook.project(self.transaction.state, reading)
 
     def describe(self, now: float) -> dict[str, object]:
@@ -49,4 +53,4 @@ class RecoveryView:
         view = recovery_outlook.project(state, reading)
         return status_snapshot.recovery_document(
             recovery_outlook.RecoverySnapshot(now, state, view)
-        )
+        ) | {"last_fault": state.last_fault}
