@@ -37,7 +37,6 @@ from buildlimits.drain_ports import DrainCommandPorts
 from buildlimits.journal import Journal, log
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, gauge_fields
-from buildlimits.recovery_starvation import RetainedDrainAge
 from buildlimits.sccache import StartupAccountingError
 
 if typ.TYPE_CHECKING:
@@ -97,9 +96,8 @@ class ServerWatch:
     automatic_recovery_pending : Callable[[], bool]
         Reports whether the supervisor's own recovery is due or under way, so a
         live-work fault is not presented as needing an operator while it is.
-    drain_age : RetainedDrainAge
-        The recovery machine's retained-drain age, shared so a partial release
-        restarts the same clock the trigger reads.
+    reset_drain_age : Callable[[], None]
+        Breaks the recovery machine's retained-drain age after a token release.
     drain_metrics : DrainMetrics
         Shared operation observer; never changes cache-accounting authority.
     journal : JournalPort
@@ -117,7 +115,7 @@ class ServerWatch:
     clock: cabc.Callable[[], float] = time.monotonic
     drain: server_drain.DrainState = dc.field(default_factory=server_drain.DrainState)
     automatic_recovery_pending: cabc.Callable[[], bool] = lambda: False
-    drain_age: RetainedDrainAge = dc.field(default_factory=RetainedDrainAge)
+    reset_drain_age: cabc.Callable[[], None] = lambda: None
     drain_metrics: DrainMetrics = dc.field(default_factory=DrainMetrics)
     journal: JournalPort = dc.field(default_factory=Journal)
     _cache_hold_until: float = 0.0
@@ -269,7 +267,7 @@ class ServerWatch:
                 metrics=self.metrics,
                 journal=self.journal,
                 clock=self.clock,
-                drain_age=self.drain_age,
+                reset_drain_age=self.reset_drain_age,
                 observer=self.drain_metrics,
                 automatic_recovery_pending=self.automatic_recovery_pending,
                 cache_name=mode_name(self.cache_mode),

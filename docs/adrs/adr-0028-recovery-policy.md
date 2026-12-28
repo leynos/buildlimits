@@ -14,12 +14,22 @@ poll difficult to reproduce without a running supervisor.
 
 ## Decision
 
-Use one transaction cell with immutable state and one shared retained-drain
-clock. The drain probe resets that clock on release. Recovery records the
-remaining count on idle and accounting ticks and retires the clock when an
-automatic transaction loses its premise. The watch owns permission to use the
-cache. Admission owns grants and tokens throughout. Neither the status reader
-nor the outcome recorder writes any of these facts.
+Use one transaction cell with immutable state and one recovery-owned
+retained-drain clock. The drain probe requests invalidation through a reset
+callback on release. Recovery records the remaining count on idle and
+accounting ticks and retires the clock when an automatic transaction loses its
+premise. The watch owns permission to use the cache. Admission owns grants and
+tokens throughout. Neither the status reader nor the outcome recorder writes
+any of these facts.
+
+The transaction constructor accepts an initial snapshot for replay.
+`Transaction.commit` publishes completed observations. Commands return a typed
+acceptance result and the caller projects the response afterwards. Root
+verdicts return their next clock value. Stale-warning policy returns a decision
+and the driver records its announcement and writes the journal. Internal status
+keeps raw fault text, with escaping applied once by the renderer. The single
+`completed_state` function returns both the next state and any failed attempt
+needed for reporting.
 
 The supervisor serializes requests, drain observations and recovery ticks. An
 operator request applies the existing refusal rule. The automatic trigger uses
@@ -87,7 +97,7 @@ alongside a permitted policy module.
 
 The coarse state machine advances beyond backoff to exercise every phase.
 Complement it with generated polling instants strictly between the last two
-grace attempts in `tests/test_recovery_roots_deadline.py`. In
+grace attempts in `tests/test_recovery_backoff_interruption.py`. In
 `tests/test_recovery_interruptions.py`, generate histories of refused barrier
 writes, invalid accounting, failed clearance and repeated supervisor startup
 with an unavailable manager. Each example checks the injected calls, retry

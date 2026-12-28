@@ -8,7 +8,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from buildlimits import recovery_policy as policy
-from buildlimits import recovery_starvation
+from buildlimits import recovery_roots, recovery_starvation
 from buildlimits.recovery_starvation import StarvationReading
 
 
@@ -46,19 +46,67 @@ def test_replaying_a_stop_does_not_consume_the_observation(
     assert state.roots_since == pytest.approx(0.0), "the input state is immutable"
 
 
+@pytest.mark.parametrize(
+    ("since", "evidence", "now", "expected"),
+    [
+        (
+            None,
+            recovery_roots.RootsEvidence(True, False, True),
+            10.0,
+            ("waiting", 10.0),
+        ),
+        (
+            10.0,
+            recovery_roots.RootsEvidence(True, False, True),
+            10.0 + recovery_roots.RECOVERY_ROOTS_GRACE_SECONDS,
+            ("deadline", 10.0),
+        ),
+        (
+            10.0,
+            recovery_roots.RootsEvidence(True, True, False),
+            20.0,
+            ("proven", None),
+        ),
+        (
+            10.0,
+            recovery_roots.RootsEvidence(False, False, True),
+            20.0,
+            ("exempt", None),
+        ),
+    ],
+    ids=["start", "deadline", "roots-cleared", "manual"],
+)
+def test_stop_verdict_returns_next_clock_without_mutating_input(
+    since: float | None,
+    evidence: recovery_roots.RootsEvidence,
+    now: float,
+    expected: tuple[str, float | None],
+) -> None:
+    """A root observation returns its next clock value as data."""
+    grace = recovery_roots.VisibleRootsGrace(since)
+
+    verdict, next_since = recovery_roots.stop_verdict(grace, evidence, now)
+
+    assert verdict == expected[0], "the evidence selects the stop result"
+    assert next_since == expected[1], "the caller receives the next clock start"
+    assert grace.since == since, "planning leaves the supplied clock unchanged"
+
+
 @pytest.mark.parametrize("trigger", ["manual", "starved"])
 def test_accounting_waits_for_positive_evidence(trigger: str) -> None:
     """Even a queued stop and zero retained tokens cannot authorize restart."""
     stop = policy.Plan(policy.State("stopping", trigger=trigger), "stop")
-    accounting = policy.complete(stop, policy.Accepted(), 1.0)
+    accounting, _ = policy.completed_state(stop, policy.Accepted(), 1.0)
     assert accounting.phase == "accounting", "a stop only queues the job"
     reading = StarvationReading(
         "sccache", trigger, 0.0, 2.0, gauges(), None, False, 0.0
     )
     observe = policy.plan_tick(accounting, reading, visible=False)
     assert observe.operation == "account", "zero tokens still need the empty proof"
-    waiting = policy.complete(observe, policy.Pending("still live"), reading.now)
-    failed = policy.complete(observe, policy.Failed("unknown"), reading.now)
+    waiting, _ = policy.completed_state(
+        observe, policy.Pending("still live"), reading.now
+    )
+    failed, _ = policy.completed_state(observe, policy.Failed("unknown"), reading.now)
     assert waiting.phase == failed.phase == "accounting", (
         "neither reading proves emptiness"
     )
@@ -69,14 +117,15 @@ def test_accounting_waits_for_positive_evidence(trigger: str) -> None:
         "a retry cannot run early"
     )
     assert (
-        policy.complete(observe, policy.Accepted(), reading.now).phase == "restarting"
+        policy.completed_state(observe, policy.Accepted(), reading.now)[0].phase
+        == "restarting"
     ), "positive accounting permits restart"
 
 
 def test_an_absent_operation_cannot_be_acknowledged() -> None:
     """An idle poll cannot accidentally advance the transaction."""
     with pytest.raises(ValueError, match="no recovery operation"):
-        policy.complete(policy.Plan(policy.State()), policy.Accepted(), 1.0)
+        policy.completed_state(policy.Plan(policy.State()), policy.Accepted(), 1.0)
 
 
 @given(
@@ -111,12 +160,16 @@ def test_terminal_restart_and_retire_failures_enter_cooldown(
     plan = policy.Plan(
         policy.State(phase, attempts=policy.RECOVERY_FAILURE_LIMIT - 1), operation
     )
-    state = policy.complete(plan, policy.Failed(reason), now)
+    state, reported_failure = policy.completed_state(plan, policy.Failed(reason), now)
     assert state.phase == "idle", "the terminal failure finishes the transaction"
     assert state.cooling == now + recovery_starvation.cooldown_after(faulted=True), (
         "terminal failure uses the faulted cooldown"
     )
     assert state.last_fault == reason[:400], "terminal cooldown preserves the failure"
+    assert reported_failure is not None, "failure feedback remains reportable"
+    assert reported_failure.attempts == policy.RECOVERY_FAILURE_LIMIT, (
+        "reported feedback keeps the failed attempt before cooldown"
+    )
 
 
 @st.composite
@@ -157,9 +210,13 @@ def test_accounting_restarts_only_after_due_accounting_is_accepted(
         "only an empty retained drain is ready for an accounting read"
     )
     if plan.operation == "account":
-        accepted = policy.complete(plan, policy.Accepted(), reading.now)
-        pending = policy.complete(plan, policy.Pending("still running"), reading.now)
-        failed = policy.complete(plan, policy.Failed("unreadable"), reading.now)
+        accepted, _ = policy.completed_state(plan, policy.Accepted(), reading.now)
+        pending, _ = policy.completed_state(
+            plan, policy.Pending("still running"), reading.now
+        )
+        failed, _ = policy.completed_state(
+            plan, policy.Failed("unreadable"), reading.now
+        )
         assert accepted.phase == "restarting", "accepted proof enables restart"
         assert pending.phase == failed.phase == "accounting", (
             "waiting or failed proof cannot enable restart"
@@ -186,8 +243,8 @@ def test_automatic_retirement_drops_root_grace_before_host_feedback(
     assert plan.state.roots_since is None, (
         "the retired proof is discarded before effects"
     )
-    failed = policy.complete(plan, policy.Failed(reason), now)
-    accepted = policy.complete(plan, policy.Accepted(), now)
+    failed, _ = policy.completed_state(plan, policy.Failed(reason), now)
+    accepted, _ = policy.completed_state(plan, policy.Accepted(), now)
     assert failed.roots_since is None, "a failed retirement cannot revive old grace"
     assert accepted.roots_since is None, (
         "an accepted retirement cannot revive old grace"

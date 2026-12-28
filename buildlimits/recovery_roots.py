@@ -110,13 +110,15 @@ class RootsEvidence:
     is_visible: bool
 
 
-def stop_verdict(grace: VisibleRootsGrace, evidence: RootsEvidence, now: float) -> str:
-    """Time the visible roots at one stop attempt and judge them.
+def stop_verdict(
+    grace: VisibleRootsGrace, evidence: RootsEvidence, now: float
+) -> tuple[str, float | None]:
+    """Return the stop verdict and next grace start without changing the clock.
 
     Parameters
     ----------
     grace : VisibleRootsGrace
-        The transaction's clock, updated by this attempt.
+        The transaction's current clock. This value is not changed.
     evidence : RootsEvidence
         What the attempt knows about the roots.
     now : float
@@ -124,14 +126,19 @@ def stop_verdict(grace: VisibleRootsGrace, evidence: RootsEvidence, now: float) 
 
     Returns
     -------
-    str
-        The :func:`roots_verdict` for this attempt. The clock runs only while
-        an automatic stop has established that roots are visible.
+    tuple[str, float | None]
+        The :func:`roots_verdict` for this attempt and the start time the
+        caller should store. The clock runs only while an automatic stop has
+        established that roots are visible.
     """
-    grace.record(is_visible=evidence.is_automatic and evidence.is_visible, now=now)
-    waited = grace.elapsed(now)
-    return roots_verdict(
+    is_running = evidence.is_automatic and evidence.is_visible
+    since = grace.since if is_running else None
+    if is_running and since is None:
+        since = now
+    waited = 0.0 if since is None else now - since
+    verdict = roots_verdict(
         is_automatic=evidence.is_automatic,
         zero_visible_roots=evidence.is_zero,
         waited=waited,
     )
+    return verdict, since

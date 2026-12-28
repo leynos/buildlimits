@@ -12,6 +12,7 @@ so its guidance is about the cache alone.
 """
 
 import contextlib
+import dataclasses as dc
 import typing as typ
 
 from buildlimits.cache_modes import is_detached_mode
@@ -22,7 +23,7 @@ from buildlimits.recovery_starvation import RECOVERY_STALE_DRAIN_SECONDS, starva
 
 if typ.TYPE_CHECKING:
     from buildlimits.metrics import MetricsPort
-    from buildlimits.recovery_starvation import RetainedDrainAge, StarvationReading
+    from buildlimits.recovery_starvation import StarvationReading
 
 GUIDANCE: dict[str, str] = {
     "quiescing": (
@@ -121,8 +122,26 @@ def report_deadline_stop(waited: float, phase: str, metrics: MetricsPort) -> Non
     metrics.emit("cache_recovery", phase=phase, recovery_roots_deadline_stops=1)
 
 
-def warn_if_stale(clock: RetainedDrainAge, reading: StarvationReading) -> None:
-    """Warn once per unbroken run of held tokens that outlasts the stale limit.
+@dc.dataclass(frozen=True, slots=True)
+class StaleWarningDecision:
+    """Whether the stale-hold warning is due and the next announcement state.
+
+    Attributes
+    ----------
+    should_announce : bool
+        Whether the caller should write the warning for this reading.
+    is_announced : bool
+        Whether this retained-drain run should be marked as announced.
+    """
+
+    should_announce: bool
+    is_announced: bool
+
+
+def warn_if_stale(
+    reading: StarvationReading, *, is_announced: bool
+) -> StaleWarningDecision:
+    """Decide whether a stale run needs a warning without writing or mutation.
 
     An automatic opening writes its own warning. Without one (the manual
     policy, or no request waiting) a prolonged retention would stay at info
@@ -131,20 +150,35 @@ def warn_if_stale(clock: RetainedDrainAge, reading: StarvationReading) -> None:
 
     Parameters
     ----------
-    clock : RetainedDrainAge
-        The retained-drain age, which also remembers that it has warned.
     reading : StarvationReading
         The one instant the trigger is judged against.
+    is_announced : bool
+        Whether this retained-drain run has already been announced.
+
+    Returns
+    -------
+    StaleWarningDecision
+        Whether to announce and the next per-run announcement state.
+
+    Examples
+    --------
+    >>> from buildlimits.admission_state import Counts
+    >>> from buildlimits.recovery_starvation import (
+    ...     RECOVERY_STALE_DRAIN_SECONDS, StarvationReading,
+    ... )
+    >>> reading = StarvationReading(
+    ...     cache_mode="sccache", policy="manual", cooling=0.0, now=1.0,
+    ...     counts=Counts(1, 1, 0, 0, 1, 4, 0), fault_kind="live_work",
+    ...     zero_visible_roots=False, drain_age=RECOVERY_STALE_DRAIN_SECONDS,
+    ... )
+    >>> warn_if_stale(reading, is_announced=False)
+    StaleWarningDecision(should_announce=True, is_announced=True)
     """
     if reading.drain_age < RECOVERY_STALE_DRAIN_SECONDS:
-        clock.is_announced = False
-        return
+        return StaleWarningDecision(should_announce=False, is_announced=False)
     is_silent = is_detached_mode(reading.cache_mode) and starvation(reading) is None
-    if is_silent and not clock.is_announced:
-        clock.is_announced = True
-        with contextlib.suppress(OSError):
-            log(
-                "tokens have been held for visible cache work for "
-                f"{reading.drain_age:.0f}s and no recovery is opening for them",
-                priority=Priority.WARNING,
-            )
+    should_announce = is_silent and not is_announced
+    return StaleWarningDecision(
+        should_announce=should_announce,
+        is_announced=is_announced or should_announce,
+    )

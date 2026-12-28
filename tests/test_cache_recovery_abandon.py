@@ -49,7 +49,7 @@ def _retire_scene(tmp_path: Path, *, barrier_written: bool) -> ScriptedCache:
     cache.snapshot[0] = RETURNED
     # Script a prior fault and a running age so the retirement must clear both.
     transaction = cache.machine.transaction
-    cache.machine.replace_state_for_test(
+    cache.machine.transaction.commit(
         dc.replace(transaction.state, last_fault="an earlier stop fault")
     )
     cache.machine.drain_age.record(1, now=0.0)

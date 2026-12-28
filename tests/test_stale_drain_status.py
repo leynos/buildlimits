@@ -200,7 +200,7 @@ def test_a_resting_manual_policy_does_not_promise_an_automatic_start(
     with busy_supervisor(tmp_path, monkeypatch) as harness:
         harness.supervisor.recovery.transaction.policy = "manual"
         transaction = harness.supervisor.recovery.transaction
-        harness.supervisor.recovery.replace_state_for_test(
+        harness.supervisor.recovery.transaction.commit(
             dc.replace(transaction.state, cooling=harness.now + 42.5)
         )
         assert not idle_lines(harness), "a manual policy never starts a recovery"
@@ -214,7 +214,7 @@ def test_the_cooldown_extends_the_countdown(
         harness.tick()
         harness.advance(299.0)
         transaction = harness.supervisor.recovery.transaction
-        harness.supervisor.recovery.replace_state_for_test(
+        harness.supervisor.recovery.transaction.commit(
             dc.replace(transaction.state, cooling=harness.now + 42.5)
         )
         harness.tick()
@@ -314,7 +314,7 @@ def test_a_manager_fault_during_the_cooldown_shows_no_countdown(
     with busy_supervisor(tmp_path, monkeypatch) as harness:
         harness.tick()
         transaction = harness.supervisor.recovery.transaction
-        harness.supervisor.recovery.replace_state_for_test(
+        harness.supervisor.recovery.transaction.commit(
             dc.replace(transaction.state, cooling=harness.now + 60.0)
         )
         assert idle_lines(harness), "a healthy retained drain counts down the cooldown"

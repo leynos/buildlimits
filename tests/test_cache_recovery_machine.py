@@ -1,10 +1,8 @@
 """The recovery machine's trigger policy, bounds and fault reporting.
 
-These tests drive :class:`~buildlimits.cache_recovery.CacheRecovery` over
-scripted gauges and a scripted manager, so the decision to open a transaction
-and the way a failure is reported can be examined without running the whole
-supervisor. The transaction as the supervisor actually runs it is covered in
-:mod:`test_cache_recovery`.
+Scripted gauges and a fake manager isolate trigger decisions and fault
+reporting in :class:`~buildlimits.cache_recovery.CacheRecovery`. See
+:mod:`test_cache_recovery` for transactions driven by the supervisor.
 """
 
 from pathlib import Path
@@ -189,7 +187,7 @@ def test_a_draining_group_holds_the_stop_with_its_own_reason(tmp_path: Path) -> 
     """
     cache = scripted_machine(tmp_path, [gauges(queued=1, draining=1, server_drain=1)])
     document = cache.machine.request("manual", 0.0)
-    assert not document["blocked"], "a draining group does not refuse the request"
+    assert not document.blocked, "a draining group does not refuse the request"
     cache.machine.tick(0.0)
     cache.machine.tick(1.0)
 
@@ -209,7 +207,7 @@ def test_only_cached_groups_hold_the_stop(tmp_path: Path) -> None:
     uncached = Counts(1, 2, 1, 0, 1, capacity=2, cached_moving=0)
     cache = scripted_machine(tmp_path, [uncached])
     document = cache.machine.request("manual", 0.0)
-    assert not document["blocked"], "an uncached running group blocks nothing"
+    assert not document.blocked, "an uncached running group blocks nothing"
     cache.machine.tick(0.0)
     cache.machine.tick(1.0)
     assert cache.cache.verbs == ["stop"], "the stop is issued past it"
@@ -218,7 +216,7 @@ def test_only_cached_groups_hold_the_stop(tmp_path: Path) -> None:
         tmp_path / "cached", [Counts(1, 2, 1, 0, 1, capacity=2, cached_moving=1)]
     )
     opened = cached.machine.request("manual", 0.0)
-    assert not opened["blocked"], "a cached running group does not refuse the request"
+    assert not opened.blocked, "a cached running group does not refuse the request"
     cached.machine.tick(0.0)
     cached.machine.tick(1.0)
     assert "1 cached compiler group(s) are still moving" in str(
@@ -392,9 +390,11 @@ def test_a_manual_request_is_refused_while_the_manager_transport_is_faulted(
         reading=DrainReading(kind="manager"),
     )
     document = machine.request("manual", 0.0)
-    assert "user manager transport is faulted" in str(document["blocked"]), (
+    assert "user manager transport is faulted" in str(document.blocked), (
         "the operator is told why recovery cannot open"
     )
-    assert document["phase"] == "idle", "no transaction opens on a faulted transport"
+    assert machine.describe(0.0)["phase"] == "idle", (
+        "no transaction opens on a faulted transport"
+    )
     assert not state.marker.exists(), "no barrier is written for a transport fault"
     assert state.verbs == [], "no control verb is issued to an unreadable manager"

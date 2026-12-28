@@ -745,24 +745,31 @@ refreshes the cache's reachability.
 `supervisor_wiring.watch_and_recovery`. It builds one shared `RetainedDrainAge`
 and one `cache_recovery.Transaction`. `CacheRecovery` owns the transaction cell
 and is its only production writer, publishing immutable `recovery_policy.State`
-snapshots through a named driver method. Tests seed snapshots through
-`replace_state_for_test`. The watch and driver share `RecoveryInputs` to read
-admission counts, drain faults and root visibility. Each uses the current
-transaction snapshot and one `StarvationReading` from these inputs to call
-`recovery_outlook.project`. The watch reads the resulting pending flag without
-calling the driver or rendering status. The outcome quiet gate also reads the
-current state without changing it. The watch's `cache_allowed` bound method is
-installed on admission in the same composition root.
+snapshots through `Transaction.commit`. Replay tests supply their initial
+snapshot to the transaction constructor. Effect fakes are injected when the
+driver is constructed. The driver owns the mutable retained-drain clock. The
+watch receives only elapsed-time and invalidation callbacks. The watch and
+driver share `RecoveryInputs` to read admission counts, drain faults and root
+visibility. Each uses the current transaction snapshot and one
+`StarvationReading` from these inputs to call `recovery_outlook.project`. The
+watch reads the resulting pending flag without calling the driver or rendering
+status. `CacheRecovery.request` returns a typed acceptance outcome.
+`recovery_command.request_status` projects the wire response afterwards. Fault
+text stays raw in internal projections and is escaped once by the status
+renderer. Root verdicts return their next clock value explicitly. The outcome
+quiet gate also reads the current state without changing it. The watch's
+`cache_allowed` bound method is installed on admission in the same composition
+root.
 
 `recovery_policy.State` and `Plan` describe one transaction snapshot and the
 single operation selected for a poll. `Accepted`, `Pending` and `Failed` are
 the typed feedback variants, combined as `Result`, consumed by
-`recovery_policy.complete`. The policy reuses `recovery_starvation` and
+`recovery_policy.completed_state`. The policy reuses `recovery_starvation` and
 `recovery_roots`, while `CacheRecovery` executes the selected manager and
 barrier effects. `recovery_outlook.describe` is the pure status projection over
-a state snapshot and its `Outlook` view. It escapes control characters in
-failed and pending diagnostics while retaining raw feedback in the snapshot.
-The ownership and transition boundary is recorded in
+a state snapshot and its `Outlook` view. The projection preserves raw failed
+and pending diagnostics. The status renderer escapes them once. The ownership
+and transition boundary is recorded in
 [ADR 028](adrs/adr-0028-recovery-policy.md).
 
 Start-up takes a singleton lock and passes the restart barrier:
@@ -1160,7 +1167,7 @@ drain and recovery fields for maintenance decisions.
 [ADR 028](adrs/adr-0028-recovery-policy.md) describes how the supervisor
 serializes operations. Keep manager and barrier access in the driver. Use
 `recovery_policy.plan_tick` to select a plan from an immutable state and
-reading. Pass the observed result to `recovery_policy.complete` before
+reading. Pass the observed result to `recovery_policy.completed_state` before
 dispatching another operation. The watch reads `recovery_outlook.project` and
 the outcome quiet gate reads the typed phase directly. Its calls are bounded
 and its retries delayed. An automatic transaction whose retained tokens
@@ -1223,12 +1230,12 @@ the `cache_recovery` event.
 A long hold that opens no transaction, under the manual policy or with no
 request waiting, would leave nothing at warning.
 `recovery_guidance.warn_if_stale` covers it. `CacheRecovery` calls it on each
-idle tick, before it asks `starvation`, and it writes one warning for each
-unbroken run held for `RECOVERY_STALE_DRAIN_SECONDS` or longer.
+idle tick, before it asks `starvation`. Its pure decision selects one warning
+for each unbroken run held for `RECOVERY_STALE_DRAIN_SECONDS` or longer.
 `RetainedDrainAge.is_announced` records that the run has been announced, and
-the function clears it when it next reads an age below the limit. It stays
-silent when `starvation` would open a transaction, because the opening writes
-its own warning, and in a mode that owns no managed server, which has no
+the driver updates it from the decision, clearing it below the age limit. It
+stays silent when `starvation` would open a transaction, because the opening
+writes its own warning, and in a mode that owns no managed server, which has no
 recovery to announce.
 
 Status reads the same clauses through

@@ -22,6 +22,8 @@ _RECOVERY = _WIRE | {"cache_recovery", "systemd", "journal"}
         # The shell's placement code tracks requests but speaks no protocol.
         ("groups.py", _WIRE),
         ("recovery_policy.py", _RECOVERY),
+        ("recovery_outlook.py", _RECOVERY),
+        ("recovery_roots.py", _RECOVERY),
         (
             "recovery_starvation.py",
             _WIRE | {"requesters", "recovery_barrier", "sccache", "systemd", "journal"},

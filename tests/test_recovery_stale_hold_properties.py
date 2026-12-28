@@ -11,20 +11,14 @@ import dataclasses as dc
 
 import hypothesis as hp
 import hypothesis.strategies as st
-import pytest
 from cache_recovery_scenarios import retained_counts
-from priority_capture import capture_lines
 
 from buildlimits import recovery_guidance
 from buildlimits.cache_modes import MODES
-from buildlimits.journal_priority import Priority
 from buildlimits.recovery_starvation import (
     RECOVERY_STALE_DRAIN_SECONDS as LIMIT,
 )
-from buildlimits.recovery_starvation import (
-    RetainedDrainAge,
-    StarvationReading,
-)
+from buildlimits.recovery_starvation import StarvationReading
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -75,17 +69,15 @@ TICKS = st.builds(
 
 
 def _warned(ticks: list[Tick]) -> list[bool]:
-    """Feed the ticks to one clock and say which of them wrote a warning."""
-    clock = RetainedDrainAge()
+    """Feed the ticks to one announcement state and return each decision."""
+    is_announced = False
     warned: list[bool] = []
-    with pytest.MonkeyPatch.context() as patcher:
-        lines = capture_lines(patcher, recovery_guidance)
-        for tick in ticks:
-            before = len(lines)
-            recovery_guidance.warn_if_stale(clock, tick.reading())
-            warned.append(len(lines) > before)
-    assert all(priority is Priority.WARNING for _, priority in lines), lines
-    assert len(lines) == sum(warned), "a tick writes at most one line"
+    for tick in ticks:
+        decision = recovery_guidance.warn_if_stale(
+            tick.reading(), is_announced=is_announced
+        )
+        warned.append(decision.should_announce)
+        is_announced = decision.is_announced
     return warned
 
 

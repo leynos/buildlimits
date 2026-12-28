@@ -281,7 +281,9 @@ def _recovery_lines(state: cabc.Mapping[str, object]) -> list[str]:
     # one ended with its restart refused, which the operator must see.
     last_fault = transaction.get("last_fault")
     if last_fault:
-        lines.append(f"cache recovery last fault: {last_fault}")
+        # Keep structured status raw; escape control characters only where a
+        # human-readable line could otherwise be split or recoloured.
+        lines.append(f"cache recovery last fault: {ascii(last_fault)[1:-1]}")
     return lines
 
 
