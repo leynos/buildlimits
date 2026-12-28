@@ -230,8 +230,7 @@ def load_with_source(
                 return validate(SupervisorConfig(), header_floor=header_floor), None
             msg = f"cannot read {path}: {error}"
             raise ConfigError(msg) from error
-        else:
-            return validate(from_mapping(raw), header_floor=header_floor), path
+        return validate(from_mapping(raw), header_floor=header_floor), path
     return validate(SupervisorConfig(), header_floor=header_floor), None
 
 
