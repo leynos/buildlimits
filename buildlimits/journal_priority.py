@@ -124,6 +124,7 @@ RULES: tuple[Rule, ...] = (
     # blocked and needs an operator (ADR 018).
     Rule("stop_progress", Priority.WARNING, "stop_stage", _tokens("slow")),
     Rule("stop_progress", Priority.ERR, "stop_stage", _tokens("blocked")),
+    Rule("stop_progress_failed", Priority.WARNING),
     Rule("cache_reachability", Priority.WARNING, "reachable", _tokens("0")),
     Rule("pool_failure", Priority.WARNING),
     Rule(
