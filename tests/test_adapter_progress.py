@@ -275,8 +275,8 @@ def test_due_pulse_is_independent_of_reply_readiness(
     """A continuously readable supervisor cannot starve the waiting pulse."""
     import socket
 
-    from buildlimits.adapter import Progress, _reply_or_restart
-    from buildlimits.protocol import Queued, encode_reply
+    from buildlimits.adapter import Progress, WaitTiming, _next_reply, _reply_or_restart
+    from buildlimits.protocol import Queued, Reply, encode_reply
 
     now = 0.0
     writes = mock.Mock()
@@ -290,7 +290,14 @@ def test_due_pulse_is_independent_of_reply_readiness(
         expected = Queued(3) if ready else None
         if expected is not None:
             peer.sendall(encode_reply(expected))
-        assert _reply_or_restart(client, beat, None, Progress()) == expected, (
+
+        def receive() -> Reply | None:
+            """Poll the socket using only the supplied timing functions."""
+            return _next_reply(
+                client, WaitTiming(beat.schedule.clock, beat.schedule.timeout)
+            )
+
+        assert _reply_or_restart(receive, Progress(), beat.pulse) == expected, (
             "the adapter wait boundary consumes a ready reply"
         )
         assert writer.wait(5), "the due pulse was offered before returning"

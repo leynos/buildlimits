@@ -11,6 +11,7 @@ from threading import Event, Thread
 from unittest import mock
 
 import pytest
+from adapter_metrics_support import scripted_success
 from test_adapter_metrics import _connected_adapter
 from test_adapter_progress import _blocked_writer
 
@@ -128,11 +129,11 @@ def test_adapter_finished_counts_progress_delivery_loss(
 
     def wait_for_write_before_result(
         conn: socket.socket,
-        heartbeat: adapter.AdmissionProgress,
+        timing: adapter.WaitTiming,
         deadline: float | None = None,
     ) -> Reply | None:
         """Observe write completion before the adapter finalizes its summary."""
-        reply = next_reply(conn, heartbeat, deadline=deadline)
+        reply = next_reply(conn, timing, deadline=deadline)
         assert progress_writer.wait(5), "progress write completed before summary"
         return reply
 
@@ -166,20 +167,8 @@ def test_adapter_finished_reports_pulse_busy_loss(
 ) -> None:
     """The adapter summary identifies a pulse rejected by a held writer."""
     now = [0.0]
-    replies = iter((Admitted("g", False), Finished(Exit(code=0))))
-
-    def next_reply(
-        _conn: socket.socket,
-        _heartbeat: adapter.AdmissionProgress,
-        **_kwargs: object,
-    ) -> Reply | None:
-        """Advance across each wait boundary so both pulse phases become due."""
-        assert _conn is connected_sockets[0], "adapter uses the connected socket"
-        now[0] += 0.2
-        return next(replies)
-
     monkeypatch.setattr(adapter, "heartbeat_seconds", lambda _env: 0.1)
-    monkeypatch.setattr(adapter, "_next_reply", next_reply)
+    monkeypatch.setattr(adapter, "_next_reply", scripted_success(now, 0.2))
     retry = RetryWait(
         Clock(lambda: now[0], lambda _seconds: None),
         lambda _low, high: high,
@@ -315,7 +304,7 @@ def test_interrupted_adapter_summary_counts_rejected_progress(
 
     def interrupt_after_admission(
         conn: socket.socket,
-        heartbeat: adapter.AdmissionProgress,
+        timing: adapter.WaitTiming,
         deadline: float | None = None,
     ) -> Reply | None:
         """Interrupt after the admitted notice has been processed."""
@@ -323,7 +312,7 @@ def test_interrupted_adapter_summary_counts_rejected_progress(
         calls += 1
         if calls == 2:
             raise KeyboardInterrupt
-        return next_reply(conn, heartbeat, deadline=deadline)
+        return next_reply(conn, timing, deadline=deadline)
 
     monkeypatch.setattr(adapter, "_next_reply", interrupt_after_admission)
     with pytest.raises(KeyboardInterrupt):

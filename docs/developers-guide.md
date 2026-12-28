@@ -420,6 +420,7 @@ Each module owns one decision. This table is the single module inventory.
 | `cgroups`, `startup`, `proc_trees`                                                 | Control-group reads, the restart barrier, diagnostic process trees and shared `/proc` identity parsing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `protocol`, `replies`, `framing`, `frame_payload`, `wire`                          | Versioned JSON frames with passed descriptors                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `adapter`, `adapter_*`, `heartbeat`, `rustdoc`, `timing`                           | Cargo-facing entry points, restart handling, signal handling, progress and rustdoc                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `adapter_connection`                                                               | Supervisor socket setup, retrying connects, `Dialler` callbacks and the `WaitTiming` clock/deadline port shared with reply reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `adapter_lifecycle`                                                                | Observe cancellation and failure during admission and separate keyboard unwinding from fatal signal handling                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `adapter_observation`                                                              | Schedule admission events, present due pulses and suppress repeated accepted notices                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `adapter_progress`                                                                 | Define progress events and render optional diagnostic lines                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -3048,18 +3049,28 @@ leaves finalization to the caller while the exception unwinds.
 `adapter_observation.AdmissionProgress` pairs one `Heartbeat` schedule with one
 `ProgressPresenter`. The schedule returns events without writing. Call
 `Heartbeat.record_queue_event` to update the position and return its event. The
-retry callback `AdmissionProgress.report_queue` uses that same operation to
-clear the position before presentation. Admission also clears it.
+retry callback `AdmissionProgress.report_queue` uses that operation to record
+queue positions or clear stale position on a refusal before presentation.
 `report_transition` presents the event returned by `Heartbeat.observe` without
 changing the schedule. The adapter checks for a due pulse after each reply
 read, including a ready reply. Only a due pulse advances the deadline in
 `take_due_event`.
 
 Use `AdmissionProgress.report_queue` to apply and present a position together.
-`report_admission` completes any restart span, presents the elapsed waiting
-time and then starts the compiler phase and its metrics. Only the presenter
-knows whether a notice was accepted, so it owns deduplication. Rejected notices
+`report_admission` presents the elapsed waiting time and then resets the
+schedule for the compiler phase. The adapter owns admission accounting and calls
+`attempt.admitted()` before presentation, then records the phase start with
+`summary.admission()` after the waiting notice. Only the presenter knows
+whether a notice was accepted, so it owns deduplication. Rejected notices
 remain eligible for a later attempt.
+
+Transport code uses the frozen `adapter_connection.WaitTiming` record, which
+contains only the monotonic clock and next-observation timeout callbacks.
+`adapter_replies.next_reply` and `receive_reply` take that record rather than
+the admission observer. `connect` receives a `Dialler` with a pulse callback,
+so socket retry waits can offer progress without knowing about the presenter or
+writer. The adapter checks for due pulses around reply reads and supplies the
+callback when connecting.
 
 The presenter calls `Invocation.renderer` (normally `adapter_progress.render`)
 before suppressing repeated notices. Tests pass `progress_events.render` to

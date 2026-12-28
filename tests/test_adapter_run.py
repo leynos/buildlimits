@@ -49,7 +49,10 @@ def supervisor_end(
     client, server = socket_pair
 
     def connect(
-        _path: Path, _deadline: float, _heartbeat: object, dialler: adapter.Dialler
+        _path: Path,
+        _deadline: float,
+        _timing: object,
+        dialler: adapter.Dialler,
     ) -> socket.socket:
         """Return the fake connection after counting two attempts.
 

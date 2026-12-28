@@ -6,6 +6,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from adapter_metrics_support import scripted_success
 from descriptor_helpers import open_fds
 
 from buildlimits import adapter, adapter_metrics
@@ -170,7 +171,10 @@ def test_connection_deadline_summary(
     """An unavailable supervisor yields the existing error and a timeout summary."""
 
     def unavailable(
-        _path: object, _deadline: float, _heartbeat: object, dialler: adapter.Dialler
+        _path: object,
+        _deadline: float,
+        _timing: object,
+        dialler: adapter.Dialler,
     ) -> typ.NoReturn:
         """Count attempts then model the retry loop's terminal deadline."""
         assert dialler.attempted is not None, "attempt observer installed"
@@ -308,24 +312,14 @@ def test_metrics_leave_unsupplied_queue_position_out_of_heartbeat(
     client, server = _connected_adapter(monkeypatch)
     monkeypatch.setenv("BUILD_LIMITS_HEARTBEAT_SECS", "1")
     now = [0.0]
-    replies = iter((Admitted("g", False), Finished(Exit(code=0))))
 
-    def next_reply(
-        _conn: object, heartbeat: adapter.AdmissionProgress, **_kwargs: object
-    ) -> object:
-        """Emit the scheduled heartbeat before each scripted reply.
+    def wait_for_previous_pulse() -> None:
+        """Drain the preceding pulse before offering the next observation."""
+        assert progress_writer.wait(5), "previous scheduled pulse drained"
 
-        Returns
-        -------
-        object
-            An admission followed by completion.
-        """
-        now[0] += 2.0
-        heartbeat.pulse()
-        assert heartbeat.presenter.writer.wait(5), "scheduled pulse drained"
-        return next(replies)
-
-    monkeypatch.setattr(adapter, "_next_reply", next_reply)
+    monkeypatch.setattr(
+        adapter, "_next_reply", scripted_success(now, 2.0, wait_for_previous_pulse)
+    )
     try:
         assert (
             adapter.run(

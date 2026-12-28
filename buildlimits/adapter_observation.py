@@ -17,7 +17,6 @@ from buildlimits.heartbeat_writer import Delivery, ProgressWriter
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.adapter_invocation import AdmissionAttempt
     from buildlimits.adapter_metrics import ProgressLoss
     from buildlimits.adapter_progress import Stage
 
@@ -87,12 +86,10 @@ class AdmissionProgress:
         """Record and present a supervisor position or retry refusal."""
         self.presenter.present(self.schedule.record_queue_event(update), notice=True)
 
-    def report_admission(self, attempt: AdmissionAttempt, notice: str | None) -> None:
-        """Report waiting time before starting the compiler phase and its metrics."""
-        attempt.admitted()
+    def report_admission(self, notice: str | None) -> None:
+        """Report waiting time before starting the compiler phase."""
         report_transition(self, "admitted", notice)
         self.schedule.admitted()
-        attempt.summary.admission(self.schedule.phase_started)
 
     def pulse(self, waiting_for: str = "a compile slot") -> None:
         """Offer a due pulse without postponing a ready reply."""

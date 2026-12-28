@@ -1,15 +1,6 @@
-"""Compiler adapters: ``RUSTC_WRAPPER`` and ``RUSTDOC`` entry points.
+"""Compiler adapters preserve invocation state and streams under admission.
 
-Cargo calls rustc as ``<adapter> <compiler> <arguments...>`` and rustdoc as
-``<adapter> <arguments...>``. Requests preserve caller arguments, cwd, environment,
-attributes and descriptors. Compiler streams remain unchanged; heartbeats use
-stderr. Nested tools reuse admission through ``/proc/self/cgroup`` membership;
-only the supervisor creates scopes and kills survivors before restart admission.
-The retry loop observes cancellation and progress for one logical invocation.
-Pulses and one-time notices share a stderr-only writer with terminal errors.
-These observations do not change compiler output or admission accounting.
-
-Run ``python -m buildlimits.adapter <compiler> <arguments...>`` for diagnosis.
+Cargo enters through RUSTC_WRAPPER or RUSTDOC. Progress writes only to stderr.
 """
 
 import functools
@@ -23,7 +14,7 @@ from buildlimits import attributes, cgroups, config, descriptors
 from buildlimits.adapter_connection import SYSTEM_DIALLER as SYSTEM_DIALLER
 from buildlimits.adapter_connection import AdapterError as AdapterError
 from buildlimits.adapter_connection import Dialler as Dialler
-from buildlimits.adapter_connection import SupervisorClosedError
+from buildlimits.adapter_connection import SupervisorClosedError, WaitTiming
 from buildlimits.adapter_connection import connect as connect
 from buildlimits.adapter_connection import unix_socket as unix_socket
 from buildlimits.adapter_invocation import AdmissionAttempt, Invocation, Progress
@@ -103,14 +94,12 @@ def run(
 ) -> int:
     """Run one compiler invocation under admission.
 
-    Use the invocation environment and retry clock. Without a metrics
-    port the adapter emits a native journal summary.
+    Use the invocation environment, retry clock and supplied or native metrics.
 
     Returns
     -------
     int
-        The compiler's exit status. A compiler killed by a signal is
-        reproduced by killing this process with the same signal.
+        The compiler status, reproducing signals by killing this process.
 
     CLI invocations report admission errors before finalization. Other
     callers receive the exception. Interruptions always propagate.
@@ -177,8 +166,11 @@ def _request_once(
         conn = connect(
             config.supervisor_socket(env),
             deadline,
-            heartbeat,
-            Dialler(attempted=summary.attempted),
+            WaitTiming(heartbeat.schedule.clock, heartbeat.schedule.timeout),
+            Dialler(
+                attempted=summary.attempted,
+                pulse=functools.partial(heartbeat.pulse, "the build-limits supervisor"),
+            ),
         )
     except AdapterError:
         summary.outcome = "connect_timeout"
@@ -258,7 +250,16 @@ def _await_result(
     summary = attempt.summary
     progress = Progress()
     while True:
-        reply = _reply_or_restart(conn, heartbeat, deadline, progress)
+        reply = _reply_or_restart(
+            functools.partial(
+                _next_reply,
+                conn,
+                WaitTiming(heartbeat.schedule.clock, heartbeat.schedule.timeout),
+                deadline=deadline,
+            ),
+            progress,
+            heartbeat.pulse,
+        )
         match reply:
             case None:
                 continue
@@ -269,7 +270,10 @@ def _await_result(
             case Admitted(notice=notice):
                 deadline = None
                 progress.recorded = progress.admitted = True
-                heartbeat.report_admission(attempt, notice)
+                attempt.admitted()
+                # Present waiting elapsed time before resetting the active phase.
+                heartbeat.report_admission(notice)
+                summary.admission(heartbeat.schedule.phase_started)
             case Finished(exit=exit_):
                 summary.outcome = "completed"
                 return exit_
@@ -284,17 +288,16 @@ def _await_result(
 
 
 def _reply_or_restart(
-    conn: socket.socket,
-    heartbeat: AdmissionProgress,
-    deadline: float | None,
+    receive: cabc.Callable[[], Reply | None],
     progress: Progress,
+    pulse: cabc.Callable[[], None],
 ) -> Reply | None:
-    """Wait for one reply, treating a lost supervisor as a restart before admission.
+    """Wait for a reply, restarting a lost pre-admission exchange.
 
     Returns
     -------
     Reply | None
-        The reply, or ``None`` when a heartbeat fell due first.
+        A reply or timeout before the next pulse.
 
     Raises
     ------
@@ -304,15 +307,12 @@ def _reply_or_restart(
         If the supervisor is lost before admission.
     """  # ruff: ignore[extraneous-docstring-exception] - Progress builds it.
     try:
-        if deadline is None:
-            reply = _next_reply(conn, heartbeat)
-        else:
-            reply = _next_reply(conn, heartbeat, deadline=deadline)
+        reply = receive()
     except SupervisorClosedError as error:
         if progress.admitted:
             raise
         raise progress.restart(str(error)) from error
-    heartbeat.pulse()
+    pulse()
     return reply
 
 

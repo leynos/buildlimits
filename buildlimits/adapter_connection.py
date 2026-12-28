@@ -14,7 +14,13 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
-    from buildlimits.adapter_observation import AdmissionProgress
+
+@dc.dataclass(frozen=True, slots=True)
+class WaitTiming:
+    """Supply transport waits with a clock and next observation deadline."""
+
+    clock: cabc.Callable[[], float]
+    timeout: cabc.Callable[[], float]
 
 
 class AdapterError(Exception):
@@ -48,11 +54,14 @@ class Dialler:
         Waits between attempts.
     attempted : Callable[[], None] | None
         Counts each physical connection attempt without retaining socket details.
+    pulse : Callable[[], None]
+        Offers a due wait observation without exposing the progress writer.
     """
 
     make_socket: cabc.Callable[[], socket.socket] = unix_socket
     sleep: cabc.Callable[[float], None] = time.sleep
     attempted: cabc.Callable[[], None] | None = None
+    pulse: cabc.Callable[[], None] = lambda: None
 
     def _record_attempt(self) -> None:
         """Notify an optional observer before allocating the attempt's socket."""
@@ -66,7 +75,7 @@ SYSTEM_DIALLER = Dialler()
 def connect(
     path: Path,
     deadline: float,
-    heartbeat: AdmissionProgress,
+    timing: WaitTiming,
     dialler: Dialler = SYSTEM_DIALLER,
 ) -> socket.socket:
     """Connect to the supervisor, waiting while it is unavailable.
@@ -77,8 +86,8 @@ def connect(
         The supervisor's socket.
     deadline : float
         The monotonic time after which to give up.
-    heartbeat : AdmissionProgress
-        Reports the wait and supplies its clock.
+    timing : WaitTiming
+        Supplies the clock and time until the next observation.
     dialler : Dialler
         Creates sockets and waits between attempts.
 
@@ -97,7 +106,7 @@ def connect(
         conn = None
         try:
             conn = dialler.make_socket()
-            conn.settimeout(max(0.001, deadline - heartbeat.schedule.clock()))
+            conn.settimeout(max(0.001, deadline - timing.clock()))
             conn.connect(str(path))
             conn.settimeout(None)
         except BaseException as error:
@@ -106,11 +115,11 @@ def connect(
                     conn.close()
             if not isinstance(error, OSError):
                 raise
-            remaining = deadline - heartbeat.schedule.clock()
+            remaining = deadline - timing.clock()
             if remaining <= 0:
                 msg = f"the build-limits supervisor is unavailable at {path}: {error}"
                 raise AdapterError(msg) from error
-            heartbeat.pulse(waiting_for="the build-limits supervisor")
-            dialler.sleep(min(remaining, 1.0, max(0.05, heartbeat.schedule.timeout())))
+            dialler.pulse()
+            dialler.sleep(min(remaining, 1.0, max(0.05, timing.timeout())))
             continue
         return conn

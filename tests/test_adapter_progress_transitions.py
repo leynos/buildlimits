@@ -26,15 +26,25 @@ def test_queued_presentation_precedes_admitted_phase_reset(
     """The queued callback cannot reset the phase before admission is observed."""
     now = 0.0
     seen = []
+    order = []
 
     def render(event: ProgressEvent) -> None:
         """Inspect the schedule at the presentation boundary without output."""
         seen.append((event, beat.schedule.running, beat.schedule.phase_started))
+        if event.stage == "admitted":
+            order.append("notice")
 
     beat = AdmissionProgress(
         "probe", 100.0, lambda: now, presenter=ProgressPresenter(renderer=render)
     )
     summary = mock.create_autospec(AdapterMetrics, instance=True)
+
+    def mark_attempt(_attempt: AdmissionAttempt) -> None:
+        """Record authoritative admission before its human-readable notice."""
+        order.append("attempt")
+
+    monkeypatch.setattr(AdmissionAttempt, "admitted", mark_attempt)
+    summary.admission.side_effect = lambda _stamp: order.append("metric")
     attempt = AdmissionAttempt(100.0, summary)
     responses = iter((
         (3.0, Queued(4)),
@@ -61,6 +71,7 @@ def test_queued_presentation_precedes_admitted_phase_reset(
         "admission starts active time"
     )
     summary.admission.assert_called_once_with(7.0)
+    assert order == ["attempt", "notice", "metric"], "adapter owns admission order"
     assert result.code == 0, "the compiler result survives presentation"
 
 

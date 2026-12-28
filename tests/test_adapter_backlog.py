@@ -53,7 +53,13 @@ def _blocked(_report: int, path: Path) -> object:
         old_handler = signal.signal(signal.SIGALRM, guard)
         signal.setitimer(signal.ITIMER_REAL, 0.5)
         try:
-            connection = adapter.connect(path, deadline, heartbeat)
+            connection = adapter.connect(
+                path,
+                deadline,
+                adapter.WaitTiming(
+                    heartbeat.schedule.clock, heartbeat.schedule.timeout
+                ),
+            )
         except adapter.AdapterError:
             result = {"outcome": "bounded-refusal"}
         except _GuardExpiredError:

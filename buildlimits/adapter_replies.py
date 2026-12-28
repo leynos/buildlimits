@@ -11,19 +11,22 @@ import os
 import select
 import typing as typ
 
-from buildlimits.adapter_connection import AdapterError, SupervisorClosedError
+from buildlimits.adapter_connection import (
+    AdapterError,
+    SupervisorClosedError,
+    WaitTiming,
+)
 from buildlimits.framing import TruncatedFrameError
 from buildlimits.protocol import decode_reply, recv_frame
 
 if typ.TYPE_CHECKING:
     import socket
 
-    from buildlimits.adapter_observation import AdmissionProgress
     from buildlimits.protocol import Reply
 
 
 def next_reply(
-    conn: socket.socket, heartbeat: AdmissionProgress, *, deadline: float | None = None
+    conn: socket.socket, timing: WaitTiming, *, deadline: float | None = None
 ) -> Reply | None:
     """Read a reply when ready, bounded by the next pulse deadline.
 
@@ -37,9 +40,9 @@ def next_reply(
     AdapterError
         If the supervisor closes the connection.
     """
-    timeout = heartbeat.schedule.timeout()
+    timeout = timing.timeout()
     if deadline is not None:
-        remaining = deadline - heartbeat.schedule.clock()
+        remaining = deadline - timing.clock()
         if remaining <= 0:
             msg = (
                 "compile admission did not acknowledge the request before its deadline"
@@ -49,11 +52,11 @@ def next_reply(
     ready, _writable, _errored = select.select([conn], [], [], timeout)
     if not ready:
         return None
-    return receive_reply(conn, heartbeat, deadline)
+    return receive_reply(conn, timing, deadline)
 
 
 def receive_reply(
-    conn: socket.socket, heartbeat: AdmissionProgress, deadline: float | None
+    conn: socket.socket, timing: WaitTiming, deadline: float | None
 ) -> Reply:
     """Decode a ready reply, reclaim stray fds and always restore its timeout.
 
@@ -72,7 +75,7 @@ def receive_reply(
     original = conn.gettimeout()
     try:
         if deadline is not None:
-            remaining = deadline - heartbeat.schedule.clock()
+            remaining = deadline - timing.clock()
             if remaining <= 0:
                 msg = "compile admission reply deadline expired"
                 raise AdapterError(msg)
