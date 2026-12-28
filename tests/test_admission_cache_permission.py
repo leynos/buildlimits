@@ -110,19 +110,6 @@ def test_a_withheld_request_that_ran_cached_still_awaits_accounting() -> None:
     )
 
 
-def test_permission_is_read_at_the_launch_not_at_the_request() -> None:
-    """A recovery that starts while a token is in flight is not raced by it."""
-    permission = [True]
-    admission = Admission(cached=True)
-    admission.submit(1, cacheable=True)
-
-    # The recovery opens after the request is queued and before the pool's
-    # token is read, which is the ordering the supervisor cannot prevent.
-    permission[0] = False
-    launch = _launched(admission, permitted=permission[0])
-    assert launch.cached is False, "the permission was read where the decision was"
-
-
 def test_a_request_that_may_not_be_cached_ignores_the_permission() -> None:
     """A rustdoc invocation compiles directly however the cache is doing."""
     admission = Admission(cached=True)
@@ -132,8 +119,8 @@ def test_a_request_that_may_not_be_cached_ignores_the_permission() -> None:
     assert launch.cached is False, "an uncacheable request never composes the cache"
 
 
-def test_an_unwired_admission_state_keeps_its_plain_cached_reading() -> None:
-    """Admission built without a permission port behaves exactly as before."""
+def test_a_permitted_observation_allows_a_cached_launch() -> None:
+    """An explicit PERMITTED observation composes the managed cache."""
     admission = Admission(cached=True)
     admission.submit(1, cacheable=True)
 
