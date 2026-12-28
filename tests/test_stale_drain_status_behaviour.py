@@ -50,8 +50,7 @@ def _manual(harness: Harness) -> None:
 @when(parsers.parse("{seconds:d} seconds pass"))
 def _pass(harness: Harness, seconds: int) -> None:
     """Let the drain age, polling once at the end."""
-    harness.advance(float(seconds))
-    harness.tick()
+    harness.tick_after(float(seconds))
 
 
 @then(parsers.parse("status says automatic recovery may start in {left}s"))

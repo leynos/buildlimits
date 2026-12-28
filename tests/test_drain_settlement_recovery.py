@@ -7,7 +7,7 @@ a due stop attempt, while the unsettled drain still retains its token.
 import typing as typ
 
 import pytest
-from cache_recovery_scenarios import busy_supervisor
+from cache_recovery_scenarios import advance_to_root_grace, busy_supervisor
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -21,13 +21,7 @@ def test_settling_zero_interrupts_visible_roots_grace(
 ) -> None:
     """A poll during settlement proves neither persistent roots nor safe stop."""
     with busy_supervisor(tmp_path, monkeypatch) as harness:
-        harness.tick()
-        harness.advance(STALE_SECONDS)
-        harness.tick()
-        del harness.supervisor.admission.groups["g2"]
-        for _ in range(2):
-            harness.advance(1.0)
-            harness.tick()
+        advance_to_root_grace(harness, STALE_SECONDS)
         harness.advance(offset)
         harness.cache.visible_roots = 0
         harness.tick()

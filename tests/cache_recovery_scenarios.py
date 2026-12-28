@@ -109,3 +109,12 @@ def idle_lines(harness: Harness) -> list[str]:
     return [
         line for line in status_lines(harness) if line.startswith("cache recovery idle")
     ]
+
+
+def advance_to_root_grace(harness: Harness, stale_seconds: float) -> None:
+    """Age a busy supervisor into stopping, e.g. after 300 stale seconds."""
+    for delay in (0.0, stale_seconds):
+        harness.tick_after(delay)
+    del harness.supervisor.admission.groups["g2"]
+    for _ in range(2):
+        harness.tick_after(1.0)
