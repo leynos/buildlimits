@@ -1,4 +1,8 @@
-"""Exercise guarded publication decisions through the real release CLI."""
+"""Exercise guarded publication decisions through the real release CLI.
+
+The simulated hosts from test_release_recovery let release_assets_cli exercise
+remote failures and refuse unsafe changes without connecting to a registry.
+"""
 
 from pathlib import Path
 
@@ -54,8 +58,8 @@ def test_local_bytes_must_match_already_published_pypi_digest(
         ("github", None, "downloaded GitHub bytes differ"),
         ("pypi", None, "download digest mismatch"),
         (None, Result(7, "", "network unavailable"), "exit 7"),
-        (None, Result(0, "body\\nnot-a-status", ""), "did not report an HTTP status"),
-        (None, Result(0, "body\n500", ""), "HTTP 500"),
+        (None, Result(0, "not-a-status", ""), "did not report an HTTP status"),
+        (None, Result(0, "500", ""), "HTTP 500"),
     ],
 )
 def test_remote_failures_refuse_every_recovery_upload(

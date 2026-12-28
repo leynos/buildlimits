@@ -1,4 +1,8 @@
-"""Select an exact verified subject despite unrelated provenance candidates."""
+"""Select an exact verified subject despite unrelated provenance candidates.
+
+The release_recovery tests use local bundles to check that draft recovery
+selects provenance for the requested distribution before uploading assets.
+"""
 
 import json
 from pathlib import Path

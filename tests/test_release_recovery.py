@@ -1,7 +1,13 @@
-"""Exercise the release workflow against isolated GitHub and PyPI state."""
+"""Exercise the release workflow against isolated GitHub and PyPI state.
+
+Hosts supplies the command boundary for release_assets_cli and release_recovery.
+The simulated inventories let tests interrupt and resume draft reconciliation
+without publishing files. The delivery guard tests reuse the same fixture.
+"""
 
 import hashlib
 import json
+from http import HTTPStatus
 from pathlib import Path
 
 import pytest
@@ -52,13 +58,14 @@ class Hosts:
         self.pypi_downloads: dict[str, bytes] = {}
         self.index_result: Result | None = None
 
-    def _index(self) -> Result:
+    def _index(self, destination: Path) -> Result:
         """Model pending project and delayed visibility."""
         if self.index_result is not None:
             return self.index_result
         if self.delay or not self.pypi:
             self.delay = max(0, self.delay - 1)
-            return Result(0, "{}\n404", "")
+            destination.write_text("{}", encoding="utf-8")
+            return Result(0, "404", "")
         files = [
             {
                 "filename": name,
@@ -67,7 +74,8 @@ class Hosts:
             }
             for name, data in self.pypi.items()
         ]
-        return Result(0, json.dumps({"files": files}) + "\n200", "")
+        destination.write_text(json.dumps({"files": files}), encoding="utf-8")
+        return Result(0, f"\n{HTTPStatus.OK.value}", "")
 
     def _verify(self, args: list[str]) -> Result:
         """Check that the simulated signed payload names this exact digest."""
@@ -92,13 +100,13 @@ class Hosts:
         assert timeout > 0, "client deadline must be positive"
         assert "--clobber" not in args, "immutable assets cannot be overwritten"
         match args:
+            case ["curl", *rest] if "--write-out" in rest:
+                return self._index(Path(rest[rest.index("--output") + 1]))
             case ["curl", *rest] if "--output" in rest:
                 path = Path(rest[-2])
                 path.write_bytes(
                     self.pypi_downloads.get(path.name, self.pypi[path.name])
                 )
-            case ["curl", *_]:
-                return self._index()
             case ["gh", "attestation", "verify", *_]:
                 return self._verify(args)
             case ["gh", "release", op, *rest]:

@@ -1,4 +1,8 @@
-"""Generated invariants for release version and asset validation."""
+"""Generated invariants for release version and asset validation.
+
+Hypothesis supplies varied inputs to the release helpers so inventory and
+version checks can be verified without invoking the publication workflow.
+"""
 
 import json
 import string
@@ -19,7 +23,7 @@ from scripts.release_digests import digest_mismatches
 
 _SAFE_CHARACTERS = string.ascii_letters + string.digits + "._+-"
 _SAFE_NAME = st.text(alphabet=_SAFE_CHARACTERS, max_size=24).map(
-    lambda suffix: f"artifact{suffix}"
+    lambda suffix: f"artefact{suffix}"
 )
 _BASE_VERSION = st.tuples(
     st.integers(min_value=0, max_value=9999),
@@ -102,7 +106,7 @@ def _inventory_documents(name: str, digest: str) -> tuple[str, str]:
             {
                 "filename": name,
                 "hashes": {"sha256": digest},
-                "url": "https://files.pythonhosted.org/artifact.whl",
+                "url": "https://files.pythonhosted.org/artefact.whl",
             }
         ]
     })
@@ -158,7 +162,7 @@ def test_repeated_dots_in_a_plain_basename_are_not_path_traversal(
     suffix: str,
 ) -> None:
     """Only path separators make ``..`` traversal; dots alone are basename text."""
-    name = f"artifact..{suffix}.whl"
+    name = f"artefact..{suffix}.whl"
     digest = "b" * 64
     index, release = _inventory_documents(name, digest)
 
@@ -199,7 +203,7 @@ def test_each_bad_candidate_digest_produces_one_problem(
     """One absent, digest-less or differing candidate yields one diagnostic."""
     matching_name = f"{name}.other"
     pypi_files = {
-        name: PypiFile(pypi_digest, "https://files.pythonhosted.org/artifact.whl"),
+        name: PypiFile(pypi_digest, "https://files.pythonhosted.org/artefact.whl"),
         matching_name: PypiFile(
             pypi_digest, "https://files.pythonhosted.org/other.whl"
         ),

@@ -1,4 +1,8 @@
-"""Release planning and timeout diagnostics preserve their effect boundaries."""
+"""Release planning and timeout diagnostics preserve their effect boundaries.
+
+These tests isolate release_recovery planning from the command effects in
+release_commands and release_assets_cli, including index transfer retries.
+"""
 
 import asyncio
 from pathlib import Path
@@ -67,3 +71,27 @@ def test_index_exhaustion_reports_attempts_and_elapsed(
             clock=lambda: next(readings),
         )
     assert len(sleeps) == 11, "sleep only between attempts"
+
+
+def test_index_retry_discards_a_partial_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A successful retry returns only the final JSON document."""
+    complete = '{"files": []}'
+    destinations: list[Path] = []
+
+    def interrupted(args: list[str]) -> commands.Result:
+        """Model curl truncating a seekable output but appending to stdout."""
+        partial = complete[:5]
+        if "--output" not in args:
+            return commands.Result(0, partial + complete + "\n200", "")
+        path = Path(args[args.index("--output") + 1])
+        destinations.append(path)
+        path.write_text(partial, encoding="utf-8")
+        path.write_text(complete, encoding="utf-8")
+        return commands.Result(0, "\n200", "")
+
+    monkeypatch.setattr(cli, "run_command", interrupted)
+    for _ in range(2):
+        response = cli._fetch_index_once("https://pypi.org/simple/buildlimits/")
+        assert response == (200, complete), "the interrupted prefix must be absent"
+    assert len(set(destinations)) == 2, "each request owns its response"
+    assert not any(path.exists() for path in destinations), "discard response files"

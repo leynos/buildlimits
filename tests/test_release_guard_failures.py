@@ -1,4 +1,8 @@
-"""Exercise release guards that stop unsafe inventory and staging changes."""
+"""Exercise release guards that stop unsafe inventory and staging changes.
+
+These tests exercise release helper failures independently of the workflow
+so a rejected candidate cannot advance to publication.
+"""
 
 from pathlib import Path
 

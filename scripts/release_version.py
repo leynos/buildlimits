@@ -4,7 +4,12 @@
 # requires-python = ">=3.14"
 # dependencies = []
 # ///
-"""Check the project version against a release tag using only the stdlib."""
+"""Check the project version against a release tag using only the stdlib.
+
+The release.yml tag check reads pyproject.toml before building either
+distribution. Keeping this check independent of the package lets the workflow
+reject an inconsistent tag before installing build dependencies.
+"""
 
 import os
 import re

@@ -14,8 +14,10 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import time
 import typing as typ
+from http import HTTPStatus
 from pathlib import Path
 
 from cyclopts import App
@@ -115,7 +117,7 @@ def _copy_distributions(source: Path, destination: Path) -> None:
 
 
 def _fetch_index_once(url: str) -> tuple[int, str]:
-    """Fetch one PEP 691 index response and return its status and body.
+    """Return the HTTP status and the PEP 691 body for a successful lookup.
 
     Returns
     -------
@@ -126,20 +128,24 @@ def _fetch_index_once(url: str) -> tuple[int, str]:
     ReleaseAssetError
         If the input violates the release contract.
     """
-    result = run_command([
-        *SIMPLE_INDEX_CURL_ARGUMENTS,
-        "--header",
-        f"Accept: {_SIMPLE_ACCEPT}",
-        url,
-    ])
-    if result.returncode != 0:
+    # Curl can truncate a partial response on retry only with seekable output.
+    with tempfile.TemporaryDirectory() as directory:
+        response = Path(directory) / "index.json"
+        result = run_command([
+            *SIMPLE_INDEX_CURL_ARGUMENTS,
+            "--header",
+            f"Accept: {_SIMPLE_ACCEPT}",
+            "--output",
+            str(response),
+            url,
+        ])
         require_success(result, "curl Simple index request")
-    try:
-        body, status_text = result.stdout.rsplit("\n", maxsplit=1)
-        status = int(status_text)
-    except (ValueError, TypeError) as error:
-        msg = "curl did not report an HTTP status for the Simple index"
-        raise ReleaseAssetError(msg) from error
+        try:
+            status = int(result.stdout)
+        except ValueError as error:
+            msg = "curl did not report an HTTP status for the Simple index"
+            raise ReleaseAssetError(msg) from error
+        body = response.read_text(encoding="utf-8") if status == HTTPStatus.OK else ""
     return status, body
 
 
