@@ -13,6 +13,7 @@ constant is a disagreement rather than a tidy update.
 import typing as typ
 
 import pytest
+from cache_recovery_harness import hold_drained_group
 from cache_recovery_machines import scripted_machine, tick_phase
 from cache_recovery_scenarios import busy_supervisor, retained_counts
 
@@ -276,3 +277,111 @@ def test_the_supervisor_stops_on_the_roots_deadline(
                 break
         assert harness.cache.verbs == ["stop"], "the stop went on the deadline"
         assert harness.now >= STALE_SECONDS + GRACE_SECONDS, "and not before the grace"
+
+
+def test_failed_retirement_breaks_the_visible_root_grace(tmp_path: Path) -> None:
+    """A fresh drain cannot inherit time from before a refused restart."""
+    cache = scripted_machine(tmp_path, [BUSY], roots=2)
+    first = _stopping_with_a_hung_root(cache)
+    cache.snapshot[0] = Counts(1, 1, 0, 1, 0, capacity=4, cached_moving=1)
+    cache.cache.refuse = "start"
+    assert tick_phase(cache, first + 400) == "stopping", "retirement failed"
+
+    cache.cache.refuse = None
+    cache.snapshot[0] = QUIET
+    renewed = first + GRACE_SECONDS
+    assert tick_phase(cache, renewed) == "stopping", "the new drain must wait"
+    assert _waited(cache, renewed) == 0, "grace begins again on the new drain"
+    assert "stop" not in cache.cache.verbs, "the original deadline has lapsed"
+    cache.machine.tick(renewed + GRACE_SECONDS)
+    assert cache.cache.verbs.count("stop") == 1, "the fresh grace still expires"
+
+
+def test_a_lapse_during_backoff_restarts_the_grace(tmp_path: Path) -> None:
+    """A drain replaced between retries cannot inherit the first deadline."""
+    cache = scripted_machine(tmp_path, [BUSY], roots=2)
+    first = _stopping_with_a_hung_root(cache)
+    before = _tick_each_second(cache, first, 499)
+    assert _waited(cache, before) == 499, "the first drain has accrued grace"
+    cache.snapshot[0] = Counts(1, 1, 0, 1, 0, capacity=4, cached_moving=1)
+    assert tick_phase(cache, first + 500) == "stopping", "retry is not due"
+    assert _waited(cache, first + 500) == 0, "an empty drain clears grace immediately"
+    cache.snapshot[0] = QUIET
+    _tick_each_second(cache, first + 500, 160)
+    assert "stop" not in cache.cache.verbs, "replacement needs its own grace"
+
+
+def test_replacement_drain_starts_grace_only_at_the_next_attempt(
+    tmp_path: Path,
+) -> None:
+    """A retained group returns before the retry and waits its own full grace."""
+    cache = scripted_machine(tmp_path, [BUSY], roots=2)
+    first = _stopping_with_a_hung_root(cache)
+    _tick_each_second(cache, first, 499)
+    cache.snapshot[0] = Counts(0, 0, 0, 0, 0, capacity=4, cached_moving=0)
+    cache.machine.tick(first + 500)
+    cache.snapshot[0] = QUIET
+    assert tick_phase(cache, first + 501) == "stopping", "a new drain precedes retry"
+    assert _waited(cache, first + 501) == 0, "the new drain inherits no elapsed time"
+    retry = first + LAST_ATTEMPT_BEFORE_GRACE
+    cache.machine.tick(retry)
+    assert _waited(cache, retry) == 0, "the first eligible retry starts grace"
+    later = _tick_each_second(cache, retry, GRACE_SECONDS - 1)
+    assert _waited(cache, later) == GRACE_SECONDS - 1, "only new evidence counts"
+    assert not cache.cache.verbs, "the original deadline cannot authorize a stop"
+    cache.machine.tick(retry + GRACE_SECONDS)
+    assert cache.cache.verbs == ["stop"], "the replacement grace expires once"
+
+
+@pytest.mark.parametrize("lapse", ["unknown", "zero", "moving", "manager"])
+def test_a_single_observation_breaks_grace_during_backoff(
+    tmp_path: Path, lapse: str
+) -> None:
+    """An intervening poll can break the proof without scheduling a stop."""
+    cache = scripted_machine(tmp_path, [BUSY], roots=2)
+    first = _stopping_with_a_hung_root(cache)
+    _tick_each_second(cache, first, 499)
+    cache.roots[0] = {"unknown": None, "zero": 0}.get(lapse, 2)
+    cache.snapshot[0] = BUSY if lapse == "moving" else QUIET
+    cache.kind[0] = "manager" if lapse == "manager" else "live_work"
+    cache.machine.tick(first + 500)
+    assert _waited(cache, first + 500) == 0, "one interrupted reading resets grace"
+    cache.roots[0] = 2
+    cache.snapshot[0] = QUIET
+    cache.kind[0] = "live_work"
+    _tick_each_second(cache, first + 500, 639)
+    assert not cache.cache.verbs, "the fresh grace starts on the retry at 540"
+    cache.machine.tick(first + 1140)
+    assert cache.cache.verbs == ["stop"], "a fresh uninterrupted grace expires"
+
+
+def test_supervisor_waits_for_replacement_after_refused_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused restart cannot carry the first drain's grace to its successor."""
+    with busy_supervisor(tmp_path, monkeypatch) as harness:
+        groups = harness.supervisor.admission.groups
+        harness.tick()
+        harness.advance(STALE_SECONDS)
+        harness.tick()
+        del groups["g2"]
+        for _ in range(2):
+            harness.advance(1.0)
+            harness.tick()
+        assert harness.described()["phase"] == "stopping", "the barrier is written"
+
+        del groups["g1"]
+        harness.cache.refuse = "start"
+        harness.advance(400.0)
+        harness.tick()
+        assert "start" in harness.cache.verbs, "retirement requested a restart"
+        assert harness.described()["phase"] == "stopping", "the restart was refused"
+
+        harness.cache.refuse = None
+        hold_drained_group(harness.supervisor, "replacement")
+        harness.advance(GRACE_SECONDS - 400.0)
+        harness.tick()
+        assert "stop" not in harness.cache.verbs, "the old deadline has lapsed"
+        harness.advance(GRACE_SECONDS)
+        harness.tick()
+        assert harness.cache.verbs.count("stop") == 1, "the new deadline fires"

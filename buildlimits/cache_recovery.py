@@ -1,16 +1,8 @@
 """Recover shared admission when detached cache work retains its tokens.
 
-An interrupted cached compilation can leave accepted work inside the managed
-sccache server after its compiler scope has emptied. Admission holds that
-token while the server shows work no other cached group can own; attribution
-returns it when that work ends, and this module is the fallback for work that
-never ends or cannot be measured. It drives bounded, retried steps: write the
-barrier, stop the cache, wait for accounting, then clear it and start the cache.
-
-Only the two middle steps can fail, and neither releases a token. Time
-authorizes one thing only: an automatic stop whose visible roots outlast
-``RECOVERY_ROOTS_GRACE_SECONDS`` with nothing cached moving. A refused stop
-retries for ever; accounting waits for the strict stopped-and-empty proof.
+Attribution returns tokens when detached work ends. For retained tokens,
+recovery blocks new cache users and retries the stop. Visible-root grace
+permits only a stop. Accounting still requires stopped-and-empty proof.
 """
 
 import contextlib
@@ -185,12 +177,12 @@ class CacheRecovery:
         return self.describe(now) | {"blocked": reason}
 
     def premise_lapsed(self) -> bool:
-        """Whether attribution emptied the retained set before the stop.
+        """Check the automatic trigger before stopping.
 
         Returns
         -------
         bool
-            True for an automatic transaction before its stop with nothing held.
+            True if attribution emptied the retained set before the stop.
         """
         return (
             self._trigger == "starved"
@@ -203,15 +195,23 @@ class CacheRecovery:
         if self._phase == "idle":
             self._starved(now)
             return
-        # Renewed on every tick, backoff included, so the window stays shut.
-        self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
-        if now < self._next_action:
-            return
+        self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)  # Renew even in backoff.
         if self.premise_lapsed():
-            # Attribution returned every retained token before the stop.
-            recovery_abandon.retire(self, now)
+            # Attribution can clear the drain between scheduled retries.
+            self._roots_grace.reset()
+            if now >= self._next_action:
+                recovery_abandon.retire(self, now)
             return
-        self._step(now)
+        if now >= self._next_action:
+            self._step(now)
+        elif self._roots_grace.since is not None:
+            self._observe_backoff()
+
+    def _observe_backoff(self) -> None:
+        """Delay stop attempts without preserving interrupted root evidence."""
+        blocked = recovery_starvation.blocked(self.counts(), self.fault_kind())
+        if blocked or not self.roots_are_visible():
+            self._roots_grace.reset()
 
     def expedite(self, now: float) -> None:
         """Make the next phase step due at ``now`` without spending an attempt."""

@@ -1063,21 +1063,23 @@ the run, `record_run(is_running=..., now=...)` starts or breaks it, and
 predicate and name: `RetainedDrainAge.record(server_drain, *, now)` records a
 run while the count is non-zero and its inherited `elapsed(now)` reads it;
 `VisibleRootsGrace.record(*, is_visible, now)` records a run while an automatic
-stop has established a visible root, and `elapsed(now)` reads it. The two
-policies share that arithmetic but keep separate `since` state, so resetting
-one clock does not reset the other's start. The accounting observation retires
-the age when a transaction releases the drain, so a drain that returns before
-the next idle tick starts its own clock. A retirement that gives up because the
-restart keeps failing (`recovery_abandon.retire`) retires the age too. A
-partial release also restarts the age for the groups that remain: the trigger
-cannot identify which token the reading returned, so a newer drain never
-inherits an older one's staleness proof. The age is sound for the remaining
-token: attribution has already returned everything below the cached groups'
-capacity, so a token still held after the stale limit is covering work no owner
-can explain. `recovery_starvation.refusal` decides whether a transaction may
-open at all, and refuses only on a faulted manager transport. `blocked` decides
-whether the stop must wait, and adds the cached-moving clause. Opening early is
-safe because the open transaction holds new compiles off the cache.
+stop has established a visible root, and `elapsed(now)` reads it. Grace resets
+when the drain disappears or a backoff observation finds recovery blocked or
+cannot confirm a visible root. The two policies share that arithmetic but keep
+separate `since` state, so resetting one clock does not reset the other's
+start. The accounting observation retires the age when a transaction releases
+the drain, so a drain that returns before the next idle tick starts its own
+clock. A retirement that gives up because the restart keeps failing
+(`recovery_abandon.retire`) retires the age too. A partial release also
+restarts the age for the groups that remain: the trigger cannot identify which
+token the reading returned, so a newer drain never inherits an older one's
+staleness proof. The age is sound for the remaining token: attribution has
+already returned everything below the cached groups' capacity, so a token still
+held after the stale limit is covering work no owner can explain.
+`recovery_starvation.refusal` decides whether a transaction may open at all,
+and refuses only on a faulted manager transport. `blocked` decides whether the
+stop must wait, and adds the cached-moving clause. Opening early is safe
+because the open transaction holds new compiles off the cache.
 `recovery_starvation.proof` names which proof acted (`detached` or `stale`):
 the opening is journalled with its reason, which carries the retained age, and
 an age-opened transaction adds one to the `recovery_stale_openings` counter of
