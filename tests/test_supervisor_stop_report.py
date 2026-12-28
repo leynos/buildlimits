@@ -329,3 +329,58 @@ def test_tick_composes_stop_progress_in_order(
         mock.call.notify(owner.requests, owner.admission.queue, StopStage.SLOW),
     ])
     assert len(steps.mock_calls) == 4, "one ordered report for this tick"
+
+
+def test_last_group_empties_on_blocked_tick(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Completing shutdown on a report boundary leaves the report unclaimed."""
+    from buildlimits import group_recovery
+    from buildlimits.effects import Exit
+
+    _begin_stop(world)
+    owner = world.supervisor
+    owner._apply(owner.admission.leader_exited("g1", Exit(code=0)))
+
+    def empty_last_group(supervisor: Supervisor) -> None:
+        """Deliver the final empty notification during the tick."""
+        supervisor._apply(supervisor.admission.group_emptied("g1"))
+
+    monkeypatch.setattr(group_recovery, "empty_groups", empty_last_group)
+    world.tick_at(5 * DRAIN)
+    assert owner.exit_status == 0, "the last group completed shutdown"
+    assert world.lines == [], "a stopped supervisor cannot still be waiting"
+    assert not any(event == "stop_progress" for event, _ in world.events), (
+        "stop progress must not follow supervisor_stopped"
+    )
+    assert owner.stop_watch.claim_due_stage(5 * DRAIN) is StopStage.BLOCKED, (
+        "the terminal tick must not consume the scheduled report"
+    )
+
+
+def test_drain_fault_does_not_starve_or_hide_stop_progress(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The loop sees the original accounting fault even if reporting fails too."""
+    from buildlimits import group_recovery
+
+    _begin_stop(world)
+    group = world.supervisor.admission.groups["g1"]
+    fault = OSError("group state unavailable")
+    monkeypatch.setattr(group_recovery, "empty_groups", mock.Mock(side_effect=fault))
+    with pytest.raises(OSError, match="group state unavailable") as first:
+        world.tick_at(DRAIN)
+    assert first.value is fault, "the loop must see the drain error"
+    assert world.lines_at(Priority.WARNING) == [_expected("slow", 120)], (
+        "a repeated drain failure cannot starve the stop report"
+    )
+
+    broken = mock.Mock(side_effect=RuntimeError("report unavailable"))
+    monkeypatch.setattr(supervisor_stop_report, "publish", broken)
+    with pytest.raises(OSError, match="group state unavailable") as second:
+        world.tick_at(5 * DRAIN)
+    broken.assert_called_once()
+    assert second.value is fault, "a reporting failure cannot replace a drain error"
+    assert world.supervisor.admission.groups["g1"] is group, (
+        "a failed drain retains the group and its token"
+    )

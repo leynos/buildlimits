@@ -796,7 +796,10 @@ the blocked-stage factor and maximum repeat interval.
 `tests/test_stop_bounds_contract.py` checks the schedule against the configured
 drain timeout and adapter patience. Both stop modes start the watch and notify
 the queue from `supervisor_shutdown._begin_stop`. Each `Supervisor._tick()`
-calls `supervisor_stop_report.claim_due_report`. For a due report, it formats
+ends with `supervisor_observability.report_stop_progress` during an unfinished
+stop, even when a drain check fails. Reporting faults cannot mask the original
+accounting error. Once shutdown sets the exit status, no report is claimed. The
+helper calls `supervisor_stop_report.claim_due_report`. When due, it formats
 the counts with `waiting_line`, calls `publish` to write the warning or error
 and emit `stop_progress`, then updates waiters. Status reads the stage without
 claiming the report and shows `none` outside a stop. No report terminates a
@@ -1011,9 +1014,13 @@ and the connection always closes.
 capacity, held tokens, the queue, groups, health, whether the supervisor is
 `restarting` (closing for a graceful stop), the last `drain_fault` and its
 `drain_fault_kind` (`live_work`, `stopped_populated` or `manager`), the
-`descriptors` gauges and the `cache_recovery` transaction document. A readable
-live reading that still leaves a token held records a `live_work` fault naming
-the visible roots and the cached groups that could own them; attribution has
+`descriptors` gauges, the `stop_stage` field and the `cache_recovery`
+transaction document. `stop_stage` is `none` outside a stop, then `draining`,
+`slow` or `blocked` as the stop progresses. `status._stop_stage` derives the
+value from the stop watch, and `status.describe` includes it in the document.
+
+A live reading that leaves a token held records a `live_work` fault naming the
+visible roots and the cached groups that could own them; attribution has
 already returned every token below that capacity. The automatic recovery
 trigger requires the fault and then accepts either the prompt zero-root proof
 or the retained-drain staleness proof described below; under sccache the stale
@@ -1187,7 +1194,10 @@ records and source trust (`present_samples` and `of_event` select report
 inputs), and `metrics_report`, `metrics_pressure_report` and
 `metrics_priority_report` aggregate their respective report sections.
 High-water values are producer-lifetime maxima; drain counters are cumulative
-snapshots and are never summed.
+snapshots and are never summed. The metrics schema accepts `none`, `draining`,
+`slow` and `blocked` for `stop_stage`. Long-stop reports emit `stop_progress`
+only at `slow` or `blocked`, with elapsed `stop_seconds`.
+`journal_priority.RULES` assigns `warning` to `slow` and `err` to `blocked`.
 
 Per-request records carry only request-specific fields. `request_admitted`
 holds the cache path, backend and `priority_class`; `request_finished` holds
@@ -2262,13 +2272,15 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `fake_cache_processes.py`                 | `start_bound` and `kill_and_reap`: the fake sccache and kache stand-ins' start-and-stop pair                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `kache_unit_files.py`                     | `start_kache_daemon`, the separately managed daemon a kache scenario points its groups at                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `kache_stray_fixture.py`                  | `stray_kache_scope`, `remove` and `named_kache_binary(directory, *, source, name)`: a kache-named process parked in a scope admission never held; the program to copy is required, and no coreutils applet is implied or provided by default                                                                                                                                                                                                                                                           |
+| `graceful_stop_helpers.py`                | `RecordingGroups` and `build_running` for supervisor stop scenarios with one running group and one waiting request                                                                                                                                                                                                                                                                                                                                                                                     |
 | `harness_status.py`                       | `HarnessStatus`, the status document, readiness and drain-fault queries                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `restart_world.py`                        | `RestartWorld.supervisor_draining_in(slots, drain_timeout)` starts a cached supervisor with the chosen stop-reporting timeout                                                                                                                                                                                                                                                                                                                                                                          |
 | `status_render_states.py`                 | Fixed status documents and their expected summary lines for the status-render tests                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `host_check_marks.py`                     | `HostCheck`, `host_check_marks`, `decoded_document` and `end_process`: the collection and teardown rule both host checks share                                                                                                                                                                                                                                                                                                                                                                         |
 | `sccache_host.py`                         | `sccache_host_marks` and private-server helpers for the opt-in real-binary check                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `kache_host.py`                           | `kache_host_marks`, a private daemon and the event and counter readers for the opt-in real-kache check                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `sccache_stats.py`                        | Test-only sccache 0.14.0 counter validation and redacted replay-window fixtures                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `systemd_harness.py`                      | Host acceptance `Harness`; `compile` and arbitrary-argv `invoke` share session and pipe handling                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `systemd_harness.py`                      | Host acceptance `Harness`; `compile` and arbitrary-argv `invoke` share session and pipe handling. `HarnessOptions.drain_timeout_seconds` controls when stop reports become slow and blocked                                                                                                                                                                                                                                                                                                            |
 | `cache_outcome_harness.py`                | Cacheable fake-rustc requests, scripted statistics and outcome-store observations                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `cache_outcome_sighting_systemd_steps.py` | Real-manager child-sighting and H2 replay scenario steps                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `systemd_harness_tokens.py`               | Read-only FIFO token counts for systemd acceptance tests                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -2937,7 +2949,8 @@ reason when the code it names changes.
   reports its two fake-port close-log fragments without unit names. The timing
   work added three kinds of entry: the type-checking preamble family, which
   names every module that guards its standard-library and domain annotations
-  behind `if typ.TYPE_CHECKING`; the store-to-snapshot import prelude shared by
+  behind `if typ.TYPE_CHECKING`; this is the matching import-preamble family
+  used by those allow entries. The store-to-snapshot import prelude shared by
   `tests/sccache_outcome_extraction.py` and `tests/predict_store_helpers.py`;
   and the row-builder call `tests/test_predict_evaluation.py` makes into
   `tests/test_predict_independence.py`'s helper. The prediction suites'
@@ -3052,10 +3065,11 @@ bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
 
-Requester failure cleanup uses `supervisor_requests.cancel_failed` only at the
-supervisor ownership boundary. `admission_cancellation.cancel_many` is a pure
-helper shared by that batch and the existing scalar `Admission.cancel` method.
-It removes known failed waiters together and publishes their surviving
-positions once per batch. These helpers introduce no independent request or
-group state. Keep ordinary disconnects on the scalar API and use batching for
-cohorts of already failed replies before processing another compiler-pool event.
+Requester failure cleanup uses `supervisor_requests.cancel_failed` at the
+supervisor ownership boundary. It receives the `Requests` and `Admission`
+objects and returns effects for `Supervisor._failed_replies` to apply.
+`admission_cancellation.cancel_many` mutates the supplied `Admission` and
+returns the cancellation effects; it is shared by that batch and the scalar
+`Admission.cancel` method. Keep ordinary disconnects on the scalar API and use
+batching for cohorts of already failed replies before processing another
+compiler-pool event.
