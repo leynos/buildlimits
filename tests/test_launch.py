@@ -61,7 +61,10 @@ def _launch_and_capture_attributes(
         assert (code, signal_number) == (0, None), "child applied its launch plan"
         return typ.cast("dict[str, object]", json.loads(report.read_text()))
     finally:
-        child.close()
+        if child.reaped:
+            child.close()
+        else:
+            child.abandon()
 
 
 def _open_fds() -> set[int]:
@@ -74,6 +77,7 @@ def _open_fds() -> set[int]:
 # exec, and on a loaded host that took longer than the one second this had.
 _CHILD_WAIT_SECONDS = 20.0
 _PYTEST_TIMEOUT_SECONDS = 30.0  # mirrors ``timeout`` in pyproject.toml
+_MINIMUM_CHILD_NOFILE = 16
 
 
 def _wait_readable(fd: int | None, timeout: float = _CHILD_WAIT_SECONDS) -> None:
@@ -281,11 +285,16 @@ def test_exec_reproduces_the_complete_captured_attributes(tmp_path: Path) -> Non
             limits[name] = (0, hard)
             break
     else:
-        pytest.skip("no reducible core or locked memory allowance")
+        nofile_soft, nofile_hard = limits["RLIMIT_NOFILE"]
+        if nofile_soft <= _MINIMUM_CHILD_NOFILE:
+            pytest.skip("no safely reducible process attribute is available")
+        limits["RLIMIT_NOFILE"] = (nofile_soft - 1, nofile_hard)
+    if current.nice >= 19:
+        pytest.skip("the current niceness cannot be increased without privilege")
     caller = dc.replace(
         current,
         umask=current.umask ^ 0o007,
-        nice=min(19, current.nice + 1),
+        nice=current.nice + 1,
         rlimits=limits,
     )
     expected = dc.asdict(caller)
@@ -303,7 +312,8 @@ def test_partial_request_applies_supplied_limit_and_inherits_omitted_limit(
     """A partial request sets its supplied limit and inherits the supervisor's."""
     current = capture()
     nofile_soft, nofile_hard = current.rlimits["RLIMIT_NOFILE"]
-    assert nofile_soft > 32, "the launch process has safe room to lower RLIMIT_NOFILE"
+    if nofile_soft <= _MINIMUM_CHILD_NOFILE:
+        pytest.skip("RLIMIT_NOFILE is too low to lower safely for a Python child")
     supplied_nofile = nofile_soft - 1
     caller = ProcessAttributes(
         umask=current.umask ^ 0o007,
@@ -323,3 +333,28 @@ def test_partial_request_applies_supplied_limit_and_inherits_omitted_limit(
     assert actual_limits["RLIMIT_FSIZE"] == list(current.rlimits["RLIMIT_FSIZE"]), (
         "an omitted file-size limit inherits the supervisor value"
     )
+
+
+def test_attribute_capture_abandons_a_child_when_the_wait_times_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed bounded wait abandons its still-unreaped launch child."""
+    from unittest import mock
+
+    child = mock.Mock(spec=launch.HeldChild, reaped=False)
+    timeout = mock.Mock(
+        side_effect=AssertionError("child was not reaped within the test deadline")
+    )
+    monkeypatch.setattr(launch, "spawn_held", lambda _spec: child)
+    monkeypatch.setattr(sys.modules[__name__], "_await_exec", timeout)
+
+    current = capture()
+    with pytest.raises(AssertionError, match="was not reaped"):
+        _launch_and_capture_attributes(
+            tmp_path,
+            plan_attributes(current, current.nice, current.rlimits),
+        )
+
+    timeout.assert_called_once_with(child)
+    child.abandon.assert_called_once_with()
+    child.close.assert_not_called()

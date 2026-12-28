@@ -10,6 +10,7 @@ from buildlimits.descriptors import close_all
 from buildlimits.framing import DescriptorTruncationError
 from buildlimits.journal import finished_line, log
 from buildlimits.journal_policy import RoutineLineWriter, is_routine_finish
+from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, exit_outcome, refusal_reason
 from buildlimits.pending_request import Pending as Pending
 from buildlimits.protocol import (
@@ -211,8 +212,10 @@ class Requests:
         if omitted:
             try:
                 log(
-                    f"caller attributes incomplete: {omitted} resource limit(s) "
-                    "inherit supervisor values"
+                    f"caller attributes incomplete: {omitted} resource limit(s); "
+                    "omitted limits will inherit supervisor values "
+                    "if admission succeeds",
+                    priority=Priority.WARNING,
                 )
             except OSError:
                 self._rejected("attributes")

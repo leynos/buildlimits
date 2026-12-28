@@ -2341,7 +2341,7 @@ journal stream. A terminal or a redirected file never shows the prefix.
 
 | Line                                                                                   | Priority |
 | -------------------------------------------------------------------------------------- | -------- |
-| `caller attributes incomplete: ...` (omitted limits inherit supervisor values)         | info     |
+| `caller attributes incomplete: ...` (omitted limits inherit if admission succeeds)     | warning  |
 | `cache recovery needs operator action: ...`                                            | err      |
 | `drain requires operator action: ...` (mandatory guidance)                             | err      |
 | `internal error; draining before exit: ...`                                            | err      |

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from buildlimits.attributes import AttributePlan, ProcessAttributes
+from buildlimits.journal_priority import Priority
 from buildlimits.protocol import (
     CompileRequest,
     Exit,
@@ -197,15 +198,25 @@ def test_finish_routes_the_line_through_the_routine_setting(
 
 @pytest.mark.parametrize("complete", [False, True])
 def test_accepted_attribute_omissions_are_explicit(
-    listener: socket.socket, capsys: pytest.CaptureFixture[str], *, complete: bool
+    listener: socket.socket,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    complete: bool,
 ) -> None:
     """Legacy requests remain accepted while complete capture needs no warning."""
+    from buildlimits import requesters
     from buildlimits.attributes import capture
 
+    diagnostics: list[tuple[str, Priority]] = []
+
+    def capture_diagnostic(message: str, *, priority: Priority) -> None:
+        """Keep the diagnostic text and journal priority together."""
+        diagnostics.append((message, priority))
+
+    monkeypatch.setattr(requesters, "log", capture_diagnostic)
     caller = capture()
-    omitted_name = next(iter(caller.rlimits))
     partial_limits = caller.rlimits.copy()
-    del partial_limits[omitted_name]
+    partial_limits.popitem()
     supplied = (
         caller
         if complete
@@ -221,21 +232,80 @@ def test_accepted_attribute_omissions_are_explicit(
             assert entry.plan.rlimits == supplied.rlimits, (
                 "preserve all supplied limits"
             )
-            diagnostic = capsys.readouterr().err
             if complete:
-                assert "caller attributes incomplete:" not in diagnostic, (
-                    "complete capture needs no warning"
-                )
+                assert not diagnostics, "complete capture needs no warning"
             else:
-                assert (
-                    "caller attributes incomplete: 1 resource limit(s)" in diagnostic
-                ), "name the single omitted resource limit"
-                assert "inherit supervisor values" in diagnostic, (
-                    "explain where an omitted limit comes from"
+                assert len(diagnostics) == 1, "one bounded diagnostic is written"
+                message, priority = diagnostics[0]
+                assert priority is Priority.WARNING, "partial capture is a warning"
+                assert "caller attributes incomplete: 1 resource limit(s)" in message, (
+                    "name the single omitted resource limit"
                 )
+                assert (
+                    "omitted limits will inherit supervisor values if admission succeeds"
+                    in message
+                ), "make inheritance conditional on successful admission"
         finally:
             requests.close_all()
             client.close()
+
+
+def test_partial_attribute_warning_precedes_failed_registration(
+    listener: socket.socket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A warning does not imply admission when connection registration fails."""
+    from buildlimits import requesters
+    from buildlimits.attributes import capture
+    from buildlimits.protocol import Refused
+
+    diagnostics: list[tuple[str, Priority]] = []
+
+    def capture_diagnostic(message: str, *, priority: Priority) -> None:
+        """Record the pre-registration diagnostic and its priority."""
+        diagnostics.append((message, priority))
+
+    monkeypatch.setattr(requesters, "log", capture_diagnostic)
+    caller = capture()
+    partial_limits = caller.rlimits.copy()
+    partial_limits.popitem()
+    request = CompileRequest(
+        ("rustc",),
+        "/",
+        {},
+        ProcessAttributes(caller.umask, caller.nice, partial_limits),
+        (0,),
+        "test",
+    )
+    client = _send(listener, encode_request(request))
+    with selectors.DefaultSelector() as selector:
+        requests = Requests(selector, clock=lambda: 0.0)
+
+        def fail_registration(_entry: Pending) -> None:
+            """Model failure after the warning but before ownership transfer."""
+            assert len(diagnostics) == 1, "warning precedes registration"
+            raise OSError("selector registration failed")
+
+        monkeypatch.setattr(requests, "_record", fail_registration)
+        descriptors_before = _open_descriptors()
+        try:
+            entry = requests.accept(listener, status=lambda: {"healthy": True})
+            assert entry is None, "a failed registration is not admitted"
+            frame = recv_frame(client)
+            assert frame is not None, "registration failure returns a refusal"
+            response = decode_reply(frame[0])
+            assert isinstance(response, Refused), "the caller receives a refusal"
+            assert response.reason == "busy", "registration failure keeps its reason"
+            assert _open_descriptors() == descriptors_before, (
+                "the refused request reclaims its received descriptor"
+            )
+        finally:
+            requests.close_all()
+            client.close()
+
+    assert len(diagnostics) == 1, "the incomplete-capture warning came first"
+    message, priority = diagnostics[0]
+    assert priority is Priority.WARNING, "the diagnostic keeps warning priority"
+    assert "if admission succeeds" in message, "the warning states the condition"
 
 
 def test_unreportable_inheritance_refuses_the_request(
@@ -245,8 +315,9 @@ def test_unreportable_inheritance_refuses_the_request(
     from buildlimits import requesters
     from buildlimits.protocol import Refused
 
-    def unavailable(_message: str) -> None:
+    def unavailable(_message: str, *, priority: Priority) -> None:
         """Simulate a broken journal stream."""
+        assert priority is Priority.WARNING, "unreportable partial capture is warning"
         raise BrokenPipeError
 
     monkeypatch.setattr(requesters, "log", unavailable)
