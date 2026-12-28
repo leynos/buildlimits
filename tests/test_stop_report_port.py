@@ -14,6 +14,7 @@ from test_supervisor_stop_report_failures import report_world as report_world
 from buildlimits import (
     effect_dispatch,
     stop_report_publication,
+    stop_report_wiring,
     supervisor_stop_report,
 )
 from buildlimits.admission_state import snapshot
@@ -64,21 +65,23 @@ def test_queue_update_reads_only_the_current_stage() -> None:
     supervisor.requests.notify.assert_called_once_with(17, Queued(3, "slow"))
 
 
+@pytest.mark.parametrize("binding_fails", [False, True])
 @pytest.mark.parametrize("accounting_fails", [False, True])
 def test_progress_fault_is_recorded_without_masking_accounting(
     report_world: reports.World,
     monkeypatch: pytest.MonkeyPatch,
     *,
     accounting_fails: bool,
+    binding_fails: bool,
 ) -> None:
     """A reporting fault preserves running work and any accounting exception."""
     world = report_world
     group = world.supervisor.admission.groups["g1"]
-    monkeypatch.setattr(
-        supervisor_stop_report,
-        "report_due",
-        mock.Mock(side_effect=ValueError("private")),
-    )
+    fault = mock.Mock(side_effect=ValueError("private"))
+    if binding_fails:
+        monkeypatch.setattr(stop_report_wiring, "report_sinks", fault)
+    else:
+        monkeypatch.setattr(supervisor_stop_report, "report_due", fault)
     if accounting_fails:
         accounting = OSError("accounting")
         monkeypatch.setattr(
@@ -96,5 +99,8 @@ def test_progress_fault_is_recorded_without_masking_accounting(
         "stop report publish failed (ValueError)"
     ], "bound the diagnostic"
     failures = world.event_fields("stop_progress_failed")
+    if binding_fails:
+        assert not failures, "only the journal is available before binding"
+        return
     assert len(failures) == 1, "record one failure"
     assert failures[0]["stop_progress_reason"] == "publish", "use the bounded reason"
