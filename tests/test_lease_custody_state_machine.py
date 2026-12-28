@@ -96,7 +96,11 @@ class LeaseCustodyLifecycle(RuleBasedStateMachine):
         self.control_socket, producer_socket = socket.socketpair(
             type=socket.SOCK_SEQPACKET
         )
-        self.producer = ProducerCustodian(producer_socket)
+        try:
+            self.producer = ProducerCustodian(producer_socket)
+        except BaseException:
+            producer_socket.close()
+            raise
         self.patches = [
             mock.patch.object(adapter, "connect", return_value=self.adapter_socket),
             mock.patch.object(
@@ -110,8 +114,9 @@ class LeaseCustodyLifecycle(RuleBasedStateMachine):
         for patcher in self.patches:
             patcher.start()
 
-        self.adapter_thread = threading.Thread(target=self._run_adapter, daemon=True)
-        self.adapter_thread.start()
+        worker = threading.Thread(target=self._run_adapter, daemon=True)
+        worker.start()
+        self.adapter_thread = worker
         self.entry = self._receive_pending_request()
         self._reply(protocol.Queued(position=0))
         self.queued_reply_sent = True

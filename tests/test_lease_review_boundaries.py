@@ -112,3 +112,31 @@ def test_current_supervisor_accepts_legacy_compile_frame() -> None:
     request = protocol.decode_request(protocol.encode_request(entry.request)[4:])
     assert isinstance(request, protocol.CompileRequest), "retain legacy compilation"
     assert not request.leased, "legacy requests never acquire strict custody"
+
+
+@pytest.mark.parametrize("role", ["producer", "adapter"])
+def test_unstarted_worker_preserves_start_failure(
+    monkeypatch: pytest.MonkeyPatch, role: str
+) -> None:
+    """An unstarted thread must never be joined during constructor cleanup."""
+    import threading
+
+    from test_lease_custody_state_machine import LeaseCustodyLifecycle
+
+    from buildlimits import adapter
+
+    original = adapter.connect
+    failure = RuntimeError("worker start failed")
+    start = threading.Thread.start
+
+    def start_worker(thread: threading.Thread) -> None:
+        """Only the adapter starts with the connection factory patched."""
+        if (adapter.connect is original) == (role == "producer"):
+            raise failure
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", start_worker)
+    with pytest.raises(RuntimeError, match="worker start failed") as caught:
+        LeaseCustodyLifecycle()
+    assert caught.value is failure, "cleanup keeps the original startup exception"
+    assert adapter.connect is original, "constructor restores the connection factory"

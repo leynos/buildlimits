@@ -329,6 +329,7 @@ sequenceDiagram
     participant Supervisor
     participant Pool as /dev/guild
     participant Scope as compiler scope
+    participant Custodian as producer custodian
     participant Compiler
     Cargo->>Adapter: rustc arguments
     Adapter->>Adapter: Check admitted scope, then classify exact query
@@ -339,7 +340,11 @@ sequenceDiagram
         Adapter->>Supervisor: compile request and passed descriptors
         Supervisor->>Pool: read one token
         Supervisor->>Scope: fork held child, start transient scope
-        Supervisor->>Scope: release child once placed
+        alt Strict compile-lease-v1 request
+            Supervisor->>Custodian: arm custody with cgroup.events descriptor
+            Custodian-->>Supervisor: exact armed acknowledgement
+        end
+        Supervisor->>Scope: release child after placement and any required arming
         Scope-->>Supervisor: scope empties
         Supervisor->>Pool: return token
         Supervisor-->>Adapter: finished with exit status
@@ -348,15 +353,17 @@ sequenceDiagram
 ```
 
 _Figure 1: Query dispatch and direct execution or admission of compile
-requests._
+requests, including the strict lease custody gate._
 
 Cargo runs `build-limits-rustc <compiler> <arguments...>` as `RUSTC_WRAPPER`, or
 `build-limits-rustdoc <arguments...>` as `RUSTDOC`. The adapter connects to
 `$XDG_RUNTIME_DIR/buildlimits/supervisor.sock`, sends a compile request
 carrying its inheritable descriptors, and relays the result. The supervisor
-queues the request, reads one token for it, forks a held launch child, moves
-that child into a new transient scope under `buildlimits-compilers.slice`, and
-releases it to execute the compiler. It returns the token once the scope has no
+queues the request, reads one token for it, forks a held launch child and moves
+that child into a new transient scope under `buildlimits-compilers.slice`.
+Ordinary requests can then release the child. Strict `compile-lease-v1`
+requests first arm the producer custodian and require its exact `armed`
+acknowledgement. The supervisor returns the token once the scope has no
 processes left. Before requesting admission, `adapter._main` preserves the
 already-admitted-scope check and then classifies the rustc entry point. Only an
 exact query match runs directly outside a scope; every compile or uncertain
@@ -800,11 +807,16 @@ preserving the category for metrics and applying shutdown state.
 `Groups.place` builds a `launch.LaunchSpec` and calls `launch.spawn_held`,
 which forks a child that waits on a barrier pipe. The supervisor starts a
 transient scope for the child's PID and waits until `/proc/PID/cgroup` names
-it, because `StartTransientUnit` returns before the move. Only then does
-`Groups.release` let the child continue. In the child,
-`launch._become_compiler` disables the inherited wake-up descriptor, closes
-unrelated inherited descriptors, applies the relocation plan within the
-reachable hard `RLIMIT_NOFILE`, then applies the caller's attributes.
+it, because `StartTransientUnit` returns before the move. For a strict request,
+after membership is confirmed, `lease_custody.arm_request_custody` asks the
+producer custodian to watch the placed scope. `Groups.release` lets the child
+continue only after membership is confirmed and the custodian returns the exact
+`armed` acknowledgement. Ordinary requests need only confirmed membership. See
+§10.2 and [RFC 0004](rfcs/rfc-0004-resource-lease-handoff.md) for the custody
+protocol and refusal handling. In the child, `launch._become_compiler` disables
+the inherited wake-up descriptor, closes unrelated inherited descriptors,
+applies the relocation plan within the reachable hard `RLIMIT_NOFILE`, then
+applies the caller's attributes.
 
 When the fork or pipe set-up fails, `launch.spawn_failure(spec, error)` builds
 the diagnostic that is logged and refused to the caller. It is bounded and
@@ -2150,9 +2162,10 @@ Record `restart_refusal` at the adapter restart retry and
 parsing or validating the strict offer, `descriptor_unavailable` when its
 descriptor cannot be prepared, and `custodian_unavailable` when the producer
 socket is unavailable. Record `nested_lease_refused` on nested strict entry.
-Preserve the `busy_refused` and `restarting` strict adapter outcomes. Report
-the three `lease_custody_*` reasons at scope placement and in the terminal
-adapter summary.
+Preserve the `busy_refused` and `restarting` strict adapter outcomes. Scope
+placement records the three `lease_custody_*` reasons. The adapter receives a
+broader launch refusal, so its terminal summary cannot identify the specific
+custody failure.
 
 [RFC 0004](rfcs/rfc-0004-resource-lease-handoff.md) defines the experimental
 strict handoff. The adapter receives `BUILD_RESOURCE_LEASE_FDS=v1:7,9` with one
