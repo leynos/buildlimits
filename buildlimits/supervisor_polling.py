@@ -1,7 +1,10 @@
-"""Supervisor-only periodic checks; admission retains all token and exit authority.
+"""Poll supervisor services and deliver pool grants into admission.
 
-The event loop owns the deadlines and invokes these checks in server, pool,
-then cache order. A failed check propagates through the existing drain loop.
+The event loop invokes periodic checks in server, pool, then cache order.
+``PoolDelivery`` samples cache permission before a grant reaches admission.
+If that observation fails, it reports the health fault and returns the grant
+as ``UNOBSERVED`` so the unassigned token is not lost. The drain loop retains
+authority over admission effects and terminal pool failures.
 """
 
 import dataclasses as dc
@@ -52,15 +55,24 @@ def _poll_server(supervisor: Supervisor, now: float) -> None:
 
 
 def _poll_pool(supervisor: Supervisor, now: float) -> None:
-    """Treat replacement of the owned pool device as an unhealthy transition."""
+    """Treat an invalid or unobservable pool budget as an unhealthy transition."""
     if now < supervisor._next_health_poll:
         return
     supervisor._next_health_poll = now + HEALTH_POLL_SECONDS
     pool: PoolPort | None = supervisor.pool
-    if pool is not None and not pool.budget_is_valid():
-        if supervisor.admission.healthy:
-            supervisor._metric("pool_failure", operation="device")
-        supervisor._unhealthy(f"{supervisor.settings.device} was replaced")
+    if pool is None:
+        return
+    try:
+        budget_is_valid = pool.budget_is_valid()
+    except OSError as error:
+        failure_reason = f"{supervisor.settings.device} identity check failed: {error}"
+    else:
+        if budget_is_valid:
+            return
+        failure_reason = f"{supervisor.settings.device} was replaced"
+    if supervisor.admission.healthy:
+        supervisor._metric("pool_failure", operation="device")
+    supervisor._unhealthy(failure_reason)
 
 
 def _poll_cache(supervisor: Supervisor, now: float) -> None:

@@ -1,4 +1,4 @@
-"""Feed OS events to Admission on one selector thread; pool reads use another."""
+"""Select the configured ``LocalPool`` or ``TokenPool`` behind ``PoolPort``."""
 
 import contextlib
 import dataclasses

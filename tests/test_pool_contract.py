@@ -1,13 +1,16 @@
-"""One lifecycle contract for local grants and the device adapter."""
+"""Check the PoolPort lifecycle for LocalPool and TokenPool with Admission."""
 
 import contextlib
+import errno
 import os
 import typing as typ
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_local_pool import _grant
 
+from buildlimits import supervisor_polling
 from buildlimits.admission import Admission, CachePermission
 from buildlimits.effects import Launch, RequestToken, ReturnToken, Shutdown
 from buildlimits.local_pool import LocalPool
@@ -17,6 +20,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.pool_port import PoolPort
+    from buildlimits.supervisor import Supervisor
 
 
 @pytest.fixture(params=["local", "guildmaster"])
@@ -86,6 +90,53 @@ def test_local_pool_fails_closed_after_close() -> None:
     with pytest.raises(OSError, match="closed"):
         selected.request()
     assert not selected.collect_grants(), "closed demand cannot mint capacity"
+
+
+@pytest.mark.parametrize(
+    ("error", "cause"),
+    [
+        (
+            FileNotFoundError(errno.ENOENT, "missing device", "/dev/guild"),
+            "missing device",
+        ),
+        (
+            PermissionError(errno.EACCES, "permission denied", "/dev/guild"),
+            "permission denied",
+        ),
+    ],
+    ids=["missing-device", "permission-denied"],
+)
+def test_health_boundary_preserves_unobservable_device_cause(
+    error: OSError, cause: str
+) -> None:
+    """The supervisor distinguishes failed identity reads from replacement."""
+    reasons: list[str] = []
+    metrics: list[tuple[str, dict[str, object]]] = []
+
+    class _UnobservablePool:
+        """Return the configured stat failure through the pool port."""
+
+        def budget_is_valid(self) -> bool:
+            """Raise the device identity read failure."""
+            raise error
+
+    supervisor = SimpleNamespace(
+        _next_health_poll=0.0,
+        settings=SimpleNamespace(device="/dev/guild"),
+        pool=_UnobservablePool(),
+        admission=SimpleNamespace(healthy=True),
+        _metric=lambda event, **fields: metrics.append((event, fields)),
+        _unhealthy=reasons.append,
+    )
+
+    supervisor_polling._poll_pool(typ.cast("Supervisor", supervisor), 1.0)
+
+    assert len(reasons) == 1, "the read failure makes admission unhealthy once"
+    assert cause in reasons[0], "the original filesystem cause reaches the boundary"
+    assert "was replaced" not in reasons[0], "I/O failure is not mislabelled"
+    assert metrics == [("pool_failure", {"operation": "device"})], (
+        "the device read is counted once"
+    )
 
 
 @pytest.mark.parametrize("slots", [0, -1])
