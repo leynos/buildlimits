@@ -1501,6 +1501,10 @@ warning cannot be written, the supervisor refuses the request with `attributes`
 and closes its received descriptors. Check the journal connection or upgrade
 the adapter to send all supported limits.
 
+See the
+[partial resource-limit migration guide](migrating-to-partial-resource-limits.md)
+for upgrade order, exact diagnostics and recovery steps.
+
 A request whose complete, valid declaration needs more descriptors than the
 known total budget receives a final `descriptors` refusal naming the required
 count and the budget. Temporary lack of headroom, an unknown budget, or a
