@@ -64,6 +64,19 @@ def test_captured_guard(tmp_path: Path, binding: str) -> None:
     [
         ("def decode(P): return P().read_text()", False),
         ("def decode():\n P = Decoder\n return P().read_text()", False),
+        (
+            "def decode():\n from pathlib import Path as P\n return P('a').read_text()",
+            True,
+        ),
+        ("def decode():\n import pathlib as p\n return p.Path('a').read_text()", True),
+        (
+            "def decode():\n from pathlib import Path as P\n P = Decoder\n return P().read_text()",
+            False,
+        ),
+        (
+            "def decode():\n if enabled:\n  from pathlib import Path\n  return Path('a').read_text()",
+            True,
+        ),
         ("decode = lambda P: P().read_text()", False),
         ("def decode(): return P('a').read_text()", True),
         ("class C:\n P = None\n def run(self): return P('a').read_text()", True),
@@ -78,17 +91,36 @@ def test_constructor_scope(tmp_path: Path, source: str, *, detected: bool) -> No
 
 
 @pytest.mark.parametrize(
-    ("suffix", "marker"),
+    ("source", "markers"),
     [
-        (".build_shell", ".build_shell"),
-        ("", "<bare module>"),
+        (
+            "import buildlimits\nmake = buildlimits.supervisor_outcome_setup.build_shell",
+            {".build_shell"},
+        ),
+        (
+            "import buildlimits\nmake = buildlimits.supervisor_outcome_setup",
+            {"<bare module>"},
+        ),
+        (
+            "def create_shell():\n import buildlimits\n return buildlimits.supervisor_outcome_setup.build_shell()",
+            {".build_shell"},
+        ),
+        (
+            "def create_shell():\n import buildlimits as bl\n return bl.supervisor_outcome_setup",
+            {"<bare module>"},
+        ),
+        (
+            "def create_shell():\n import buildlimits as bl\n bl = fake\n return bl.supervisor_outcome_setup",
+            set(),
+        ),
+        (
+            "def create_shell():\n import buildlimits as bl\n make = bl.supervisor_outcome_setup.build_shell\n bl = fake\n return bl.supervisor_outcome_setup",
+            {".build_shell"},
+        ),
     ],
 )
-def test_qualified_access(tmp_path: Path, suffix: str, marker: str) -> None:
-    """Package-qualified access cannot evade the composition allowlist."""
+def test_composition_access(tmp_path: Path, source: str, markers: set[str]) -> None:
+    """Each access sees the binding in effect at that point in the caller."""
     path = tmp_path / "caller.py"
-    path.write_text(
-        f"import buildlimits\nmake = buildlimits.supervisor_outcome_setup{suffix}",
-        encoding="utf-8",
-    )
-    assert exception_uses(path, "supervisor_outcome_setup") == {marker}, suffix
+    path.write_text(source, encoding="utf-8")
+    assert exception_uses(path, "supervisor_outcome_setup") == markers, source

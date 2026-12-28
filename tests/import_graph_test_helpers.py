@@ -9,9 +9,12 @@ import ast
 import importlib.util
 import typing as typ
 
+from import_graph_scopes import executable, resolve
+
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     from pathlib import Path
+
+    from import_graph_scopes import Visit
 
 PACKAGE = "buildlimits"
 
@@ -108,101 +111,6 @@ def package_closure(package: Path, roots: list[str] | tuple[str, ...]) -> set[st
     return seen
 
 
-def _bindings(statement: ast.stmt) -> dict[str, str]:
-    """Resolve import aliases in order so the final binding wins.
-
-    Returns
-    -------
-    dict[str, str]
-        Local names mapped to their absolute source.
-    """
-    match statement:
-        case ast.Import(names=names):
-            return {
-                alias.asname or alias.name.partition(".")[0]: (
-                    alias.name if alias.asname else alias.name.partition(".")[0]
-                )
-                for alias in names
-            }
-        case ast.ImportFrom(level=0, module=module, names=names):
-            return {
-                alias.asname or alias.name: f"{module}.{alias.name}" for alias in names
-            }
-    return {}
-
-
-def _resolve(node: ast.AST, aliases: dict[str, str]) -> str:
-    """Resolve the root of a dotted reference at its use site.
-
-    Returns
-    -------
-    str
-        The imported name with its attribute suffix, or an empty string.
-    """
-    root, dot, suffix = ast.unparse(node).partition(".")
-    return aliases[root] + dot + suffix if root in aliases else ""
-
-
-def _last_bindings(bindings: list[set[str]]) -> dict[str, int]:
-    """Index the last possible rebinding for deferred function bodies.
-
-    Returns
-    -------
-    dict[str, int]
-        Final statement index by name.
-    """
-    return {name: index for index, names in enumerate(bindings) for name in names}
-
-
-type _Visit = tuple[ast.AST, dict[str, str]]
-
-
-def _executable(tree: ast.Module) -> cabc.Iterator[_Visit]:
-    """Traverse each statement with current and stable import bindings.
-
-    Yields
-    ------
-    _Visit
-        Executable nodes with their visible aliases.
-    """
-    bindings = [_bound_names([statement]) for statement in tree.body]
-    last = _last_bindings(bindings)
-    aliases: dict[str, str] = {}
-    for index, statement in enumerate(tree.body):
-        aliases = _unshadowed(bindings[index], aliases)
-        aliases.update(_bindings(statement))
-        stable = {k: v for k, v in aliases.items() if last[k] <= index}
-        yield from _runtime_nodes(statement, aliases, stable)
-
-
-def _runtime_nodes(
-    node: ast.AST, aliases: dict[str, str], stable: dict[str, str]
-) -> cabc.Iterator[_Visit]:
-    """Preserve lexical bindings across class bodies and skip typing guards.
-
-    Yields
-    ------
-    _Visit
-        Executable nodes paired with the aliases visible at each use.
-    """
-    match node:
-        case ast.ClassDef():
-            aliases = _unshadowed(_bound_names(ast.iter_child_nodes(node)), aliases)
-        case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.Lambda():
-            # Methods close over functions and globals, never the class.
-            stable = _unshadowed(_bound_names(ast.iter_child_nodes(node)), stable)
-            aliases = stable
-    yield node, aliases
-    children = (
-        node.orelse
-        if isinstance(node, ast.If)
-        and _resolve(node.test, aliases) == "typing.TYPE_CHECKING"
-        else ast.iter_child_nodes(node)
-    )
-    for child in children:
-        yield from _runtime_nodes(child, aliases, stable)
-
-
 def runtime_imports(path: Path, package: str, modules: set[str]) -> set[str]:
     """Resolve full imports and re-exports, e.g. from . import wire.
 
@@ -213,7 +121,7 @@ def runtime_imports(path: Path, package: str, modules: set[str]) -> set[str]:
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     names: set[str] = set()
-    for node, aliases in _executable(tree):
+    for node, aliases in executable(tree):
         match node:
             case ast.Call(
                 func=ast.Attribute(value=ast.Call(func=constructor), attr=method)
@@ -226,7 +134,7 @@ def runtime_imports(path: Path, package: str, modules: set[str]) -> set[str]:
                     "write_bytes",
                     "iterdir",
                 }
-                and _resolve(constructor, aliases) == "pathlib.Path"
+                and resolve(constructor, aliases) == "pathlib.Path"
             ):
                 names.add(f"filesystem.{method}")
             case ast.Import():
@@ -256,63 +164,6 @@ def _parents(names: set[str]) -> set[str]:
         parts = name.split(".")
         parents.update(".".join(parts[:end]) for end in range(2, len(parts)))
     return parents
-
-
-def _scope_nodes(scope: cabc.Iterable[ast.AST]) -> cabc.Iterator[ast.AST]:
-    """Visit bindings in one scope without entering nested scopes.
-
-    Yields
-    ------
-    ast.AST
-        A nested definition binds its name here, but owns its own parameters.
-    """
-    pending = list(scope)
-    while pending:
-        child = pending.pop()
-        yield child
-        if not isinstance(
-            child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda
-        ):
-            pending.extend(ast.iter_child_nodes(child))
-
-
-def _bound_names(scope: cabc.Iterable[ast.AST]) -> set[str]:
-    """Collect names introduced in a statement or local scope.
-
-    Returns
-    -------
-    set[str]
-        Parameters, assignments, definitions and import bindings.
-    """
-    bindings = set()
-    for child in _scope_nodes(scope):
-        match child:
-            case (
-                ast.FunctionDef(name=name)
-                | ast.AsyncFunctionDef(name=name)
-                | ast.ClassDef(name=name)
-                | ast.MatchAs(name=str() as name)
-                | ast.MatchStar(name=str() as name)
-                | ast.MatchMapping(rest=str() as name)
-                | ast.ExceptHandler(name=str() as name)
-                | ast.arg(arg=name)
-                | ast.Name(id=name, ctx=ast.Store())
-            ):
-                bindings.add(name)
-            case ast.alias(name=name, asname=alias):
-                bindings.add(alias or name.partition(".")[0])
-    return bindings
-
-
-def _unshadowed(bindings: set[str], aliases: dict[str, str]) -> dict[str, str]:
-    """Filter imports by the bindings introduced in this scope.
-
-    Returns
-    -------
-    dict[str, str]
-        Aliases whose names remain untouched.
-    """
-    return {k: v for k, v in aliases.items() if k not in bindings}
 
 
 def _from_access(node: ast.ImportFrom, module: str) -> set[str]:
@@ -349,11 +200,11 @@ def _module_reference(node: ast.AST, aliases: dict[str, str], module: str) -> bo
         return node.id == module
     return (
         isinstance(node, ast.Attribute)
-        and _resolve(node, aliases) == f"{PACKAGE}.{module}"
+        and resolve(node, aliases) == f"{PACKAGE}.{module}"
     )
 
 
-def _module_access(visits: list[_Visit], module: str) -> set[str]:
+def _module_access(visits: list[Visit], module: str) -> set[str]:
     """Distinguish direct attributes from module references that can escape.
 
     Returns
@@ -384,7 +235,7 @@ def exception_uses(path: Path, module: str) -> set[str]:
         Imported names, module access markers and referenced attributes.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    visits = list(_executable(tree))
+    visits = list(executable(tree))
     target = f"{PACKAGE}.{module}"
     uses = _module_access(visits, module)
     for node, _ in visits:

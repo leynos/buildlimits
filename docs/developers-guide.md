@@ -3043,8 +3043,11 @@ Run `uv run pytest tests/test_architecture.py` for focused checks. Normal
 `make test` runs them alongside the stricter admission, outcome and prediction
 checks. The runtime graph follows static imports, re-exports and nested package
 initializers. It excludes the already loaded package root from implicit edges.
-Module-level typing imports identify `TYPE_CHECKING` guards, including aliases.
-The scanner tracks these names in module statement order. An assignment or
+The [scope walker](../tests/import_graph_scopes.py) records import aliases in
+statement order within each suite. The
+[graph checks](../tests/import_graph_test_helpers.py) use those bindings to
+recognize `TYPE_CHECKING` guards, local `Path` constructors and
+package-qualified access on composition exceptions. An assignment or
 replacement import invalidates the guard for subsequent statements. Function
 bodies can run later, so the scanner retains their guarded imports when a later
 module statement can rebind the guard's name. When a parameter or local binding
