@@ -201,3 +201,49 @@ def test_suite_imports(
     found = runtime_imports(path, "buildlimits", set())
     found.update(exception_uses(path, "supervisor_outcome_setup"))
     assert marker in found, suite
+
+
+@pytest.mark.parametrize("target", ["except RuntimeError:", "finally:"])
+@pytest.mark.parametrize("nested", [False, True])
+def test_interrupted_imports(tmp_path: Path, target: str, *, nested: bool) -> None:
+    """An exception before rebinding exposes the original imports."""
+    path = tmp_path / "policy.py"
+    source = """import buildlimits as bl
+from pathlib import Path
+prepare()
+bl = Path = None"""
+    if nested:
+        source = "if enabled:\n    " + source.replace("\n", "\n    ")
+    body = source.replace("\n", "\n        ")
+    path.write_text(
+        f"""def run():
+    try:
+        {body}
+    {target}
+        bl.supervisor_outcome_setup.build_shell()
+        Path('a').read_text()
+""",
+        encoding="utf-8",
+    )
+    assert ".build_shell" in exception_uses(path, "supervisor_outcome_setup"), target
+    assert "filesystem.read_text" in runtime_imports(path, "buildlimits", set()), target
+
+
+def test_unhandled_exception_does_not_reach_the_next_statement(tmp_path: Path) -> None:
+    """An interrupted path reaches finally but cannot fall through it."""
+    path = tmp_path / "policy.py"
+    path.write_text(
+        """def run():
+    try:
+        from pathlib import Path
+        prepare()
+        Path = fake
+    finally:
+        cleanup()
+    return Path('a').read_text()
+""",
+        encoding="utf-8",
+    )
+    assert "filesystem.read_text" not in runtime_imports(path, "buildlimits", set()), (
+        "only the normal path can reach the shadowed constructor"
+    )

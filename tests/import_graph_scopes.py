@@ -155,6 +155,23 @@ def _merge(left: Aliases, right: Aliases) -> Aliases:
     }
 
 
+def _interrupted(
+    aliases: Aliases, statements: list[ast.stmt], visits: list[Visit]
+) -> Aliases:
+    """Collect bindings visible before an exception interrupts a suite.
+
+    Returns
+    -------
+    Aliases
+        Possible imports at statement boundaries in this lexical scope.
+    """
+    local = set(_scope_nodes(statements))
+    for node, bindings in visits:
+        if isinstance(node, ast.stmt) and node in local:
+            aliases = _merge(aliases, bindings)
+    return aliases
+
+
 def _attempt(
     node: ast.Try | ast.TryStar, aliases: Aliases, stable: Aliases, *, class_body: bool
 ) -> tuple[list[Visit], Aliases]:
@@ -166,19 +183,42 @@ def _attempt(
         Visited nodes and the bindings after finalization.
     """
     visits, success = _suite(node.body, aliases, stable, class_body=class_body)
+    interrupted = _interrupted(aliases, node.body, visits)
     alternative, outgoing = _suite(node.orelse, success, stable, class_body=class_body)
     visits.extend(alternative)
+    exceptional = _interrupted(interrupted, node.orelse, alternative)
     for handler in node.handlers:
-        incoming = _merge(aliases, success)
+        incoming = interrupted.copy()
         if handler.type:
             visits.extend(_runtime_nodes(handler.type, incoming, stable))
         if handler.name:
             incoming.pop(handler.name, None)
         caught, result = _suite(handler.body, incoming, stable, class_body=class_body)
         visits.extend(caught)
+        exceptional = _interrupted(exceptional, handler.body, caught)
         outgoing = _merge(outgoing, result)
-    final, result = _suite(node.finalbody, outgoing, stable, class_body=class_body)
-    return [(node, aliases), *visits, *final], result
+    if not node.finalbody:
+        return [(node, aliases), *visits], outgoing
+    final, result = _suite(
+        node.finalbody, _merge(outgoing, exceptional), stable, class_body=class_body
+    )
+    return [(node, aliases), *visits, *final], _continued(node, outgoing, result)
+
+
+def _continued(
+    node: ast.Try | ast.TryStar, outgoing: Aliases, result: Aliases
+) -> Aliases:
+    """Exclude exceptional paths that cannot fall through the final suite.
+
+    Returns
+    -------
+    Aliases
+        Normal bindings updated only where the final suite writes a name.
+    """
+    written = _bound_names(node.finalbody)
+    continued = _unshadowed(written, outgoing)
+    continued.update({k: v for k, v in result.items() if k in written})
+    return continued
 
 
 def _matching(

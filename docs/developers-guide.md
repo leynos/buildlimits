@@ -3046,7 +3046,9 @@ initializers. It excludes the already loaded package root from implicit edges.
 The [scope walker](../tests/import_graph_scopes.py) records import aliases in
 statement order within each suite. The walker retains possible bindings from
 conditional branches, exception handlers, loops, context managers and match
-cases. It applies the final suite of a `try` after merging possible outcomes.
+cases. Exception handlers and `finally` suites can see imports from
+intermediate statements, even when a later statement replaces the name. The
+scanner combines these possibilities conservatively within each lexical scope.
 Only a name that denotes the typing guard on every path can hide an import from
 the runtime checks. The [graph checks](../tests/import_graph_test_helpers.py)
 use those bindings to recognize `TYPE_CHECKING` guards, local `Path`
