@@ -28,7 +28,7 @@ def test_notify_waiters_attempts_each_request_and_counts_every_exception(
         if error_type is not None:
             raise error_type("private transport detail")
 
-    failure_count = supervisor_requests.notify_waiters(
+    supervisor_requests.notify_waiters(
         notify,
         (request_id for request_id, _error in attempts),
         StopStage.BLOCKED,
@@ -43,5 +43,4 @@ def test_notify_waiters_attempts_each_request_and_counts_every_exception(
         error_type for _request_id, error_type in attempts if error_type is not None
     ]
     assert sent == expected, "each queued request is tried once in queue order"
-    assert failure_count == len(expected_errors), "each ordinary fault is counted"
     assert error_types == expected_errors, "the failure sink sees each exception class"

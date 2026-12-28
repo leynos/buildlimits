@@ -684,8 +684,8 @@ packages = ["buildlimits"]
 # location of one family, so a further copy still blocks.
 
 [[tool.duplication_gate.allow]]
-members = ["buildlimits/supervisor_shutdown.py::report_port", "buildlimits/supervisor_shutdown.py::_report_progress"]
-reason = "The progress command already calls report_port. The remaining match is wiring at the supervisor boundary. Constructing the port must stay independent of publication because queue replies also read the watch without writing a report."
+members = ["buildlimits/stop_report_wiring.py::report_port", "buildlimits/stop_report_wiring.py::_attempt_progress"]
+reason = "The progress attempt already calls report_port. The shared wiring constructs a port for both stop initiation and periodic reporting. Only periodic reporting claims a due stage, so construction must remain independent of that effect."
 
 [[tool.duplication_gate.allow]]
 members = [

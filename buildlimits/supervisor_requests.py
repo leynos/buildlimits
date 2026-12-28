@@ -50,39 +50,20 @@ def notify_waiters(
     queue: cabc.Iterable[int],
     stage: stop_watch.StopStage,
     *,
-    on_failure: cabc.Callable[[type[Exception]], None] | None = None,
-) -> int:
-    """Send every queued adapter its current position and the stop stage.
+    on_failure: cabc.Callable[[type[Exception]], None],
+) -> None:
+    """Attempt every waiter and report every ordinary error by type.
 
-    Returns
-    -------
-    int
-        Number of failures handled at this boundary. Without ``on_failure``,
-        only ``OSError`` is handled and other exceptions propagate. With the
-        callback, every ordinary exception is counted and its type is reported.
-
-    Examples
-    --------
-    ``notify_waiters(requests.notify, queue, stage, on_failure=record_failure_type)``
-    still returns a count while reporting each exception class to the callback.
+    For example, passing ``on_failure=errors.append`` collects one exception
+    class per failed delivery. Process-level interrupts still propagate.
     """
-    failures = 0
     for position, request_id in enumerate(queue):
         reply = Queued(position, stage.value)
-        if on_failure is None:
-            try:
-                notify(request_id, reply)
-            except OSError:
-                failures += 1
-            continue
-
         boundary = stop_report_publication.FailureBoundary()
         with boundary:
             notify(request_id, reply)
         if boundary.error_type is not None:
-            failures += 1
             on_failure(boundary.error_type)
-    return failures
 
 
 def notify_stage(

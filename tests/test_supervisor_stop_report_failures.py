@@ -11,7 +11,7 @@ from buildlimits.admission import Admission
 from buildlimits.journal_priority import Priority
 from buildlimits.replies import Queued
 from buildlimits.stop_report_publication import ReportSinks
-from buildlimits.supervisor_shutdown import report_port
+from buildlimits.stop_report_wiring import report_port
 from buildlimits.supervisor_stop_report import report_due
 
 
