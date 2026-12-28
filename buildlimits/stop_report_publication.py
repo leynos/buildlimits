@@ -76,7 +76,7 @@ class RenderedReport:
 def publish(
     report: RenderedReport,
     journal_writer: cabc.Callable[..., None],
-    metric: cabc.Callable[..., object],
+    metric: cabc.Callable[..., bool],
 ) -> tuple[type[Exception], ...]:
     """Attempt independent sinks and return bounded exception classes.
 
@@ -117,12 +117,12 @@ class ReportSinks:
     ----------
     journal_writer : Callable[..., None]
         Journal boundary that accepts a message and priority.
-    metric : Callable[..., object]
-        Metric boundary for progress and bounded failure records.
+    metric : Callable[..., bool]
+        Return whether the metric sink accepted the observation.
     """
 
     journal_writer: cabc.Callable[..., None]
-    metric: cabc.Callable[..., object]
+    metric: cabc.Callable[..., bool]
 
 
 def record_failure(
