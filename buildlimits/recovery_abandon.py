@@ -37,9 +37,8 @@ class RetirementPort(typ.Protocol):
     counts: cabc.Callable[[], Counts]
     drain_age: RetainedDrainAge
 
-    @property
-    def control(self) -> DetachedCacheBackend:
-        """Control for the active transaction."""
+    def require_control(self) -> DetachedCacheBackend:
+        """Require control for the active transaction."""
         ...
 
     barrier: RecoveryBarrier
@@ -77,7 +76,7 @@ def retire(machine: RetirementPort, now: float) -> None:
     """
     try:
         machine.barrier.clear()
-        machine.control.start()
+        machine.require_control().start()
     except (OSError, CacheError) as error:
         machine.fail(now, restart_fault(error, machine.barrier))
         if machine.exhausted():

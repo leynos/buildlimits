@@ -7,16 +7,14 @@ and an unknown slice is not an empty one. A sibling module keeps both under the
 repository's module-size ceiling.
 """
 
-import typing as typ
 from pathlib import Path
 
+import pytest
 from kache_guard_helpers import cache_processes, journalled_lines, observed_stray
 
 from buildlimits import kache_guard
+from buildlimits.cache_backend import CacheError
 from buildlimits.journal_priority import Priority
-
-if typ.TYPE_CHECKING:
-    import pytest
 
 __all__ = ["cache_processes"]  # Re-exported so pytest finds the fixture here.
 
@@ -94,5 +92,6 @@ def test_no_slice_yet_reads_as_no_strays() -> None:
     """Before the restart barrier there is nothing to read and nothing to report."""
     strays = kache_guard.Strays()
 
-    assert not strays.observe(None, []), "an unknown slice is not an empty one"
+    with pytest.raises(CacheError, match="not initialized"):
+        strays.observe(None, [])
     assert not strays.describe(), "status reports no strays before the slice is known"

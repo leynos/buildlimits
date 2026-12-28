@@ -1,8 +1,6 @@
-"""Recover shared admission when detached cache work retains its tokens.
+"""Recover retained tokens using restart exclusion and strict accounting.
 
-Attribution returns tokens when detached work ends. For retained tokens,
-recovery blocks new cache users and retries the stop. Visible-root grace
-permits only a stop. Accounting still requires stopped-and-empty proof.
+Visible-root grace permits a stop. Release still requires stopped-empty proof.
 """
 
 import contextlib
@@ -101,7 +99,6 @@ class CacheRecovery:
     release_cache: cabc.Callable[[], None] = dc.field(
         default=lambda: None, kw_only=True
     )
-    # Keep transaction state out of the constructor.
     _phase: Phase = dc.field(default="idle", init=False)
     _attempts: int = dc.field(default=0, init=False)
     _next_action: float = dc.field(default=0.0, init=False)
@@ -211,9 +208,13 @@ class CacheRecovery:
         """Carry the last fault to status without spending an attempt."""
         self._last_fault = fault
 
-    @property
-    def control(self) -> DetachedCacheBackend:
-        """The active transaction's required control capability.
+    def require_control(self) -> DetachedCacheBackend:
+        """Require the selected detached control before issuing an operation.
+
+        Returns
+        -------
+        DetachedCacheBackend
+            The selected control port.
 
         Raises
         ------
@@ -227,7 +228,7 @@ class CacheRecovery:
 
     def request_stop(self) -> None:
         """Ask the manager to stop the cache behind a written barrier."""
-        stop_cache(self.control, self.fault_kind(), self.barrier)
+        stop_cache(self.require_control(), self.fault_kind(), self.barrier)
 
     def reclaim_after_accounting(self) -> None:
         """Retire a barrier an interrupted transaction left behind."""
@@ -331,7 +332,7 @@ class CacheRecovery:
         # Keep the hold on refusal so compilers cannot start an untracked server.
         try:
             self.barrier.clear()
-            self.control.start()
+            self.require_control().start()
         except (OSError, CacheError) as error:
             self.fail(now, restart_fault(error, self.barrier))
             if self.exhausted():
@@ -390,8 +391,7 @@ class CacheRecovery:
         self._next_action = now + min(
             RECOVERY_RETRY_SECONDS * self._attempts, RECOVERY_MAX_RETRY_SECONDS
         )
-        # Counted per failure, not per distinct message; only the journal line
-        # is deduplicated.
+        # Count every failure while deduplicating only its journal line.
         self.metrics.emit("cache_recovery", phase=self._phase, recovery_attempts=1)
         if changed:
             with contextlib.suppress(OSError):
