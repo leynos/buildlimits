@@ -332,6 +332,7 @@ def test_metrics_leave_unsupplied_queue_position_out_of_heartbeat(
     finally:
         client.close()
         server.close()
+    assert progress_writer.wait(5), "final scheduled pulse drained"
     assert capfd.readouterr().err == (
         "[build-limits] rustc: waiting for a compile slot (2s)\n"
         "[rustc-heartbeat] rustc: still compiling after 2s\n"
