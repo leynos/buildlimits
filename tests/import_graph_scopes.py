@@ -76,6 +76,19 @@ def executable(tree: ast.Module) -> cabc.Iterator[Visit]:
     yield from _suite(tree.body, {}, {})[0]
 
 
+Compound = (
+    ast.If
+    | ast.Try
+    | ast.TryStar
+    | ast.Match
+    | ast.With
+    | ast.AsyncWith
+    | ast.For
+    | ast.AsyncFor
+    | ast.While
+)
+
+
 def _suite(
     statements: list[ast.stmt],
     aliases: Aliases,
@@ -94,8 +107,8 @@ def _suite(
     bindings = [_bound_names([statement]) for statement in statements]
     last = _last_bindings(bindings)
     for index, statement in enumerate(statements):
-        if isinstance(statement, ast.If):
-            branch, aliases = _conditional(
+        if isinstance(statement, Compound):
+            branch, aliases = _compound(
                 statement, aliases, stable, class_body=class_body
             )
             visits.extend(branch)
@@ -124,12 +137,104 @@ def _conditional(
     if resolve(node.test, aliases) == {"typing.TYPE_CHECKING"}:
         return visits + alternative, other
     branch, body = _suite(node.body, aliases, stable, class_body=class_body)
-    # A missing name on one arm cannot prove a typing guard on every path.
+    return visits + branch + alternative, _merge(body, other)
+
+
+def _merge(left: Aliases, right: Aliases) -> Aliases:
+    """Keep possible imports and require agreement for typing guards.
+
+    Returns
+    -------
+    Aliases
+        Names on either path with an unknown marker for absent bindings.
+    """
     unknown = frozenset({""})
-    return visits + branch + alternative, {
-        name: body.get(name, unknown) | other.get(name, unknown)
-        for name in body.keys() | other.keys()
+    return {
+        name: left.get(name, unknown) | right.get(name, unknown)
+        for name in left.keys() | right.keys()
     }
+
+
+def _attempt(
+    node: ast.Try | ast.TryStar, aliases: Aliases, stable: Aliases, *, class_body: bool
+) -> tuple[list[Visit], Aliases]:
+    """Route successful imports through else and all outcomes through finally.
+
+    Returns
+    -------
+    tuple[list[Visit], Aliases]
+        Visited nodes and the bindings after finalization.
+    """
+    visits, success = _suite(node.body, aliases, stable, class_body=class_body)
+    alternative, outgoing = _suite(node.orelse, success, stable, class_body=class_body)
+    visits.extend(alternative)
+    for handler in node.handlers:
+        incoming = _merge(aliases, success)
+        if handler.type:
+            visits.extend(_runtime_nodes(handler.type, incoming, stable))
+        if handler.name:
+            incoming.pop(handler.name, None)
+        caught, result = _suite(handler.body, incoming, stable, class_body=class_body)
+        visits.extend(caught)
+        outgoing = _merge(outgoing, result)
+    final, result = _suite(node.finalbody, outgoing, stable, class_body=class_body)
+    return [(node, aliases), *visits, *final], result
+
+
+def _matching(
+    node: ast.Match, aliases: Aliases, stable: Aliases, *, class_body: bool
+) -> tuple[list[Visit], Aliases]:
+    """Visit each case with its own captures and allow for no matching case.
+
+    Returns
+    -------
+    tuple[list[Visit], Aliases]
+        The subject, patterns, guards and suites with possible final aliases.
+    """
+    visits: list[Visit] = [
+        (node, aliases),
+        *_runtime_nodes(node.subject, aliases, stable),
+    ]
+    outgoing = aliases
+    for part in node.cases:
+        visits.extend(_runtime_nodes(part.pattern, aliases, stable))
+        incoming = _unshadowed(_bound_names([part.pattern]), aliases)
+        if part.guard:
+            visits.extend(_runtime_nodes(part.guard, incoming, stable))
+        branch, result = _suite(part.body, incoming, stable, class_body=class_body)
+        visits.extend(branch)
+        outgoing = _merge(outgoing, result)
+    return visits, outgoing
+
+
+def _compound(
+    node: Compound, aliases: Aliases, stable: Aliases, *, class_body: bool
+) -> tuple[list[Visit], Aliases]:
+    """Retain imports across suites that share the enclosing lexical scope.
+
+    Returns
+    -------
+    tuple[list[Visit], Aliases]
+        Executable nodes and possible bindings, including skipped loop bodies.
+    """
+    match node:
+        case ast.If():
+            return _conditional(node, aliases, stable, class_body=class_body)
+        case ast.Match():
+            return _matching(node, aliases, stable, class_body=class_body)
+        case ast.Try() | ast.TryStar():
+            return _attempt(node, aliases, stable, class_body=class_body)
+    visits: list[Visit] = [(node, aliases)]
+    outgoing = aliases
+    for part in _children(node):
+        if isinstance(part, list):
+            branch, result = _suite(part, outgoing, stable, class_body=class_body)
+            visits.extend(branch)
+            outgoing = _merge(outgoing, result)
+        else:
+            visits.extend(_runtime_nodes(part, outgoing, stable))
+            outgoing = _unshadowed(_bound_names([part]), outgoing)
+    return visits, outgoing
 
 
 def _runtime_nodes(

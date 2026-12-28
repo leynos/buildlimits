@@ -163,3 +163,41 @@ def test_conditional_imports(
     assert (
         ".build_shell" in exception_uses(path, "supervisor_outcome_setup")
     ) == expected, f"Package binding after {other!r} and {after!r}"
+
+
+@pytest.mark.parametrize(
+    "suite",
+    [
+        "try:\n    @\nexcept ImportError:\n    return None",
+        "try:\n    load()\nexcept ImportError:\n    @",
+        "try:\n    load()\nexcept* ImportError:\n    @",
+        "try:\n    load()\nexcept ImportError:\n    return None\nelse:\n    @",
+        "try:\n    load()\nfinally:\n    @",
+        "with resource():\n    @",
+        "for item in items:\n    @",
+        "while enabled:\n    @",
+        "match key:\n    case 1:\n        @",
+    ],
+)
+@pytest.mark.parametrize(
+    "access",
+    [
+        (
+            "import buildlimits as bl",
+            "bl.supervisor_outcome_setup.build_shell()",
+            ".build_shell",
+        ),
+        ("from pathlib import Path", "Path('a').read_text()", "filesystem.read_text"),
+    ],
+)
+def test_suite_imports(
+    tmp_path: Path, suite: str, access: tuple[str, str, str]
+) -> None:
+    """A control-flow suite does not create its own lexical scope."""
+    path = tmp_path / "policy.py"
+    binding, use, marker = access
+    body = suite.replace("@", binding).replace("\n", "\n    ")
+    path.write_text(f"def run():\n    {body}\n    return {use}\n", encoding="utf-8")
+    found = runtime_imports(path, "buildlimits", set())
+    found.update(exception_uses(path, "supervisor_outcome_setup"))
+    assert marker in found, suite
