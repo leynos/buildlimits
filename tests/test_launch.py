@@ -1,5 +1,7 @@
 """Tests for forking, holding and releasing launch children."""
 
+import dataclasses as dc
+import json
 import os
 import select
 import signal
@@ -14,6 +16,12 @@ import pytest
 from launch_helpers import plan, wait_reaped
 
 from buildlimits import launch
+from buildlimits.attributes import (
+    AttributePlan,
+    ProcessAttributes,
+    capture,
+    plan_attributes,
+)
 
 
 def _env() -> dict[str, str]:
@@ -33,6 +41,32 @@ def _spec(argv: tuple[str, ...], cwd: Path) -> launch.LaunchSpec:
     )
 
 
+def _launch_and_capture_attributes(
+    tmp_path: Path, attribute_plan: AttributePlan
+) -> dict[str, object]:
+    """Launch a child that reports its observed process attributes."""
+    report = tmp_path / "attributes.json"
+    script = (
+        "import dataclasses, json; from pathlib import Path; "
+        "from buildlimits.attributes import capture; "
+        f"Path({str(report)!r}).write_text(json.dumps(dataclasses.asdict(capture())))"
+    )
+    spec = dc.replace(
+        _spec((sys.executable, "-c", script), tmp_path), plan=attribute_plan
+    )
+    child = launch.spawn_held(spec)
+    try:
+        child.release()
+        code, signal_number = launch.exit_of(_await_exec(child))
+        assert (code, signal_number) == (0, None), "child applied its launch plan"
+        return typ.cast("dict[str, object]", json.loads(report.read_text()))
+    finally:
+        if child.reaped:
+            child.close()
+        else:
+            child.abandon()
+
+
 def _open_fds() -> set[int]:
     """List this process's open descriptor numbers."""
     return {int(entry.name) for entry in Path("/proc/self/fd").iterdir()}
@@ -43,6 +77,7 @@ def _open_fds() -> set[int]:
 # exec, and on a loaded host that took longer than the one second this had.
 _CHILD_WAIT_SECONDS = 20.0
 _PYTEST_TIMEOUT_SECONDS = 30.0  # mirrors ``timeout`` in pyproject.toml
+_MINIMUM_CHILD_NOFILE = 16
 
 
 def _wait_readable(fd: int | None, timeout: float = _CHILD_WAIT_SECONDS) -> None:
@@ -238,3 +273,95 @@ def test_the_two_child_waits_stay_inside_the_test_timeout(
     assert clock[0] < _PYTEST_TIMEOUT_SECONDS, (
         "both waits together fit inside the per-test timeout"
     )
+
+
+def test_exec_reproduces_the_complete_captured_attributes(tmp_path: Path) -> None:
+    """The real launch path applies every sampled caller attribute before exec."""
+    current = capture()
+    limits = current.rlimits.copy()
+    for name in ("RLIMIT_CORE", "RLIMIT_MEMLOCK"):
+        soft, hard = limits[name]
+        if soft != 0:
+            limits[name] = (0, hard)
+            break
+    else:
+        nofile_soft, nofile_hard = limits["RLIMIT_NOFILE"]
+        if nofile_soft <= _MINIMUM_CHILD_NOFILE:
+            pytest.skip("no safely reducible process attribute is available")
+        limits["RLIMIT_NOFILE"] = (nofile_soft - 1, nofile_hard)
+    if current.nice >= 19:
+        pytest.skip("the current niceness cannot be increased without privilege")
+    caller = dc.replace(
+        current,
+        umask=current.umask ^ 0o007,
+        nice=current.nice + 1,
+        rlimits=limits,
+    )
+    expected = dc.asdict(caller)
+    actual = _launch_and_capture_attributes(
+        tmp_path, plan_attributes(caller, current.nice, current.rlimits)
+    )
+    assert actual == json.loads(json.dumps(expected)), (
+        "child attributes match the complete plan"
+    )
+
+
+def test_partial_request_applies_supplied_limit_and_inherits_omitted_limit(
+    tmp_path: Path,
+) -> None:
+    """A partial request sets its supplied limit and inherits the supervisor's."""
+    current = capture()
+    nofile_soft, nofile_hard = current.rlimits["RLIMIT_NOFILE"]
+    if nofile_soft <= _MINIMUM_CHILD_NOFILE:
+        pytest.skip("RLIMIT_NOFILE is too low to lower safely for a Python child")
+    supplied_nofile = nofile_soft - 1
+    caller = ProcessAttributes(
+        umask=current.umask ^ 0o007,
+        nice=current.nice,
+        rlimits={"RLIMIT_NOFILE": (supplied_nofile, nofile_hard)},
+    )
+    attribute_plan = plan_attributes(caller, current.nice, current.rlimits)
+
+    actual = _launch_and_capture_attributes(tmp_path, attribute_plan)
+    actual_limits = typ.cast("dict[str, list[int]]", actual["rlimits"])
+
+    assert actual["umask"] == caller.umask, "umask remains independent of niceness"
+    assert actual["nice"] == current.nice, "unchanged niceness does not gate launch"
+    assert actual_limits["RLIMIT_NOFILE"] == list(
+        attribute_plan.rlimits["RLIMIT_NOFILE"]
+    ), "the supplied nofile limit is applied"
+    assert actual_limits["RLIMIT_FSIZE"] == list(current.rlimits["RLIMIT_FSIZE"]), (
+        "an omitted file-size limit inherits the supervisor value"
+    )
+
+
+def test_timed_out_unreleased_child_is_abandoned_and_reaped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A timeout before release abandons and reaps the real launch child."""
+    marker = tmp_path / "marker"
+    script = f"from pathlib import Path; Path({str(marker)!r}).touch()"
+    child = launch.spawn_held(_spec((sys.executable, "-c", script), tmp_path))
+    pid = child.pid
+
+    try:
+        # Keep the real child behind its barrier while the capture helper
+        # exercises its timeout and owns the first attempt at cleanup.
+        monkeypatch.setattr(launch, "spawn_held", lambda _spec: child)
+        monkeypatch.setattr(launch.HeldChild, "release", lambda _self: None)
+        monkeypatch.setattr(select, "select", lambda *_args: ([], [], []))
+        current = capture()
+        with pytest.raises(AssertionError, match="did not become readable"):
+            _launch_and_capture_attributes(
+                tmp_path, plan_attributes(current, current.nice, current.rlimits)
+            )
+        assert child.reaped, "timeout cleanup reaps the real child"
+        assert child.barrier is None and child.errors is None, (
+            "abandonment closes both launch descriptors"
+        )
+        assert not marker.exists(), "the unreleased child never runs its command"
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    finally:
+        if not child.reaped:
+            child.abandon()

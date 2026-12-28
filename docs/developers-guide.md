@@ -408,7 +408,8 @@ Each module owns one decision. This table is the single module inventory.
 | `launch`, `launch_setup`                                                           | Held launch child and bounded setup diagnostics                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `oom_rank`                                                                         | `raise_score` and `OomRanker`: raise a held launch child's `oom_score_adj` before release, never lowering it and journalling a failure once; ADR 016                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `relocation`, `descriptors`                                                        | Pure descriptor placement planner; inherited-descriptor cleanup and plan execution                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `attributes`                                                                       | The caller's umask, niceness and resource limits                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `attributes`                                                                       | The caller's umask, niceness and supported resource limits                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `attribute_policy`                                                                 | Portable planning, reachability refusals and partial-capture warning text                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `pool`                                                                             | The token device, read on a thread of its own                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `sccache`, `sccache_cgroup`, `server_watch`                                        | The managed cache's reachability, control-group reads and accounting; `SERVER_DRAIN` release                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `cache_backend`, `cache_backends`, `cache_modes`                                   | The backend protocols, the composition root that turns a mode into adapters, and the vocabulary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -676,8 +677,11 @@ outstanding token request, decides demand and builds queue notifications.
 `RuleBasedStateMachine` against a model pool and a model server, checking token
 conservation, that waiting requests hold nothing, that tokens return only after
 emptiness, that server work never exceeds cached tokens, and that nothing
-launches while unhealthy. The same module pins the import boundary: `admission`,
-`effects` and `attributes` import no wire, framing, reply or request module.
+launches while unhealthy. The same module pins the import boundary for
+`admission`, `effects` and the sampling adapter `attributes`. The separate
+`tests/test_attribute_imports.py` verifies that portable `attribute_policy`
+imports without platform resource modules and that sampling excludes
+unsupported resource names.
 
 ### 5.1. Queue order and priority
 
@@ -826,10 +830,40 @@ test that reports a made-up pid must use one above the kernel's largest
 mapping, places descriptors directly, and parks at most one cycle source in the
 lowest free non-target slot (`_park`). Setup failures travel through a
 close-on-exec error writer as a bounded ASCII message naming the stage, errno
-and descriptor counts, never argument or environment values.
-`attributes.plan_attributes` refuses a request that needs higher priority or a
-soft limit beyond the supervisor's hard limit; the child never falls back to
-the supervisor's own attributes.
+and descriptor counts, never argument or environment values. `attributes`
+samples the caller's umask from `/proc/self/status`, niceness and supported
+resource limits. It converts native infinity to `-1` and re-exports the
+original planning API for compatibility. Request validation uses
+`attribute_policy.plan_attributes` directly with the supplied supervisor
+sample. This pure module owns the portable values and refuses unknown
+resources, higher priority or a soft limit beyond the supervisor's hard limit.
+Only the launch child applies the plan. The production adapter captures every
+resource supported by its platform. Legacy callers may supply a partial limit
+map. To preserve their existing planning results, the request boundary accepts
+that map. `attribute_policy.omitted_limit_names` derives the sorted names from
+the caller's supplied names and the sampled supervisor limits, and
+`omitted_limit_warning` composes their count and names without performing I/O.
+`RequestObservation.context_sample` supplies one `CompileContext` to planning
+and omission detection; absent a sample port,
+`attributes.sample_compile_context` reads current niceness and limits. When
+admission succeeds, omitted limits inherit the supervisor values.
+`RequestObservation.diagnostic_writer` writes the warning at warning priority,
+defaulting to `journal.log`. The warning is written before registration, so a
+later `busy` refusal can follow it. If the warning cannot be written, admission
+refuses the request with `attributes` and releases its descriptors. The
+diagnostic carries no caller-supplied names, arguments or environment values.
+Portable policy imports also work without Unix resource and descriptor modules.
+Package-level public exports retain their existing names and resolve their
+implementations lazily.
+
+Keep partial-capture warnings in the journal. A complete capture emits none.
+Each partial request reaching registration emits one, including retries that
+later receive `busy`. A thousand such attempts therefore produce a thousand
+warnings. The supported names bound each message, but request volume has no
+fixed bound. During an upgrade, check journal rate limits and repair clients
+that repeatedly omit limits. The journal identifies which limits need repair. A
+counter would count attempts without identifying the affected limits or
+establishing whether the compiler ran.
 
 ### 7.1. The cache backend seam
 
@@ -1617,12 +1651,16 @@ two are independent. `units=None` reads no units, which a test that supplies
 its own `query` passes so that its double never reaches the machine's user
 manager.
 
-`request_observation.RequestObservation` bundles the places one request reports
-a terminal outcome: `metrics` is the failure-isolated emitter and `lines` is
-the supervisor's `RoutineLineWriter`. Every field defaults to `None`, and
-`Requests` substitutes its own defaults, so `Requests` takes one dependency
-bundle instead of a growing keyword list. The supervisor-wide gauges are not
-part of the bundle: they reach the journal through the periodic snapshot, and
+`request_observation.RequestObservation` bundles the request table's metrics,
+routine `lines`, a `diagnostic_writer` for warnings, and a `context_sample` for
+the current nice and resource-limit values. Every field defaults to `None`.
+`Requests` substitutes the standard metric, line and diagnostic writers and the
+`attributes.sample_compile_context` sampler when their ports are absent. Tests
+can therefore provide the same explicit process sample to planning and omission
+detection while observing warnings through the injected writer. A
+partial-capture warning happens before registration and may be followed by a
+`busy` refusal. The supervisor-wide gauges are not part of the bundle: they
+reach the journal through the periodic snapshot, and
 `effect_dispatch.record_admitted` emits its own record rather than enriching
 one. The supervisor constructs the bundle from its own telemetry and passes it
 at creation; `Requests.finish` and `supervisor_placement.launch` then write

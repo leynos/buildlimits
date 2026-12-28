@@ -1,12 +1,12 @@
 """Tests for how the supervisor accepts requests and their descriptors."""
 
-import os
 import selectors
 import socket
-import typing as typ
-from pathlib import Path
 
 import pytest
+from test_requester_helpers import open_descriptors as _open_descriptors
+from test_requester_helpers import request_table
+from test_requester_helpers import send_with_descriptor as _send
 
 from buildlimits.attributes import AttributePlan, ProcessAttributes
 from buildlimits.protocol import (
@@ -18,43 +18,16 @@ from buildlimits.protocol import (
     encode_frame,
     encode_request,
     recv_frame,
-    send_frame,
 )
 from buildlimits.request_observation import RequestObservation
-from buildlimits.requesters import Pending, Requests, listen
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
+from buildlimits.requesters import Pending, Requests
 
 
-def _open_descriptors() -> set[int]:
-    """List the descriptors this process has open."""
-    return {int(entry.name) for entry in Path("/proc/self/fd").iterdir()}
-
-
-@pytest.fixture
-def listener(tmp_path: Path) -> cabc.Iterator[socket.socket]:
-    """Provide the supervisor's listening socket in a private directory."""
-    sock = listen(tmp_path / "run" / "supervisor.sock")
-    yield sock
-    sock.close()
-
-
-def _send(listener: socket.socket, frame: bytes) -> socket.socket:
-    """Connect as a client and send one frame carrying a descriptor."""
-    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    client.connect(listener.getsockname())
-    read_end, write_end = os.pipe()
-    send_frame(client, frame, [read_end])
-    os.close(read_end)
-    os.close(write_end)
-    return client
-
-
-def _accept(listener: socket.socket) -> set[int]:
+def _accept(
+    listener: socket.socket, *, observation: RequestObservation | None = None
+) -> set[int]:
     """Accept one request and report the descriptors it left open."""
-    with selectors.DefaultSelector() as selector:
-        requests = Requests(selector, clock=lambda: 0.0)
+    with request_table(observation) as requests:
         before = _open_descriptors()
         entry = requests.accept(listener, status=lambda: {"healthy": True})
         assert entry is None, "the request is not recorded"

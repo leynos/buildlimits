@@ -1492,6 +1492,19 @@ line. Once a request is queued, it keeps reporting progress and stays
 cancellable. A persistent refusal is an infrastructure error before admission;
 the adapter never bypasses admission to execute that compile request directly.
 
+When upgrading to a supervisor with partial resource-limit diagnostics, upgrade
+the compiler adapters at the same time. Older adapters can omit resource
+limits. The supervisor warns with the sorted names before request registration;
+if admission succeeds, the compiler inherits those limits from the supervisor.
+A later registration failure can still refuse the request as `busy`. If the
+warning cannot be written, the supervisor refuses the request with `attributes`
+and closes its received descriptors. Check the journal connection or upgrade
+the adapter to send all supported limits.
+
+See the
+[partial resource-limit migration guide](migrating-to-partial-resource-limits.md)
+for upgrade order, exact diagnostics and recovery steps.
+
 A request whose complete, valid declaration needs more descriptors than the
 known total budget receives a final `descriptors` refusal naming the required
 count and the budget. Temporary lack of headroom, an unknown budget, or a
@@ -2336,6 +2349,7 @@ journal stream. A terminal or a redirected file never shows the prefix.
 
 | Line                                                                                   | Priority |
 | -------------------------------------------------------------------------------------- | -------- |
+| `caller attributes incomplete: ...` (names omitted limits inherited on admission)      | warning  |
 | `cache recovery needs operator action: ...`                                            | err      |
 | `drain requires operator action: ...` (mandatory guidance)                             | err      |
 | `internal error; draining before exit: ...`                                            | err      |

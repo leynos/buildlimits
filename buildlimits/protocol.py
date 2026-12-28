@@ -13,7 +13,7 @@ version rejects the message rather than guessing at its meaning.
 import dataclasses as dc
 
 from buildlimits import wire
-from buildlimits.attributes import ProcessAttributes
+from buildlimits.attribute_policy import ProcessAttributes
 from buildlimits.framing import (
     MAX_FDS,
     MAX_FRAME_BYTES,

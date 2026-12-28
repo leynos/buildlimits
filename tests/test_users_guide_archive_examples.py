@@ -24,7 +24,7 @@ from test_users_guide_examples import (
     _assert_enable_names_timer,
     _assert_oneshot_service,
     _assert_parser_accepts_every,
-    _marked_example,
+    marked_example,
 )
 
 from buildlimits.outcome_archive_render import write_report
@@ -110,7 +110,7 @@ def test_the_guide_shows_the_retention_report_lines(
         finished_at=_NOW,
     )
     lines = _rendered(capsys, report)
-    documented = _marked_example(RETAIN_REPORT, "text").splitlines()
+    documented = marked_example(RETAIN_REPORT, "text").splitlines()
 
     assert lines[: len(documented)] == documented, (
         "the report labels the operation exactly as documented"
@@ -130,7 +130,7 @@ def test_the_guide_shows_the_clock_skew_line(
         finished_at=_NOW,
     )
     lines = _rendered(capsys, report)
-    documented = _marked_example(RETAIN_CLOCK_SKEW, "text").strip()
+    documented = marked_example(RETAIN_CLOCK_SKEW, "text").strip()
 
     assert documented in lines, "the withholding line is printed verbatim"
     assert "cutoff: withheld by clock skew" in lines, (
@@ -149,6 +149,6 @@ def test_the_guide_shows_the_unfinished_sealed_trim_line(
         finished_at=_NOW,
     )
     lines = _rendered(capsys, report)
-    documented = _marked_example(RETAIN_UNFINISHED_TRIM, "text").strip()
+    documented = marked_example(RETAIN_UNFINISHED_TRIM, "text").strip()
 
     assert documented in lines, "the diagnostic is printed verbatim"

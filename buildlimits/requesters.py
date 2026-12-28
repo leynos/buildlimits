@@ -1,15 +1,15 @@
-"""Own requester connections and descriptors until the final reply."""
+"""Own requests, compare captured attributes and warn on partial capture."""
 
 import contextlib
-import os
 import typing as typ
 
-from buildlimits import attributes
+from buildlimits import attribute_policy, attributes
 from buildlimits.descriptor_budget import DescriptorBudget
 from buildlimits.descriptors import close_all
 from buildlimits.framing import DescriptorTruncationError
 from buildlimits.journal import finished_line, log
 from buildlimits.journal_policy import RoutineLineWriter, is_routine_finish
+from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, exit_outcome, refusal_reason
 from buildlimits.pending_request import Pending as Pending
 from buildlimits.protocol import (
@@ -41,7 +41,6 @@ from buildlimits.request_connections import listen as listen
 from buildlimits.request_connections import send_quietly as send_quietly
 from buildlimits.request_observation import RequestObservation
 from buildlimits.request_validation import (
-    CompileContext,
     CompileRefusal,
     DescriptorHeadroom,
     prepare_compile,
@@ -83,6 +82,8 @@ class Requests:
         self.selector = selector
         self.clock = clock
         self.lines = seen.lines if seen.lines is not None else RoutineLineWriter()
+        self.diagnostic_writer = seen.diagnostic_writer or log
+        self.context_sample = seen.context_sample or attributes.sample_compile_context
         # Opening one cache-recovery transaction for a recovery request. The
         # supervisor binds the operator trigger and its clock, so a supervisor
         # without a cache answers the request with a refusal instead.
@@ -187,7 +188,7 @@ class Requests:
     def _admit(
         self, conn: socket.socket, request: CompileRequest, fds: list[int]
     ) -> Pending | None:
-        """Record a validated compile request, or refuse and reclaim it.
+        """Warn before registration; the warning may precede a busy refusal.
 
         Returns
         -------
@@ -195,19 +196,29 @@ class Requests:
             The recorded request, or ``None`` after refusal.
         """
         self.descriptors.recheck_if_idle(self.retained, receiving=1 + len(fds))
+        context = self.context_sample()
         plan = prepare_compile(
             request,
             len(fds),
             DescriptorHeadroom(
                 self.descriptors.budget - self.retained, self.descriptors.budget
             ),
-            context=CompileContext(
-                os.getpriority(os.PRIO_PROCESS, 0), attributes.current_limits()
-            ),
+            context=context,
         )
         if isinstance(plan, CompileRefusal):
             self._rejected(plan.reason)
             return refuse_unrecorded(conn, fds, Refused(plan.reason, plan.message))
+        omitted = attribute_policy.omitted_limit_names(
+            request.attributes.rlimits, context.current_limits
+        )
+        if omitted:
+            message = attribute_policy.omitted_limit_warning(omitted)
+            try:
+                self.diagnostic_writer(message, priority=Priority.WARNING)
+            except OSError:
+                self._rejected("attributes")
+                refusal = Refused("attributes", "cannot report omitted resource limits")
+                return refuse_unrecorded(conn, fds, refusal)
         request_id = self._next_request
         entry = Pending(request_id, conn, request, fds, plan, arrived=self.clock())
         try:

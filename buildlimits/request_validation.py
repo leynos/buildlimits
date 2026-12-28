@@ -8,30 +8,12 @@ their existing owners.
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import attributes
-from buildlimits.attributes import AttributeRefusalError
+from buildlimits import attribute_policy
+from buildlimits.attribute_policy import AttributeRefusalError, CompileContext
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
-    from buildlimits.attributes import AttributePlan
+    from buildlimits.attribute_policy import AttributePlan
     from buildlimits.protocol import CompileRequest
-
-
-@dc.dataclass(frozen=True, slots=True)
-class CompileContext:
-    """Explicit process sample used to plan reachable compiler attributes.
-
-    Attributes
-    ----------
-    current_nice : int
-        Supervisor niceness sampled by the requester adapter.
-    current_limits : Mapping[str, tuple[int, int]]
-        Sampled portable limits, including RLIMIT_NOFILE for target placement.
-    """
-
-    current_nice: int
-    current_limits: cabc.Mapping[str, tuple[int, int]]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -131,7 +113,7 @@ def prepare_compile(
             "busy", "queued descriptor budget exhausted; retry admission"
         )
     try:
-        return attributes.plan_attributes(
+        return attribute_policy.plan_attributes(
             request.attributes,
             context.current_nice,
             context.current_limits,
