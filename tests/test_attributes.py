@@ -10,7 +10,13 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from buildlimits import attribute_policy, attributes
-from buildlimits.attribute_policy import at_most, plan_attributes, plan_limit
+from buildlimits.attribute_policy import (
+    at_most,
+    omitted_limit_names,
+    omitted_limit_warning,
+    plan_attributes,
+    plan_limit,
+)
 from buildlimits.attributes import AttributeCaptureError, capture, current_umask
 
 limits = st.integers(min_value=attribute_policy.INFINITY, max_value=2**32)
@@ -29,6 +35,22 @@ def test_at_most_is_transitive(first: int, second: int, third: int) -> None:
     """The wire-form order is transitive, with infinity greatest."""
     if at_most(first, second) and at_most(second, third):
         assert at_most(first, third), "at_most is transitive"
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "expected"),
+    [
+        (5, attribute_policy.INFINITY, True),
+        (attribute_policy.INFINITY, 5, False),
+        (attribute_policy.INFINITY, attribute_policy.INFINITY, True),
+    ],
+    ids=["finite-to-infinity", "infinity-to-finite", "infinity-to-infinity"],
+)
+def test_at_most_orders_infinity_above_finite_limits(
+    left: int, right: int, expected: bool
+) -> None:
+    """The portable infinity sentinel compares above finite limits."""
+    assert at_most(left, right) is expected, "infinity keeps its boundary order"
 
 
 @given(limits, limits, limits)
@@ -129,6 +151,17 @@ def test_capture_reads_the_real_umask_without_changing_it() -> None:
         os.umask(previous)
 
 
+def test_capture_includes_process_niceness(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The capture carries the niceness returned by the process sampler."""
+    monkeypatch.setattr(attributes, "current_umask", lambda: 0o027)
+    monkeypatch.setattr(attributes, "current_limits", lambda: {})
+    monkeypatch.setattr(attributes.os, "getpriority", lambda _which, _process: 7)
+
+    captured = capture()
+
+    assert captured.nice == 7, "capture preserves the sampled process niceness"
+
+
 class _Status:
     """A stand-in for ``/proc/self/status`` with fixed contents."""
 
@@ -168,6 +201,47 @@ def test_captured_limits_plan_against_themselves() -> None:
     assert plan.rlimits == captured.rlimits, (
         "an equal process reproduces its own limits"
     )
+
+
+def test_sample_compile_context_reads_nice_and_limits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The request sample carries current nice and supported limits together."""
+    current_limits = {"RLIMIT_NOFILE": (64, 128)}
+    nice_reads: list[tuple[int, int]] = []
+
+    def getpriority(which: int, process: int) -> int:
+        """Return a controlled supervisor niceness sample."""
+        nice_reads.append((which, process))
+        return 3
+
+    monkeypatch.setattr(attributes, "current_limits", lambda: current_limits)
+    monkeypatch.setattr(attributes.os, "getpriority", getpriority)
+
+    context = attributes.sample_compile_context()
+
+    assert context.current_nice == 3, "the process niceness is sampled"
+    assert context.current_limits == current_limits, "limits share the sample"
+    assert nice_reads == [(os.PRIO_PROCESS, 0)], "the current process is sampled once"
+
+
+def test_omitted_limit_names_are_sorted_sampled_names() -> None:
+    """Only sampled limits absent from the caller are returned, in order."""
+    supplied = {"RLIMIT_NOFILE", "RLIMIT_DATA"}
+    sampled = {"RLIMIT_STACK", "RLIMIT_NOFILE", "RLIMIT_CORE"}
+    assert omitted_limit_names(supplied, sampled) == (
+        "RLIMIT_CORE",
+        "RLIMIT_STACK",
+    ), "only omitted names are returned in stable order"
+
+
+def test_omitted_limit_warning_is_stable_and_conditional() -> None:
+    """The pure diagnostic names omissions and limits its inheritance claim."""
+    assert omitted_limit_warning(("RLIMIT_STACK", "RLIMIT_CORE")) == (
+        "caller attributes incomplete: 2 resource limit(s): RLIMIT_CORE, "
+        "RLIMIT_STACK; omitted limits will inherit supervisor values "
+        "if admission succeeds"
+    ), "the warning lists sorted names and qualifies successful admission"
 
 
 def test_attribute_policy_depends_only_on_portable_types() -> None:

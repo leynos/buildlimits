@@ -5,6 +5,8 @@ The package provides the compiler adapters that Cargo runs through
 holds guildmaster tokens for admitted compiler groups, and the operator
 status, recovery and metrics commands. ``docs/users-guide.md`` describes
 their use and ``docs/developers-guide.md`` the internal interfaces.
+Public names are imported lazily through module-level ``__getattr__`` so that
+accessing one export does not eagerly load the whole package.
 
 Examples
 --------

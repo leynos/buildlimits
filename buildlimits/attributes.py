@@ -14,6 +14,7 @@ from buildlimits.attribute_policy import (
     INFINITY,
     AttributePlan,
     AttributeRefusalError,
+    CompileContext,
     ProcessAttributes,
     at_most,
     plan_attributes,
@@ -77,6 +78,19 @@ def capture() -> ProcessAttributes:
         nice=os.getpriority(os.PRIO_PROCESS, 0),
         rlimits=current_limits(),
     )
+
+
+def sample_compile_context() -> CompileContext:
+    """Sample supervisor niceness and supported limits for one admission.
+
+    Returns
+    -------
+    CompileContext
+        The process observations used to plan a compiler request.
+    """
+    current_limits_sample = current_limits()
+    current_nice = os.getpriority(os.PRIO_PROCESS, 0)
+    return CompileContext(current_nice, current_limits_sample)
 
 
 def current_umask() -> int:

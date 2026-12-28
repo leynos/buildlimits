@@ -3,7 +3,9 @@
 Use ProcessAttributes and synthetic observations to test planning without
 accessing the operating system, /proc or the resource module. Compare limits
 with at_most and INFINITY. Use plan_limit for one resource and plan_attributes
-to produce an AttributePlan or raise AttributeRefusalError.
+to produce an AttributePlan or raise AttributeRefusalError. Use
+omitted_limit_names and omitted_limit_warning to describe partial captures
+without performing journal I/O.
 
 The attributes module samples the host and re-exports this API.
 The request_validation module plans from the supplied supervisor sample.
@@ -60,6 +62,23 @@ class ProcessAttributes:
     umask: int
     nice: int
     rlimits: dict[str, tuple[int, int]]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class CompileContext:
+    """Supervisor observations used to plan one compiler request.
+
+    Attributes
+    ----------
+    current_nice : int
+        Supervisor niceness sampled for this admission.
+    current_limits : Mapping[str, tuple[int, int]]
+        Portable resource limits sampled for this admission, including
+        RLIMIT_NOFILE for descriptor-target validation.
+    """
+
+    current_nice: int
+    current_limits: cabc.Mapping[str, tuple[int, int]]
 
 
 def at_most(left: int, right: int) -> bool:
@@ -166,3 +185,58 @@ def plan_attributes(
             raise AttributeRefusalError(msg)
         limits[name] = plan_limit(pair, current_limits[name])
     return AttributePlan(umask=caller.umask & 0o777, nice=caller.nice, rlimits=limits)
+
+
+def omitted_limit_names(
+    supplied_names: cabc.Iterable[str], sampled_names: cabc.Iterable[str]
+) -> tuple[str, ...]:
+    """Return sorted sampled limit names absent from the caller's request.
+
+    Parameters
+    ----------
+    supplied_names : Iterable[str]
+        Resource names carried by the caller's request.
+    sampled_names : Iterable[str]
+        Resource names present in the supervisor's process sample.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Sampled names the request omitted, sorted for stable diagnostics.
+
+    Examples
+    --------
+    >>> omitted_limit_names(
+    ...     ["RLIMIT_NOFILE"], ["RLIMIT_STACK", "RLIMIT_NOFILE", "RLIMIT_CORE"]
+    ... )
+    ('RLIMIT_CORE', 'RLIMIT_STACK')
+    """
+    return tuple(sorted(set(sampled_names) - set(supplied_names)))
+
+
+def omitted_limit_warning(omitted_names: cabc.Iterable[str]) -> str:
+    """Describe partial capture and its conditional inheritance behaviour.
+
+    Parameters
+    ----------
+    omitted_names : Iterable[str]
+        Resource names that the request did not supply.
+
+    Returns
+    -------
+    str
+        Bounded diagnostic text with names in stable order.
+
+    Examples
+    --------
+    >>> "RLIMIT_CORE, RLIMIT_STACK" in omitted_limit_warning(
+    ...     ["RLIMIT_STACK", "RLIMIT_CORE"]
+    ... )
+    True
+    """
+    names = tuple(sorted(omitted_names))
+    return (
+        f"caller attributes incomplete: {len(names)} resource limit(s): "
+        f"{', '.join(names)}; omitted limits will inherit supervisor values "
+        "if admission succeeds"
+    )

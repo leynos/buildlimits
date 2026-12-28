@@ -1492,10 +1492,12 @@ line. Once a request is queued, it keeps reporting progress and stays
 cancellable. A persistent refusal is an infrastructure error before admission;
 the adapter never bypasses admission to execute that compile request directly.
 
-Older adapters can omit resource limits. The supervisor logs the count before
-letting the compiler inherit those limits. If logging fails, it refuses the
-request with `attributes`. Check the supervisor's journal connection or upgrade
-the adapter to send all supported limits.
+Older adapters can omit resource limits. The supervisor warns with the sorted
+names before request registration; if admission succeeds, the compiler inherits
+those limits from the supervisor. A later registration failure can still refuse
+the request as `busy`. If the warning cannot be written, the supervisor refuses
+the request with `attributes` and closes its received descriptors. Check the
+journal connection or upgrade the adapter to send all supported limits.
 
 A request whose complete, valid declaration needs more descriptors than the
 known total budget receives a final `descriptors` refusal naming the required

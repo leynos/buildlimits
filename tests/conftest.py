@@ -34,6 +34,8 @@ from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 
+pytest_plugins = ("test_requester_helpers",)
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
