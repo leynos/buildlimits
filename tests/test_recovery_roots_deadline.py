@@ -47,7 +47,7 @@ def _waited(cache: ScriptedCache, now: float) -> float:
     float
         The reported ``roots_waited`` seconds.
     """
-    return typ.cast("float", cache.machine.describe(now)["roots_waited"])
+    return typ.cast("float", cache.machine.view.describe(now)["roots_waited"])
 
 
 def _tick_each_second(cache: ScriptedCache, start: float, seconds: float) -> float:

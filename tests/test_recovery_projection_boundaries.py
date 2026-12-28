@@ -1,4 +1,9 @@
-"""Keep recovery decisions and structured status apart from presentation."""
+"""Check read-only recovery projections without host effects.
+
+The tests cover ``recovery_outlook``, ``recovery_guidance`` and
+``status_render``; patched journal and scripted state boundaries prove that
+projection does not issue host operations or mutate the transaction.
+"""
 
 import dataclasses as dc
 import typing as typ

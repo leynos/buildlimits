@@ -123,7 +123,7 @@ class InterruptedRecovery(RecoveryMachine):
             self.state.refuse = None
         else:
             self.tick_after(offset)
-            remaining = self.machine.describe(self.clock)["retry_in"]
+            remaining = self.machine.view.describe(self.clock)["retry_in"]
             self.search_events.backoff_interrupted += int(remaining != _NO_RETRY)
 
         self.model.server_drain = 1

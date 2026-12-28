@@ -141,7 +141,7 @@ def test_attempts_count_once_per_failed_action_including_repeats(
         "every recorded attempt names the phase that failed"
     )
     # The deduplication the journal line applies must not reach the counter.
-    assert machine.describe(0.0)["attempts"] == 3, (
+    assert machine.view.describe(0.0)["attempts"] == 3, (
         "the status document counts the same failures the records do"
     )
     assert state.last_attempted("stop"), "the stop was refused, not skipped"
@@ -171,7 +171,7 @@ def test_exhaustion_emits_once_at_the_failure_limit(
     ), "the count keeps rising past the limit that stopped reporting"
     # The limit bounds the reporting, never the retrying: a stop that was not
     # accepted leaves the cache live, and its token must not be released.
-    assert machine.describe(0.0)["phase"] == "stopping", (
+    assert machine.view.describe(0.0)["phase"] == "stopping", (
         "a refused stop never finishes the transaction"
     )
     assert _counted(metric_sink, "recovery_completions") == 0, (
@@ -188,7 +188,7 @@ def test_completion_emits_once_and_does_not_repeat_while_idle(
 
     # No explicit request: the first tick opens the transaction by policy.
     now = settle_transaction(machine, state)
-    assert machine.describe(now)["phase"] == "idle", "the transaction completed"
+    assert machine.view.describe(now)["phase"] == "idle", "the transaction completed"
 
     assert _counted(metric_sink, "recovery_completions") == 1, (
         "one clean transaction counts one completion"
@@ -218,7 +218,7 @@ def test_completion_after_retries_still_counts_one_transaction(
 
     now = settle_transaction(machine, state)
 
-    assert machine.describe(now)["phase"] == "idle", (
+    assert machine.view.describe(now)["phase"] == "idle", (
         "a recovered fault still reaches a clean ending"
     )
     assert _counted(metric_sink, "recovery_attempts") == 1, (
@@ -233,7 +233,7 @@ def test_completion_after_retries_still_counts_one_transaction(
     assert state.verbs == ["stop", "start"], (
         "the transaction still stopped and restarted"
     )
-    assert machine.describe(now)["last_fault"] is None, (
+    assert machine.view.describe(now)["last_fault"] is None, (
         "a recovered fault is retired rather than left visible"
     )
 
@@ -255,7 +255,9 @@ def test_a_refused_restart_counts_a_failure_and_still_completes(
         _counted(metric_sink, "recovery_attempts")
         == cache_recovery.RECOVERY_FAILURE_LIMIT
     ), "the limit is the number of attempts actually taken"
-    assert machine.describe(now)["last_fault"] is not None, "the fault stays visible"
+    assert machine.view.describe(now)["last_fault"] is not None, (
+        "the fault stays visible"
+    )
     assert state.verbs[0] == "stop", "the accounting stop still happened"
 
 
@@ -279,7 +281,7 @@ def test_a_barrier_that_cannot_be_removed_counts_a_failure_and_still_completes(
     # The barrier is what the unit's own condition reads, so no start may be
     # queued behind one that survived: the fault names the barrier, not the
     # manager's refusal of a job it was never asked to run.
-    assert "cannot clear" in str(machine.describe(now)["last_fault"]), (
+    assert "cannot clear" in str(machine.view.describe(now)["last_fault"]), (
         "the fault names the step that actually failed"
     )
     assert state.verbs == ["stop"], "no start was asked for behind the barrier"
@@ -294,12 +296,12 @@ def test_starved_policy_open_and_close_are_both_counted(
 
     # No explicit request: the first tick opens the transaction by policy.
     machine.tick(MACHINE_STEP_SECONDS)
-    assert machine.describe(MACHINE_STEP_SECONDS)["phase"] != "idle", (
+    assert machine.view.describe(MACHINE_STEP_SECONDS)["phase"] != "idle", (
         "starvation opened it"
     )
 
     now = settle_transaction(machine, state, start=MACHINE_STEP_SECONDS)
-    assert machine.describe(now)["phase"] == "idle", (
+    assert machine.view.describe(now)["phase"] == "idle", (
         "the automatic transaction completed"
     )
     assert _counted(metric_sink, "recovery_completions") == 1, (
