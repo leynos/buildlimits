@@ -1,4 +1,4 @@
-"""Exercise real token-pool adapters through supervisor health reporting."""
+"""Check Supervisor health with LocalPool and TokenPool adapters."""
 
 import collections.abc as cabc
 import contextlib

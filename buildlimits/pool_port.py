@@ -60,7 +60,18 @@ class PoolPort(typ.Protocol):
         ...
 
     def budget_is_valid(self) -> bool:
-        """Report whether the original budget remains valid."""
+        """Report whether the original budget remains valid.
+
+        An external device identity read propagates ``OSError`` when the path
+        cannot be inspected. Callers retain the cause when reporting pool
+        health.
+
+        Returns
+        -------
+        bool
+            Whether the original budget can still be used. ``False`` reports a
+            closed local budget or a different device identity.
+        """
         ...
 
     def close(self) -> None:

@@ -173,6 +173,22 @@ STATES: dict[str, tuple[dict[str, object], str]] = {
         },
         "sccache unreachable, compiling directly",
     ),
+    "guildmaster-pool": (
+        {
+            "capacity": 4,
+            "held": 1,
+            "healthy": True,
+            "caching": True,
+            "cache_mode": "sccache",
+            "pool_backend": "guildmaster",
+            "pool_scope": "shared",
+            "capacity_source": "configured",
+        },
+        (
+            "capacity 4, held 1, healthy, caching through sccache, pool guildmaster "
+            "(shared, configured capacity)"
+        ),
+    ),
     "direct": (
         {
             "capacity": 4,

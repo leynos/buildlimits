@@ -60,13 +60,19 @@ class LocalPool:
         self._notify()
 
     def _notify(self) -> None:
-        """Coalesce notifications while an earlier wake remains unread."""
+        """Coalesce notifications while an earlier wake remains unread.
+
+        A full pipe is ignored. Other write errors propagate to the caller.
+        """
         if self._pending and len(self._held) < self._slots:
             with contextlib.suppress(BlockingIOError):
                 os.write(self._writer, b"!")
 
     def collect_grants(self) -> list[PoolEvent]:
         """Deliver at most one grant per request, even after several returns.
+
+        Read errors and errors from the injected identity source propagate to
+        the caller.
 
         Returns
         -------

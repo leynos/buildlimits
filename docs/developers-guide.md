@@ -3076,8 +3076,11 @@ with the selector, `request()` starts one outstanding demand, and
 `collect_grants()` collects grants or terminal errors without blocking the
 event loop. `give_back(token)` returns the original opaque bytes exactly once
 and raises `OSError` for an invalid return. `budget_is_valid()` checks
-continued budget identity. `close()` releases adapter resources after shutdown
-accounting.
+continued budget identity. The local pool has no device to inspect. Guildmaster
+compares the open device with the configured path. A different identity and an
+unsuccessful filesystem read both make the supervisor unhealthy, but only the
+former proves replacement. The health check records the cause. `close()`
+releases adapter resources after shutdown accounting.
 
 `LocalPool` supplies a budget for one supervisor through an in-memory ledger
 and nonblocking pipe. Its optional `grant_identity` callable supplies opaque
