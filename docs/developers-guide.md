@@ -824,10 +824,10 @@ Queue position updates use a separate read-only stage callable in
 `effect_dispatch`. They neither claim a report nor construct its sinks.
 
 `supervisor_stop_report.report_due(port, sinks)` claims the schedule and
-dispatches the due stage to two adapters. The publication adapter renders the
-line with `stop_report_policy.waiting_line`, attempts both sinks and records
-bounded failures. Then `supervisor_requests.notify_stage` broadcasts the stage
-and counts delivery failures by exception class.
+dispatches the due stage to two adapters. `stop_report_policy.waiting_line`
+formats the line. The publication adapter calls that formatter, attempts both
+sinks and records bounded failures. Then `supervisor_requests.notify_stage`
+broadcasts the stage and counts delivery failures by exception class.
 `stop_report_publication.FailureBoundary` catches ordinary exceptions from each
 sink independently. An explicit `False` metric result becomes a
 `MetricRejectedError` diagnostic. Each report failure is recorded without
