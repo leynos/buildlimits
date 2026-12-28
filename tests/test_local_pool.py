@@ -7,6 +7,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from descriptor_helpers import open_fds, still_open
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -135,7 +136,7 @@ def test_local_identity_is_injected() -> None:
 
 
 def test_collecting_without_demand_does_not_mint_a_grant() -> None:
-    """An unsolicited collection leaves identity and ownership untouched."""
+    """An unsolicited collection neither wakes nor asks for an identity."""
     identities: list[bytes] = []
 
     def next_identity() -> bytes:
@@ -144,13 +145,46 @@ def test_collecting_without_demand_does_not_mint_a_grant() -> None:
         return identities[-1]
 
     with contextlib.closing(LocalPool(1, grant_identity=next_identity)) as pool:
-        held_before = dict(pool._held)
-        generation_before = pool._generation
-
+        assert not select.select([pool.wake_fd], [], [], 0)[0], (
+            "no demand means the public wake descriptor stays quiet"
+        )
         assert pool.collect_grants() == [], "no demand means no grant event"
-        assert pool._held == held_before, "the held-grant ledger stays unchanged"
-        assert pool._generation == generation_before, "the generation stays unchanged"
         assert not identities, "the identity source is not called"
+        assert not select.select([pool.wake_fd], [], [], 0)[0], (
+            "collection without demand leaves the wake descriptor quiet"
+        )
+
+
+def test_close_releases_both_pool_descriptors() -> None:
+    """Closing a local pool releases its wake pipe's read and write ends."""
+    baseline = open_fds()
+    pool = LocalPool(1)
+    try:
+        acquired = open_fds() - baseline
+        assert len(acquired) == 2, "the pool owns exactly two pipe descriptors"
+        assert pool.wake_fd in acquired, "the public wake descriptor is pool-owned"
+        writer_fds = acquired - {pool.wake_fd}
+        assert len(writer_fds) == 1, "the other pipe descriptor is the writer"
+        (writer_fd,) = tuple(writer_fds)
+        descriptors = [pool.wake_fd, writer_fd]
+        assert still_open(descriptors) == descriptors, "both ends are open before close"
+
+        pool.close()
+
+        assert not still_open(descriptors), "close releases both pipe descriptors"
+    finally:
+        pool.close()
+
+
+def test_close_rejects_a_grant_held_before_close() -> None:
+    """A returned grant cannot release local capacity after pool shutdown."""
+    with contextlib.closing(LocalPool(1)) as pool:
+        pool.request()
+        held = _grant(pool)
+        pool.close()
+
+        with pytest.raises(OSError, match="unknown"):
+            pool.give_back(held)
 
 
 def test_local_configuration_rejects_a_shared_device() -> None:
@@ -193,16 +227,25 @@ def test_stale_return_cannot_release_a_replayed_identity() -> None:
 
 
 def test_duplicate_demand_and_capacity_preserve_the_wake() -> None:
-    """An early read must not consume a wake before a grant fits."""
+    """A full budget stays quiet until its held grant is returned."""
     with contextlib.closing(LocalPool(1)) as pool:
         pool.request()
         with pytest.raises(OSError, match="duplicate demand"):
             pool.request()
         held = _grant(pool)
         pool.request()
-        os.write(pool._writer, b"!")
-        assert pool.collect_grants() == [], (
-            "capacity blocks delivery even on a stale wake"
+        assert not select.select([pool.wake_fd], [], [], 0)[0], (
+            "a full budget does not signal a grant that cannot fit"
         )
-        assert os.read(pool.wake_fd, 1) == b"!", "wake was left unread"
+        assert pool.collect_grants() == [], (
+            "capacity blocks delivery while the request is pending"
+        )
+        assert not select.select([pool.wake_fd], [], [], 0)[0], (
+            "a blocked grant leaves no stale wake to consume"
+        )
         pool.give_back(held)
+        assert select.select([pool.wake_fd], [], [], 0)[0], (
+            "returning capacity wakes the pending request"
+        )
+        available = _grant(pool)
+        pool.give_back(available)

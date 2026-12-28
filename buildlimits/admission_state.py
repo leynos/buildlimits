@@ -1,6 +1,9 @@
 """Frozen gauges and compiler-group lifecycle values for admission.
 
-Owned by the admission core; snapshots contain only domain state.
+Owned by the admission core; snapshots contain only domain state. The module
+also defines ``CachePermission`` (``PERMITTED``, ``DENIED`` and
+``UNOBSERVED``) and its ``observed()`` constructor for successful permission
+observations.
 """
 
 import collections
