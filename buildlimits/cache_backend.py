@@ -39,7 +39,6 @@ import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
 
 class CacheError(Exception):
@@ -224,8 +223,8 @@ class DetachedCacheBackend(CacheBackend, typ.Protocol):
     """
 
     @property
-    def restart_barrier(self) -> Path | None:
-        """Marker enforced by the deployed restart authority, required at selection."""
+    def restart_identity(self) -> str | None:
+        """Opaque identity enforced by the restart authority, checked at selection."""
         ...
 
     def accounted_drain(self) -> int:

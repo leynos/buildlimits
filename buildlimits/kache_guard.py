@@ -22,11 +22,14 @@ import typing as typ
 from pathlib import Path
 
 from buildlimits import cgroups
+from buildlimits.cache_guard import ContainmentObserver
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from buildlimits.groups import Groups
 
 
 #: Names that identify a kache process outside an admitted compiler scope.
@@ -321,3 +324,29 @@ def _is_kache(pid: int) -> bool:
     # A replaced binary still has a live process holding the deleted inode,
     # which the kernel marks in the link text rather than the file name.
     return target.name.removesuffix(" (deleted)") in STRAY_EXECUTABLES
+
+
+def bind_observer(strays: Strays, registry: Groups) -> ContainmentObserver:
+    """Translate admitted identifiers to host directories at composition.
+
+    Returns
+    -------
+    ContainmentObserver
+        The selected observer, e.g. kache retains its legacy status key.
+    """
+
+    def paths(identifiers: cabc.Iterable[str]) -> list[Path]:
+        """Resolve only groups still held by this registry.
+
+        Returns
+        -------
+        list[Path]
+            The adapter's control-group directories.
+        """
+        return [registry.running[key].scope_dir for key in identifiers]
+
+    return ContainmentObserver(
+        lambda ids: strays.observe(registry.slice_dir, paths(ids)),
+        lambda ids: strays.refresh(registry.slice_dir, paths(ids)),
+        status_key="stray_kache_processes",
+    )

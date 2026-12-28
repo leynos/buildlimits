@@ -345,6 +345,11 @@ class ManagedSccache:
         except SccacheError:
             return None
 
+    @property
+    def restart_identity(self) -> str | None:
+        """The marker identity enforced by the restart authority."""
+        return None if self.restart_barrier is None else str(self.restart_barrier)
+
     def stop(self) -> None:
         """Ask the manager to queue a stop for the managed server.
 

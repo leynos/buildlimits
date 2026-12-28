@@ -4,7 +4,7 @@
 adapter supplies its observer from ``kache_guard``. It reports uncovered
 processes to ``status`` and never authorizes a token return.
 
-``admitted_scopes`` lists directories of groups still held by admission.
+``admitted_scopes`` lists identifiers of groups still held by admission.
 ``supervisor_polling`` and ``supervisor_placement`` call ``refresh_guard`` to
 update the selected observer against that list when one is installed.
 """
@@ -14,7 +14,6 @@ import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
     from buildlimits.groups import Groups
 
@@ -24,17 +23,20 @@ class ContainmentObserver:
     """Observe uncovered processes without authorizing any token return.
 
     Both callbacks share the selected adapter's observation state. Only
-    refresh may update the journal baseline. The optional backend name
-    identifies observations with a product-specific status contract.
+    refresh may update the journal baseline. The status key identifies the
+    adapter's public observation field.
     """
 
-    observe: cabc.Callable[[Path | None, cabc.Iterable[Path]], tuple[int, ...]]
-    refresh: cabc.Callable[[Path | None, cabc.Iterable[Path]], None]
-    backend_name: str | None = None
+    observe: cabc.Callable[[cabc.Iterable[str]], tuple[int, ...]]
+    refresh: cabc.Callable[[cabc.Iterable[str]], None]
+    status_key: str = "stray_cache_processes"
+
+
+type ObserverFactory = cabc.Callable[[Groups], ContainmentObserver]
 
 
 def refresh_guard(groups: Groups) -> None:
-    """Read the slice again when this configuration is guarded.
+    """Refresh held-group observations when this configuration is guarded.
 
     Parameters
     ----------
@@ -42,11 +44,11 @@ def refresh_guard(groups: Groups) -> None:
         The group registry holding the settings, the backend and the reading.
     """
     if groups.guard is not None:
-        groups.guard.refresh(groups.slice_dir, admitted_scopes(groups))
+        groups.guard.refresh(admitted_scopes(groups))
 
 
-def admitted_scopes(groups: Groups) -> list[Path]:
-    """List the scopes admission still holds, which the guard treats as covered.
+def admitted_scopes(groups: Groups) -> list[str]:
+    """List held group identifiers for the selected containment adapter.
 
     Parameters
     ----------
@@ -55,7 +57,7 @@ def admitted_scopes(groups: Groups) -> list[Path]:
 
     Returns
     -------
-    list[Path]
-        The scope directory of every group whose scope has not yet emptied.
+    list[str]
+        The identifier of every group whose scope has not yet emptied.
     """
-    return [running.scope_dir for running in groups.running.values()]
+    return list(groups.running)

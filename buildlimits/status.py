@@ -242,13 +242,8 @@ def _stray_status(supervisor: Supervisor) -> dict[str, list[int]]:
     guard = groups.guard
     fields: dict[str, list[int]] = {"stray_kache_processes": []}
     if guard is not None:
-        key = (
-            "stray_kache_processes"
-            if guard.backend_name == "kache"
-            else "stray_cache_processes"
-        )
-        fields[key] = list(
-            guard.observe(groups.slice_dir, cache_guard.admitted_scopes(groups))
+        fields[guard.status_key] = list(
+            guard.observe(cache_guard.admitted_scopes(groups))
         )
     return fields
 

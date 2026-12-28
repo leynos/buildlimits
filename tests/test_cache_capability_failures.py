@@ -1,0 +1,135 @@
+"""Exercise missing control and failed transports at the cache port boundary.
+
+These cases verify refusal leaves restart exclusion and admission untouched.
+"""
+
+import ast
+from pathlib import Path
+from unittest import mock
+
+import pytest
+from cache_recovery_machines import machine_for
+
+from buildlimits import (
+    bus_properties,
+    cache_backends,
+    kache_guard,
+    recovery_reclaim,
+    sccache,
+    systemd,
+)
+from buildlimits.cache_backend import CacheError
+from buildlimits.recovery_barrier import RecoveryBarrier
+
+
+def test_missing_control_leaves_recovery_idle(tmp_path: Path) -> None:
+    """An in-scope backend cannot write exclusion or issue detached control."""
+    machine, state = machine_for(tmp_path)
+    machine.cache = None
+    hold = mock.Mock()
+    machine.hold_cache = hold
+    assert machine.request("manual", 0.0)["blocked"] == "no detached cache", (
+        "manual recovery requires detached control"
+    )
+    assert machine.describe(0.0)["phase"] == "idle", (
+        "refusal leaves the transaction idle"
+    )
+    hold.assert_not_called()
+    for action in (lambda: machine.control, machine.request_stop):
+        with pytest.raises(CacheError, match="no detached cache"):
+            action()
+    assert not state.marker.exists(), "missing control never writes exclusion"
+
+
+@pytest.mark.parametrize("present", [False, True])
+def test_reclaim_without_control_preserves_barrier(
+    tmp_path: Path, *, present: bool
+) -> None:
+    """No selected detached backend means there is no startup recovery to report."""
+    path = tmp_path / "hold"
+    if present:
+        path.touch()
+    with mock.patch.object(recovery_reclaim, "_report") as report:
+        recovery_reclaim.reclaim_after_accounting(
+            barrier=RecoveryBarrier(path), cache=None
+        )
+    assert path.exists() is present, "no control means no change to the barrier"
+    report.assert_not_called()
+
+
+@pytest.mark.parametrize("verb", ["start", "stop"])
+@pytest.mark.parametrize(
+    "error_type", [bus_properties.BusQueryError, systemd.SystemdError]
+)
+def test_control_translates_both_transport_failures(
+    tmp_path: Path, verb: str, error_type: type[Exception]
+) -> None:
+    """The cache port reports both transports and chains the final refusal."""
+    manager = mock.Mock(spec=systemd.UserManager)
+    manager.control_unit.side_effect = systemd.SystemdError("private refused")
+    public = error_type("public refused")
+    cache = sccache.ManagedSccache("cache.service", tmp_path / "socket", manager)
+    with mock.patch.object(sccache, "control_unit", side_effect=public):
+        with pytest.raises(
+            CacheError, match=r"private refused.*public refused"
+        ) as failure:
+            getattr(cache, verb)()
+    assert failure.value.__cause__ is public, (
+        "preserve the public transport failure as the cause"
+    )
+    manager.control_unit.assert_called_once_with(verb, "cache.service")
+
+
+def test_restart_fault_keeps_cache_error_identity(tmp_path: Path) -> None:
+    """A cache refusal cannot be attributed to removing the restart marker."""
+    error = CacheError("restart refused")
+    assert recovery_reclaim.restart_fault(
+        error, RecoveryBarrier(tmp_path / "hold")
+    ) == str(error), "report the cache refusal without blaming the marker"
+
+
+def test_guard_refresh_passes_held_scopes(tmp_path: Path) -> None:
+    """The selected observer sees precisely the still-admitted scopes."""
+    from buildlimits import cache_guard
+
+    refresh = mock.Mock()
+    groups = mock.Mock()
+    groups.slice_dir = tmp_path / "slice"
+    groups.running = {"held": mock.Mock(scope_dir=tmp_path / "held")}
+    groups.guard = cache_guard.ContainmentObserver(mock.Mock(), refresh)
+    cache_guard.refresh_guard(groups)
+    refresh.assert_called_once_with(["held"])
+    groups.guard = None
+    cache_guard.refresh_guard(groups)
+    assert refresh.call_count == 1, "an absent observer causes no query"
+
+
+def test_observer_adapter_translates_group_identifiers(tmp_path: Path) -> None:
+    """Filesystem directories remain within the selected observer's adapter."""
+    groups = mock.Mock()
+    groups.slice_dir = tmp_path / "slice"
+    groups.running = {"held": mock.Mock(scope_dir=tmp_path / "held")}
+    strays = mock.Mock()
+    strays.observe.return_value = (42,)
+    observer = kache_guard.bind_observer(strays, groups)
+    assert observer.observe(["held"]) == (42,), (
+        "forward the adapter observation unchanged"
+    )
+    observer.refresh(["held"])
+    strays.observe.assert_called_once_with(tmp_path / "slice", [tmp_path / "held"])
+    strays.refresh.assert_called_once_with(tmp_path / "slice", [tmp_path / "held"])
+
+
+def test_cache_wiring_uses_capabilities() -> None:
+    """Supervisor composition must not select control by display mode."""
+    source = Path(cache_backends.__file__).with_name("supervisor.py")
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    wiring = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_cache_wiring"
+    )
+    assert not any(
+        isinstance(node, ast.Attribute) and node.attr == "cache_mode"
+        for node in ast.walk(wiring)
+    ), "cache policy selects capabilities independently of configured mode"
