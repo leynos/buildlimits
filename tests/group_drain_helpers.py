@@ -23,9 +23,4 @@ def advance_drain(
     list[str]
         Only groups whose scopes were observed empty.
     """
-    emptied = []
-    for running in records:
-        group_drain.escalate(control, running, now)
-        if group_drain.is_empty(control, running, draining):
-            emptied.append(running.group_id)
-    return emptied
+    return group_drain.signal_due_and_observe_empty(control, records, draining, now)

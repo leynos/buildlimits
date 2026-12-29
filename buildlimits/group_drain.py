@@ -33,7 +33,7 @@ def escalate(control: ScopeControl, running: Deadline, now: float) -> None:
         running.kill_at = None
 
 
-def is_empty(
+def observe_empty_and_record_metric(
     control: ScopeControl, running: Deadline, draining: cabc.Container[str]
 ) -> bool:
     """Observe only draining scopes, emitting the control's empty-check metric.
@@ -42,8 +42,42 @@ def is_empty(
     -------
     bool
         Whether a draining scope has verified empty membership.
+
+    Notes
+    -----
+    Propagates OSError from control operations and KeyError for a missing
+    registry entry. These originate in collaborators. The ScopeControl
+    protocol documents their Raises contract.
     """
     return (
         running.group_id in draining
-        and control.population(running.group_id) is Population.EMPTY
+        and control.observe_population_and_record_metric(running.group_id)
+        is Population.EMPTY
     )
+
+
+def signal_due_and_observe_empty(
+    control: ScopeControl,
+    records: cabc.Iterable[Deadline],
+    draining: cabc.Container[str],
+    now: float,
+) -> list[str]:
+    """Escalate each due record before probing that record's draining scope.
+
+    Returns
+    -------
+    list[str]
+        Verified empty draining scopes, in registry order.
+
+    Notes
+    -----
+    Propagates OSError from control operations and KeyError for a missing
+    registry entry. These originate in collaborators. The ScopeControl
+    protocol documents their Raises contract.
+    """
+    emptied = []
+    for running in records:
+        escalate(control, running, now)
+        if observe_empty_and_record_metric(control, running, draining):
+            emptied.append(running.group_id)
+    return emptied

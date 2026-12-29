@@ -428,15 +428,15 @@ reason = "ShimComposer.compose_and_reserve reserves the marker through its Marke
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
-full_name = ["buildlimits.groups.Groups.advance"]
+full_name = ["buildlimits.groups.Groups.signal_due_and_observe_empty"]
 path = ["buildlimits/groups.py"]
-reason = "group_recovery.empty_groups calls supervisor.groups.advance to drain a group before removal; Supervisor._tick owns that typed collaborator, which Skylos does not resolve. The group-drain tests call advance directly."
+reason = "group_recovery.empty_groups calls supervisor.groups.signal_due_and_observe_empty to drain a group before removal; Supervisor._tick owns that typed collaborator, which Skylos does not resolve. The group-drain tests call signal_due_and_observe_empty directly."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
 full_name = ["buildlimits.groups.Groups.remove"]
 path = ["buildlimits/groups.py"]
-reason = "group_recovery.empty_groups calls supervisor.groups.remove after advance confirms the group is empty; Supervisor._tick owns that typed collaborator. Recovery and graceful-restart systemd scenarios exercise the cleanup."
+reason = "group_recovery.empty_groups calls supervisor.groups.remove after signal_due_and_observe_empty confirms the group is empty; Supervisor._tick owns that typed collaborator. Recovery and graceful-restart systemd scenarios exercise the cleanup."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"

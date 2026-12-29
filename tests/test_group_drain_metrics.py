@@ -71,13 +71,17 @@ def test_group_calls_preserve_pending_work_and_escalation_deadlines(
         "termination retains the original escalation deadline"
     )
     now[0] = supervisor.settings.cancel_grace_seconds
-    assert supervisor.groups.advance({"g1"}) == [], "populated scopes remain held"
+    assert supervisor.groups.signal_due_and_observe_empty({"g1"}) == [], (
+        "populated scopes remain held"
+    )
     assert [force for _path, force in controls] == [False, True], (
         "one termination and one due escalation reach the OS boundary"
     )
     assert running.kill_at is None, "successful escalation clears its old deadline"
     populated[0] = False
-    assert supervisor.groups.advance({"g1"}) == ["g1"], "verified empty scopes report"
+    assert supervisor.groups.signal_due_and_observe_empty({"g1"}) == ["g1"], (
+        "verified empty scopes report"
+    )
     assert supervisor.admission.tokens_held() == 1, (
         "only admission can return the token"
     )
@@ -101,7 +105,7 @@ def test_group_calls_preserve_pending_work_and_escalation_deadlines(
     "case",
     [
         ("terminate", False, lambda groups: groups.terminate("g1")),
-        ("escalate", True, lambda groups: groups.advance(set())),
+        ("escalate", True, lambda groups: groups.signal_due_and_observe_empty(set())),
     ],
 )
 def test_group_faults_preserve_errors_and_recover_after_real_success(
@@ -169,12 +173,16 @@ def test_empty_check_recovers_only_after_verified_empty_scope(
 
     monkeypatch.setattr(cgroups, "is_populated", populated)
     with pytest.raises(OSError, match="secret probe fault") as caught:
-        supervisor.groups.advance({"g1"})
+        supervisor.groups.signal_due_and_observe_empty({"g1"})
     assert caught.value is failure and caught.value.__cause__ is cause, (
         "probe observations preserve the original exception and chained cause"
     )
-    assert supervisor.groups.advance({"g1"}) == [], "live work remains pending"
-    assert supervisor.groups.advance({"g1"}) == ["g1"], "empty verification completes"
+    assert supervisor.groups.signal_due_and_observe_empty({"g1"}) == [], (
+        "live work remains pending"
+    )
+    assert supervisor.groups.signal_due_and_observe_empty({"g1"}) == ["g1"], (
+        "empty verification completes"
+    )
     assert [record["BUILD_LIMITS_DRAIN_STATE"] for record in metric_sink.records] == [
         "failed",
         "pending",
@@ -203,7 +211,7 @@ def test_removed_scope_cannot_receive_a_late_signal(supervisor: Supervisor) -> N
     with pytest.raises(KeyError, match="g1"):
         scopes.signal_scope("g1", force=True)
     with pytest.raises(KeyError, match="g1"):
-        scopes.population("g1")
+        scopes.observe_population_and_record_metric("g1")
 
 
 def test_scope_adapter_uses_shimmed_cgroup_files(tmp_path: Path) -> None:
@@ -221,17 +229,17 @@ def test_scope_adapter_uses_shimmed_cgroup_files(tmp_path: Path) -> None:
     assert (scope_dir / "cgroup.kill").read_text(encoding="ascii") == "1", (
         "force termination uses the kernel's group-wide control"
     )
-    assert scopes.population("g1") is Population.POPULATED, (
+    assert scopes.observe_population_and_record_metric("g1") is Population.POPULATED, (
         "a populated control file retains the group"
     )
 
     events.write_text("populated 0\n", encoding="ascii")
-    assert scopes.population("g1") is Population.EMPTY, (
+    assert scopes.observe_population_and_record_metric("g1") is Population.EMPTY, (
         "an empty control file is verified through the adapter"
     )
     events.write_text("populated unknown\n", encoding="ascii")
     with pytest.raises(OSError, match="invalid cgroup population observation"):
-        scopes.population("g1")
+        scopes.observe_population_and_record_metric("g1")
 
 
 def test_retry_and_cleanup_share_the_original_owner(
@@ -299,3 +307,33 @@ def test_shutdown_attempts_every_close_on_failure(supervisor: Supervisor) -> Non
     assert closed == ["g3", "g2", "g1"], (
         "every child closes once after the first callback failure"
     )
+
+
+def test_scope_observation_records_metric_without_signalling_or_mutation(
+    supervisor: Supervisor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An armed deadline remains untouched by a metrics-bearing scope read."""
+    from unittest import mock
+
+    from buildlimits import group_drain
+
+    groups = supervisor.groups
+    running = groups.running["g1"]
+    running.kill_at = 0.0
+    before = dict(groups.running)
+    held = supervisor.admission.tokens_held()
+    signal = mock.Mock(side_effect=AssertionError("observation signalled"))
+    monkeypatch.setattr(cgroups, "terminate", signal)
+    monkeypatch.setattr(cgroups, "is_populated", lambda _path: False)
+    assert group_drain.observe_empty_and_record_metric(
+        Scopes(groups.running, groups.drain_metrics),
+        running,
+        {"g1"},
+    ), "verified emptiness is reported without escalation"
+    signal.assert_not_called()
+    assert groups.running == before, "observation preserves the resource registry"
+    assert running.kill_at == pytest.approx(0.0), (
+        "observation never consumes an armed deadline"
+    )
+    assert supervisor.admission.tokens_held() == held, "admission retains the token"

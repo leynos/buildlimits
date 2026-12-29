@@ -77,11 +77,27 @@ class ScopeControl(typ.Protocol):
     """Effects and observations for one pass over draining groups."""
 
     def signal_scope(self, group_id: str, *, force: bool) -> None:
-        """Request graceful termination or escalate a due cancellation."""
+        """Request graceful termination or escalate a due cancellation.
+
+        Raises
+        ------
+        OSError
+            If signalling or membership observation fails.
+        KeyError
+            If the scope is no longer registered.
+        """
         ...
 
-    def population(self, group_id: str) -> Population:
-        """Observe membership and emit one empty_check metric, or propagate failure."""
+    def observe_population_and_record_metric(self, group_id: str) -> Population:
+        """Observe membership and emit one empty_check metric, or propagate failure.
+
+        Raises
+        ------
+        OSError
+            If signalling or membership observation fails.
+        KeyError
+            If the scope is no longer registered.
+        """
         ...
 
 
@@ -100,7 +116,7 @@ class LeaderControl(typ.Protocol):
 class DrainControl(typ.Protocol):
     """Report the final observation before relinquishing scope resources."""
 
-    def advance(self, draining: cabc.Container[str]) -> list[str]:
+    def signal_due_and_observe_empty(self, draining: cabc.Container[str]) -> list[str]:
         """Report verified empty draining scopes only."""
         ...
 

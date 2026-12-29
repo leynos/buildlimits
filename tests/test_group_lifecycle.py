@@ -37,7 +37,7 @@ class Script:
         if self.fail_signal:
             raise ProcessLookupError
 
-    def population(self, group_id: str) -> Population:
+    def observe_population_and_record_metric(self, group_id: str) -> Population:
         """Return the observation even when a preceding signal succeeded."""
         self.probes.append(group_id)
         return self.state
@@ -166,3 +166,31 @@ def test_deadlines_have_no_linux_control_dependencies() -> None:
     forbidden = {"groups", "group_scope", "systemd", "cgroups", "launch"}
     assert "group_control" in closure, "the policy uses typed control observations"
     assert not closure & forbidden, "only the adapter may own Linux resources"
+
+
+def test_production_drain_sequence_preserves_per_record_order() -> None:
+    """The tested sequence signals each scope immediately before its observation."""
+    from unittest import mock
+
+    from buildlimits.group_control import ScopeControl
+
+    control = mock.create_autospec(ScopeControl, instance=True, spec_set=True)
+    control.observe_population_and_record_metric.return_value = Population.EMPTY
+    records = [Record("first", 0.0), Record("second", 0.0)]
+    assert group_drain.signal_due_and_observe_empty(
+        control,
+        records,
+        {"first", "second"},
+        1.0,
+    ) == ["first", "second"], "the production sequence retains registry order"
+    expected = [
+        call
+        for scope in ("first", "second")
+        for call in (
+            mock.call.signal_scope(scope, force=True),
+            mock.call.observe_population_and_record_metric(scope),
+        )
+    ]
+    assert control.mock_calls == expected, (
+        "each escalation precedes its own probe before the next record"
+    )

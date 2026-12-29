@@ -101,7 +101,7 @@ def empty_groups(
     admission entry. Outcome observation runs only after the admission effects
     have returned any token, so it has no authority over the next launch.
     """
-    for group_id in control.advance(draining):
+    for group_id in control.signal_due_and_observe_empty(draining):
         group = ports.lookup(group_id)
         ending = supervisor_outcome_setup.GroupEnding(
             group_id,
