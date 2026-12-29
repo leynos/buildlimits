@@ -14,7 +14,7 @@ from scripts.release_queries import DraftState, lookup_draft, release_assets
 
 def test_verifier_arguments_preserve_every_policy_value(tmp_path: Path) -> None:
     """Distinct identity values detect swapped flags as well as missing flags."""
-    wheel = tmp_path / "artifact.whl"
+    wheel = tmp_path / "artefact.whl"
     wheel.write_bytes(b"wheel")
     evidence = tmp_path / "evidence"
     evidence.mkdir()
