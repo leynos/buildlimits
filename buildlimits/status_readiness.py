@@ -1,6 +1,6 @@
 """Classify captured status facts before presentation.
 
-Snapshot construction uses this pure adapter to classify one ledger observation.
+Status presentation explicitly uses this adapter after collecting observations.
 Projection then reads the captured result, for example repeated JSON rendering
 cannot reclassify readiness.
 """

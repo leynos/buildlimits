@@ -16,7 +16,7 @@ import copy
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import recovery_projection, status_readiness
+from buildlimits import recovery_projection
 from buildlimits.priority_policy import PriorityClass
 
 if typ.TYPE_CHECKING:
@@ -122,15 +122,10 @@ class Snapshot:
     queued: tuple[Waiting, ...]
     groups: tuple[Compiler, ...]
     diagnostics: Diagnostics
-    readiness: AdmissionReadiness = dc.field(init=False)
-
-    def __post_init__(self) -> None:
-        """Capture readiness once, e.g. before projecting the snapshot twice."""
-        object.__setattr__(self, "readiness", status_readiness.classify(self))
 
 
-def _admission(snapshot: Snapshot) -> dict[str, object]:
-    """Classify typed facts, retaining queue counts even without metadata.
+def _admission(snapshot: Snapshot, readiness: AdmissionReadiness) -> dict[str, object]:
+    """Shape supplied readiness, retaining counts even without request metadata.
 
     Returns
     -------
@@ -138,7 +133,6 @@ def _admission(snapshot: Snapshot) -> dict[str, object]:
         Readiness and bounded operational counts.
     """
     counts = snapshot.pool.counts
-    readiness = snapshot.readiness
     gating = sum(item.priority == PriorityClass.GATING for item in snapshot.queued)
     return {
         "state": readiness.state,
@@ -153,8 +147,8 @@ def _admission(snapshot: Snapshot) -> dict[str, object]:
     }
 
 
-def project(snapshot: Snapshot) -> dict[str, object]:
-    """Build fresh JSON data, e.g. for status_render.render(project(sample)).
+def project(snapshot: Snapshot, *, readiness: AdmissionReadiness) -> dict[str, object]:
+    """Build fresh JSON data, e.g. project(sample, readiness=classified).
 
     Returns
     -------
@@ -182,7 +176,7 @@ def project(snapshot: Snapshot) -> dict[str, object]:
         "caching": cache.enabled,
         **cache.stray_fields(),
         "cache_recovery": recovery_projection.recovery_document(snapshot.recovery),
-        "admission": _admission(snapshot),
+        "admission": _admission(snapshot, readiness),
         "queued": [
             {
                 "request": item.request,

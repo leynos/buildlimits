@@ -14,10 +14,12 @@ made domain code responsible for a presentation format.
 
 ## Decision
 
-Keep `status.collect` as the supervisor composition edge. It captures narrow
-`status_sampling.Inputs` for `status.sample`, whose descriptor probes are
-injected. Snapshot construction classifies readiness once through
-`status_readiness`, before JSON projection. Keep the snapshot and
+Bind the supervisor at the `supervisor_status` composition adapter to a narrow
+`status_sampling.Source`. `status.collect` reads its purpose-shaped inputs once
+and passes them to `status.sample` with injected descriptor probes.
+`status.describe` explicitly classifies the captured observations through
+`status_readiness`, then supplies the result to JSON projection. Snapshot
+construction and replacement perform no classification. Keep the snapshot and
 `recovery_outlook.RecoverySnapshot` typed and free of host handles. Put status
 keys, optional-section rules and presentation rounding in
 `status_snapshot.project` and the neutral `recovery_projection` mapping.

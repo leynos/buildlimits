@@ -8,7 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from buildlimits import descriptor_budget, status, status_cli
+from buildlimits import (
+    descriptor_budget,
+    status,
+    status_cli,
+    status_readiness,
+    supervisor_status,
+)
 from buildlimits.config import SupervisorConfig
 from buildlimits.framing import encode_frame
 from buildlimits.protocol import (
@@ -284,7 +290,12 @@ def test_an_idle_supervisor_describes_itself(
     )
     supervisor.requests.descriptors.configure(slots=3)
     with supervisor.selector:
-        document = status.project(status.collect(supervisor, 0.0, probes=probes))
+        captured = status.collect(
+            supervisor_status.bind(supervisor), 0.0, probes=probes
+        )
+        document = status.project(
+            captured, readiness=status_readiness.classify(captured)
+        )
         assert json.loads(json.dumps(document)) == document, "the document is JSON"
         assert document["device"] == str(supervisor.settings.device), "device reported"
         assert (document["capacity"], document["held"]) == (3, 0), "nothing is held"

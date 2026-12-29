@@ -9,7 +9,12 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 from status_snapshot_helpers import idle_snapshot
 
-from buildlimits import recovery_projection, status_render, status_snapshot
+from buildlimits import (
+    recovery_projection,
+    status_readiness,
+    status_render,
+    status_snapshot,
+)
 from buildlimits.admission_state import Counts
 from buildlimits.priority_policy import PriorityClass
 from buildlimits.recovery_outlook import Outlook, RecoverySnapshot
@@ -26,7 +31,11 @@ def test_local_status_preserves_unknown_and_absent_sections(
     idle: status_snapshot.Snapshot,
 ) -> None:
     """Unknown resource usage must survive JSON without a synthetic zero."""
-    document = json.loads(json.dumps(status_snapshot.project(idle)))
+    document = json.loads(
+        json.dumps(
+            status_snapshot.project(idle, readiness=status_readiness.classify(idle))
+        )
+    )
     assert document["pool_backend"] == "local", "identify the local pool"
     assert document["pool_scope"] == "supervisor", "local admission has one owner"
     assert document["capacity_source"] == "enforced", "local capacity is enforced"
@@ -80,7 +89,11 @@ def test_retained_group_readiness(
             status_snapshot.Waiting(2, "compile", "/work", 7.0, PriorityClass.GATING),
         ),
     )
-    document = json.loads(json.dumps(status_snapshot.project(sample)))
+    document = json.loads(
+        json.dumps(
+            status_snapshot.project(sample, readiness=status_readiness.classify(sample))
+        )
+    )
     assert document["pool_backend"] == "guildmaster", "identify the shared pool"
     assert document["pool_scope"] == "shared", "the device coordinates clients"
     assert document["capacity_source"] == "configured", "use configured capacity"
@@ -100,40 +113,38 @@ def test_repeated_projection_is_independent(idle: status_snapshot.Snapshot) -> N
         cache=dc.replace(idle.cache, mode="sccache", enabled=True),
         diagnostics=dc.replace(idle.diagnostics, outcomes={"counts": {"hit": 3}}),
     )
-    document = status_snapshot.project(sample)
+    document = status_snapshot.project(
+        sample, readiness=status_readiness.classify(sample)
+    )
     outcomes = document["cache_outcomes"]
     assert isinstance(outcomes, dict), "the optional section was present"
     counts = outcomes["counts"]
     assert isinstance(counts, dict), "the nested counters were preserved"
     counts.clear()
-    fresh = status_snapshot.project(sample)
+    fresh = status_snapshot.project(sample, readiness=status_readiness.classify(sample))
     assert fresh["cache_outcomes"] == {"counts": {"hit": 3}}, "no nested alias"
     assert "caching through sccache" in status_render.render(fresh), "cache enabled"
 
 
+@pytest.mark.parametrize(
+    ("source", "pids"),
+    [("last_guard_poll", ()), ("last_guard_poll", (4321,)), ("unavailable", ())],
+)
 def test_guard_observation_preserves_unknown_completeness(
     idle: status_snapshot.Snapshot,
+    source: typ.Literal["last_guard_poll", "unavailable"],
+    pids: tuple[int, ...],
 ) -> None:
-    """An empty or partial cached guard result does not claim complete coverage."""
-    for pids in ((), (4321,)):
-        cache = dc.replace(idle.cache, strays=pids, stray_source="last_guard_poll")
-        document = status_snapshot.project(dc.replace(idle, cache=cache))
-        assert document["stray_kache_processes"] == list(pids), "preserve observed PIDs"
-        assert document["stray_kache_observation_complete"] is False, "partial sample"
-        assert document["stray_kache_observation_source"] == "last_guard_poll", (
-            "retain provenance"
-        )
-
-
-def test_missing_guard_observation_is_unavailable(
-    idle: status_snapshot.Snapshot,
-) -> None:
-    """An empty initial cache observation is distinguished from a completed poll."""
-    cache = dc.replace(idle.cache, stray_source="unavailable")
-    document = status_snapshot.project(dc.replace(idle, cache=cache))
-    assert document["stray_kache_observation_source"] == "unavailable", "no poll yet"
-    strays = document["stray_kache_processes"]
-    assert isinstance(strays, list) and not strays, "no observed processes"
+    """Empty, partial and unpolled observations retain provenance and uncertainty."""
+    sample = dc.replace(
+        idle, cache=dc.replace(idle.cache, strays=pids, stray_source=source)
+    )
+    document = status_snapshot.project(
+        sample, readiness=status_readiness.classify(sample)
+    )
+    assert document["stray_kache_processes"] == list(pids), "preserve observed PIDs"
+    assert document["stray_kache_observation_complete"] is False, "partial sample"
+    assert document["stray_kache_observation_source"] == source, "retain provenance"
 
 
 @given(priorities=st.lists(st.sampled_from(tuple(PriorityClass)), max_size=32))
@@ -145,7 +156,10 @@ def test_generated_queue_partition_matches_every_priority(
         status_snapshot.Waiting(index, "compile", "/work", 0.0, priority)
         for index, priority in enumerate(priorities)
     )
-    document = status_snapshot.project(dc.replace(idle_snapshot(), queued=queued))
+    document = status_snapshot.project(
+        dc.replace(idle_snapshot(), queued=queued),
+        readiness=status_readiness.classify(dc.replace(idle_snapshot(), queued=queued)),
+    )
     emitted_queue = typ.cast("list[dict[str, object]]", document["queued"])
     admission = document["admission"]
     assert isinstance(admission, dict), "admission section is present"
@@ -231,7 +245,9 @@ def test_generated_durations_are_nonnegative_and_none_preserving(
     """Projected durations clamp elapsed values and keep unknown starts null."""
     sample = _timed_snapshot(timing)
     recovery = sample.recovery
-    document = status_snapshot.project(sample)
+    document = status_snapshot.project(
+        sample, readiness=status_readiness.classify(sample)
+    )
     recovery_document = typ.cast("dict[str, object]", document["cache_recovery"])
     queued_document = typ.cast("list[dict[str, object]]", document["queued"])[0]
     group_document = typ.cast("list[dict[str, object]]", document["groups"])[0]
@@ -304,8 +320,10 @@ def test_generated_repeated_projections_do_not_share_mutable_containers(
             retention={"rows": len(outcome_values), "nested": {"pids": [1234]}},
         ),
     )
-    first = status_snapshot.project(sample)
-    second = status_snapshot.project(sample)
+    first = status_snapshot.project(sample, readiness=status_readiness.classify(sample))
+    second = status_snapshot.project(
+        sample, readiness=status_readiness.classify(sample)
+    )
     assert _mutable_container_ids(first).isdisjoint(_mutable_container_ids(second)), (
         "every nested mutable container belongs to one projection"
     )

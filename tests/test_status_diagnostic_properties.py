@@ -11,6 +11,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 from status_snapshot_helpers import idle_snapshot
 
+from buildlimits import status_readiness
 from buildlimits.recovery_transaction import Transaction
 from buildlimits.status_render import render
 from buildlimits.status_snapshot import project
@@ -29,7 +30,7 @@ def test_diagnostics_preserve_raw_evidence_and_escape_one_line(raw: str) -> None
             baseline.recovery, diagnostic_text=transaction.diagnostic_text
         ),
     )
-    document = project(sample)
+    document = project(sample, readiness=status_readiness.classify(sample))
     recovery = document["cache_recovery"]
     assert isinstance(recovery, dict), "recovery is a structured object"
     assert recovery["last_fault"] == raw[:400], (
@@ -58,7 +59,12 @@ def test_diagnostics_preserve_raw_evidence_and_escape_one_line(raw: str) -> None
 def test_unspecified_pool_preserves_legacy_document() -> None:
     """An unspecified backend omits the three optional pool provenance keys."""
     sample = idle_snapshot()
-    document = project(dc.replace(sample, pool=dc.replace(sample.pool, backend=None)))
+    document = project(
+        dc.replace(sample, pool=dc.replace(sample.pool, backend=None)),
+        readiness=status_readiness.classify(
+            dc.replace(sample, pool=dc.replace(sample.pool, backend=None))
+        ),
+    )
     assert not {"pool_backend", "pool_scope", "capacity_source"} & document.keys(), (
         "legacy status retains its public field set"
     )
@@ -66,6 +72,8 @@ def test_unspecified_pool_preserves_legacy_document() -> None:
 
 def test_fixed_status_document(snapshot: SnapshotAssertion) -> None:
     """A fixed host-free document makes public field changes visible in review."""
-    document = project(idle_snapshot())
+    document = project(
+        idle_snapshot(), readiness=status_readiness.classify(idle_snapshot())
+    )
     assert document["held"] == 0, "the fixture represents idle admission"
     assert document == snapshot, "preserve the complete stable JSON field set"

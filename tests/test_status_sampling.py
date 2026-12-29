@@ -10,7 +10,14 @@ from graceful_stop_helpers import build_running
 from hypothesis import given
 from hypothesis import strategies as st
 
-from buildlimits import kache_guard, status, status_cli, status_snapshot
+from buildlimits import (
+    kache_guard,
+    status,
+    status_cli,
+    status_readiness,
+    status_snapshot,
+    supervisor_status,
+)
 from buildlimits.admission_state import Counts
 from buildlimits.config import SupervisorConfig
 from buildlimits.recovery_policy import Phase, State
@@ -57,8 +64,10 @@ def test_guard_status_uses_a_bounded_cached_reading(
         monkeypatch.setattr(kache_guard, "find", reject_scan)
         monkeypatch.setattr(kache_guard.Strays, "observe", reject_scan)
         monkeypatch.setattr(kache_guard.Strays, "refresh", reject_scan)
-        snapshot = status.collect(supervisor, 10.0)
-        document = status_snapshot.project(snapshot)
+        snapshot = status.collect(supervisor_status.bind(supervisor), 10.0)
+        document = status_snapshot.project(
+            snapshot, readiness=status_readiness.classify(snapshot)
+        )
         assert status_cli.main(["--json"], lambda: document, units=None) == 0, (
             "cached guard uncertainty leaves supervisor health unchanged"
         )
@@ -120,7 +129,7 @@ def test_recovery_and_status_share_one_counts_sample(
 
     monkeypatch.setattr(RecoveryView, "outlook", outlook)
     try:
-        snapshot = status.collect(supervisor, 10.0)
+        snapshot = status.collect(supervisor_status.bind(supervisor), 10.0)
         assert snapshot.pool.counts is counts, "report the same sample"
         assert observed == [counts], "read counts exactly once"
     finally:
@@ -139,7 +148,7 @@ def test_retained_compiler_metadata_preserves_unknown_values(
     supervisor.requests.pending.clear()
     supervisor.requests.completed_metadata["g1"] = metadata
     try:
-        (compiler,) = status.collect(supervisor, 10.0).groups
+        (compiler,) = status.collect(supervisor_status.bind(supervisor), 10.0).groups
         assert compiler.label is None, "unknown label remains absent"
         assert compiler.directory is None, "unknown directory remains absent"
         assert compiler.admitted is None, "unknown start remains absent"
@@ -154,9 +163,11 @@ def test_status_sample_keeps_transaction_diagnostics(tmp_path: Path) -> None:
     fault = "cache\n\x1b[31mfailed" + "x" * 500
     supervisor.recovery.view.transaction.diagnostic_text = fault
     try:
-        snapshot = status.collect(supervisor, 10.0)
+        snapshot = status.collect(supervisor_status.bind(supervisor), 10.0)
         assert snapshot.recovery.diagnostic_text == fault, "sampling preserves evidence"
-        document = status_snapshot.project(snapshot)
+        document = status_snapshot.project(
+            snapshot, readiness=status_readiness.classify(snapshot)
+        )
         recovery = document["cache_recovery"]
         assert isinstance(recovery, dict), "the recovery projection is a mapping"
         assert recovery["last_fault"] == fault[:400], "the wire projection owns the cap"
@@ -198,13 +209,15 @@ def test_generated_counts_are_shared_with_recovery(
             ) as read,
             mock.patch.object(RecoveryView, "outlook", outlook),
         ):
-            snapshot = status.collect(supervisor, 10.0)
+            snapshot = status.collect(supervisor_status.bind(supervisor), 10.0)
         assert observed == [counts], "recovery receives one sample"
         assert observed[0] is snapshot.pool.counts, (
             "the typed snapshot shares that object"
         )
         read.assert_called_once_with()
-        document = status_snapshot.project(snapshot)
+        document = status_snapshot.project(
+            snapshot, readiness=status_readiness.classify(snapshot)
+        )
         assert (
             not {"pool_backend", "pool_scope", "capacity_source"} & document.keys()
         ), "live sampling preserves the legacy provenance branch"

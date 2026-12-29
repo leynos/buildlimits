@@ -68,13 +68,20 @@ class Inputs:
     retention: dict[str, object] | None
 
 
+@dc.dataclass(frozen=True, slots=True)
+class Source:
+    """A status-only reader, e.g. read(10.0) captures one monotonic turn."""
+
+    read: cabc.Callable[[float], Inputs]
+
+
 def sample(inputs: Inputs, *, probes: DescriptorProbes) -> Snapshot:
     """Sample diagnostics, e.g. supplied empty descriptors report zero open.
 
     Returns
     -------
     Snapshot
-        Detached observations with readiness captured before JSON projection.
+        Detached observations for explicit readiness classification and projection.
     """
     soft, hard = probes.limits()
     try:
