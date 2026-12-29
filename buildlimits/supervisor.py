@@ -20,7 +20,6 @@ from buildlimits import (
     supervisor_observability,
     supervisor_outcome_setup,
     supervisor_outcomes,
-    supervisor_placement,
     supervisor_polling,
     supervisor_shutdown,
     supervisor_signals,
@@ -317,9 +316,9 @@ class Supervisor:
         supervisor_signals.watch_signals(self)
 
     _reap_leaders = supervisor_signals.reap_leaders
-    _exec_outcome = supervisor_placement.exec_outcome
+    _exec_outcome = supervisor_wiring.exec_outcome
 
-    _launch = supervisor_placement.launch_group
+    _launch = supervisor_wiring.launch_group
 
     # The stop API is bound rather than defined, so the policy it shares lives
     # in ``supervisor_shutdown`` beside its sibling ``supervisor_polling``.
@@ -339,7 +338,7 @@ class Supervisor:
             self._reap_leaders()
         self.requests.prune_completed(self.admission.groups)
         group_recovery.retry_termination(self.groups, self.admission)
-        supervisor_placement.empty_groups(self)
+        supervisor_wiring.empty_groups(self)
         now = self.clock()
         supervisor_polling.poll_services(self, now)
         supervisor_observability.sample(self, now)

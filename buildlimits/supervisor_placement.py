@@ -5,25 +5,20 @@ this workflow, while the placement receipt remains owned until release.
 """
 
 import dataclasses as dc
-import functools as ft
 import typing as typ
 
 from buildlimits import (
-    effect_dispatch,
     group_control,
     group_recovery,
-    group_wiring,
-    supervisor_shutdown,
 )
-from buildlimits.effects import Launch
-from buildlimits.journal import admitted_line
 from buildlimits.protocol import Admitted
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits.effects import Launch
+    from buildlimits.groups import Groups
     from buildlimits.pending_request import Pending
-    from buildlimits.supervisor import Supervisor
 
 
 class AdmissionRecorder(typ.Protocol):
@@ -106,73 +101,21 @@ def mark_admission(
     entry.admitted_at = wall_clock()
 
 
-def exec_outcome(supervisor: Supervisor, group_id: str) -> None:
+def exec_outcome(
+    groups: Groups, pending: cabc.Mapping[int, Pending], group_id: str
+) -> None:
     """Record why a released child could not execute its compiler."""
-    outcome = supervisor.groups.exec_outcome(group_id)
+    outcome = groups.exec_outcome(group_id)
     if outcome is None:
         return
     request_id, message = outcome
-    entry = supervisor.requests.pending.get(request_id)
+    entry = pending.get(request_id)
     if entry is not None:
         entry.exec_error = message
 
 
-def launch_group(
-    supervisor: Supervisor, request_id: int, group_id: str, *, cached: bool
+def empty_groups(
+    groups: Groups, draining: cabc.Set[str], ports: group_recovery.EmptyPorts
 ) -> None:
-    """Compose the resource owner's observations with the placement workflow."""
-    ports = launch_ports(supervisor)
-    group_wiring.launch_group(
-        ports,
-        supervisor.groups,
-        None if supervisor.tracer is None else supervisor.tracer.start,
-        Launch(request_id, group_id, cached),
-    )
-
-
-def launch_ports(supervisor: Supervisor) -> LaunchPorts:
-    """Bind the owner once, e.g. admission failure applies its returned effects.
-
-    Returns
-    -------
-    LaunchPorts
-        Request, admission and observation callbacks for the placement workflow.
-    """
-
-    def launched(entry: Pending, group_id: str, *, cached: bool) -> None:
-        """Write the routine line before recording a successful launch."""
-        supervisor.routine_lines.write(
-            admitted_line(entry, cached=cached, cache_name=supervisor.backend.name),
-            routine=True,
-        )
-        supervisor.outcomes.launched(entry, group_id)
-
-    return LaunchPorts(
-        supervisor.requests.pending.__getitem__,
-        supervisor.requests.notify,
-        supervisor.clock,
-        ft.partial(
-            group_wiring.stop_mode,
-            lambda: supervisor._stop_requested,
-            lambda: supervisor._graceful_stop_requested or supervisor.admission.closing,
-        ),
-        ft.partial(supervisor_shutdown.fail_placement, supervisor),
-        lambda group_id: supervisor._apply(
-            supervisor.admission.launch_failed(group_id)
-        ),
-        ft.partial(effect_dispatch.record_admitted, supervisor),
-        launched,
-    )
-
-
-def empty_groups(supervisor: Supervisor) -> None:
-    """Bind admission and outcome ports for verified scope cleanup."""
-    ports = group_recovery.EmptyPorts(
-        supervisor.admission.groups.__getitem__,
-        supervisor.admission.group_emptied,
-        supervisor._apply,
-        supervisor.outcomes.emptied,
-        supervisor.groups.labels.take,
-    )
-    draining = group_wiring.draining_groups(supervisor.admission.groups)
-    group_recovery.empty_groups(draining, supervisor.groups, ports)
+    """Apply verified scope cleanup through the supplied admission callbacks."""
+    group_recovery.empty_groups(draining, groups, ports)

@@ -24,7 +24,6 @@ class Population(enum.Enum):
 
     EMPTY = enum.auto()
     POPULATED = enum.auto()
-    UNKNOWN = enum.auto()
 
 
 class Held(typ.Protocol):
@@ -82,14 +81,14 @@ class ScopeControl(typ.Protocol):
         Raises
         ------
         OSError
-            If signalling or membership observation fails.
+            If Linux cannot deliver the requested termination signal.
         KeyError
-            If the scope is no longer registered.
+            If the requested signal has no registered scope owner.
         """
         ...
 
-    def observe_population_and_record_metric(self, group_id: str) -> Population:
-        """Observe membership and emit one empty_check metric, or propagate failure.
+    def population(self, group_id: str) -> Population:
+        """Read membership without emitting metrics or changing lifecycle state.
 
         Raises
         ------
@@ -98,6 +97,12 @@ class ScopeControl(typ.Protocol):
         KeyError
             If the scope is no longer registered.
         """
+        ...
+
+    def record_population_check(
+        self, query: cabc.Callable[[], Population]
+    ) -> Population:
+        """Emit a metric for one query, preserving its result and exceptions."""
         ...
 
 

@@ -58,7 +58,7 @@ class Control:
         self.script = FakeGroups(order=self.order, placed=self.placed)
         self.close_children = self.script.close_children
         self.cache_notice = self.script.cache_notice
-        self.observation = Population.UNKNOWN
+        self.observation = Population.POPULATED
         self.exits: list[tuple[Receipt, Exit]] = []
         self.now = 0.0
         self.removed: list[str] = []
@@ -105,7 +105,13 @@ class Control:
         """Record termination separately from observations of emptiness."""
         self.order.append("kill" if force else "terminate")
 
-    def observe_population_and_record_metric(self, group_id: str) -> Population:
+    def record_population_check(
+        self, query: cabc.Callable[[], Population]
+    ) -> Population:
+        """Execute the observation with no external metric sink."""
+        return query()
+
+    def population(self, group_id: str) -> Population:
         """Return only the independently scripted containment observation."""
         assert isinstance(self.placed, Receipt), "probe requires placement"
         assert self.placed.group_id == group_id, "probe the admitted scope only"
@@ -225,8 +231,8 @@ def test_placement_reply_release_exit_and_verified_empty(cached: bool) -> None:
             "leader exit is consumed once after any repeated cancellation"
         )
         control.now = 1.0
-        for observation in (Population.UNKNOWN, Population.POPULATED):
-            control.observation = observation
+        for _ in range(2):
+            control.observation = Population.POPULATED
             lifecycle.empty()
             assert not pool.returned, "no proof of emptiness yet"
         control.observation = Population.EMPTY

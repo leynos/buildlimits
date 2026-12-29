@@ -67,8 +67,8 @@ class Scopes:
             ),
         )
 
-    def observe_population_and_record_metric(self, group_id: str) -> Population:
-        """Probe the scope and emit an ``empty_check`` metric.
+    def population(self, group_id: str) -> Population:
+        """Read the scope without changing metrics or lifecycle state.
 
         Read failures propagate for retry.
 
@@ -83,9 +83,19 @@ class Scopes:
         registry entry. These originate in collaborators. The ScopeControl
         protocol documents their Raises contract.
         """
-        populated = self.metrics.call(
-            "empty_check",
-            ft.partial(cgroups.is_populated, self.running[group_id].scope_dir),
-            pending=bool,
-        )
+        populated = cgroups.is_populated(self.running[group_id].scope_dir)
         return Population.POPULATED if populated else Population.EMPTY
+
+    def record_population_check(
+        self, query: cabc.Callable[[], Population]
+    ) -> Population:
+        """Record one probe attempt, preserving its result and original failure.
+
+        Returns
+        -------
+        Population
+            The query result, unchanged by metric delivery.
+        """
+        return self.metrics.call(
+            "empty_check", query, pending=lambda result: result is Population.POPULATED
+        )

@@ -418,18 +418,18 @@ none. Four mechanisms resist drift.
 it, as Table 5 shows. An action is atomic exactly where the code runs within
 one event-loop callback or one ordered tick sub-step.
 
-| Model action    | Code                                                             | Atomic unit                   |
-| --------------- | ---------------------------------------------------------------- | ----------------------------- |
-| Submit          | `Admission.submit`                                               | Listener callback             |
-| TokenArrives    | `Admission.token_arrived`                                        | Pool callback                 |
-| Cancel          | `Admission.cancel`                                               | Connection callback           |
-| LeaderExits     | `Groups.reap`, `Admission.leader_exited`                         | `SIGCHLD` callback            |
-| ScopeEmpties    | `Groups.signal_due_and_observe_empty`, `Admission.group_emptied` | Tick, before the server poll  |
-| DrainProbe      | `ServerWatch.release_drained_tokens`                             | Server poll, first            |
-| RecoveryStep    | `CacheRecovery.tick`, one `_step`                                | Server poll, after DrainProbe |
-| OperatorRequest | `CacheRecovery.request`                                          | Connection callback           |
-| CacheRefresh    | `ServerWatch.refresh_cache_mode`                                 | Cache poll                    |
-| HealthFails     | `Admission.health_failed`                                        | Pool failure or device poll   |
+| Model action    | Code                                                                  | Atomic unit                   |
+| --------------- | --------------------------------------------------------------------- | ----------------------------- |
+| Submit          | `Admission.submit`                                                    | Listener callback             |
+| TokenArrives    | `Admission.token_arrived`                                             | Pool callback                 |
+| Cancel          | `Admission.cancel`                                                    | Connection callback           |
+| LeaderExits     | `Groups.reap`, `Admission.leader_exited`                              | `SIGCHLD` callback            |
+| ScopeEmpties    | `group_drain.signal_due_and_observe_empty`, `Admission.group_emptied` | Tick, before the server poll  |
+| DrainProbe      | `ServerWatch.release_drained_tokens`                                  | Server poll, first            |
+| RecoveryStep    | `CacheRecovery.tick`, one `_step`                                     | Server poll, after DrainProbe |
+| OperatorRequest | `CacheRecovery.request`                                               | Connection callback           |
+| CacheRefresh    | `ServerWatch.refresh_cache_mode`                                      | Cache poll                    |
+| HealthFails     | `Admission.health_failed`                                             | Pool failure or device poll   |
 
 _Table 5: Model actions and the code they transcribe._
 
