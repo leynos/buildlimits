@@ -1,4 +1,4 @@
-"""Tests for the admission state machine."""
+"""Check token ownership and queue transitions through the pure Admission model."""
 
 import collections.abc as cabc
 import dataclasses as dc

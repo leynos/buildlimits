@@ -3170,3 +3170,14 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
+
+Recovery reporting is an effect boundary. `recovery_guidance` contains wording
+and the pure stale-warning decision. `recovery_reporting` writes journal and
+metric observations selected by the driver. Pure recovery policy imports
+neither unit. `recovery_command.request_status` owns the command followed by
+read-only projection, using one supplied observation time.
+
+`watch_and_recovery` always supplies the supervisor metrics port explicitly. The
+`CacheRecovery` default `Metrics` instance supports standalone callers and
+replay fixtures without requiring a configured external exporter. Production
+construction shares the configured port with the drain watch.

@@ -32,6 +32,7 @@ def test_mixed_failed_queue_batches_position_updates(
     try:
         supervisor.request_graceful_stop()
         supervisor._tick()
+        line.reset_mock()
         now = 600.0
         for number in range(2, 2002):
             supervisor.requests.pending[number] = crate_pending(number)

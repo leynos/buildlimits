@@ -1,4 +1,4 @@
-"""Behavioural scenarios for the admission core."""
+"""Exercise admission rules through behavioural scenarios and their step fixtures."""
 
 import pytest
 from pytest_bdd import given, scenarios, then, when
