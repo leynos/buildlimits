@@ -7,10 +7,11 @@ The renderer receives immutable observations independently of phase changes.
 import socket
 import typing as typ
 
-from buildlimits import adapter
+from progress_test_helpers import ProgressClock
+
+from buildlimits import adapter, protocol
 from buildlimits.adapter_observation import AdmissionProgress
 from buildlimits.heartbeat_writer import ProgressWriter
-from buildlimits.protocol import Admitted, Exit, Finished, Queued, encode_reply
 from buildlimits.timing import Clock, RetryWait
 
 if typ.TYPE_CHECKING:
@@ -29,22 +30,21 @@ def test_queued_presentation_precedes_admitted_phase_reset(
 
     def record_admission(summary: AdapterMetrics, timestamp: float) -> None:
         """Observe the public metric boundary and preserve its production update."""
-        admissions.append((timestamp, now[0]))
+        admissions.append((timestamp, clock.time))
         original_admission(summary, timestamp)
 
     monkeypatch.setattr(AdapterMetrics, "admission", record_admission)
-    now = [0.0]
-
-    def clock() -> float:
-        """Advance observation time independently from presentation."""
-        now[0] += 1.0
-        return now[0]
+    clock = ProgressClock()
 
     writer = ProgressWriter(None)
     client, server = socket.socketpair()
     with client, server:
-        for reply in (Queued(4), Admitted("g1", False, "admitted"), Finished(Exit(0))):
-            server.sendall(encode_reply(reply))
+        for reply in (
+            protocol.Queued(4),
+            protocol.Admitted("g1", False, "admitted"),
+            protocol.Finished(protocol.Exit(0)),
+        ):
+            server.sendall(protocol.encode_reply(reply))
         monkeypatch.setattr(adapter, "connect", lambda *_args: client)
         monkeypatch.setattr(
             adapter.descriptors, "inheritable_descriptors", lambda **_kwargs: []
@@ -53,7 +53,9 @@ def test_queued_presentation_precedes_admitted_phase_reset(
             adapter.Invocation(
                 ["rustc"], cacheable=False, env={"BUILD_LIMITS_HEARTBEAT_SECS": "100"}
             ),
-            presentation=adapter.Presentation(renderer=seen.append, writer=writer),
+            observation=adapter.RunObservation(
+                presentation=adapter.Presentation(renderer=seen.append, writer=writer)
+            ),
             retry=RetryWait(clock=Clock(now=clock)),
         )
     assert writer.wait(5), "observation callbacks completed"

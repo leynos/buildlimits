@@ -198,7 +198,7 @@ writer = ProgressWriter(sys.stderr, thread_starter=interrupt)
 invocation = adapter.Invocation(["rustc"], cacheable=False)
 presentation = adapter.Presentation(writer=writer, renderer=render)
 with patch.object(adapter, "connect", side_effect=lambda *_: writer.report("first")):
-    adapter.run(invocation, presentation=presentation)
+    adapter.run(invocation, observation=adapter.RunObservation(presentation))
 """
     result = subprocess.run(
         [sys.executable, "-c", program], capture_output=True, check=False, timeout=5

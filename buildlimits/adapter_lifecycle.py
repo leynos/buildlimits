@@ -6,13 +6,27 @@ whether a fatal signal requires immediate summary emission.
 """
 
 import contextlib
+import dataclasses
 import typing as typ
 
 from buildlimits.adapter_connection import AdapterError
+from buildlimits.adapter_observation import Presentation
 from buildlimits.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RunObservation:
+    """Invocation observations without error-to-status policy.
+
+    For example, RunObservation(observe_failure=record_error) observes an
+    admission failure before summary finalization while run still raises it.
+    """
+
+    presentation: Presentation = dataclasses.field(default_factory=Presentation)
+    observe_failure: cabc.Callable[[Exception], None] | None = None
 
 
 @contextlib.contextmanager

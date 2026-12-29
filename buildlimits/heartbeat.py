@@ -1,15 +1,11 @@
-"""The adapters' heartbeat: progress lines on standard error.
+"""Schedule typed progress events for one compiler invocation.
 
-Cargo shows nothing while a compiler runs, so a queued or long compilation
-looks hung. The adapter writes a line at a fixed interval, saying first what
-the build is waiting for and then how long it has been compiling, as the RFC
-requires. Compiling lines keep the ``[rustc-heartbeat]`` prefix of
-``notdeadyet``, the managed compiler wrapper the adapter replaces, and the
-interval honours its ``RUSTC_HEARTBEAT_SECS`` unless
-``BUILD_LIMITS_HEARTBEAT_SECS`` overrides it.
-
-The adapter consumes due lines through ProgressWriter. While a write is
-blocked the writer drops pulses. Pending notices may be lost at shutdown.
+Heartbeat observes queued and active time, retains queue position, and selects
+pulse deadlines. The adapter requests events and the presenter formats them;
+ProgressWriter owns output delivery and bounded pending notices. A stalled
+reader can lose output without changing compiler or admission state.
+The built-in formatter preserves the [rustc-heartbeat] prefix and interval
+selection honours BUILD_LIMITS_HEARTBEAT_SECS then RUSTC_HEARTBEAT_SECS.
 """
 
 import time

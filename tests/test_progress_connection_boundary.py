@@ -170,7 +170,9 @@ def test_adapter_connection_wait_hides_previous_queue_position(
                         "BUILD_LIMITS_UNAVAILABLE_SECS": "3",
                     },
                 ),
-                presentation=adapter.Presentation(writer=progress_writer),
+                observation=adapter.RunObservation(
+                    presentation=adapter.Presentation(writer=progress_writer)
+                ),
                 retry=RetryWait(
                     clock=Clock(now=lambda: clock.time, sleep=synchronized_sleep)
                 ),

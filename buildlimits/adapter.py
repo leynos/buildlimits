@@ -1,16 +1,11 @@
-"""Orchestrate one compiler invocation through admission and finalization.
+"""Orchestrate compiler admission, progress, finalization and result reproduction.
 
-run requests admission, retries recoverable refusals, observes progress and
-finalizes metrics before reproducing the compiler result. rustc_main receives
-the RUSTC_WRAPPER arguments and permits proven toolchain queries to bypass
-admission. rustdoc_main resolves and submits its rustdoc invocation.
-Both entry points preserve streams. Nested tools retain their admitted scope.
-adapter_connection owns connection deadlines; adapter_invocation holds inputs
-and attempt state; adapter_retry owns bounded retry policy. adapter_observation
-creates progress events and adapter_progress formats them. adapter_signals
-installs and restores cancellation handlers; adapter_lifecycle observes terminal
-transitions. adapter_metrics finalizes accounting. ProgressWriter cannot
-change admission, cancellation or accounting.
+rustc_main handles compiler wrapping and query exemption. rustdoc_main submits
+rustdoc. Both preserve streams; nested tools retain their admitted scope.
+adapter_connection owns deadlines, adapter_invocation holds compile inputs,
+adapter_retry owns retry policy, and adapter_observation handles presentation.
+adapter_signals restores handlers, adapter_lifecycle observes transitions, and
+adapter_metrics finalizes accounting independently of output delivery.
 """
 
 import functools
@@ -36,7 +31,7 @@ from buildlimits.adapter_invocation import (
 from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
 from buildlimits.adapter_invocation import refusal as _refusal
-from buildlimits.adapter_lifecycle import observe_progress
+from buildlimits.adapter_lifecycle import RunObservation, observe_progress
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.adapter_observation import (
     AdmissionProgress,
@@ -91,7 +86,7 @@ def run(
     *,
     retry: RetryWait = SYSTEM_RETRY_WAIT,
     metrics: MetricsPort | None = None,
-    presentation: Presentation | None = None,
+    observation: RunObservation | None = None,
 ) -> int:
     """Run one compiler invocation under admission.
 
@@ -100,13 +95,13 @@ def run(
     int
         The compiler status, reproducing signals by killing this process.
     """
-    output = presentation if presentation is not None else Presentation()
+    context = observation if observation is not None else RunObservation()
     env = invocation.env
     heartbeat = AdmissionProgress(
         crate_label(invocation.argv),
         heartbeat_seconds(env),
         clock=retry.clock.now,
-        presenter=make_presenter(output),
+        presenter=make_presenter(context.presentation),
     )
     unavailable = positive_seconds(
         env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
@@ -132,9 +127,9 @@ def run(
             exit_ = _retry_request(request, pacing, attempt, retry)
             observe("finished")
     except _FAILURES as error:
-        if output.on_failure is None:
-            raise
-        return output.on_failure(error)
+        if context.observe_failure is not None:
+            context.observe_failure(error)
+        raise
     finally:
         summary.finish()
     return _reproduce(exit_)
@@ -313,16 +308,12 @@ def _reply_or_restart(
     return reply
 
 
-def _report_failure(writer: ProgressWriter, error: Exception) -> int:
+def _report_failure(writer: ProgressWriter, error: Exception) -> None:
     """Offer one terminal error using the invocation budget.
 
-    Returns
-    -------
-    int
-        The adapter failure status regardless of diagnostic delivery.
+    For example, an unavailable supervisor offers one bounded stderr warning.
     """
     writer.diagnostic(f"build-limits: {error}")
-    return FAILURE_STATUS
 
 
 def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> int:
@@ -334,7 +325,14 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
         The compiler's exit status, or the adapter's own failure status.
     """
     writer = ProgressWriter(sys.stderr)
-    report_failure = functools.partial(_report_failure, writer)
+    reported = False
+
+    def report_failure(error: Exception) -> None:
+        """Observe one failure before summary finalization."""
+        nonlocal reported
+        reported = True
+        _report_failure(writer, error)
+
     if not argv:
         writer.diagnostic("build-limits: no compiler given")
         return USAGE_STATUS
@@ -356,10 +354,12 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
             env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
         return run(
             Invocation(argv, cacheable, env),
-            presentation=Presentation(writer=writer, on_failure=report_failure),
+            observation=RunObservation(Presentation(writer=writer), report_failure),
         )
     except _FAILURES as error:
-        return report_failure(error)
+        if not reported:
+            report_failure(error)
+        return FAILURE_STATUS
 
 
 def _release_leases() -> None:

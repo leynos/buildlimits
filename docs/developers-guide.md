@@ -3097,10 +3097,11 @@ callback when connecting.
 
 The built-in presenter suppresses repeated notices before calling
 `adapter_progress.render`. A supplied `Presentation.renderer` instead receives
-accepted observations on the output worker before repeated output is
-suppressed. Tests pass `progress_events.render` to record even silent stages
-without changing another invocation. The adapter supplies `Invocation.writer`
-for progress and terminal errors. A caller that omits it gets silent progress.
+bounded observations that reach the output worker before repeated output is
+suppressed. Accepted jobs can remain pending at exit. Tests pass
+`progress_events.render` to record even silent stages without changing another
+invocation. The adapter supplies `Presentation.writer` for progress and
+terminal errors. A caller that omits it gets silent progress.
 
 The retry loop uses its own `RetryWait` clock. Its `RetryPacing` callbacks
 split pauses at heartbeat deadlines and report refusals without giving the loop
@@ -3115,9 +3116,12 @@ submissions return `Delivery.DROPPED`. Worker startup and stream failures do
 not interrupt the compiler. `TerminalDiagnostic` shares a 50 ms budget between
 pending traffic and the last diagnostic. Shutdown may discard a pending notice.
 
-The CLI sets `Presentation.on_failure` so `adapter.run` offers a terminal error
-before finalizing the admission summary. A terminal line that cannot be offered
-within the budget increments `BUILD_LIMITS_PROGRESS_DROPPED` with cause
+The CLI supplies a failure observer through `RunObservation`. The observer
+offers a terminal diagnostic before `adapter.run` finalizes the admission
+summary and re-raises. The CLI then maps that exception to its failure status.
+Preparation errors are reported at the CLI boundary, and an observed admission
+error is never reported twice. A terminal line that cannot be offered within
+the budget increments `BUILD_LIMITS_PROGRESS_DROPPED` with cause
 `diagnostic_budget`. Completed formatter exceptions instead use
 `render_exception`. Timing out after acceptance leaves delivery unknown.
 Library callers receive exceptions by default. Usage errors, preparation
@@ -3168,9 +3172,11 @@ skips unless `BUILD_LIMITS_HOST_ACCEPTANCE=1` and a user manager is available.
 It starts a test supervisor to check token and lease lifetime under
 backpressure. Neither check contacts a deployed service.
 
-The adapter composes the built-in bounded renderer with
-`ProgressPresenter(renderer=None)`. Supplying a callback automatically runs it
-on the bounded diagnostic worker. Every accepted retry observation reaches that
+The adapter's `make_presenter` boundary selects caller execution for the
+built-in bounded renderer and worker execution for supplied callbacks. Direct
+`ProgressPresenter(renderer=custom)` construction uses the same safe default;
+an explicit execution policy remains available. A bounded offer can be
+rejected, and accepted work can remain pending at exit without reaching its
 callback. Repeated busy and restart lines remain suppressed after formatting.
 `adapter_pacing` binds retry sleeps to pulse deadlines without owning the
 presenter or writer. The caller passes `show_position=False` for supervisor
@@ -3182,12 +3188,19 @@ membership without queue events. Admission clears the position through that
 boundary. `AdapterMetrics.interrupted_by_signal` records interruption without
 rendering or waiting for the diagnostic worker.
 
+Progress tests share `progress_test_helpers.RecordingWriter` for synchronous
+schedule offers and `ProgressClock` for stepped observation timestamps. These
+helpers serve progress tests only, leaving production timing and delivery ports
+unchanged. Tests requiring real backpressure retain the blocked-writer fixture.
+
 Compiler requests use `Invocation(argv, cacheable, env)`. The keyword
-`presentation=Presentation(writer=..., renderer=..., on_failure=...)` on
-`adapter.run` supplies invocation diagnostics independently. Composition selects
-`RendererExecution.CALLER` for bounded built-in formatting and
-`RendererExecution.WORKER` for caller callbacks. Distinct refusal events stay
-eligible for bounded worker observation even after their human-readable notice
-has been accepted. Repeated observations can consume a queue slot or be lost
-under backpressure. Suppressing them before submission would hide retries from
-observers. Human-readable refusal lines are deduplicated on acceptance.
+`observation=RunObservation(presentation=Presentation(writer=..., renderer=...))`
+on `adapter.run` supplies invocation diagnostics independently. Its optional
+`observe_failure` callback observes an error before metrics finalization and
+has no error-to-status policy. Composition selects `RendererExecution.CALLER`
+for bounded built-in formatting and `RendererExecution.WORKER` for caller
+callbacks. Distinct refusal events stay eligible for bounded worker observation
+even after their human-readable notice has been accepted. Repeated observations
+can consume a queue slot or be lost under backpressure. Suppressing them before
+submission would hide retries from observers. Human-readable refusal lines are
+deduplicated on acceptance.

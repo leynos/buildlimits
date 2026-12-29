@@ -12,6 +12,7 @@ from threading import Event
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
+from progress_test_helpers import RecordingWriter
 
 from buildlimits.adapter_observation import (
     AdmissionProgress,
@@ -21,29 +22,6 @@ from buildlimits.adapter_pacing import paced_sleep
 from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.heartbeat_config import DEFAULT_HEARTBEAT_SECONDS, heartbeat_seconds
 from buildlimits.heartbeat_writer import MAX_PENDING_NOTICES, Delivery, ProgressWriter
-
-
-class RecordingWriter(ProgressWriter):
-    """Collect schedule offers independently of the transport's drop policy."""
-
-    def __init__(self) -> None:
-        """Record all offered lines synchronously."""
-        super().__init__(None)
-        self.lines: list[str] = []
-
-    def report(self, line: str | None, *, notice: bool = False) -> Delivery:
-        """Accept each scheduled pulse and one-time notice.
-
-        Returns
-        -------
-        Delivery
-            Submission status for the adapter's notice policy.
-        """
-        if line is None:
-            return Delivery.DROPPED
-        self.lines.append(line)
-        return Delivery.ACCEPTED
-
 
 _SETTING = st.text() | st.floats().map(str)
 

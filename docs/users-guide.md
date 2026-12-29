@@ -1481,6 +1481,13 @@ most frequent known cause. For example, `pulse_busy` means a previous write was
 still pending and `short_write` means the stream accepted only part of a line.
 A terminal diagnostic that cannot be submitted within the shared 50 ms budget
 counts towards `BUILD_LIMITS_PROGRESS_DROPPED` with cause `diagnostic_budget`.
+
+Startup lease warnings use a separate writer before admission starts. Their
+delivery losses are omitted from the admission summary. Notices still pending
+when the adapter exits can also be lost without increasing the recorded total.
+The summary includes only delivery failures known when it is finalized; a zero
+loss count does not prove that every notice reached the reader.
+
 A timeout after submission leaves delivery unknown. Errors before admission
 processing starts have no admission summary. A tie uses the first cause in the
 adapter's fixed category order. `BUILD_LIMITS_RESTART_RETRIES` reports restart

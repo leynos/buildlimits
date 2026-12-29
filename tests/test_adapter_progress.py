@@ -16,7 +16,7 @@ from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.heartbeat import Heartbeat
 from buildlimits.heartbeat_config import heartbeat_seconds
 from buildlimits.heartbeat_writer import Delivery, ProgressWriter
-from buildlimits.progress_loss import LossCause
+from buildlimits.progress_loss import LossCause, LossLedger
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -33,6 +33,7 @@ def _blocked_writer(
     *,
     first_line: str,
     fails: bool,
+    losses: LossLedger | None = None,
 ) -> cabc.Generator[tuple[ProgressWriter, threading.Event, list[bytes]]]:
     """Hold one heartbeat write until the test releases it.
 
@@ -53,7 +54,9 @@ def _blocked_writer(
         return len(data)
 
     with (tmp_path / "err").open("w") as stream:
-        writer = ProgressWriter(stream, write=write)
+        writer = ProgressWriter(
+            stream, write=write, losses=LossLedger() if losses is None else losses
+        )
         try:
             writer.report(first_line)
             assert started.wait(5), "pulse occupies the writer"

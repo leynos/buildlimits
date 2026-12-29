@@ -153,8 +153,10 @@ def test_adapter_failure_summaries(
         with pytest.raises(error):
             adapter.run(
                 adapter.Invocation(["rustc"], cacheable=True),
-                presentation=adapter.Presentation(
-                    renderer=progress_events.render, writer=progress_writer
+                observation=adapter.RunObservation(
+                    presentation=adapter.Presentation(
+                        renderer=progress_events.render, writer=progress_writer
+                    )
                 ),
                 metrics=Metrics(metric_sink, source="adapter"),
             )
@@ -218,7 +220,9 @@ def test_metric_failure_preserves_result_and_streams(
         assert (
             adapter.run(
                 adapter.Invocation(["rustc"], cacheable=True),
-                presentation=adapter.Presentation(writer=progress_writer),
+                observation=adapter.RunObservation(
+                    presentation=adapter.Presentation(writer=progress_writer)
+                ),
                 metrics=BrokenMetrics(),
             )
             == 17
@@ -328,7 +332,9 @@ def test_metrics_leave_unsupplied_queue_position_out_of_heartbeat(
         assert (
             adapter.run(
                 adapter.Invocation(["rustc"], cacheable=True),
-                presentation=adapter.Presentation(writer=progress_writer),
+                observation=adapter.RunObservation(
+                    presentation=adapter.Presentation(writer=progress_writer)
+                ),
                 retry=RetryWait(clock=Clock(now=lambda: now[0])),
                 metrics=Metrics(metric_sink, source="adapter"),
             )

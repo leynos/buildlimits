@@ -30,6 +30,8 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
+    from conftest import RecordingSink
+
 
 class _ExecedError(Exception):
     """Raised by a faked ``os.execvpe`` instead of replacing the process."""
@@ -88,7 +90,9 @@ def test_run_returns_the_exit_code_after_queued_and_admitted(
     supervisor_end.sendall(encode_reply(Finished(exit=Exit(code=17))))
     exit_code = adapter.run(
         adapter.Invocation(["rustc", "--crate-name", "demo", "x.rs"], cacheable=True),
-        presentation=adapter.Presentation(writer=progress_writer),
+        observation=adapter.RunObservation(
+            presentation=adapter.Presentation(writer=progress_writer)
+        ),
         metrics=Metrics(metric_sink, source="adapter"),
         retry=RetryWait(clock=Clock(now=lambda: 1.0)),
     )
@@ -344,3 +348,25 @@ def test_rustdoc_main_reports_a_rustup_that_cannot_run(
     assert "build-limits: cannot run rustup" in capfd.readouterr().err, (
         "the failure names rustup"
     )
+
+
+def test_observed_admission_failure_still_raises(
+    supervisor_end: socket.socket, metric_sink: RecordingSink
+) -> None:
+    """A completed observation cannot convert a library failure into a status."""
+    supervisor_end.sendall(encode_reply(Refused("pool-closed", "no slots")))
+    errors = []
+
+    def observe(error: Exception) -> None:
+        """Observe the original error before its final admission record."""
+        assert not metric_sink.records, "summary follows the terminal observation"
+        errors.append(error)
+
+    with pytest.raises(adapter.AdapterError, match="no slots") as raised:
+        adapter.run(
+            adapter.Invocation(["rustc"], cacheable=False),
+            observation=adapter.RunObservation(observe_failure=observe),
+            metrics=Metrics(metric_sink, source="adapter"),
+        )
+    assert errors == [raised.value], "observe once and re-raise the same exception"
+    assert len(metric_sink.records) == 1, "finalize the failed admission once"

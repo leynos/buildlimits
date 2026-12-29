@@ -112,7 +112,9 @@ def test_first_send_pressure_retries_without_transferring_or_duplicating_request
         assert (
             adapter.run(
                 adapter.Invocation(["rustc"], cacheable=False),
-                presentation=adapter.Presentation(writer=progress_writer),
+                observation=adapter.RunObservation(
+                    presentation=adapter.Presentation(writer=progress_writer)
+                ),
                 retry=immediate_retry(),
             )
             == 31

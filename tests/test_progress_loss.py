@@ -2,7 +2,6 @@
 
 import collections.abc as cabc
 import dataclasses
-import io
 import socket
 import sys
 import time
@@ -12,7 +11,7 @@ from threading import Event, Thread
 from unittest import mock
 
 import pytest
-from adapter_metrics_support import scripted_success
+from progress_test_helpers import ProgressClock
 from test_adapter_metrics import _connected_adapter
 from test_adapter_progress import _blocked_writer
 
@@ -24,7 +23,7 @@ from buildlimits.heartbeat_writer import (
 from buildlimits.metrics import Metrics
 from buildlimits.metrics_schema import VOCABULARIES
 from buildlimits.progress_loss import LossCause, LossLedger, LossSummary
-from buildlimits.protocol import Admitted, Exit, Finished, encode_reply
+from buildlimits.protocol import Admitted, Exit, Finished, Queued, encode_reply
 from buildlimits.timing import Clock, RetryWait
 
 if typ.TYPE_CHECKING:
@@ -61,7 +60,9 @@ def _run_adapter_with_writer(writer: ProgressWriter, metric_sink: RecordingSink)
     """Use the production adapter path with an injected progress writer."""
     return adapter.run(
         adapter.Invocation(["rustc"], cacheable=True),
-        presentation=adapter.Presentation(writer=writer),
+        observation=adapter.RunObservation(
+            presentation=adapter.Presentation(writer=writer)
+        ),
         metrics=Metrics(metric_sink, source="adapter"),
     )
 
@@ -170,11 +171,14 @@ def test_adapter_finished_reports_pulse_busy_loss(
     tmp_path,
 ) -> None:
     """The adapter summary identifies a pulse rejected by a held writer."""
-    now = [0.0]
+    clock = ProgressClock(step=0.2)
     monkeypatch.setattr(adapter, "heartbeat_seconds", lambda _env: 0.1)
-    monkeypatch.setattr(adapter, "_next_reply", scripted_success(now, 0.2))
+    _, server = connected_sockets
+    for reply in (Queued(1), Admitted("g", False), Finished(Exit(0))):
+        server.sendall(encode_reply(reply))
+
     retry = RetryWait(
-        Clock(lambda: now[0], lambda _seconds: None),
+        Clock(clock, lambda _seconds: None),
         lambda _low, high: high,
     )
     with _blocked_writer(tmp_path, first_line="held pulse", fails=False) as (
@@ -184,7 +188,9 @@ def test_adapter_finished_reports_pulse_busy_loss(
     ):
         result = adapter.run(
             adapter.Invocation(["rustc"], cacheable=True),
-            presentation=adapter.Presentation(writer=writer),
+            observation=adapter.RunObservation(
+                presentation=adapter.Presentation(writer=writer)
+            ),
             retry=retry,
             metrics=Metrics(metric_sink, source="adapter"),
         )
@@ -237,16 +243,29 @@ def test_adapter_finished_reports_notice_queue_full_loss(
     )
 
 
-def test_offer_failure_is_counted_by_the_public_report_path() -> None:
-    """An exceptional offer is mapped to one bounded public loss category."""
-    ledger = LossLedger()
-    writer = ProgressWriter(io.StringIO(), losses=ledger)
-    with mock.patch.object(writer, "_offer", side_effect=RuntimeError("offer failed")):
+def test_offer_failure_is_counted_by_the_public_report_path(tmp_path) -> None:
+    """A failed injected recorder is contained by the public report path."""
+
+    class FailingBusyLedger(LossLedger):
+        """Refuse one busy-pulse record while allowing the fallback category."""
+
+        def record(self, cause: LossCause) -> None:
+            """Model a caller-supplied recorder failing at a public loss event."""
+            if cause is LossCause.PULSE_BUSY:
+                raise RuntimeError("recorder failed")
+            super().record(cause)
+
+    ledger = FailingBusyLedger()
+    with _blocked_writer(tmp_path, first_line="held", fails=False, losses=ledger) as (
+        writer,
+        _release,
+        _calls,
+    ):
         assert writer.report("a diagnostic") is Delivery.DROPPED, (
             "the public report call exposes the failed offer"
         )
     assert ledger.summary == LossSummary(1, LossCause.OFFER_FAILURE), (
-        "the exception detail is replaced by a fixed loss category"
+        "the recorder exception is replaced by a fixed loss category"
     )
 
 

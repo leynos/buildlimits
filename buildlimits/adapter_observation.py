@@ -36,13 +36,12 @@ class RendererExecution(enum.Enum):
 class Presentation:
     """Optional invocation diagnostics, independent of compiler inputs.
 
-    For example, run(Invocation(["rustc"], True), presentation=Presentation())
+    For example, run(Invocation(["rustc"], True), observation=RunObservation())
     uses the built-in formatter with no output stream.
     """
 
     writer: ProgressWriter | None = None
     renderer: cabc.Callable[[ProgressEvent], str | None] | None = None
-    on_failure: cabc.Callable[[Exception], int] | None = None
 
 
 class ProgressPresenter:
@@ -60,18 +59,28 @@ class ProgressPresenter:
         writer: ProgressWriter | None = None,
         renderer: cabc.Callable[[ProgressEvent], str | None] | None = None,
         *,
-        execution: RendererExecution = RendererExecution.CALLER,
+        execution: RendererExecution | None = None,
     ) -> None:
         """Use bounded built-in formatting unless a callback is supplied.
 
         For example, ProgressPresenter(renderer=custom, execution=WORKER)
         isolates custom formatting on the bounded worker. The composition edge
-        chooses execution explicitly. Worker callbacks run without a stream:
+        chooses execution explicitly. Direct supplied callbacks default to the
+        worker; omitting a renderer retains caller-side built-in formatting.
+        Worker callbacks run without a stream:
         None is silent and a returned line records NO_STREAM.
         """
         self.writer = writer if writer is not None else ProgressWriter(None)
         self.renderer = render if renderer is None else renderer
-        self.execution = execution
+        self.execution = (
+            execution
+            if execution is not None
+            else (
+                RendererExecution.CALLER
+                if renderer is None
+                else RendererExecution.WORKER
+            )
+        )
         self.announced: set[Stage] = set()
 
     def present(self, event: ProgressEvent, *, notice: bool = False) -> None:

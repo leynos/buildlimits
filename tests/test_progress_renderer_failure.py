@@ -95,7 +95,9 @@ def _run_framed_exchange(
                     cacheable=False,
                     env={"BUILD_LIMITS_HEARTBEAT_SECS": "0.01"},
                 ),
-                presentation=adapter.Presentation(renderer=render, writer=writer),
+                observation=adapter.RunObservation(
+                    presentation=adapter.Presentation(renderer=render, writer=writer)
+                ),
                 metrics=metrics,
             )
         finally:
