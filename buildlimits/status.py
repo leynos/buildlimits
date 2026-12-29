@@ -243,7 +243,7 @@ def _stray_status(supervisor: Supervisor) -> dict[str, object]:
     guard = groups.guard
     fields: dict[str, object] = {"stray_kache_processes": []}
     if guard is not None:
-        prefix = "stray_kache" if groups.observer_kind == "kache" else "stray_cache"
+        prefix = guard.status_prefix
         field = f"{prefix}_processes"
         try:
             fields[field] = list(guard.observe(cache_guard.admitted_group_ids(groups)))

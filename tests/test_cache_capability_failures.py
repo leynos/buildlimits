@@ -151,7 +151,6 @@ def test_poll_refreshes_selected_containment_observer(tmp_path: Path) -> None:
     chosen = cache_backends.Backends(
         composition=DirectCache(),
         guard=lambda _paths, _slice: selected,
-        observer_kind="cache",
     )
     with contextlib.closing(
         Supervisor(

@@ -47,6 +47,7 @@ class ContainmentObserver:
 
     observe: ReadContainment
     refresh: RefreshContainment
+    status_prefix: typ.Literal["stray_cache", "stray_kache"] = "stray_cache"
 
 
 type ScopeResolver = cabc.Callable[[cabc.Iterable[str]], list[Path]]

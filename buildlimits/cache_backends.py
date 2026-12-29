@@ -13,18 +13,32 @@ See ``docs/adrs/adr-0006-kache-cache-backend.md``.
 """
 
 import dataclasses as dc
+import functools
 import typing as typ
 
 from buildlimits.cache_backend import CacheBackend, DirectCache
 from buildlimits.cache_modes import is_cache
 from buildlimits.kache import Kache
 from buildlimits.kache_guard import Strays, bind_observer
+from buildlimits.request_labels import NO_LABELS, LabelSource, RequestLabels
 from buildlimits.sccache import ManagedSccache
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
     from buildlimits import cache_backend, cache_guard, config, systemd
+
+
+def no_labels(_process_id: int) -> LabelSource:
+    """Select no request labels, e.g. for in-scope direct execution.
+
+    Returns
+    -------
+    LabelSource
+        The inert per-request label source.
+    """
+    return NO_LABELS
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -39,14 +53,14 @@ class Backends:
         Control and accounting for work that can outlive a group.
     guard : ObserverFactory | None
         Optional factory receiving explicit scope and slice path providers.
-    observer_kind : Literal["cache", "kache"]
-        Provenance supplied to status rendering for compatible wire fields.
+    labels : Callable[[int], LabelSource]
+        Construct an unstarted request label adapter for its process owner.
     """
 
     composition: CacheBackend
     managed: cache_backend.DetachedCacheBackend | None = None
     guard: cache_guard.ObserverFactory | None = None
-    observer_kind: typ.Literal["cache", "kache"] = "cache"
+    labels: cabc.Callable[[int], LabelSource] = no_labels
 
     def __post_init__(self) -> None:
         """Validate control ownership.
@@ -97,7 +111,6 @@ def select(settings: config.SupervisorConfig, manager: systemd.UserManager) -> B
         return Backends(
             kache,
             guard=lambda resolve, directory: bind_observer(strays, resolve, directory),
-            observer_kind="kache",
         )
     managed = ManagedSccache(
         settings.sccache_unit,
@@ -106,7 +119,11 @@ def select(settings: config.SupervisorConfig, manager: systemd.UserManager) -> B
         executable=settings.sccache_executable,
         restart_barrier=settings.recovery_marker,
     )
-    return Backends(managed, managed)
+    return Backends(
+        managed,
+        managed,
+        labels=functools.partial(RequestLabels, settings.socket_path.parent),
+    )
 
 
 def barrier_identity(path: Path | None) -> str | None:

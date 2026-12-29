@@ -788,6 +788,12 @@ failure remains `launch-failed`. A pending immediate stop is consumed before
 the failed placement can emit `Shutdown`: `SIGINT` refuses queued requests as
 `unhealthy` and prevents adapters from retrying the failed placement.
 
+The selected `cache_backends.Backends.labels` factory constructs request labels
+from an explicit process identity. Outcome recording consumes that factory, so
+selecting an alternate backend does not depend on the display mode. The
+containment observer owns its `status_prefix` provenance. Status uses that
+prefix directly, retaining kache wire fields and neutral alternate fields.
+
 ## 7. Launching a compiler
 
 `Groups.place` builds a `launch.LaunchSpec` and calls `launch.spawn_held`,

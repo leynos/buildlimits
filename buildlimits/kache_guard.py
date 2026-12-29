@@ -360,4 +360,5 @@ def bind_observer(
     return ContainmentObserver(
         lambda ids: strays.observe(slice_directory(), resolve(ids)),
         lambda ids: strays.refresh(slice_directory(), resolve(ids)),
+        status_prefix="stray_kache",
     )

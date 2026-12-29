@@ -109,6 +109,7 @@ class Supervisor:
 
         built = supplied.select_backends(settings, self.manager)
         self.admission = supervisor_wiring.admission_for(settings, built.composition)
+        self.label_source = built.labels
         self.backend: CacheBackend = built.composition
         wiring = self._cache_wiring(built)
         self.selector = selectors.DefaultSelector()

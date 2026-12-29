@@ -160,4 +160,3 @@ def bind_containment(groups: Groups, selected: cache_backends.Backends) -> None:
             lambda ids: [groups.running[key].scope_dir for key in ids],
             lambda: groups.slice_dir,
         )
-    groups.observer_kind = selected.observer_kind

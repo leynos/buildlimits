@@ -19,7 +19,7 @@ from buildlimits.outcome_recorder_types import (
 from buildlimits.outcome_retention import policy_from_settings
 from buildlimits.outcome_retention_report import RetentionLimits
 from buildlimits.outcome_sightings import request_metadata
-from buildlimits.request_labels import NO_LABELS, RequestLabels
+from buildlimits.request_labels import NO_LABELS
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -273,7 +273,7 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
         from buildlimits.supervisor_outcomes import OutcomeDependencies as ShellPorts
         from buildlimits.supervisor_outcomes import OutcomeShell
 
-        labels = _request_labels(supervisor)
+        labels = supervisor.label_source(supervisor.groups.process_id)
         shell = OutcomeShell(supervisor, dependencies=ShellPorts(labels=labels))
         return OutcomeWiring(shell, labels)
     except Exception:  # ruff: ignore[catch-exception-or-base-exception] - recorder construction must not block supervisor startup.
@@ -286,24 +286,6 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
                 readings_failed=1,
             )
         return OutcomeWiring(FailedOutcomeShell(), NO_LABELS)
-
-
-def _request_labels(supervisor: Supervisor) -> LabelSource:
-    """Name the label source for sccache recording; any other mode has none.
-
-    Only the sccache backend runs a compiler through a shim, so any other
-    mode keeps the counter window for every request.
-
-    Returns
-    -------
-    LabelSource
-        An unstarted :class:`RequestLabels`, or ``NO_LABELS``.
-    """
-    if supervisor.settings.cache_mode != "sccache":
-        return NO_LABELS
-    return RequestLabels(
-        supervisor.settings.socket_path.parent, supervisor.groups.process_id
-    )
 
 
 def start_labels(supervisor: Supervisor) -> None:

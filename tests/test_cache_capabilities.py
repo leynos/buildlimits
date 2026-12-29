@@ -362,7 +362,9 @@ def test_stray_status_follows_selected_observer(tmp_path: Path) -> None:
     with contextlib.closing(Supervisor(settings)) as supervisor:
         groups = supervisor.groups
         assert groups.guard is not None, "kache selects its containment observer"
-        assert groups.observer_kind == "kache", "wiring preserves the backend identity"
+        assert groups.guard.status_prefix == "stray_kache", (
+            "wiring preserves the backend identity"
+        )
         groups.guard = dc.replace(groups.guard, observe=lambda *_args: (4242,))
         legacy = status.describe(supervisor)
         assert legacy["stray_kache_processes"] == [4242], "retain the kache field"
@@ -371,7 +373,6 @@ def test_stray_status_follows_selected_observer(tmp_path: Path) -> None:
             in status_render.render(legacy)
         ), "retain the kache warning"
 
-        groups.observer_kind = "cache"
         groups.guard = cache_guard.ContainmentObserver(
             lambda *_args: (5252,), lambda *_args: None
         )
