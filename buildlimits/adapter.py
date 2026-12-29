@@ -103,15 +103,17 @@ def run(
         The compiler status, reproducing signals by killing this process.
     """
     context = observation if observation is not None else RunObservation()
-    env = invocation.env
+    writer = context.presentation.writer
+    if writer is None:
+        writer = ProgressWriter(None)
     heartbeat = AdmissionProgress(
         crate_label(invocation.argv),
-        heartbeat_seconds(env),
+        heartbeat_seconds(invocation.env),
         clock=retry.clock.now,
-        presenter=make_presenter(context.presentation),
+        presenter=make_presenter(Presentation(writer, context.presentation.renderer)),
     )
     unavailable = positive_seconds(
-        env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
+        invocation.env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
     )
     summary = AdapterMetrics(
         retry.clock.now,
@@ -135,7 +137,7 @@ def run(
             observe("finished")
     except _FAILURES as error:
         if context.failure_diagnostic is not None:
-            context.failure_diagnostic.offer(heartbeat.presenter.writer, error)
+            context.failure_diagnostic.offer(writer, error)
         raise
     finally:
         summary.finish()

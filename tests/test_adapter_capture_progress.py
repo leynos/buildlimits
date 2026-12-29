@@ -1,11 +1,12 @@
 """Declared admission failures retain progress and terminal accounting boundaries."""
 
 import typing as typ
+from unittest import mock
 
 import pytest
 from test_adapter_metrics import _connected_adapter
 
-from buildlimits import adapter
+from buildlimits import adapter, adapter_observation
 from buildlimits.attributes import AttributeCaptureError
 from buildlimits.framing import ProtocolError
 from buildlimits.heartbeat_writer import ProgressWriter
@@ -30,12 +31,21 @@ if typ.TYPE_CHECKING:
     ],
     ids=["admission", "attribute-capture", "protocol", "operating-system"],
 )
+@pytest.mark.parametrize("provided_writer", [False, True])
 def test_run_observes_each_declared_failure_before_finalization(
-    monkeypatch: pytest.MonkeyPatch, metric_sink: RecordingSink, error: Exception
+    monkeypatch: pytest.MonkeyPatch,
+    metric_sink: RecordingSink,
+    error: Exception,
+    provided_writer: bool,
 ) -> None:
     """Capture failures offer one failed event and preserve the original exception."""
     client, server = _connected_adapter(monkeypatch)
     writer = ProgressWriter(None)
+    factory = mock.Mock(return_value=writer)
+    terminal = mock.Mock(wraps=writer.diagnostic)
+    monkeypatch.setattr(adapter, "ProgressWriter", factory)
+    monkeypatch.setattr(adapter_observation, "ProgressWriter", factory)
+    monkeypatch.setattr(writer, "diagnostic", terminal)
     diagnostic = adapter.FailureDiagnostic()
     events = []
     original_emit = metric_sink.emit
@@ -59,7 +69,9 @@ def test_run_observes_each_declared_failure_before_finalization(
         adapter.run(
             adapter.Invocation(["rustc"], cacheable=False),
             observation=adapter.RunObservation(
-                presentation=adapter.Presentation(writer=writer, renderer=render),
+                presentation=adapter.Presentation(
+                    writer=writer if provided_writer else None, renderer=render
+                ),
                 failure_diagnostic=diagnostic,
             ),
             metrics=Metrics(metric_sink, source="adapter"),
@@ -68,3 +80,8 @@ def test_run_observes_each_declared_failure_before_finalization(
     assert raised.value is error, "propagate the exact original failure"
     assert events.count("failed") == 1, "offer one terminal failed observation"
     assert len(metric_sink.records) == 1, "finalize the admission exactly once"
+    terminal.assert_called_once()
+    if provided_writer:
+        factory.assert_not_called()
+    else:
+        factory.assert_called_once_with(None)

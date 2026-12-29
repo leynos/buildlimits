@@ -3133,6 +3133,12 @@ submissions return `Delivery.DROPPED`. Worker startup and stream failures do
 not interrupt the compiler. `TerminalDiagnostic` shares a 50 ms budget between
 pending traffic and the last diagnostic. Shutdown may discard a pending notice.
 
+The invocation boundary resolves one writer before composing progress. An
+explicit writer is reused; an omitted writer creates one silent writer. The
+same value is passed directly to presentation and terminal diagnostics, so
+known terminal losses belong to the same summary without reaching through the
+presenter.
+
 The CLI supplies a concrete `FailureDiagnostic` through `RunObservation`. It
 offers a terminal diagnostic before `adapter.run` finalizes the admission
 summary and re-raises. The CLI then maps that exception to its failure status.
@@ -3143,6 +3149,12 @@ the budget increments `BUILD_LIMITS_PROGRESS_DROPPED` with cause
 `render_exception`. Timing out after acceptance leaves delivery unknown.
 Library callers receive exceptions by default. Usage errors, preparation
 failures and direct execution paths have no admission summary.
+
+`AdapterMetrics.finish` attempts emission at most once. Clock, loss-summary and
+metric-transport exceptions are suppressed to preserve the compiler result or
+reproduced signal. A failed emission is not retried. The exempt-query path uses
+the same suppression policy for its outcome-only record. A missing record
+therefore does not prove that the invocation never ran.
 
 For admission metrics, `AdmissionProgress.loss_view` exposes the read-only
 summary. Pass a `LossRecorder` to `ProgressWriter` to substitute accounting
