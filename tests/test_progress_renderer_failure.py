@@ -180,3 +180,23 @@ def test_rendered_notice_and_terminal_line_share_the_output_queue(
             stream.read().splitlines()
             == ["notice"] + ["terminal"] * MAX_PENDING_NOTICES
         ), "all accepted lines follow the renderer in offer order"
+
+
+def test_formatter_fault_is_known_loss_while_silence_is_not() -> None:
+    """A completed failed callback records loss without counting silent jobs."""
+    from buildlimits.progress_loss import LossCause
+
+    def fail() -> str:
+        """Refuse formatting before any bytes are available."""
+        raise LookupError("renderer exploded")
+
+    writer = ProgressWriter(None)
+    writer.render(fail)
+    assert writer.wait(5), "failed callback completed"
+    assert writer.loss_summary.dropped == 1, "known formatter loss counted"
+    assert writer.loss_summary.dominant_cause is LossCause.RENDER_EXCEPTION, (
+        "formatter failures have their own bounded cause"
+    )
+    writer.render(lambda: None)
+    assert writer.wait(5), "silent callback completed"
+    assert writer.dropped == 1, "silence offers no output"

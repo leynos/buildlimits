@@ -26,7 +26,7 @@ type RenderJob = cabc.Callable[[], str | None]
 type Payload = bytes | RenderJob
 
 
-def _render_payload(job: RenderJob) -> bytes | None:
+def _render_payload(job: RenderJob, losses: LossRecorder) -> bytes | None:
     """Contain formatter failures on the output worker.
 
     Returns
@@ -38,6 +38,8 @@ def _render_payload(job: RenderJob) -> bytes | None:
         line = job()
         if line is not None:
             return (line + "\n").encode("utf-8", "replace")
+        return None
+    losses.record(LossCause.RENDER_EXCEPTION)
     return None
 
 
@@ -96,7 +98,14 @@ class TerminalDiagnostic:
 # Never queue behind a stopped reader. A daemon can block in the kernel
 # without retaining the interpreter's buffered stderr lock during shutdown.
 class ProgressWriter:
-    """Write pulses singly and retain a bounded set of one-time notices."""
+    """Own delivery scheduling and bounded transport for one stderr stream.
+
+    Admission scheduling and event formatting belong to the presenter. This
+    adapter keeps its worker, pending queue and borrowed descriptor together:
+    splitting them would expose the atomic busy/queue decision across owners.
+    Callback formatting runs here only to isolate arbitrary caller latency.
+    For example, render(callback) accepts work without awaiting its result.
+    """
 
     def __init__(
         self,
@@ -169,7 +178,7 @@ class ProgressWriter:
         while True:
             output = payload if isinstance(payload, bytes) else None
             if not isinstance(payload, bytes):
-                output = _render_payload(payload)
+                output = _render_payload(payload, self._losses)
             if output is not None and stream is not None:
                 self._write_payload(stream, output)
             with self._lock:

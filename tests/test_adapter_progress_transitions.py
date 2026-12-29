@@ -21,7 +21,18 @@ def test_queued_presentation_precedes_admitted_phase_reset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Real framed replies retain queue facts and waiting time at admission."""
+    from buildlimits.adapter_metrics import AdapterMetrics
+
     seen = []
+    admissions = []
+    original_admission = AdapterMetrics.admission
+
+    def record_admission(summary: AdapterMetrics, timestamp: float) -> None:
+        """Observe the public metric boundary and preserve its production update."""
+        admissions.append((timestamp, now[0]))
+        original_admission(summary, timestamp)
+
+    monkeypatch.setattr(AdapterMetrics, "admission", record_admission)
     now = [0.0]
 
     def clock() -> float:
@@ -54,6 +65,10 @@ def test_queued_presentation_precedes_admitted_phase_reset(
     assert queued.ahead == 4, "queue fact retained"
     assert admitted.seconds >= queued.seconds > 0, "admission retains waiting time"
     assert seen.index(queued) < seen.index(admitted), "queue precedes admission"
+    assert len(admissions) == 1, "one admission boundary is recorded"
+    timestamp, observed_clock = admissions[0]
+    assert timestamp == observed_clock, "metric receives the active phase timestamp"
+    assert timestamp > admitted.seconds, "phase reset follows the waiting observation"
     assert result == 0, "the compiler result survives presentation"
 
 

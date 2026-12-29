@@ -2123,16 +2123,16 @@ Keep these rules when changing it:
   closed descriptor is skipped silently.
 - The report is a stderr warning, not a journal record: the adapter runs in
   Cargo's process tree, not under the supervisor's journal stream.
-- `lease_fds.release_and_warn(diagnostic)` is what the adapters call, on
-  `os.environ`. The supplied sink receives each warning line; it warns about
-  unusable entries and runs `release(env)`, which runs `close_on_exec` and then
-  removes the variable from `os.environ`. The descriptors are close-on-exec in
-  every descendant, so the numbers are stale there, and a descendant that
-  reused one for a jobserver would otherwise have it marked close-on-exec.
-  rust-cleanup's nested launcher reads the variable through
-  `lease_handoff.inherited_lease_descriptors`, which checks each number with
-  `fstat` against the registry's lock files, so it loses nothing it could have
-  used.
+- `lease_fds.release_and_warn(diagnostic, env)` receives the environment
+  to clean; the adapter supplies `os.environ`. The supplied sink receives each
+  warning line; it warns about unusable entries and runs `release(env)`, which
+  runs `close_on_exec` and then removes the variable from the supplied
+  environment. The descriptors are close-on-exec in every descendant, so the
+  numbers are stale there, and a descendant that reused one for a jobserver
+  would otherwise have it marked close-on-exec. rust-cleanup's nested launcher
+  reads the variable through `lease_handoff.inherited_lease_descriptors`, which
+  checks each number with `fstat` against the registry's lock files, so it
+  loses nothing it could have used.
 - [ADR 019](adrs/adr-0019-lease-descriptors-close-on-exec.md) records the
   decision.
 
@@ -3054,16 +3054,23 @@ renderer is bounded. An injected renderer runs on the existing output worker
 using its bounded notice queue. Its immutable event describes observation time,
 so callbacks must not inspect live scheduling state to recover that time. A
 stalled formatter cannot delay admission or result handling. Accepted jobs can
-remain pending at exit. Formatter exceptions and silent results do not submit a
-line and are omitted from `progress_dropped`; that counter describes output
-offers and writes rather than the completeness of observer callbacks. Call
-`Heartbeat.record_queue_event` to update the position and return its event. The
-retry callback `AdmissionProgress.report_queue` uses that operation to record
-queue positions or clear stale position on a refusal before presentation.
-`report_transition` presents the event returned by `Heartbeat.observe` without
-changing the schedule. The adapter checks for a due pulse after each reply
-read, including a ready reply. Only a due pulse advances the deadline in
-`take_due_event`.
+remain pending at exit. Formatter exceptions record the fixed loss cause
+`render_exception`. Silent results offer no line and are omitted from
+`progress_dropped`. Pending callbacks and their eventual outcome stay unknown
+at finalization. Call `Heartbeat.record_queue_event` to update the position and
+return its event. The retry callback `AdmissionProgress.report_queue` uses that
+operation to record queue positions or clear stale position on a refusal before
+presentation. `report_transition` presents the event returned by
+`Heartbeat.observe` without changing the schedule. The adapter checks for a due
+pulse after each reply read, including a ready reply. Only a due pulse advances
+the deadline in `take_due_event`.
+
+The progress output adapter owns the borrowed stream, worker and pending queue
+as one delivery resource. The presenter owns admission event formatting and
+notice deduplication. Keeping the worker and queue together makes the busy
+check and bounded notice insertion atomic. Caller callbacks execute on that
+worker to keep their latency outside admission. No compiler, lease or token
+belongs to the output adapter.
 
 Use `AdmissionProgress.report_queue` to apply and present a position together.
 `report_admission` presents the elapsed waiting time and then resets the
@@ -3104,9 +3111,9 @@ pending traffic and the last diagnostic. Shutdown may discard a pending notice.
 The CLI sets `Invocation.on_failure` so `adapter.run` offers a terminal error
 before finalizing the admission summary. A terminal line that cannot be offered
 within the budget increments `BUILD_LIMITS_PROGRESS_DROPPED` with cause
-`diagnostic_budget`. Timing out after acceptance leaves delivery unknown.
-Library callers receive exceptions by default. Usage errors, preparation
-failures and direct execution paths have no admission summary.
+`diagnostic_budget`, `render_exception`. Timing out after acceptance leaves
+delivery unknown. Library callers receive exceptions by default. Usage errors,
+preparation failures and direct execution paths have no admission summary.
 
 For admission metrics, `AdmissionProgress.loss_view` exposes the read-only
 summary. Pass a `LossRecorder` to `ProgressWriter` to substitute accounting
@@ -3124,8 +3131,9 @@ handling reads this pair without taking a lock. Only positive totals include
 `progress_loss_cause` in `adapter_finished`. The first maximum in `LossCause`
 order wins ties. The fixed categories are `no_stream`, `pulse_busy`,
 `notice_queue_full`, `offer_failure`, `thread_start_failure`, `write_exception`,
-`short_write` and `diagnostic_budget`. Tests inject a thread starter into one
-writer to exercise a failed launch without changing thread creation elsewhere.
+`short_write` and `diagnostic_budget`, `render_exception`. Tests inject a
+thread starter into one writer to exercise a failed launch without changing
+thread creation elsewhere.
 
 `heartbeat_config` selects the first finite positive interval from
 `BUILD_LIMITS_HEARTBEAT_SECS` and `RUSTC_HEARTBEAT_SECS`, then falls back to 45

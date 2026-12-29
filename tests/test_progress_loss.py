@@ -5,6 +5,7 @@ import dataclasses
 import io
 import socket
 import sys
+import time
 import typing as typ
 from functools import partial
 from threading import Event, Thread
@@ -23,7 +24,7 @@ from buildlimits.heartbeat_writer import (
 from buildlimits.metrics import Metrics
 from buildlimits.metrics_schema import VOCABULARIES
 from buildlimits.progress_loss import LossCause, LossLedger, LossSummary
-from buildlimits.protocol import Admitted, Exit, Finished, Reply, encode_reply
+from buildlimits.protocol import Admitted, Exit, Finished, encode_reply
 from buildlimits.timing import Clock, RetryWait
 
 if typ.TYPE_CHECKING:
@@ -124,23 +125,25 @@ def test_adapter_finished_counts_progress_delivery_loss(
     progress_writer = writer_factory()
     progress_writer.report(None)
     server.sendall(encode_reply(Admitted("g", False, notice)))
-    server.sendall(encode_reply(Finished(Exit(code=0))))
-    next_reply = adapter._next_reply
+    observed = Event()
 
-    def wait_for_write_before_result(
-        conn: socket.socket,
-        timing: adapter.WaitTiming,
-        deadline: float | None = None,
-    ) -> Reply | None:
-        """Observe write completion before the adapter finalizes its summary."""
-        reply = next_reply(conn, timing, deadline=deadline)
-        assert progress_writer.wait(5), "progress write completed before summary"
-        return reply
+    def finish_after_delivery() -> None:
+        """Send completion only after the public loss snapshot is ready."""
+        deadline = time.monotonic() + 5
+        while progress_writer.dropped < int(expected) and time.monotonic() < deadline:
+            Event().wait(0.001)
+        observed.set()
+        server.sendall(encode_reply(Finished(Exit(code=0))))
 
-    monkeypatch.setattr(adapter, "_next_reply", wait_for_write_before_result)
-    assert _run_adapter_with_writer(progress_writer, metric_sink) == 0, (
-        "the compiler result passes through"
-    )
+    peer = Thread(target=finish_after_delivery)
+    peer.start()
+    try:
+        assert _run_adapter_with_writer(progress_writer, metric_sink) == 0, (
+            "compiler completion survives output loss"
+        )
+    finally:
+        peer.join(6)
+    assert observed.is_set() and not peer.is_alive(), "supervisor completed exchange"
     record = metric_sink.records[0]
     assert record["BUILD_LIMITS_PROGRESS_DROPPED"] == expected, (
         "the summary counts only progress lines that were not delivered"
@@ -299,22 +302,18 @@ def test_interrupted_adapter_summary_counts_rejected_progress(
     _, server = connected_sockets
     server.sendall(encode_reply(Admitted("g", False, "cache unavailable")))
     progress_writer = ProgressWriter(None)
-    next_reply = adapter._next_reply
-    calls = 0
+    original = adapter_metrics.AdapterMetrics.admission
 
     def interrupt_after_admission(
-        conn: socket.socket,
-        timing: adapter.WaitTiming,
-        deadline: float | None = None,
-    ) -> Reply | None:
-        """Interrupt after the admitted notice has been processed."""
-        nonlocal calls
-        calls += 1
-        if calls == 2:
-            raise KeyboardInterrupt
-        return next_reply(conn, timing, deadline=deadline)
+        summary: adapter_metrics.AdapterMetrics, timestamp: float
+    ) -> None:
+        """Interrupt at the public admission accounting boundary."""
+        original(summary, timestamp)
+        raise KeyboardInterrupt
 
-    monkeypatch.setattr(adapter, "_next_reply", interrupt_after_admission)
+    monkeypatch.setattr(
+        adapter_metrics.AdapterMetrics, "admission", interrupt_after_admission
+    )
     with pytest.raises(KeyboardInterrupt):
         _run_adapter_with_writer(progress_writer, metric_sink)
     record = metric_sink.records[0]

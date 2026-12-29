@@ -179,6 +179,7 @@ VOCABULARIES = {
         "write_exception",
         "short_write",
         "diagnostic_budget",
+        "render_exception",
     }),
     # Why a launch child's ``oom_score_adj`` could not be raised; mirrors
     # ``oom_rank.failure_reason`` so no path, pid or free-form text escapes.

@@ -24,6 +24,7 @@ class LossCause(enum.Enum):
     WRITE_EXCEPTION = enum.auto()
     SHORT_WRITE = enum.auto()
     DIAGNOSTIC_BUDGET = enum.auto()
+    RENDER_EXCEPTION = enum.auto()
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
