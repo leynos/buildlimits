@@ -8,6 +8,7 @@ import pytest
 from test_drain_release_transaction import _release_scene
 
 from buildlimits import (
+    drain_guidance,
     drain_metrics,
     server_drain,
     server_release,
@@ -21,22 +22,28 @@ if typ.TYPE_CHECKING:
 
 
 @pytest.mark.parametrize("raises", [False, True])
+@pytest.mark.parametrize("accepted", [False, True])
+@pytest.mark.parametrize("entry", ["prepared", "wrapper"])
 def test_settlement_delivery_reports_rejection_and_attempts_both_sinks(
-    raises: bool, monkeypatch: pytest.MonkeyPatch
+    raises: bool, accepted: bool, entry: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A refused metric still allows the independent journal delivery."""
     _ledger, fakes, ports = _release_scene()
     metric = mock.Mock(
-        return_value=False, side_effect=ValueError("closed") if raises else None
+        return_value=accepted, side_effect=ValueError("closed") if raises else None
     )
     journal = mock.Mock()
     monkeypatch.setattr(type(fakes.metrics), "emit", metric)
     monkeypatch.setattr(type(fakes.journal), "write", journal)
     selection = server_release.Settlement((), {"g1": 0.0})
     report = settlement_transitions.prepare_settlement({}, now=0.0, selection=selection)
-    assert not drain_metrics.record_prepared_settlement(ports, report), (
-        "report rejection"
-    )
+    if entry == "prepared":
+        result = drain_metrics.record_prepared_settlement(
+            ports, report, drain_guidance.settlement_lines(report, ports.cache_name)
+        )
+    else:
+        result = drain_metrics.record_settlement(ports, {"g1": -1.0}, now=0.0)
+    assert result is (accepted and not raises), "report sink acceptance explicitly"
     metric.assert_called_once()
     journal.assert_called_once()
 
@@ -50,11 +57,14 @@ def test_readability_delivery_reports_rejection_without_replaying(
     monkeypatch.setattr(type(fakes.metrics), "emit", metric)
     state = DrainState()
     assert not drain_metrics.record_load_state(
-        ports.metrics, ports.ledger.counts, state, unknown=True
+        ports.metrics, ports.ledger.counts, was_unknown=state.load_unknown, unknown=True
     ), "return sink rejection"
-    assert state.load_unknown, "readability observation is remembered"
+    assert not state.load_unknown, (
+        "the reporting helper leaves state assignment to the command"
+    )
+    state.load_unknown = True
     assert drain_metrics.record_load_state(
-        ports.metrics, ports.ledger.counts, state, unknown=True
+        ports.metrics, ports.ledger.counts, was_unknown=state.load_unknown, unknown=True
     ), "unchanged state needs no delivery"
     metric.assert_called_once()
 

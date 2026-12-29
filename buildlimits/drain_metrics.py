@@ -11,7 +11,7 @@ discards them so diagnostics cannot prevent or retry a token return.
 import contextlib
 import typing as typ
 
-from buildlimits import server_release, settlement_transitions
+from buildlimits import drain_guidance, server_release, settlement_transitions
 from buildlimits.cache_backend import LiveCacheWorkError
 from buildlimits.drain_summary import SuccessSummary
 from buildlimits.journal_priority import Priority
@@ -187,8 +187,8 @@ class DrainMetrics:
 def record_load_state(
     metrics: MetricsPort,
     counts: cabc.Callable[[], admission_state.Counts],
-    state: server_drain.DrainState,
     *,
+    was_unknown: bool,
     unknown: bool,
 ) -> bool:
     """Emit readability transitions, discarding rejected emissions.
@@ -199,8 +199,8 @@ def record_load_state(
         The failure-isolated event sink.
     counts : Callable[[], admission_state.Counts]
         Reads the admission gauges only when the state changes.
-    state : server_drain.DrainState
-        The drain bookkeeping that remembers the last reading.
+    was_unknown : bool
+        The command's previously committed readability observation.
     unknown : bool
         Whether the latest cache reading failed.
 
@@ -209,10 +209,9 @@ def record_load_state(
     bool
         Whether delivery succeeded, or no transition needed delivery.
     """
-    if unknown == state.load_unknown:
+    if unknown == was_unknown:
         return True
     fields = gauge_fields(counts())
-    state.load_unknown = unknown
     return deliver(
         lambda: metrics.emit("cache_load_unknown", **fields, load_unknown=unknown)
     )
@@ -257,12 +256,15 @@ def record_settlement(
         selection=selection,
         reason=decision.release_reason if decision else "failed",
     )
-    return record_prepared_settlement(ports, prepared)
+    return record_prepared_settlement(
+        ports, prepared, drain_guidance.settlement_lines(prepared, ports.cache_name)
+    )
 
 
 def record_prepared_settlement(
     ports: drain_ports.DrainCommandPorts,
     prepared: settlement_transitions.SettlementReport,
+    lines: cabc.Sequence[str | None],
 ) -> bool:
     """Deliver prepared transitions, discarding rejected emissions.
 
@@ -272,8 +274,8 @@ def record_prepared_settlement(
         Whether both sinks accepted every nonempty transition.
     """
     accepted = True
-    for transition in prepared.transitions:
-        accepted = _settle_event(ports, prepared.current, transition) and accepted
+    for transition, line in zip(prepared.transitions, lines, strict=True):
+        accepted = _settle_event(ports, prepared.current, transition, line) and accepted
     return accepted
 
 
@@ -281,6 +283,7 @@ def _settle_event(
     ports: drain_ports.DrainCommandPorts,
     current: int,
     change: settlement_transitions.SettleTransition,
+    line: str | None,
 ) -> bool:
     """Deliver to independent sinks, discarding rejected emissions.
 
@@ -301,12 +304,9 @@ def _settle_event(
             settle_reason=reason,
         )
     )
-    cache = ascii(ports.cache_name[:32])[1:-1]
-    line = (
-        f"{operation} cache_name={cache} groups={count} "
-        f"elapsed_seconds={elapsed:.3f} settling={current} reason={reason}"
+    journal_ok = line is not None and deliver(
+        lambda: ports.journal.write(line, priority=Priority.INFO)
     )
-    journal_ok = deliver(lambda: ports.journal.write(line, priority=Priority.INFO))
     return metric_ok and journal_ok
 
 
