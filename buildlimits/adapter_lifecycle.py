@@ -11,6 +11,7 @@ import typing as typ
 
 from buildlimits.adapter_connection import AdapterError
 from buildlimits.adapter_observation import Presentation
+from buildlimits.attributes import AttributeCaptureError
 from buildlimits.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -75,7 +76,7 @@ def observe_progress(
     ----------
     observe : Callable
         Receives "cancelled" on interruption or "failed" on an adapter,
-        transport or protocol error.
+        attribute-capture, transport or protocol error.
     on_keyboard : Callable
         Mark keyboard interruption before the cancellation observation.
         Fatal signals bypass rendering and finalize metrics directly.
@@ -93,6 +94,8 @@ def observe_progress(
         If the transport fails.
     ProtocolError
         If transport or framing fails.
+    AttributeCaptureError
+        If the compiler request attributes cannot be captured.
     KeyboardInterrupt
         If the interpreter interrupts the invocation.
     """
@@ -102,6 +105,6 @@ def observe_progress(
         on_keyboard()
         observe("cancelled")
         raise
-    except AdapterError, OSError, ProtocolError:
+    except AdapterError, AttributeCaptureError, OSError, ProtocolError:
         observe("failed")
         raise
