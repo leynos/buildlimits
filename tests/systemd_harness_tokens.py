@@ -1,4 +1,8 @@
-"""Read-only token observations for the real-manager test harness."""
+"""Observe token availability in the real-manager acceptance harness.
+
+TokenObservationMixin reports the isolated local ledger or reads an already
+owned shared FIFO. It never acquires or returns admission tokens.
+"""
 
 import array
 import fcntl
