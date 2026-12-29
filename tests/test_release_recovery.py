@@ -62,6 +62,7 @@ class Hosts:
         self.github_downloads: dict[str, bytes] = {}
         self.pypi_downloads: dict[str, bytes] = {}
         self.index_result: Result | None = None
+        self.verifications: list[tuple[str, str]] = []
 
     def _index(self, destination: Path) -> Result:
         """Model pending project and delayed visibility."""
@@ -84,6 +85,10 @@ class Hosts:
 
     def _verify(self, args: list[str]) -> Result:
         """Check that the simulated signed payload names this exact digest."""
+        self.verifications.append((
+            Path(args[3]).name,
+            Path(args[args.index("--bundle") + 1]).name,
+        ))
         expected = {
             "--repo": "leynos/buildlimits",
             "--source-ref": "refs/tags/v1.0.0",
@@ -242,27 +247,6 @@ def test_release_round_trip(hosts: Hosts, published: dict[str, bytes]) -> None:
     hosts.delay = 2
     drive("publish-release")
     assert hosts.published, "verified release stayed private"
-
-
-@pytest.mark.parametrize("origin", ["github", "pypi", "both"])
-def test_carry_over_verified_previous_bytes(hosts: Hosts, origin: str) -> None:
-    """An interrupted attempt binds the old wheel to its own proof."""
-    earlier = {WHEEL: b"older"}
-    hosts.draft = True
-    hosts.assets["9-1.sigstore.json"] = proof(earlier)
-    if origin != "github":
-        hosts.pypi.update(earlier)
-    if origin != "pypi":
-        hosts.assets.update(earlier)
-    drive("ensure-draft")
-    drive("recover-release")
-    assert hosts.assets[WHEEL] == earlier[WHEEL], "preserve canonical bytes"
-    assert "9-1.sigstore.json" not in hosts.uploads, "never replace older evidence"
-    drive("stage-pypi")
-    if origin == "github":
-        assert Path("stage", WHEEL).read_bytes() == earlier[WHEEL], (
-            "carry over the verified wheel"
-        )
 
 
 @pytest.mark.parametrize("cause", ["auth", "conflict", "unverified"])

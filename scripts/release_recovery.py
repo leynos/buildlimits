@@ -2,12 +2,13 @@
 
 `plan_recovery` snapshots the PyPI and GitHub inventories, local files, and
 source choices without external effects. `execute_recovery` uses the
-injected ReleaseOperations port to download, verify and upload as required.
+four injected purpose-shaped ports to download, verify and upload as required.
 `release_assets_cli` supplies that identity and invokes the plan and executor
 while reconciling the draft.
 """
 
 import dataclasses as dc
+import enum
 import re
 import typing as typ
 
@@ -18,7 +19,15 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from scripts.release_assets import PypiFile
-    from scripts.release_ports import ProvenancePolicy, ReleaseOperations
+    from scripts.release_ports import ProvenancePolicy, RecoveryPorts
+
+
+class ByteSource(enum.StrEnum):
+    """Canonical source decision, e.g. ByteSource.PYPI renders as "PyPI"."""
+
+    PYPI = "PyPI"
+    GITHUB = "GitHub"
+    LOCAL = "local"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -39,7 +48,7 @@ class RecoveryPlan:
     files: tuple[str, ...]
     index: dict[str, PypiFile]
     assets: dict[str, str | None]
-    sources: dict[str, str]
+    sources: dict[str, ByteSource]
 
 
 def plan_recovery(
@@ -58,11 +67,15 @@ def plan_recovery(
     Examples
     --------
     >>> path = "buildlimits-1.0.0.tar.gz"
-    >>> plan_recovery("v1.0.0", (path,), {}, {}).sources[path]
+    >>> plan_recovery("v1.0.0", (path,), {}, {}).sources[path].value
     'local'
     """
     sources = {
-        path: "PyPI" if path in index else "GitHub" if path in assets else "local"
+        path: ByteSource.PYPI
+        if path in index
+        else ByteSource.GITHUB
+        if path in assets
+        else ByteSource.LOCAL
         for path in files
     }
     return RecoveryPlan(tag, files, dict(index), dict(assets), sources)
@@ -73,7 +86,7 @@ def _download(
     path: str,
     expected: str | None,
     *,
-    adapter: ReleaseOperations,
+    adapter: RecoveryPorts,
 ) -> None:
     """Require the advertised digest when recovering any GitHub file.
 
@@ -85,8 +98,8 @@ def _download(
     if not expected:
         msg = f"missing GitHub digest for {path}"
         raise ReleaseAssetError(msg)
-    adapter.download(tag, path)
-    if adapter.digest(path) != expected:
+    adapter.github.download(tag, path)
+    if adapter.store.digest(path) != expected:
         msg = f"downloaded GitHub bytes differ for {path}"
         raise ReleaseAssetError(msg)
 
@@ -96,7 +109,7 @@ def _restore_pypi_bytes(
     index: dict[str, PypiFile],
     assets: dict[str, str | None],
     *,
-    adapter: ReleaseOperations,
+    adapter: RecoveryPorts,
 ) -> None:
     """Restore the PyPI copy after rejecting any conflicting GitHub digest.
 
@@ -112,32 +125,32 @@ def _restore_pypi_bytes(
     if name in assets and assets[name] != index[name].sha256:
         msg = f"GitHub and PyPI disagree for {name}"
         raise ReleaseAssetError(msg)
-    if adapter.digest(path) != index[name].sha256:
-        adapter.restore_pypi(index[name], path)
+    if adapter.store.digest(path) != index[name].sha256:
+        adapter.pypi.restore_pypi(index[name], path)
 
 
 def _replace_github_bytes(
-    tag: str, path: str, expected: str | None, *, adapter: ReleaseOperations
+    tag: str, path: str, expected: str | None, *, adapter: RecoveryPorts
 ) -> None:
     """Restore a previously published GitHub file after checking its digest.
 
     For example, a differing local archive is replaced only after the release
     download matches the advertised SHA-256 digest.
     """
-    if adapter.digest(path) != expected:
-        adapter.remove(path)
+    if adapter.store.digest(path) != expected:
+        adapter.store.remove(path)
         _download(tag, path, expected, adapter=adapter)
 
 
 def fetch_or_reuse_distribution(
-    plan: RecoveryPlan, path: str, adapter: ReleaseOperations
+    plan: RecoveryPlan, path: str, adapter: RecoveryPorts
 ) -> None:
     """Prefer PyPI, then GitHub, then this run's attested build.
 
     Examples
     --------
     >>> plan = RecoveryPlan("v1.0.0", ("build.whl",), {}, {},
-    ...                     {"build.whl": "local"})
+    ...                     {"build.whl": ByteSource.LOCAL})
     >>> from unittest.mock import Mock
     >>> adapter = Mock()
     >>> fetch_or_reuse_distribution(plan, plan.files[0], adapter)
@@ -148,9 +161,9 @@ def fetch_or_reuse_distribution(
     name = path
     source = plan.sources[name]
     match source:
-        case "PyPI":
+        case ByteSource.PYPI:
             _restore_pypi_bytes(path, index, assets, adapter=adapter)
-        case "GitHub":
+        case ByteSource.GITHUB:
             _replace_github_bytes(tag, path, assets[name], adapter=adapter)
 
 
@@ -158,7 +171,7 @@ def download_prior_bundles(
     tag: str,
     assets: dict[str, str | None],
     *,
-    adapter: ReleaseOperations,
+    adapter: RecoveryPorts,
 ) -> list[str]:
     """Recover previously published evidence alongside the new bundle.
 
@@ -175,14 +188,14 @@ def download_prior_bundles(
     --------
     >>> from unittest.mock import Mock
     >>> adapter = Mock()
-    >>> adapter.bundles.return_value = ["1-1.sigstore.json"]
+    >>> adapter.store.bundles.return_value = ["1-1.sigstore.json"]
     >>> proofs = download_prior_bundles(
     ...     "v1.0.0", {}, adapter=adapter
     ... )
     >>> proofs
     ['1-1.sigstore.json']
     """
-    bundles = adapter.bundles()
+    bundles = list(adapter.store.bundles())
     if len(bundles) != 1:
         msg = "expected exactly one build provenance bundle"
         raise ReleaseAssetError(msg)
@@ -198,7 +211,7 @@ def download_prior_bundles(
 def _select_provenance(
     plan: RecoveryPlan,
     identity: ProvenancePolicy,
-    adapter: ReleaseOperations,
+    adapter: RecoveryPorts,
 ) -> tuple[str, dict[str, str]]:
     """Select verified bundles for canonical files and identify this run's.
 
@@ -218,7 +231,7 @@ def _select_provenance(
     for path in files:
         fetch_or_reuse_distribution(plan, path, adapter)
         proof = _matching_proof(path, bundles, identity, adapter)
-        selected[proof] = adapter.digest(proof)
+        selected[proof] = adapter.store.digest(proof)
     return bundles[0], selected
 
 
@@ -226,7 +239,7 @@ def _matching_proof(
     path: str,
     bundles: list[str],
     identity: ProvenancePolicy,
-    adapter: ReleaseOperations,
+    adapter: RecoveryPorts,
 ) -> str:
     """Find one successfully verified exact subject across independent bundles.
 
@@ -247,7 +260,7 @@ def _matching_proof(
     failures = 0
     for bundle in reversed(bundles):
         try:
-            if adapter.verify(path, bundle, identity):
+            if adapter.verifier.verify(path, bundle, identity):
                 return bundle
         except ReleaseAssetError:
             failures += 1
@@ -262,7 +275,7 @@ def _upload_missing_provenance(
     plan: RecoveryPlan,
     current: str,
     selected: dict[str, str],
-    adapter: ReleaseOperations,
+    adapter: RecoveryPorts,
 ) -> None:
     """Upload this run's bundle when the release does not already contain it.
 
@@ -271,7 +284,7 @@ def _upload_missing_provenance(
     """
     tag, assets = plan.tag, plan.assets
     if current in selected and current not in assets:
-        adapter.upload(tag, current)
+        adapter.github.upload(tag, current)
 
 
 def _upload_missing_distributions(
@@ -279,7 +292,7 @@ def _upload_missing_distributions(
     files: tuple[str, ...],
     assets: dict[str, str | None],
     *,
-    adapter: ReleaseOperations,
+    adapter: RecoveryPorts,
 ) -> None:
     """Upload only distribution files absent from the immutable release.
 
@@ -288,14 +301,14 @@ def _upload_missing_distributions(
     """
     for path in files:
         if path not in assets:
-            adapter.upload(tag, path)
+            adapter.github.upload(tag, path)
 
 
 def execute_recovery(
     plan: RecoveryPlan,
     identity: ProvenancePolicy,
     *,
-    adapter: ReleaseOperations,
+    adapter: RecoveryPorts,
 ) -> dict[str, str]:
     """Fetch canonical bytes, verify them and upload missing artefacts.
 
@@ -309,10 +322,10 @@ def execute_recovery(
     >>> from unittest.mock import Mock
     >>> from scripts.release_ports import ProvenancePolicy
     >>> adapter = Mock()
-    >>> adapter.bundles.return_value = ["1-1.sigstore.json"]
-    >>> adapter.verify.return_value = True
-    >>> adapter.digest.return_value = "abc"
-    >>> plan = RecoveryPlan("v1", ("a.whl",), {}, {}, {"a.whl": "local"})
+    >>> adapter.store.bundles.return_value = ["1-1.sigstore.json"]
+    >>> adapter.verifier.verify.return_value = True
+    >>> adapter.store.digest.return_value = "abc"
+    >>> plan = RecoveryPlan("v1", ("a.whl",), {}, {}, {"a.whl": ByteSource.LOCAL})
     >>> identity = Mock(spec=ProvenancePolicy)
     >>> execute_recovery(plan, identity, adapter=adapter)
     {'1-1.sigstore.json': 'abc'}

@@ -12,9 +12,11 @@ import pytest
 from scripts import release_recovery as recovery
 from scripts.release_assets import ReleaseAssetError
 from scripts.release_commands import Result
+from scripts.release_composition import recovery_ports
 from scripts.release_files import sha256_file
-from scripts.release_gateway import ReleaseAdapter
 from scripts.release_ports import ProvenancePolicy
+from scripts.release_store import ArtefactStore
+from scripts.release_verifier import ProvenanceVerifier
 
 
 def _verification(wheel: Path, newer_exit: int, *, is_match: bool) -> Result:
@@ -79,9 +81,7 @@ def test_unrelated_bundles_do_not_hide_an_older_verified_subject(
         _, selected = recovery._select_provenance(
             plan,
             identity,
-            ReleaseAdapter(
-                runner, distribution_directory=tmp_path, evidence_directory=directory
-            ),
+            recovery_ports(runner, ArtefactStore(tmp_path, directory)),
         )
         assert selected == {"10-1.sigstore.json": assets["10-1.sigstore.json"]}, (
             "select only the exact successfully verified subject"
@@ -96,11 +96,7 @@ def test_unrelated_bundles_do_not_hide_an_older_verified_subject(
             recovery._select_provenance(
                 plan,
                 identity,
-                ReleaseAdapter(
-                    runner,
-                    distribution_directory=tmp_path,
-                    evidence_directory=directory,
-                ),
+                recovery_ports(runner, ArtefactStore(tmp_path, directory)),
             )
         assert f"{3 if newer_exit else 0} verifier failure(s)" in str(failure.value), (
             "report failed verification separately from verified subject mismatches"
@@ -110,8 +106,8 @@ def test_unrelated_bundles_do_not_hide_an_older_verified_subject(
 
 def test_invalid_verifier_json_is_a_release_boundary_error(tmp_path: Path) -> None:
     """Transport decoding failures cannot leak into recovery policy."""
-    adapter = ReleaseAdapter(
-        lambda _: Result(0, "not-json", ""), distribution_directory=tmp_path
+    adapter = ProvenanceVerifier(
+        lambda _: Result(0, "not-json", ""), ArtefactStore(tmp_path)
     )
     identity = ProvenancePolicy("owner/repo", "ref", "sha", "workflow", "predicate")
     with pytest.raises(ReleaseAssetError, match="invalid verifier JSON"):

@@ -7,11 +7,17 @@ import pytest
 from scripts.release_assets import ReleaseAssetError
 from scripts.release_inventory import (
     _UNITS,
+    qualify,
     require_entry_points,
     require_metadata,
     require_record,
     require_units,
     require_wheel_headers,
+)
+from scripts.release_inventory_values import (
+    ReleaseInventoryValues,
+    SourceValues,
+    WheelValues,
 )
 
 
@@ -62,3 +68,41 @@ def test_entry_point_policy_requires_the_setup_command() -> None:
     require_entry_points(expected.copy(), expected)
     with pytest.raises(ReleaseAssetError, match="console scripts"):
         require_entry_points({}, expected)
+
+
+def test_qualification_uses_only_parsed_domain_values() -> None:
+    """The combined policy accepts parsed values without opening files."""
+    scripts = {"build-limits-setup": "buildlimits.setup_cli:main"}
+    wheel = WheelValues(
+        headers={
+            "Wheel-Version": ["1.0"],
+            "Root-Is-Purelib": ["true"],
+            "Tag": ["py3-none-any"],
+        },
+        expected_record=[["RECORD", "", ""]],
+        record=[["RECORD", "", ""]],
+        members=[f"buildlimits/units/{name}" for name in _UNITS],
+        metadata=("buildlimits", "1.0.0"),
+        entry_points=scripts.copy(),
+    )
+    source = SourceValues(
+        members=[f"buildlimits-1.0.0/buildlimits/units/{name}" for name in _UNITS],
+        metadata=("buildlimits", "1.0.0"),
+    )
+
+    distribution = ReleaseInventoryValues(
+        (
+            "buildlimits-1.0.0.tar.gz",
+            "buildlimits-1.0.0-py3-none-any.whl",
+        ),
+        wheel,
+        source,
+    )
+    qualify("1.0.0", scripts, distribution)
+
+    with pytest.raises(ReleaseAssetError, match="inventory"):
+        qualify(
+            "1.0.0",
+            scripts,
+            ReleaseInventoryValues(("wrong.whl",), wheel, source),
+        )

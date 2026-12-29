@@ -3,13 +3,13 @@
 ZIP, tar, email, CSV and entry-point decoding remain at this boundary. The
 readers preserve member multiplicity and compute expected RECORD digests while
 streaming file bytes. release_inventory validates these decoded values against
-the package release rules without opening archives.
+the package release rules without opening archives. The value classes live in
+release_inventory_values so policy has no runtime dependency on this adapter.
 """
 
 import base64
 import configparser
 import csv
-import dataclasses as dc
 import hashlib
 import io
 import tarfile
@@ -21,26 +21,7 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
 from scripts.release_assets import ReleaseAssetError
-
-
-@dc.dataclass(frozen=True, slots=True)
-class WheelValues:
-    """Parsed wheel evidence, e.g. members include provisioning assets."""
-
-    headers: dict[str, list[str]]
-    expected_record: list[list[str]]
-    record: list[list[str]]
-    members: list[str]
-    metadata: tuple[str, str]
-    entry_points: dict[str, str]
-
-
-@dc.dataclass(frozen=True, slots=True)
-class SourceValues:
-    """Parsed source evidence, e.g. metadata carries the declared version."""
-
-    members: list[str]
-    metadata: tuple[str, str]
+from scripts.release_inventory_values import SourceValues, WheelValues
 
 
 def _metadata(data: bytes) -> tuple[str, str]:

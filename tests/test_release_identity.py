@@ -9,9 +9,11 @@ import pytest
 from scripts.release_assets import ReleaseAssetError
 from scripts.release_commands import Result
 from scripts.release_draft import DraftPolicy, create_draft_if_absent
-from scripts.release_gateway import ReleaseAdapter
-from scripts.release_ports import ProvenancePolicy, ReleaseOperations
+from scripts.release_gateway import GitHubReleaseClient
+from scripts.release_ports import DraftOperations, ProvenancePolicy
 from scripts.release_queries import DraftState, lookup_draft, release_assets
+from scripts.release_store import ArtefactStore
+from scripts.release_verifier import ProvenanceVerifier
 
 
 def test_verifier_arguments_preserve_every_policy_value(tmp_path: Path) -> None:
@@ -29,9 +31,7 @@ def test_verifier_arguments_preserve_every_policy_value(tmp_path: Path) -> None:
         "owner/project/.github/workflows/release.yml",
         "https://slsa.dev/provenance/v1",
     )
-    adapter = ReleaseAdapter(
-        run, distribution_directory=tmp_path, evidence_directory=evidence
-    )
+    adapter = ProvenanceVerifier(run, ArtefactStore(tmp_path, evidence))
     assert not adapter.verify(wheel.name, "1-2.sigstore.json", identity), (
         "an empty verified subject list cannot match the distribution"
     )
@@ -94,7 +94,7 @@ def test_draft_command_writes_only_after_absent_reads(*, found: bool) -> None:
     """The injected budget governs reads before one explicit creation."""
     sleeps: list[float] = []
     reports: list[str] = []
-    adapter = mock.create_autospec(ReleaseOperations, instance=True, spec_set=True)
+    adapter = mock.create_autospec(DraftOperations, instance=True, spec_set=True)
     adapter.draft_exists.return_value = DraftState.FOUND if found else DraftState.ABSENT
     create_draft_if_absent(
         "v3", adapter, DraftPolicy(2, 0.5, sleeps.append, reports.append)
@@ -121,7 +121,7 @@ def test_unknown_draft_failure_with_404_text_never_creates() -> None:
     with pytest.raises(ReleaseAssetError, match="failed"):
         create_draft_if_absent(
             "v3",
-            ReleaseAdapter(fail, repository="owner/project"),
+            GitHubReleaseClient(fail, ArtefactStore(), "owner/project"),
             DraftPolicy(2, 0, lambda _: None, lambda _: None),
         )
     assert all("create" not in call.args[0] for call in fail.call_args_list), (
@@ -136,7 +136,7 @@ def test_unknown_draft_failure_with_404_text_never_creates() -> None:
 def test_malformed_successful_inventory_cannot_create(body: str) -> None:
     """Successful status without a complete release inventory is insufficient."""
     runner = mock.Mock(return_value=Result(0, body, ""))
-    adapter = ReleaseAdapter(runner, repository="owner/project")
+    adapter = GitHubReleaseClient(runner, ArtefactStore(), "owner/project")
     with pytest.raises(ReleaseAssetError, match="invalid GitHub release inventory"):
         create_draft_if_absent(
             "v3", adapter, DraftPolicy(2, 0, lambda _: None, lambda _: None)

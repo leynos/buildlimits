@@ -12,8 +12,10 @@ import pytest
 from scripts import release_assets_cli, release_recovery
 from scripts.release_assets import ReleaseAssetError
 from scripts.release_commands import Result
-from scripts.release_gateway import ReleaseAdapter
+from scripts.release_composition import recovery_ports
 from scripts.release_ports import ProvenancePolicy
+from scripts.release_store import ArtefactStore
+from scripts.release_verifier import ProvenanceVerifier
 
 
 def test_prior_bundle_recovery_rejects_ambiguous_current_bundles(
@@ -27,8 +29,8 @@ def test_prior_bundle_recovery_rejects_ambiguous_current_bundles(
         release_recovery.download_prior_bundles(
             "v1.0.0",
             {},
-            adapter=ReleaseAdapter(
-                lambda _: Result(0, "", ""), evidence_directory=tmp_path
+            adapter=recovery_ports(
+                lambda _: Result(0, "", ""), ArtefactStore(evidence_directory=tmp_path)
             ),
         )
 
@@ -43,9 +45,7 @@ def test_attestation_verifier_failure_is_a_release_refusal(tmp_path: Path) -> No
     reject = mock.Mock(return_value=Result(1, "", "signature verification failed"))
 
     with pytest.raises(ReleaseAssetError, match="gh attestation verify failed"):
-        ReleaseAdapter(
-            reject, distribution_directory=tmp_path, evidence_directory=tmp_path
-        ).verify(
+        ProvenanceVerifier(reject, ArtefactStore(tmp_path, tmp_path)).verify(
             distribution.name,
             bundle.name,
             identity=ProvenancePolicy(
@@ -76,9 +76,7 @@ def test_staging_cleanup_refuses_nested_entries(tmp_path: Path) -> None:
 def test_replacement_refuses_directory(tmp_path: Path) -> None:
     """A failed unlink names the candidate and preserves the original error."""
     with pytest.raises(ReleaseAssetError, match="Cannot remove local") as raised:
-        ReleaseAdapter(
-            lambda _: Result(0, "", ""), distribution_directory=tmp_path.parent
-        ).remove(tmp_path.name)
+        ArtefactStore(distribution_directory=tmp_path.parent).remove(tmp_path.name)
     assert isinstance(raised.value.__cause__, IsADirectoryError), (
         "the filesystem refusal remains available to the operator"
     )

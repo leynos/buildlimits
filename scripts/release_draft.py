@@ -1,7 +1,7 @@
 """Create drafts explicitly after bounded read-only presence queries.
 
 The CLI supplies the retry budget, timing and output. Queries return typed
-presence. ReleaseAdapter creates only after repeated absent results.
+presence. Its injected draft writer creates only after repeated absent results.
 """
 
 import dataclasses as dc
@@ -13,7 +13,7 @@ from scripts.release_retry import pause_retry
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from scripts.release_ports import ReleaseOperations
+    from scripts.release_ports import DraftOperations
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -27,7 +27,7 @@ class DraftPolicy:
 
 
 def create_draft_if_absent(
-    tag: str, adapter: ReleaseOperations, policy: DraftPolicy
+    tag: str, adapter: DraftOperations, policy: DraftPolicy
 ) -> None:
     """Create on absence, e.g. an existing v1.0.0 causes no mutation.
 

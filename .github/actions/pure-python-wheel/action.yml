@@ -28,8 +28,17 @@ runs:
         OUT_DIR: dist
       run: |
         set -euo pipefail
-        uv build --no-create-gitignore --out-dir "$OUT_DIR"
-        python -m scripts.release_inventory
+        shopt -s nullglob
+        uv build --sdist --no-sources --no-create-gitignore --out-dir "$OUT_DIR"
+        sdists=("$OUT_DIR"/*.tar.gz)
+        if [ "${#sdists[@]}" -ne 1 ]; then
+          echo "expected exactly one source distribution, found ${#sdists[@]}" >&2
+          exit 1
+        fi
+        uv build --wheel --no-sources --no-create-gitignore \
+          --out-dir "$OUT_DIR" "${sdists[0]}"
+        uv run --locked --only-group release python -m scripts.release_qualification \
+          --directory "$OUT_DIR"
         for archive in dist/*.whl dist/*.tar.gz; do
           prefix="$(mktemp -d)"
           uv venv --python 3.14 "$prefix/env"

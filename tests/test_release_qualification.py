@@ -1,6 +1,6 @@
 """Check the evidence required before files may enter the trusted publisher.
 
-These tests supply local archives to release_inventory and invalid index
+These tests supply local archives to release_qualification and invalid index
 entries to release_assets. They enforce the build and staging checks in
 release.yml without uploading distributions.
 """
@@ -15,10 +15,14 @@ from pathlib import Path
 
 import pytest
 
-from scripts import release_assets_cli, release_gh_version, release_version
+from scripts import (
+    release_assets_cli,
+    release_gh_version,
+    release_qualification,
+    release_version,
+)
 from scripts.release_assets import ReleaseAssetError
 from scripts.release_files import collect_distributions
-from scripts.release_inventory import qualify
 from scripts.release_metadata import parse_github_asset_digests, parse_pep691_index
 from scripts.release_provenance import has_matching_subject
 
@@ -125,10 +129,10 @@ def test_archive_qualification(tmp_path: Path, fault: str, error: str | None) ->
     if fault == "extra wheel":
         (directory / "other.whl").touch()
     if error is None:
-        qualify(directory, manifest)
+        release_qualification.qualify_release(directory, manifest)
     else:
         with pytest.raises(ReleaseAssetError, match=error):
-            qualify(directory, manifest)
+            release_qualification.qualify_release(directory, manifest)
 
 
 @pytest.mark.parametrize(

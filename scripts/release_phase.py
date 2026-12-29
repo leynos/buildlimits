@@ -5,16 +5,25 @@ the phase result and elapsed time without copying external command diagnostics
 into the workflow log.
 """
 
-import time
+import dataclasses as dc
 import typing as typ
-
-from scripts.release_environment import workflow_run_id
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
-def phase(name: str, action: cabc.Callable[[], object]) -> cabc.Callable[[], None]:
+@dc.dataclass(frozen=True, slots=True)
+class PhaseContext:
+    """Explicit diagnostics, e.g. a fixed clock makes elapsed output stable."""
+
+    run_id: str
+    clock: cabc.Callable[[], float]
+    report: cabc.Callable[[str], None]
+
+
+def phase(
+    name: str, action: cabc.Callable[[], object], context: PhaseContext
+) -> cabc.Callable[[], None]:
     """Return a wrapper that reports one release phase, including failures.
 
     The wrapper reports the phase name, outcome, elapsed seconds, and workflow
@@ -29,24 +38,24 @@ def phase(name: str, action: cabc.Callable[[], object]) -> cabc.Callable[[], Non
 
     Examples
     --------
-    >>> phase("collect", lambda: None)()  # doctest: +ELLIPSIS
+    >>> context = PhaseContext("local", lambda: 0.0, print)
+    >>> phase("collect", lambda: None, context)()  # doctest: +ELLIPSIS
     release phase=collect outcome=success elapsed_seconds=... run=...
     """
 
     def execute() -> None:
         """Run the action and always report its terminal outcome."""
         outcome = "failed"
-        started = time.monotonic()
+        started = context.clock()
         try:
             action()
             outcome = "success"
         finally:
-            elapsed = time.monotonic() - started
-            run = workflow_run_id()
-            print(
+            elapsed = context.clock() - started
+            run = context.run_id
+            context.report(
                 f"release phase={name} outcome={outcome} "
                 f"elapsed_seconds={elapsed:.3f} run={run}",
-                flush=True,
             )
 
     return execute

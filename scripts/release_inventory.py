@@ -1,20 +1,16 @@
 """Apply release identity policy to parsed wheel and source archive values.
 
-`qualify` asks release_archive to read local archives. Its qualification entry
-point also reads project metadata and asks the file adapter for the build pair.
-Filename, metadata, provisioning, wheel and
-entry-point rules are pure and can be tested without constructing archives.
+The qualification functions accept the value shapes in release_inventory_values.
+Filesystem, TOML and archive decoding belong to release_qualification and
+release_archive.
 """
 
-import tomllib
-from pathlib import Path
+import typing as typ
 
-from scripts.release_archive import (
-    read_source,
-    read_wheel,
-)
 from scripts.release_assets import ReleaseAssetError
-from scripts.release_files import collect_distributions
+
+if typ.TYPE_CHECKING:
+    from scripts.release_inventory_values import ReleaseInventoryValues
 
 _UNITS = frozenset({
     "buildlimits.slice",
@@ -25,6 +21,30 @@ _UNITS = frozenset({
     "buildlimits-outcome-archive.timer",
     "supervisor.toml",
 })
+
+
+def require_distribution_inventory(filenames: tuple[str, ...], version: str) -> None:
+    """Require the named wheel and source pair, e.g. exact 1.0.0 filenames.
+
+    Raises
+    ------
+    ReleaseAssetError
+        If names do not identify exactly the supported wheel and sdist.
+
+    Examples
+    --------
+    `require_distribution_inventory(("buildlimits-1.0.0.tar.gz",
+    "buildlimits-1.0.0-py3-none-any.whl"), "1.0.0")` returns None.
+    """
+    expected = tuple(
+        sorted((
+            f"buildlimits-{version}-py3-none-any.whl",
+            f"buildlimits-{version}.tar.gz",
+        ))
+    )
+    if tuple(sorted(filenames)) != expected:
+        msg = "unexpected buildlimits distribution inventory"
+        raise ReleaseAssetError(msg)
 
 
 def require_metadata(metadata: tuple[str, str], version: str) -> None:
@@ -98,37 +118,25 @@ def require_entry_points(installed: dict[str, str], expected: dict[str, str]) ->
         raise ReleaseAssetError(msg)
 
 
-def qualify(directory: Path, manifest: Path) -> None:
-    """Validate both archives, e.g. malformed RECORD fails before attestation.
+def qualify(
+    version: str,
+    expected_scripts: dict[str, str],
+    distribution: ReleaseInventoryValues,
+) -> None:
+    """Validate parsed release values, e.g. reject a malformed RECORD row.
 
-    The directory must contain the pure wheel and source archive named for the
-    project version. Success returns None; inconsistent contents raise
-    ReleaseAssetError.
+    Examples
+    --------
+    `qualify("1.0.0", scripts, distribution)` returns None only when the exact
+    archive pair, metadata, provisioning files and console script all match.
 
-    Raises
-    ------
-    ReleaseAssetError
-        If archive evidence does not satisfy the release contract.
+    Invalid policy values raise ReleaseAssetError from the matching rule.
     """
-    project = tomllib.loads(manifest.read_text(encoding="utf-8"))["project"]
-    version = project["version"]
-    stem = f"buildlimits-{version}"
-    files = collect_distributions(directory)
-    expected_names = [f"{stem}-py3-none-any.whl", f"{stem}.tar.gz"]
-    if [file.name for file in files] != expected_names:
-        msg = "unexpected buildlimits distribution inventory"
-        raise ReleaseAssetError(msg)
-    wheel, source = files
-    wheel_values = read_wheel(wheel, stem)
-    require_wheel_headers(wheel_values.headers)
-    require_record(wheel_values.expected_record, wheel_values.record)
-    require_units(wheel_values.members)
-    require_metadata(wheel_values.metadata, version)
-    require_entry_points(wheel_values.entry_points, project["scripts"])
-    source_values = read_source(source, stem)
-    require_units(source_values.members, f"{stem}/")
-    require_metadata(source_values.metadata, version)
-
-
-if __name__ == "__main__":
-    qualify(Path("dist"), Path("pyproject.toml"))
+    require_distribution_inventory(distribution.filenames, version)
+    require_wheel_headers(distribution.wheel.headers)
+    require_record(distribution.wheel.expected_record, distribution.wheel.record)
+    require_units(distribution.wheel.members)
+    require_metadata(distribution.wheel.metadata, version)
+    require_entry_points(distribution.wheel.entry_points, expected_scripts)
+    require_units(distribution.source.members, f"buildlimits-{version}/")
+    require_metadata(distribution.source.metadata, version)

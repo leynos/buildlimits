@@ -1,7 +1,8 @@
 """Describe recovery operations and accepted provenance identity.
 
-ReleaseOperations is implemented by release_gateway.ReleaseAdapter and injected
-into release_recovery. ProvenancePolicy carries the source and signer identity
+Purpose-shaped ports separate GitHub, PyPI, local persistence and provenance.
+RecoveryPorts holds their independent implementations for orchestration.
+ProvenancePolicy carries the source and signer identity
 from CLI composition to verification without reading workflow environment.
 """
 
@@ -42,15 +43,8 @@ class ProvenancePolicy:
     predicate_type: str
 
 
-class ReleaseOperations(typ.Protocol):
-    """Named host effects whose ordering is selected by recovery policy.
-
-    Examples
-    --------
-    A recovery adapter implements the named operations. For example, an
-    altered local archive is removed and fetched only after its advertised
-    digest is available.
-    """
+class DraftOperations(typ.Protocol):
+    """Draft presence and creation, e.g. absence permits one serialized write."""
 
     def draft_exists(self, tag: str, /) -> DraftState:
         """Read presence, e.g. an authenticated empty inventory is ABSENT."""
@@ -60,30 +54,64 @@ class ReleaseOperations(typ.Protocol):
         """Create a private draft, e.g. create_draft("v3") verifies the tag."""
         ...
 
-    def verify(self, name: str, bundle: str, identity: ProvenancePolicy, /) -> bool:
-        """Verify source and exact subject, e.g. altered bytes return False."""
-        ...
+
+class GitHubReleaseOperations(DraftOperations, typ.Protocol):
+    """GitHub release transport, e.g. download an immutable named wheel."""
 
     def download(self, tag: str, name: str, /) -> None:
-        """Fetch one immutable asset, e.g. download('v1', 'file.whl')."""
+        """Fetch one asset, e.g. download("v3", "wheel.whl") writes its bytes."""
         ...
 
     def upload(self, tag: str, name: str, /) -> None:
-        """Upload a missing asset, e.g. upload('v1', 'proof.json')."""
+        """Upload an absent asset, e.g. upload("v3", "proof.sigstore.json")."""
         ...
 
-    def restore_pypi(self, entry: PypiFile, name: str, /) -> None:
-        """Restore canonical bytes, e.g. replace a differing local wheel."""
+    def publish(self, tag: str, *, prerelease: bool) -> None:
+        """Un-draft a verified release, e.g. publish("v3", prerelease=False)."""
         ...
+
+
+class ArtefactStoreOperations(typ.Protocol):
+    """Local artefact persistence, e.g. read a named archive's byte identity."""
 
     def digest(self, name: str, /) -> str:
-        """Read file identity, e.g. digest('wheel.whl') hashes its bytes."""
+        """Read SHA-256, e.g. digest("wheel.whl") returns 64 hex characters."""
         ...
 
     def remove(self, name: str, /) -> None:
-        """Remove a replaceable local candidate before its canonical download."""
+        """Remove replaceable bytes, e.g. remove("wheel.whl") unlinks one file."""
         ...
 
     def bundles(self) -> list[str]:
-        """List candidate evidence, e.g. one fresh build has one bundle."""
+        """List local evidence, e.g. one build returns ["1-1.sigstore.json"]."""
         ...
+
+
+class PypiRestorationOperations(typ.Protocol):
+    """Canonical PyPI bytes, e.g. replace a candidate with its published copy."""
+
+    def restore_pypi(self, entry: PypiFile, name: str, /) -> None:
+        """Restore exact bytes, e.g. a differing wheel is downloaded afresh."""
+        ...
+
+
+class ProvenanceVerificationOperations(typ.Protocol):
+    """Accepted source identity, e.g. altered bytes cannot verify."""
+
+    def verify(self, name: str, bundle: str, identity: ProvenancePolicy, /) -> bool:
+        """Verify exact subject, e.g. an unrelated file returns False."""
+        ...
+
+
+@dc.dataclass(frozen=True, slots=True)
+class RecoveryPorts:
+    """Compose independent recovery boundaries without merging their APIs.
+
+    Each component can be replaced independently. For example, an in-memory
+    store double can accompany a real verifier without implementing transport.
+    """
+
+    github: GitHubReleaseOperations
+    pypi: PypiRestorationOperations
+    store: ArtefactStoreOperations
+    verifier: ProvenanceVerificationOperations

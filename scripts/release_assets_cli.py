@@ -25,6 +25,7 @@ from scripts.release_assets import (
     missing_names,
 )
 from scripts.release_commands import run_command
+from scripts.release_composition import recovery_ports
 from scripts.release_digests import (
     require_github_release_digests,
     require_local_distribution_digests,
@@ -36,11 +37,12 @@ from scripts.release_environment import (
     _prerelease_flag,
     _proofs_path,
     _required,
+    workflow_run_id,
 )
 from scripts.release_files import collect_distributions, sha256_file
-from scripts.release_gateway import ReleaseAdapter
+from scripts.release_gateway import GitHubReleaseClient
 from scripts.release_index import IndexPolicy, poll_index
-from scripts.release_phase import phase
+from scripts.release_phase import PhaseContext, phase
 from scripts.release_ports import ProvenancePolicy
 from scripts.release_queries import (
     fetch_index_once,
@@ -53,6 +55,7 @@ from scripts.release_recovery import (
     require_bundles,
     require_draft_assets,
 )
+from scripts.release_store import ArtefactStore
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -150,20 +153,9 @@ def _stage_pypi() -> None:
     require_local_distribution_digests({p.name: sha256_file(p) for p in known}, index)
     destination = Path(_required("STAGING_DIR"))
     _clear_directory(destination)
-    _stage_missing(distributions, index, destination)
-
-
-def _stage_missing(
-    distributions: tuple[Path, ...], index: dict[str, PypiFile], destination: Path
-) -> None:
-    """Copy an already validated selection and report the upload decision."""
-    remaining_names = set(
-        missing_names((path.name for path in distributions), index.keys())
-    )
-    remaining = [path for path in distributions if path.name in remaining_names]
-    for path in remaining:
-        shutil.copyfile(path, destination / path.name)
-        print(f"release staged={path.name}")
+    remaining = _stage_missing(distributions, index, destination)
+    for name in remaining:
+        print(f"release staged={name}")
     _write_output("has-uploads", str(bool(remaining)).lower())
     if remaining:
         print(f"Staged {len(remaining)} distribution(s) for PyPI.")
@@ -171,11 +163,32 @@ def _stage_missing(
         print("Every distribution is already on PyPI; skipping the upload.")
 
 
+def _stage_missing(
+    distributions: tuple[Path, ...], index: dict[str, PypiFile], destination: Path
+) -> list[str]:
+    """Copy absent archives, e.g. an existing PyPI wheel is not copied.
+
+    Returns
+    -------
+    list[str]
+        Filenames actually copied into the staging directory.
+    """
+    remaining_names = set(
+        missing_names((path.name for path in distributions), index.keys())
+    )
+    remaining = [path for path in distributions if path.name in remaining_names]
+    for path in remaining:
+        shutil.copyfile(path, destination / path.name)
+    return [path.name for path in remaining]
+
+
 def _ensure_draft(*, sleep: cabc.Callable[[float], None] | None = None) -> None:
     """Compose the draft adapter with workflow identity and bounded retries."""
     create_draft_if_absent(
         _required("RELEASE_TAG"),
-        ReleaseAdapter(run_command, print, repository=_required("GITHUB_REPOSITORY")),
+        GitHubReleaseClient(
+            run_command, ArtefactStore(), _required("GITHUB_REPOSITORY"), print
+        ),
         DraftPolicy(
             _DRAFT_LOOKUP_ATTEMPTS,
             _DRAFT_LOOKUP_DELAY_SECONDS,
@@ -226,11 +239,13 @@ def _recover_release() -> dict[str, str]:
             f"{_required('GITHUB_REPOSITORY')}/.github/workflows/release.yml",
             "https://slsa.dev/provenance/v1",
         ),
-        adapter=ReleaseAdapter(
+        adapter=recovery_ports(
             run_command,
+            ArtefactStore(
+                Path(_required("DIST_DIR")), Path(_required("ATTESTATIONS_DIR"))
+            ),
+            _required("GITHUB_REPOSITORY"),
             print,
-            Path(_required("DIST_DIR")),
-            Path(_required("ATTESTATIONS_DIR")),
         ),
     )
     assets = _release_assets(tag, names)
@@ -259,16 +274,39 @@ def _publish_release() -> None:
     for bundle_name in selected:
         require_github_release_digests(names, index, assets, bundle_name)
     prerelease = _prerelease_flag()
-    ReleaseAdapter(run_command, print).publish(tag, prerelease=prerelease == "true")
+    GitHubReleaseClient(
+        run_command, ArtefactStore(), _required("GITHUB_REPOSITORY"), print
+    ).publish(tag, prerelease=prerelease == "true")
     print(f"Published release {tag} with PyPI's distribution bytes.")
 
 
+def _workflow_phase(
+    name: str, action: cabc.Callable[[], object]
+) -> cabc.Callable[[], None]:
+    """Compose diagnostics, e.g. collect reports its workflow run identity.
+
+    Returns
+    -------
+    cabc.Callable[[], None]
+        Action wrapper with all process dependencies supplied explicitly.
+    """
+    return phase(
+        name,
+        action,
+        PhaseContext(
+            workflow_run_id(), time.monotonic, lambda line: print(line, flush=True)
+        ),
+    )
+
+
 app = App()
-app.command(phase("collect", _collect), name="collect")
-app.command(phase("stage-pypi", _stage_pypi), name="stage-pypi")
-app.command(phase("ensure-draft", _ensure_draft), name="ensure-draft")
-app.command(phase("recover-release", _save_recovery), name="recover-release")
-app.command(phase("publish-release", _publish_release), name="publish-release")
+app.command(_workflow_phase("collect", _collect), name="collect")
+app.command(_workflow_phase("stage-pypi", _stage_pypi), name="stage-pypi")
+app.command(_workflow_phase("ensure-draft", _ensure_draft), name="ensure-draft")
+app.command(_workflow_phase("recover-release", _save_recovery), name="recover-release")
+app.command(
+    _workflow_phase("publish-release", _publish_release), name="publish-release"
+)
 
 if __name__ == "__main__":
     try:

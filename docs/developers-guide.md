@@ -3025,16 +3025,17 @@ dependencies.
 
 The release driver constructs `release_ports.ProvenancePolicy` with the
 repository, ref, commit, signer workflow and provenance predicate. Recovery
-receives `ReleaseAdapter` explicitly and never constructs client arguments.
-`release_files` owns hashing and `release_metadata` decodes remote inventories.
-Digest validation consumes precomputed local identities. The index policy
-reports retries through its supplied reporter, leaving log output to the CLI.
+receives independent recovery ports explicitly and never constructs client
+arguments. `release_files` owns hashing and `release_metadata` decodes remote
+inventories. Digest validation consumes precomputed local identities. The index
+policy reports retries through its supplied reporter, leaving log output to the
+CLI.
 
 | Module               | Responsibility and effect boundary                                                                                                                                                 |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `release_assets`     | Shared distribution records, filename checks and digest contracts. Delegates transport parsing and file hashing to their boundary modules.                                         |
 | `release_digests`    | Compares local, PyPI, and GitHub distribution digests. The comparisons consume digest values from the adapters.                                                                    |
-| `release_inventory`  | `qualify` reads the built wheel and source archive to check their metadata, file manifests, provisioning units, and console scripts before attestation.                            |
+| `release_inventory`  | Pure qualification of filenames, decoded metadata, provisioning assets, wheel records and command declarations.                                                                    |
 | `release_provenance` | Checks GitHub's attestation JSON for a statement whose subject names the exact file and SHA-256 digest.                                                                            |
 | `release_curl`       | Holds the fixed HTTPS-only curl arguments used for PyPI index and file requests.                                                                                                   |
 | `release_index`      | `IndexPolicy` carries the fetch, sleep, and clock operations; `poll_index` owns bounded waiting for PyPI index visibility.                                                         |
@@ -3048,19 +3049,18 @@ reports retries through its supplied reporter, leaving log output to the CLI.
 The CLI composes workflow environment and command runners. `release_queries`
 owns curl response files, HTTP status decoding, GitHub JSON inventories and
 draft presence reads. `release_draft` receives the retry budget, sleep and
-report callbacks, then invokes `ReleaseAdapter.create_draft` only after absent
+report callbacks, then invokes its draft-creation port only after absent
 queries. `release_retry.pause_retry` shares only diagnostic reporting and
 waiting between these callers, leaving their budgets and decisions separate.
 `release_index` receives decoded inventories through its fetch operation and
 only decides whether visibility satisfies the expected filenames.
-`release_gateway` implements `ReleaseOperations` for the recovery policy.
 `release_environment` validates workflow values at composition time,
 `release_files` streams digests and reads the distribution directory. Pure
 filename pair rules live in `release_assets`. `release_metadata` validates JSON
-values. Recovery plans use filenames for distributions and evidence. The
-gateway resolves them against explicit distribution and evidence directories. A
-single provenance-name rule in `release_recovery` validates extra draft assets
-and selects prior evidence. Draft and evidence rules consume values returned by
+values. Recovery plans use filenames for distributions and evidence. The store
+resolves them against explicit distribution and evidence directories. A single
+provenance-name rule in `release_recovery` validates extra draft assets and
+selects prior evidence. Draft and evidence rules consume values returned by
 queries and perform no client reads. `release_archive` reads ZIP, tar, email
 and CSV formats. `release_inventory` applies pure qualification rules to those
 decoded values before attestation.
@@ -3073,16 +3073,33 @@ including responses whose diagnostic text contains 404. Same-tag workflow
 concurrency serializes the presence check and draft creation.
 
 Draft policy consumes the named presence and creation operations on
-ReleaseOperations. The gateway translates those operations into GitHub calls.
-The CLI collects local digests and applies the pure draft digest comparison.
-The gateway receives a boolean prerelease flag and renders the client value.
+DraftOperations. The gateway translates those operations into GitHub calls. The
+CLI collects local digests and applies the pure draft digest comparison. The
+gateway receives a boolean prerelease flag and renders the client value.
 
-The local `pure-python-wheel` action builds both archive formats with
-`uv build`. `release_inventory.qualify` checks their metadata and assets before
-the workflow attests them. The action installs each archive in its own virtual
-environment outside the checkout and renders its provisioning units. The
-archive end-to-end test also compares all seven rendered files, catching
-missing contents that an import from the working checkout would conceal.
+The release ports separate draft operations, GitHub asset transport, local
+artefact storage, canonical PyPI restoration and provenance verification.
+GitHubReleaseClient, ArtefactStore, PypiRestorer and ProvenanceVerifier each
+implement their own boundary. release_composition.recovery_ports constructs
+them from an explicit runner and store. RecoveryPorts groups their independent
+instances without merging their APIs. Recovery policy selects ByteSource values
+and copies the evidence list before adding prior bundles.
+
+PhaseContext supplies a run identifier, monotonic clock and diagnostic sink.
+Only CLI composition chooses the environment and real clock. Staging copies
+return their selected filenames. The outer CLI reports that result and writes
+the GitHub workflow output.
+
+The local pure-python-wheel action first builds the source archive, then builds
+the wheel from that archive. Its qualification command invokes
+release_qualification, which reads the project and archive values before
+calling the pure release_inventory.qualify policy. release_inventory_values
+defines the shared decoded values without importing any archive readers.
+Qualification precedes upload and attestation. The action installs each archive
+in its own virtual environment outside the checkout and renders its
+provisioning units. The archive end-to-end test also compares all seven
+rendered files, catching missing contents that an import from the working
+checkout would conceal.
 
 The `release` dependency group pins Cyclopts and Cuprum for this workflow. The
 runtime package has no dependency on either tool. The
