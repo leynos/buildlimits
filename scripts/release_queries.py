@@ -3,11 +3,11 @@
 The CLI supplies a command runner and retry timing. These adapters own HTTP
 status decoding, temporary response files and GitHub JSON. The index policy
 receives validated inventories and decides only when expected files appear.
-Draft lookup retries remain here beside the GitHub lookup and creation.
+Draft queries return typed presence. release_draft composes retries and writes.
 """
 
+import enum
 import json
-import re
 import tempfile
 import typing as typ
 from http import HTTPStatus
@@ -63,67 +63,45 @@ def fetch_index_once(
     return status, body
 
 
-def ensure_draft(
-    tag: str,
-    runner: cabc.Callable[[list[str]], Result],
-    sleep: cabc.Callable[[float], None],
-    delay: float,
-) -> None:
-    """Create a draft, for example reuse v1.0.0 when its lookup succeeds."""
-    attempts = 3
-    for attempt in range(attempts):
-        view = runner(["gh", "release", "view", tag, "--json", "tagName"])
-        if view.returncode == 0:
-            print(f"Reusing the existing release for {tag}.")
-            return
-        diagnostic = f"{view.stdout}\n{view.stderr}".casefold()
-        if "not found" not in diagnostic and "404" not in diagnostic:
-            require_success(view, "gh release view")
-        if attempt + 1 < attempts:
-            print(f"GitHub draft not found; retry {attempt + 1}/{attempts}")
-            print(f"Retry delay: {delay}s")
-            sleep(delay)
+class DraftState(enum.Enum):
+    """Typed lookup outcome, e.g. ABSENT permits draft creation."""
 
-    create = runner([
-        "gh",
-        "release",
-        "create",
-        tag,
-        "--draft",
-        "--verify-tag",
-        "--generate-notes",
-        "--title",
-        tag,
-    ])
-    require_success(create, "gh release create")
-    print(f"Created a draft release for {tag}.")
+    FOUND = "found"
+    ABSENT = "absent"
 
 
-def release_assets(
-    tag: str, expected: cabc.Collection[str], runner: cabc.Callable[[list[str]], Result]
-) -> dict[str, str | None]:
-    """Read draft assets, for example an unexpected wheel raises an error.
+def lookup_draft(tag: str, runner: cabc.Callable[[list[str]], Result]) -> DraftState:
+    """Read presence, e.g. HTTP 404 returns DraftState.ABSENT.
 
     Returns
     -------
-    dict[str, str | None]
+    DraftState
+        Presence after one read.
+    """
+    view = runner(["gh", "release", "view", tag, "--json", "tagName"])
+    if view.returncode == 0:
+        return DraftState.FOUND
+    diagnostic = f"{view.stdout}\n{view.stderr}".casefold()
+    if "not found" not in diagnostic and "404" not in diagnostic:
+        require_success(view, "gh release view")
+    return DraftState.ABSENT
 
-    Raises
-    ------
-    ReleaseAssetError
-        If public or carrying assets outside the release contract.
+
+def release_assets(
+    tag: str, runner: cabc.Callable[[list[str]], Result]
+) -> tuple[dict[str, str | None], bool]:
+    """Read digests and draft state, e.g. an empty draft returns ({}, True).
+
+    Returns
+    -------
+    tuple[dict[str, str | None], bool]
+
     """
     result = runner(["gh", "release", "view", tag, "--json", "assets,isDraft"])
     require_success(result, "gh release view")
-    assets = parse_github_asset_digests(result.stdout)
-    if json.loads(result.stdout).get("isDraft") is not True:
-        msg = "release must be a draft before reconciliation"
-        raise ReleaseAssetError(msg)
-    for name in assets.keys() - set(expected):
-        if not re.fullmatch(r"[0-9]+-[0-9]+\.sigstore\.json", name):
-            msg = "unexpected asset on GitHub release"
-            raise ReleaseAssetError(msg)
-    return assets
+    return parse_github_asset_digests(result.stdout), json.loads(result.stdout).get(
+        "isDraft"
+    ) is True
 
 
 def read_inventory(

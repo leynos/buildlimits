@@ -7,6 +7,8 @@ its digest as an input to value-based comparisons in release_digests.
 import hashlib
 import typing as typ
 
+from scripts.release_assets import ReleaseAssetError, require_distribution_names
+
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
@@ -36,3 +38,28 @@ def sha256_file(path: Path) -> str:
     """
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def collect_distributions(directory: Path) -> tuple[Path, ...]:
+    """Read build files, e.g. one wheel and sdist yield their sorted paths.
+
+    Returns
+    -------
+    tuple[Path, ...]
+        The validated archive pair.
+
+    Raises
+    ------
+    ReleaseAssetError
+        If the directory is absent, contains nonfiles or has invalid names.
+    """
+    if not directory.is_dir():
+        msg = f"distribution directory does not exist: {directory}"
+        raise ReleaseAssetError(msg)
+    entries = sorted(directory.iterdir(), key=lambda entry: entry.name)
+    nonfiles = [entry.name for entry in entries if not entry.is_file()]
+    if nonfiles:
+        msg = f"refusing unknown release entries: {nonfiles}"
+        raise ReleaseAssetError(msg)
+    names = require_distribution_names(tuple(entry.name for entry in entries))
+    return tuple(directory / name for name in names)

@@ -1,0 +1,39 @@
+"""Create drafts explicitly after bounded read-only presence queries.
+
+The CLI supplies the retry budget, timing and output. Queries return typed
+presence. ReleaseAdapter creates only after repeated absent results.
+"""
+
+import dataclasses as dc
+import typing as typ
+
+from scripts.release_queries import DraftState, lookup_draft
+from scripts.release_retry import pause_retry
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from scripts.release_gateway import ReleaseAdapter
+
+
+@dc.dataclass(frozen=True, slots=True)
+class DraftPolicy:
+    """Bound retries, e.g. DraftPolicy(3, 2, sleep, report) retries twice."""
+
+    attempts: int
+    delay: float
+    sleep: cabc.Callable[[float], None]
+    report: cabc.Callable[[str], None]
+
+
+def create_draft_if_absent(
+    tag: str, adapter: ReleaseAdapter, policy: DraftPolicy
+) -> None:
+    """Create on absence, e.g. an existing v1.0.0 causes no mutation."""
+    for attempt in range(policy.attempts):
+        if lookup_draft(tag, adapter.runner) is DraftState.FOUND:
+            policy.report(f"Reusing the existing release for {tag}.")
+            return
+        pause_retry("GitHub draft not found", attempt, policy)
+    adapter.create_draft(tag)
+    policy.report(f"Created a draft release for {tag}.")

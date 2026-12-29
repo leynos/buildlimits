@@ -5,6 +5,7 @@ so a rejected candidate cannot advance to publication.
 """
 
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -26,8 +27,9 @@ def test_prior_bundle_recovery_rejects_ambiguous_current_bundles(
         release_recovery.download_prior_bundles(
             "v1.0.0",
             {},
-            directory=tmp_path,
-            adapter=ReleaseAdapter(lambda _: Result(0, "", "")),
+            adapter=ReleaseAdapter(
+                lambda _: Result(0, "", ""), evidence_directory=tmp_path
+            ),
         )
 
 
@@ -38,14 +40,14 @@ def test_attestation_verifier_failure_is_a_release_refusal(tmp_path: Path) -> No
     distribution.write_bytes(b"wheel")
     bundle.write_text("{}", encoding="utf-8")
 
-    def reject(_arguments: list[str]) -> Result:
-        """Model a verifier that ran and rejected its input."""
-        return Result(1, "", "signature verification failed")
+    reject = mock.Mock(return_value=Result(1, "", "signature verification failed"))
 
     with pytest.raises(ReleaseAssetError, match="gh attestation verify failed"):
-        ReleaseAdapter(reject).verify(
-            distribution,
-            bundle,
+        ReleaseAdapter(
+            reject, distribution_directory=tmp_path, evidence_directory=tmp_path
+        ).verify(
+            distribution.name,
+            bundle.name,
             identity=ProvenancePolicy(
                 "leynos/buildlimits",
                 "refs/tags/v1.0.0",
@@ -74,7 +76,9 @@ def test_staging_cleanup_refuses_nested_entries(tmp_path: Path) -> None:
 def test_replacement_refuses_directory(tmp_path: Path) -> None:
     """A failed unlink names the candidate and preserves the original error."""
     with pytest.raises(ReleaseAssetError, match="Cannot remove local") as raised:
-        ReleaseAdapter.remove(tmp_path)
+        ReleaseAdapter(
+            lambda _: Result(0, "", ""), distribution_directory=tmp_path.parent
+        ).remove(tmp_path.name)
     assert isinstance(raised.value.__cause__, IsADirectoryError), (
         "the filesystem refusal remains available to the operator"
     )

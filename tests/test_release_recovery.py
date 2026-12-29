@@ -82,13 +82,18 @@ class Hosts:
 
     def _verify(self, args: list[str]) -> Result:
         """Check that the simulated signed payload names this exact digest."""
-        for flag in (
-            "--source-ref",
-            "--source-digest",
-            "--signer-workflow",
-            "--deny-self-hosted-runners",
-        ):
-            assert flag in args, "missing verification policy"
+        expected = {
+            "--repo": "leynos/buildlimits",
+            "--source-ref": "refs/tags/v1.0.0",
+            "--source-digest": "f" * 40,
+            "--signer-workflow": "leynos/buildlimits/.github/workflows/release.yml",
+            "--predicate-type": "https://slsa.dev/provenance/v1",
+            "--format": "json",
+        }
+        for flag, value in expected.items():
+            assert flag in args, f"missing verification policy {flag}"
+            assert args[args.index(flag) + 1] == value, f"incorrect value for {flag}"
+        assert "--deny-self-hosted-runners" in args, "refuse self-hosted signatures"
         subjects = json.loads(
             Path(args[args.index("--bundle") + 1]).read_text(encoding="utf-8")
         )

@@ -22,7 +22,6 @@ from cyclopts import App
 from scripts.release_assets import (
     PypiFile,
     ReleaseAssetError,
-    collect_distributions,
     missing_names,
 )
 from scripts.release_commands import run_command
@@ -30,19 +29,19 @@ from scripts.release_digests import (
     require_github_release_digests,
     require_local_distribution_digests,
 )
+from scripts.release_draft import DraftPolicy, create_draft_if_absent
 from scripts.release_environment import (
     _escape_workflow_command_data,
     _prerelease_flag,
     _proofs_path,
     _required,
 )
-from scripts.release_files import sha256_file
+from scripts.release_files import collect_distributions, sha256_file
 from scripts.release_gateway import ReleaseAdapter
 from scripts.release_index import IndexPolicy, poll_index
 from scripts.release_phase import phase
 from scripts.release_ports import ProvenancePolicy
 from scripts.release_queries import (
-    ensure_draft,
     fetch_index_once,
     read_inventory,
     release_assets,
@@ -51,6 +50,7 @@ from scripts.release_recovery import (
     execute_recovery,
     plan_recovery,
     require_bundles,
+    require_draft_assets,
 )
 
 if typ.TYPE_CHECKING:
@@ -60,6 +60,7 @@ if typ.TYPE_CHECKING:
 _INDEX_ATTEMPTS = 12
 _INDEX_RETRY_DELAY_SECONDS = 5
 _DRAFT_LOOKUP_DELAY_SECONDS = 2
+_DRAFT_LOOKUP_ATTEMPTS = 3
 
 
 def _clear_directory(directory: Path) -> None:
@@ -171,11 +172,15 @@ def _stage_missing(
 
 def _ensure_draft(*, sleep: cabc.Callable[[float], None] | None = None) -> None:
     """Compose the draft adapter with workflow identity and bounded retries."""
-    ensure_draft(
+    create_draft_if_absent(
         _required("RELEASE_TAG"),
-        run_command,
-        time.sleep if sleep is None else sleep,
-        _DRAFT_LOOKUP_DELAY_SECONDS,
+        ReleaseAdapter(run_command, print),
+        DraftPolicy(
+            _DRAFT_LOOKUP_ATTEMPTS,
+            _DRAFT_LOOKUP_DELAY_SECONDS,
+            time.sleep if sleep is None else sleep,
+            print,
+        ),
     )
 
 
@@ -187,7 +192,8 @@ def _release_assets(tag: str, expected: cabc.Collection[str]) -> dict[str, str |
     dict[str, str | None]
         Asset names and advertised digests.
     """
-    return release_assets(tag, expected, run_command)
+    assets, is_draft = release_assets(tag, run_command)
+    return require_draft_assets(assets, expected, is_draft=is_draft)
 
 
 def _recover_release() -> dict[str, str]:
@@ -208,7 +214,7 @@ def _recover_release() -> dict[str, str]:
     names = [path.name for path in files]
     plan = plan_recovery(
         tag,
-        files,
+        tuple(path.name for path in files),
         _read_index(_required("SIMPLE_INDEX_URL")),
         _release_assets(tag, names),
     )
@@ -223,8 +229,12 @@ def _recover_release() -> dict[str, str]:
             f"{_required('GITHUB_REPOSITORY')}/.github/workflows/release.yml",
             "https://slsa.dev/provenance/v1",
         ),
-        directory=Path(_required("ATTESTATIONS_DIR")),
-        adapter=ReleaseAdapter(run_command, print),
+        adapter=ReleaseAdapter(
+            run_command,
+            print,
+            Path(_required("DIST_DIR")),
+            Path(_required("ATTESTATIONS_DIR")),
+        ),
     )
     assets = _release_assets(tag, names)
     require_bundles(selected, assets)

@@ -1,8 +1,8 @@
 """Release inventory values and pure filename and digest contracts.
 
-Filesystem collection validates the build pair before the composition root
-plans publication. Transport parsing and file hashing live in release_metadata
-and release_files respectively.
+Filename rules validate the build pair without filesystem reads. The file
+adapter collects directory entries and invokes those rules before composition
+plans recovery. Transport parsing lives in release_metadata.
 """
 
 import dataclasses as dc
@@ -11,7 +11,6 @@ import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
 _SAFE_FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z", re.IGNORECASE)
@@ -51,85 +50,43 @@ class PypiFile:
     url: str
 
 
-def _is_distribution_entry(entry: Path) -> bool:
-    """Recognize safe regular distribution files in a build directory.
-
-    Returns
-    -------
-    bool
-    """
-    return (
-        entry.is_file()
-        and bool(_SAFE_FILENAME.fullmatch(entry.name))
-        and entry.name.endswith((".whl", ".tar.gz"))
-    )
-
-
-def _distribution_entries(directory: Path) -> list[Path]:
-    """Read and validate the entries in a distribution directory.
-
-    Returns
-    -------
-    list[Path]
+def _require_known_distribution_names(names: tuple[str, ...]) -> None:
+    """Reject unknown filenames, e.g. a text file cannot join a release pair.
 
     Raises
     ------
     ReleaseAssetError
-        If the input violates the release contract.
+        If empty or carrying a name outside the distribution contract.
     """
-    if not directory.is_dir():
-        msg = f"distribution directory does not exist: {directory}"
-        raise ReleaseAssetError(msg)
-
-    entries = sorted(directory.iterdir(), key=lambda entry: entry.name)
-    if not entries:
+    if not names:
         msg = "refusing an empty release artefact set"
         raise ReleaseAssetError(msg)
-
-    unknown = [entry.name for entry in entries if not _is_distribution_entry(entry)]
+    unknown = [
+        name
+        for name in names
+        if not (_SAFE_FILENAME.fullmatch(name) and name.endswith((".whl", ".tar.gz")))
+    ]
     if unknown:
         msg = f"refusing unknown release entries: {unknown}"
         raise ReleaseAssetError(msg)
 
-    return entries
 
-
-def collect_distributions(directory: Path) -> tuple[Path, ...]:
-    """Collect every wheel and exactly one source archive from ``directory``.
-
-    Any other entry is rejected. A release must contain at least one wheel and
-    exactly one ``.tar.gz`` source distribution.
-
-    Parameters
-    ----------
-    directory : pathlib.Path
-        Directory containing only the build's release distributions.
+def require_distribution_names(names: tuple[str, ...]) -> tuple[str, ...]:
+    """Validate a filename inventory, e.g. one wheel and sdist are accepted.
 
     Returns
     -------
-    tuple[pathlib.Path, ...]
-        Sorted wheel paths followed by the single source archive.
+    tuple[str, ...]
+        Sorted wheels followed by exactly one source archive.
 
     Raises
     ------
     ReleaseAssetError
-        If the directory is empty, contains unknown entries, has no wheel, or
-        does not contain exactly one source archive.
-
-    Examples
-    --------
-    >>> from pathlib import Path
-    >>> from tempfile import TemporaryDirectory
-    >>> with TemporaryDirectory() as temporary_directory:
-    ...     directory = Path(temporary_directory)
-    ...     (directory / "buildlimits-1.0.0-py3-none-any.whl").touch()
-    ...     (directory / "buildlimits-1.0.0.tar.gz").touch()
-    ...     [path.name for path in collect_distributions(directory)]
-    ['buildlimits-1.0.0-py3-none-any.whl', 'buildlimits-1.0.0.tar.gz']
+        If empty, unsafe or missing either archive format.
     """
-    entries = _distribution_entries(directory)
-    wheels = tuple(entry for entry in entries if entry.name.endswith(".whl"))
-    sdists = tuple(entry for entry in entries if entry.name.endswith(".tar.gz"))
+    _require_known_distribution_names(names)
+    wheels = tuple(sorted(name for name in names if name.endswith(".whl")))
+    sdists = tuple(name for name in names if name.endswith(".tar.gz"))
     if not wheels:
         msg = "release artefacts must include at least one wheel"
         raise ReleaseAssetError(msg)

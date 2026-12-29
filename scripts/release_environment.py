@@ -72,3 +72,14 @@ def _proofs_path() -> Path:
             "PROOFS_PATH", str(Path(_required("DIST_DIR")).parent / "proofs.json")
         )
     )
+
+
+def workflow_run_id() -> str:
+    """Read the diagnostic run identity, e.g. local execution returns "local".
+
+    Returns
+    -------
+    str
+        Workflow run identifier or the local fallback.
+    """
+    return os.environ.get("GITHUB_RUN_ID", "local")

@@ -3023,6 +3023,13 @@ The runtime package does not depend on the release-only dependency group.
 clients used by the release workflow; the group is not part of project runtime
 dependencies.
 
+The release driver constructs `release_ports.ProvenancePolicy` with the
+repository, ref, commit, signer workflow and provenance predicate. Recovery
+receives `ReleaseAdapter` explicitly and never constructs client arguments.
+`release_files` owns hashing and `release_metadata` decodes remote inventories.
+Digest validation consumes precomputed local identities. The index policy
+reports retries through its supplied reporter, leaving log output to the CLI.
+
 | Module               | Responsibility and effect boundary                                                                                                                                                 |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `release_assets`     | Shared distribution records, filename checks and digest contracts. Delegates transport parsing and file hashing to their boundary modules.                                         |
@@ -3040,12 +3047,23 @@ dependencies.
 
 The CLI composes workflow environment and command runners. `release_queries`
 owns curl response files, HTTP status decoding, GitHub JSON inventories and
-bounded draft lookup retries. `release_index` receives decoded inventories
-through its fetch operation and only decides whether visibility satisfies the
-expected filenames. `release_gateway` implements `ReleaseOperations` for the
-recovery policy. `release_environment` validates workflow values at composition
-time, `release_files` streams digests, and `release_metadata` validates JSON
-values. These helpers share the existing inventory and recovery contracts.
+draft presence reads. `release_draft` receives the retry budget, sleep and
+report callbacks, then invokes `ReleaseAdapter.create_draft` only after absent
+queries. `release_retry.pause_retry` shares only diagnostic reporting and
+waiting between these callers, leaving their budgets and decisions separate.
+`release_index` receives decoded inventories through its fetch operation and
+only decides whether visibility satisfies the expected filenames.
+`release_gateway` implements `ReleaseOperations` for the recovery policy.
+`release_environment` validates workflow values at composition time,
+`release_files` streams digests and reads the distribution directory. Pure
+filename pair rules live in `release_assets`. `release_metadata` validates JSON
+values. Recovery plans use filenames for distributions and evidence. The
+gateway resolves them against explicit distribution and evidence directories. A
+single provenance-name rule in `release_recovery` validates extra draft assets
+and selects prior evidence. Draft and evidence rules consume values returned by
+queries and perform no client reads. `release_archive` reads ZIP, tar, email
+and CSV formats. `release_inventory` applies pure qualification rules to those
+decoded values before attestation.
 
 The local `pure-python-wheel` action builds both archive formats with
 `uv build`. `release_inventory.qualify` checks their metadata and assets before
@@ -3304,10 +3322,3 @@ history timer. Otherwise it exercises direct compilation. It does not activate
 them. Discard the guest afterwards because the installed unit files reference a
 temporary environment. The concurrent builds, optional backends, migration and
 rollback trials above remain manual qualification.
-
-The release driver constructs `release_ports.ProvenancePolicy` with the
-repository, ref, commit, signer workflow and provenance predicate. Recovery
-receives `ReleaseAdapter` explicitly and never constructs client arguments.
-`release_files` owns hashing and `release_metadata` decodes remote inventories.
-Digest validation consumes precomputed local identities. The index policy
-reports retries through its supplied reporter, leaving log output to the CLI.

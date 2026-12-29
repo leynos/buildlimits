@@ -5,9 +5,10 @@ the phase result and elapsed time without copying external command diagnostics
 into the workflow log.
 """
 
-import os
 import time
 import typing as typ
+
+from scripts.release_environment import workflow_run_id
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -41,7 +42,7 @@ def phase(name: str, action: cabc.Callable[[], object]) -> cabc.Callable[[], Non
             outcome = "success"
         finally:
             elapsed = time.monotonic() - started
-            run = os.environ.get("GITHUB_RUN_ID", "local")
+            run = workflow_run_id()
             print(
                 f"release phase={name} outcome={outcome} "
                 f"elapsed_seconds={elapsed:.3f} run={run}",

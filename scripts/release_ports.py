@@ -9,8 +9,6 @@ import dataclasses as dc
 import typing as typ
 
 if typ.TYPE_CHECKING:
-    from pathlib import Path
-
     from scripts.release_assets import PypiFile
 
 
@@ -46,30 +44,30 @@ class ReleaseOperations(typ.Protocol):
     digest is available.
     """
 
-    def verify(self, path: Path, bundle: Path, identity: ProvenancePolicy, /) -> bool:
+    def verify(self, name: str, bundle: str, identity: ProvenancePolicy, /) -> bool:
         """Verify source and exact subject, e.g. altered bytes return False."""
         ...
 
-    def download(self, tag: str, path: Path, /) -> None:
-        """Fetch one immutable asset, e.g. download('v1', Path('file.whl'))."""
+    def download(self, tag: str, name: str, /) -> None:
+        """Fetch one immutable asset, e.g. download('v1', 'file.whl')."""
         ...
 
-    def upload(self, tag: str, path: Path, /) -> None:
-        """Upload a missing asset, e.g. upload('v1', Path('proof.json'))."""
+    def upload(self, tag: str, name: str, /) -> None:
+        """Upload a missing asset, e.g. upload('v1', 'proof.json')."""
         ...
 
-    def restore_pypi(self, entry: PypiFile, path: Path, /) -> None:
+    def restore_pypi(self, entry: PypiFile, name: str, /) -> None:
         """Restore canonical bytes, e.g. replace a differing local wheel."""
         ...
 
-    def digest(self, path: Path, /) -> str:
-        """Read file identity, e.g. digest(Path('wheel.whl')) hashes its bytes."""
+    def digest(self, name: str, /) -> str:
+        """Read file identity, e.g. digest('wheel.whl') hashes its bytes."""
         ...
 
-    def remove(self, path: Path, /) -> None:
+    def remove(self, name: str, /) -> None:
         """Remove a replaceable local candidate before its canonical download."""
         ...
 
-    def bundles(self, directory: Path, /) -> list[Path]:
+    def bundles(self) -> list[str]:
         """List candidate evidence, e.g. one fresh build has one bundle."""
         ...

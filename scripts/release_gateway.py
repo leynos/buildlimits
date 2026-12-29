@@ -3,12 +3,13 @@
 ReleaseAdapter implements ReleaseOperations for release_recovery. It receives
 a command runner and owns client flags, file removal, digest reads and proof
 verification. Source selection and reconciliation order belong to the recovery
-policy. Discovery and draft creation are provided by release_queries.
+policy. Discovery and draft creation are composed by release_draft.
 """
 
 import dataclasses as dc
 import json
 import typing as typ
+from pathlib import Path
 
 from scripts.release_assets import ReleaseAssetError
 from scripts.release_commands import download_pypi_file, require_success
@@ -17,7 +18,6 @@ from scripts.release_provenance import has_matching_subject
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
     from scripts.release_assets import PypiFile
     from scripts.release_commands import Result
@@ -36,15 +36,34 @@ class ReleaseAdapter:
     >>> with TemporaryDirectory() as directory:
     ...     path = Path(directory) / "proof.json"
     ...     _ = path.write_text("{}", encoding="utf-8")
-    ...     adapter = ReleaseAdapter(lambda _: Result(0, "", ""))
-    ...     len(adapter.digest(path))
+    ...     adapter = ReleaseAdapter(
+    ...         lambda _: Result(0, "", ""), distribution_directory=Path(directory)
+    ...     )
+    ...     len(adapter.digest(path.name))
     64
     """
 
     runner: cabc.Callable[[list[str]], Result]
     report: cabc.Callable[[str], None] = lambda _line: None
+    distribution_directory: Path = Path()
+    evidence_directory: Path = Path()
 
-    def verify(self, path: Path, bundle: Path, identity: ProvenancePolicy) -> bool:
+    def _path(self, name: str) -> Path:
+        """Resolve identity, e.g. a sigstore name uses the evidence directory.
+
+        Returns
+        -------
+        Path
+            Local adapter path for the named artefact.
+        """
+        directory = (
+            self.evidence_directory
+            if name.endswith(".sigstore.json")
+            else self.distribution_directory
+        )
+        return directory / name
+
+    def verify(self, path: str, bundle: str, identity: ProvenancePolicy) -> bool:
         """Verify source and exact subject, e.g. altered bytes return False.
 
         Returns
@@ -62,9 +81,9 @@ class ReleaseAdapter:
             "gh",
             "attestation",
             "verify",
-            str(path),
+            str(self._path(path)),
             "--bundle",
-            str(bundle),
+            str(self._path(bundle)),
             "--repo",
             repo,
             "--signer-workflow",
@@ -85,10 +104,10 @@ class ReleaseAdapter:
         except json.JSONDecodeError as error:
             msg = "invalid verifier JSON"
             raise ReleaseAssetError(msg) from error
-        return has_matching_subject(document, path.name, sha256_file(path))
+        return has_matching_subject(document, path, sha256_file(self._path(path)))
 
-    def download(self, tag: str, path: Path) -> None:
-        """Fetch one immutable asset, e.g. download('v1', Path('file.whl'))."""
+    def download(self, tag: str, path: str) -> None:
+        """Fetch one immutable asset, e.g. download('v1', 'file.whl')."""
         require_success(
             self.runner([
                 "gh",
@@ -96,11 +115,28 @@ class ReleaseAdapter:
                 "download",
                 tag,
                 "--pattern",
-                path.name,
+                path,
                 "--output",
-                str(path),
+                str(self._path(path)),
             ]),
             "gh release download",
+        )
+
+    def create_draft(self, tag: str) -> None:
+        """Create a private draft, e.g. create_draft("v1.0.0") verifies its tag."""
+        require_success(
+            self.runner([
+                "gh",
+                "release",
+                "create",
+                tag,
+                "--draft",
+                "--verify-tag",
+                "--generate-notes",
+                "--title",
+                tag,
+            ]),
+            "gh release create",
         )
 
     def publish(self, tag: str, prerelease: str) -> None:
@@ -120,43 +156,45 @@ class ReleaseAdapter:
             "gh release edit",
         )
 
-    def upload(self, tag: str, path: Path) -> None:
-        """Upload a missing asset, e.g. upload('v1', Path('proof.json'))."""
-        self.report(f"release upload={path.name}")
+    def upload(self, tag: str, path: str) -> None:
+        """Upload a missing asset, e.g. upload('v1', 'proof.json')."""
+        self.report(f"release upload={path}")
         require_success(
-            self.runner(["gh", "release", "upload", tag, str(path)]),
+            self.runner(["gh", "release", "upload", tag, str(self._path(path))]),
             "upload release asset",
         )
 
-    def restore_pypi(self, entry: PypiFile, path: Path) -> None:
+    def restore_pypi(self, entry: PypiFile, path: str) -> None:
         """Restore canonical bytes, e.g. replace a differing local wheel."""
-        download_pypi_file(entry, path, runner=self.runner)
+        download_pypi_file(entry, self._path(path), runner=self.runner)
 
-    @staticmethod
-    def digest(path: Path) -> str:
-        """Read file identity, e.g. digest(Path('wheel.whl')) hashes its bytes.
+    def digest(self, path: str) -> str:
+        """Read file identity, e.g. digest('wheel.whl') hashes its bytes.
 
         Returns
         -------
         str
             Lowercase SHA-256 hexadecimal digest.
         """
-        return sha256_file(path)
+        return sha256_file(self._path(path))
 
-    @staticmethod
-    def remove(path: Path) -> None:
+    def remove(self, path: str) -> None:
         """Remove a replaceable local candidate before its canonical download.
 
         For example, a stale wheel is removed before restoring the verified
         PyPI bytes::
 
-            from pathlib import Path
-            from tempfile import TemporaryDirectory
+                    from tempfile import TemporaryDirectory
+            from scripts.release_commands import Result
 
             with TemporaryDirectory() as directory:
                 candidate = Path(directory) / "buildlimits-0.1.0.whl"
                 candidate.write_bytes(b"stale candidate")
-                ReleaseAdapter.remove(candidate)
+                adapter = ReleaseAdapter(
+                    lambda _: Result(0, "", ""),
+                    distribution_directory=Path(directory),
+                )
+                adapter.remove(candidate.name)
                 assert not candidate.exists()
 
         Raises
@@ -165,18 +203,17 @@ class ReleaseAdapter:
             If the local candidate cannot be removed.
         """
         try:
-            path.unlink()
+            self._path(path).unlink()
         except OSError as exc:
-            message = f"Cannot remove local release candidate {path.name}: {exc}"
+            message = f"Cannot remove local release candidate {path}: {exc}"
             raise ReleaseAssetError(message) from exc
 
-    @staticmethod
-    def bundles(directory: Path) -> list[Path]:
+    def bundles(self) -> list[str]:
         """List candidate evidence, e.g. one fresh build has one bundle.
 
         Returns
         -------
-        list[Path]
+        list[str]
             Locally available Sigstore bundles.
         """
-        return list(directory.glob("*.sigstore.json"))
+        return [path.name for path in self.evidence_directory.glob("*.sigstore.json")]

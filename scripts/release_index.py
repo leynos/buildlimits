@@ -12,6 +12,7 @@ import dataclasses as dc
 import typing as typ
 
 from scripts.release_assets import PypiFile, ReleaseAssetError
+from scripts.release_retry import pause_retry
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -64,12 +65,7 @@ def poll_index(
         index = policy.fetch(url)
         if not expected_names or expected_names <= index.keys():
             return index
-        if attempt + 1 < policy.attempts:
-            policy.report(
-                f"PyPI index visibility; retry {attempt + 1}/{policy.attempts}"
-            )
-            policy.report(f"Retry delay: {policy.delay}s")
-            policy.sleep(policy.delay)
+        pause_retry("PyPI index visibility", attempt, policy)
     absent = sorted(expected_names - index.keys())
     msg = (
         f"PyPI Simple index did not list expected release files: {absent}; "

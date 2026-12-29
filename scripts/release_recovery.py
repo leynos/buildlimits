@@ -15,7 +15,7 @@ import typing as typ
 from scripts.release_assets import ReleaseAssetError
 
 if typ.TYPE_CHECKING:
-    from pathlib import Path
+    import collections.abc as cabc
 
     from scripts.release_assets import PypiFile
     from scripts.release_ports import ProvenancePolicy, ReleaseOperations
@@ -33,7 +33,7 @@ class RecoveryPlan:
     """
 
     tag: str
-    files: tuple[Path, ...]
+    files: tuple[str, ...]
     index: dict[str, PypiFile]
     assets: dict[str, str | None]
     sources: dict[str, str]
@@ -41,7 +41,7 @@ class RecoveryPlan:
 
 def plan_recovery(
     tag: str,
-    files: tuple[Path, ...],
+    files: tuple[str, ...],
     index: dict[str, PypiFile],
     assets: dict[str, str | None],
 ) -> RecoveryPlan:
@@ -54,17 +54,12 @@ def plan_recovery(
 
     Examples
     --------
-    >>> from pathlib import Path
-    >>> path = Path("buildlimits-1.0.0.tar.gz")
-    >>> plan_recovery("v1.0.0", (path,), {}, {}).sources[path.name]
+    >>> path = "buildlimits-1.0.0.tar.gz"
+    >>> plan_recovery("v1.0.0", (path,), {}, {}).sources[path]
     'local'
     """
     sources = {
-        path.name: "PyPI"
-        if path.name in index
-        else "GitHub"
-        if path.name in assets
-        else "local"
+        path: "PyPI" if path in index else "GitHub" if path in assets else "local"
         for path in files
     }
     return RecoveryPlan(tag, files, dict(index), dict(assets), sources)
@@ -72,7 +67,7 @@ def plan_recovery(
 
 def _download(
     tag: str,
-    path: Path,
+    path: str,
     expected: str | None,
     *,
     adapter: ReleaseOperations,
@@ -85,16 +80,16 @@ def _download(
         If the input violates the release contract.
     """
     if not expected:
-        msg = f"missing GitHub digest for {path.name}"
+        msg = f"missing GitHub digest for {path}"
         raise ReleaseAssetError(msg)
     adapter.download(tag, path)
     if adapter.digest(path) != expected:
-        msg = f"downloaded GitHub bytes differ for {path.name}"
+        msg = f"downloaded GitHub bytes differ for {path}"
         raise ReleaseAssetError(msg)
 
 
 def _restore_pypi_bytes(
-    path: Path,
+    path: str,
     index: dict[str, PypiFile],
     assets: dict[str, str | None],
     *,
@@ -110,7 +105,7 @@ def _restore_pypi_bytes(
     ReleaseAssetError
         If GitHub and PyPI advertise different bytes for the same file.
     """
-    name = path.name
+    name = path
     if name in assets and assets[name] != index[name].sha256:
         msg = f"GitHub and PyPI disagree for {name}"
         raise ReleaseAssetError(msg)
@@ -119,7 +114,7 @@ def _restore_pypi_bytes(
 
 
 def _replace_github_bytes(
-    tag: str, path: Path, expected: str | None, *, adapter: ReleaseOperations
+    tag: str, path: str, expected: str | None, *, adapter: ReleaseOperations
 ) -> None:
     """Restore a previously published GitHub file after checking its digest.
 
@@ -132,14 +127,13 @@ def _replace_github_bytes(
 
 
 def fetch_or_reuse_distribution(
-    plan: RecoveryPlan, path: Path, adapter: ReleaseOperations
+    plan: RecoveryPlan, path: str, adapter: ReleaseOperations
 ) -> None:
     """Prefer PyPI, then GitHub, then this run's attested build.
 
     Examples
     --------
-    >>> from pathlib import Path
-    >>> plan = RecoveryPlan("v1.0.0", (Path("build.whl"),), {}, {},
+    >>> plan = RecoveryPlan("v1.0.0", ("build.whl",), {}, {},
     ...                     {"build.whl": "local"})
     >>> from unittest.mock import Mock
     >>> adapter = Mock()
@@ -148,7 +142,7 @@ def fetch_or_reuse_distribution(
     []
     """
     tag, index, assets = plan.tag, plan.index, plan.assets
-    name = path.name
+    name = path
     source = plan.sources[name]
     match source:
         case "PyPI":
@@ -161,14 +155,13 @@ def download_prior_bundles(
     tag: str,
     assets: dict[str, str | None],
     *,
-    directory: Path,
     adapter: ReleaseOperations,
-) -> list[Path]:
+) -> list[str]:
     """Recover previously published evidence alongside the new bundle.
 
     Returns
     -------
-    list[Path]
+    list[str]
 
     Raises
     ------
@@ -177,28 +170,23 @@ def download_prior_bundles(
 
     Examples
     --------
-    >>> from pathlib import Path
-    >>> directory = Path("dist")
     >>> from unittest.mock import Mock
     >>> adapter = Mock()
-    >>> adapter.bundles.return_value = [directory / "1-1.sigstore.json"]
+    >>> adapter.bundles.return_value = ["1-1.sigstore.json"]
     >>> proofs = download_prior_bundles(
-    ...     "v1.0.0", {}, directory=directory, adapter=adapter
+    ...     "v1.0.0", {}, adapter=adapter
     ... )
-    >>> [path.name for path in proofs]
+    >>> proofs
     ['1-1.sigstore.json']
     """
-    bundles = adapter.bundles(directory)
+    bundles = adapter.bundles()
     if len(bundles) != 1:
         msg = "expected exactly one build provenance bundle"
         raise ReleaseAssetError(msg)
     current = bundles[0]
     for name, digest in assets.items():
-        if (
-            re.fullmatch(r"[0-9]+-[0-9]+\.sigstore\.json", name)
-            and name != current.name
-        ):
-            previous = directory / name
+        if PROVENANCE_NAME_PATTERN.fullmatch(name) and name != current:
+            previous = name
             _download(tag, previous, digest, adapter=adapter)
             bundles.append(previous)
     return bundles
@@ -208,8 +196,7 @@ def _select_provenance(
     plan: RecoveryPlan,
     identity: ProvenancePolicy,
     adapter: ReleaseOperations,
-    directory: Path,
-) -> tuple[Path, dict[str, str]]:
+) -> tuple[str, dict[str, str]]:
     """Select verified bundles for canonical files and identify this run's.
 
     For example, a previously published wheel may select an older bundle while
@@ -218,26 +205,26 @@ def _select_provenance(
 
     Returns
     -------
-    tuple[Path, dict[str, str]]
+    tuple[str, dict[str, str]]
         The current bundle and verified bundle digests for the distributions.
 
     """
     tag, files, assets = plan.tag, plan.files, plan.assets
-    bundles = download_prior_bundles(tag, assets, directory=directory, adapter=adapter)
+    bundles = download_prior_bundles(tag, assets, adapter=adapter)
     selected: dict[str, str] = {}
     for path in files:
         fetch_or_reuse_distribution(plan, path, adapter)
         proof = _matching_proof(path, bundles, identity, adapter)
-        selected[proof.name] = adapter.digest(proof)
+        selected[proof] = adapter.digest(proof)
     return bundles[0], selected
 
 
 def _matching_proof(
-    path: Path,
-    bundles: list[Path],
+    path: str,
+    bundles: list[str],
     identity: ProvenancePolicy,
     adapter: ReleaseOperations,
-) -> Path:
+) -> str:
     """Find one successfully verified exact subject across independent bundles.
 
     A bundle rejected for this distribution may still cover a different file
@@ -246,7 +233,7 @@ def _matching_proof(
 
     Returns
     -------
-    Path
+    str
         The bundle whose verified subject matches the canonical file bytes.
 
     Raises
@@ -262,7 +249,7 @@ def _matching_proof(
         except ReleaseAssetError:
             failures += 1
     message = (
-        f"no matching verified provenance for {path.name}; "
+        f"no matching verified provenance for {path}; "
         f"{failures} verifier failure(s), {len(bundles)} candidate(s)"
     )
     raise ReleaseAssetError(message)
@@ -270,7 +257,7 @@ def _matching_proof(
 
 def _upload_missing_provenance(
     plan: RecoveryPlan,
-    current: Path,
+    current: str,
     selected: dict[str, str],
     adapter: ReleaseOperations,
 ) -> None:
@@ -280,13 +267,13 @@ def _upload_missing_provenance(
     distribution files when its filename is absent from the release inventory.
     """
     tag, assets = plan.tag, plan.assets
-    if current.name in selected and current.name not in assets:
+    if current in selected and current not in assets:
         adapter.upload(tag, current)
 
 
 def _upload_missing_distributions(
     tag: str,
-    files: tuple[Path, ...],
+    files: tuple[str, ...],
     assets: dict[str, str | None],
     *,
     adapter: ReleaseOperations,
@@ -297,7 +284,7 @@ def _upload_missing_distributions(
     source archive is uploaded.
     """
     for path in files:
-        if path.name not in assets:
+        if path not in assets:
             adapter.upload(tag, path)
 
 
@@ -306,7 +293,6 @@ def execute_recovery(
     identity: ProvenancePolicy,
     *,
     adapter: ReleaseOperations,
-    directory: Path,
 ) -> dict[str, str]:
     """Fetch canonical bytes, verify them and upload missing artefacts.
 
@@ -317,20 +303,19 @@ def execute_recovery(
 
     Examples
     --------
-    >>> from pathlib import Path
     >>> from unittest.mock import Mock
     >>> from scripts.release_ports import ProvenancePolicy
     >>> adapter = Mock()
-    >>> adapter.bundles.return_value = [Path("1-1.sigstore.json")]
+    >>> adapter.bundles.return_value = ["1-1.sigstore.json"]
     >>> adapter.verify.return_value = True
     >>> adapter.digest.return_value = "abc"
-    >>> plan = RecoveryPlan("v1", (Path("a.whl"),), {}, {}, {"a.whl": "local"})
+    >>> plan = RecoveryPlan("v1", ("a.whl",), {}, {}, {"a.whl": "local"})
     >>> identity = Mock(spec=ProvenancePolicy)
-    >>> execute_recovery(plan, identity, adapter=adapter, directory=Path("."))
+    >>> execute_recovery(plan, identity, adapter=adapter)
     {'1-1.sigstore.json': 'abc'}
     """
     tag, files, assets = plan.tag, plan.files, plan.assets
-    current, selected = _select_provenance(plan, identity, adapter, directory)
+    current, selected = _select_provenance(plan, identity, adapter)
     _upload_missing_provenance(plan, current, selected, adapter)
     _upload_missing_distributions(tag, files, assets, adapter=adapter)
     return selected
@@ -354,3 +339,33 @@ def require_bundles(selected: dict[str, str], assets: dict[str, str | None]) -> 
     ):
         msg = "verified provenance missing or changed on GitHub"
         raise ReleaseAssetError(msg)
+
+
+PROVENANCE_NAME_PATTERN = re.compile(r"[0-9]+-[0-9]+\.sigstore\.json")
+
+
+def require_draft_assets(
+    assets: dict[str, str | None], expected: cabc.Collection[str], *, is_draft: bool
+) -> dict[str, str | None]:
+    """Accept draft files and evidence, e.g. an extra wheel is refused.
+
+    Returns
+    -------
+    dict[str, str | None]
+        Validated inventory.
+
+    Raises
+    ------
+    ReleaseAssetError
+        If public or carrying assets outside the release contract.
+    """
+    if not is_draft:
+        msg = "release must be a draft before reconciliation"
+        raise ReleaseAssetError(msg)
+    if any(
+        not PROVENANCE_NAME_PATTERN.fullmatch(name)
+        for name in assets.keys() - set(expected)
+    ):
+        msg = "unexpected asset on GitHub release"
+        raise ReleaseAssetError(msg)
+    return assets

@@ -25,12 +25,12 @@ def test_planning_has_no_external_effects(
         side_effect=AssertionError("planning invoked an external client")
     )
     monkeypatch.setattr(ReleaseAdapter, "download", runner)
-    files = (tmp_path / "absent.whl",)
-    assets: dict[str, str | None] = {files[0].name: "a" * 64}
+    files = ("absent.whl",)
+    assets: dict[str, str | None] = {files[0]: "a" * 64}
     plan = recovery.plan_recovery("v1", files, {}, assets)
     runner.assert_not_called()
     assets.clear()
-    assert plan.sources == {files[0].name: "GitHub"}, "select from supplied metadata"
+    assert plan.sources == {files[0]: "GitHub"}, "select from supplied metadata"
     assert plan.assets, "snapshot inventory before external mutation"
     assert not list(tmp_path.iterdir()), "planning creates no files"
 
