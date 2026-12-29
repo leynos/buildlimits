@@ -17,7 +17,11 @@ from buildlimits import attributes, config, descriptors
 from buildlimits.adapter_connection import SYSTEM_DIALLER as SYSTEM_DIALLER
 from buildlimits.adapter_connection import AdapterError as AdapterError
 from buildlimits.adapter_connection import Dialler as Dialler
-from buildlimits.adapter_connection import SupervisorClosedError, WaitTiming
+from buildlimits.adapter_connection import (
+    ReplyTiming,
+    SupervisorClosedError,
+    WaitTiming,
+)
 from buildlimits.adapter_connection import connect as connect
 from buildlimits.adapter_connection import unix_socket as unix_socket
 from buildlimits.adapter_invocation import (
@@ -249,7 +253,7 @@ def _await_result(
             functools.partial(
                 _next_reply,
                 conn,
-                WaitTiming(schedule.clock, schedule.timeout, heartbeat.pulse),
+                ReplyTiming(schedule.clock, schedule.timeout),
                 deadline=deadline,
             ),
             progress,

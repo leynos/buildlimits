@@ -16,11 +16,17 @@ if typ.TYPE_CHECKING:
 
 
 @dc.dataclass(frozen=True, slots=True)
-class WaitTiming:
-    """Supply transport waits with a clock, deadline and explicit pulse observer."""
+class ReplyTiming:
+    """Supply framed reply readers only their clock and observation timeout."""
 
     clock: cabc.Callable[[], float]
     timeout: cabc.Callable[[], float]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class WaitTiming(ReplyTiming):
+    """Add the mandatory connection-wait observer to the shared timing values."""
+
     pulse: cabc.Callable[[], None]
 
 

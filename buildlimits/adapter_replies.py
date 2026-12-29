@@ -13,8 +13,8 @@ import typing as typ
 
 from buildlimits.adapter_connection import (
     AdapterError,
+    ReplyTiming,
     SupervisorClosedError,
-    WaitTiming,
 )
 from buildlimits.framing import TruncatedFrameError
 from buildlimits.protocol import decode_reply, recv_frame
@@ -26,7 +26,7 @@ if typ.TYPE_CHECKING:
 
 
 def next_reply(
-    conn: socket.socket, timing: WaitTiming, *, deadline: float | None = None
+    conn: socket.socket, timing: ReplyTiming, *, deadline: float | None = None
 ) -> Reply | None:
     """Read a reply when ready, bounded by the next pulse deadline.
 
@@ -56,7 +56,7 @@ def next_reply(
 
 
 def receive_reply(
-    conn: socket.socket, timing: WaitTiming, deadline: float | None
+    conn: socket.socket, timing: ReplyTiming, deadline: float | None
 ) -> Reply:
     """Decode a ready reply, reclaim stray fds and always restore its timeout.
 

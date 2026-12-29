@@ -77,5 +77,6 @@ def test_loss_view_tracks_the_invocation_writer() -> None:
     read_losses = beat.loss_view()
     assert read_losses().dropped == 0, "new invocation has no losses"
     beat.report_queue(3)
+    assert read_losses().dropped == 0, "silent queue observation loses no line"
     beat.presenter.writer.report("no stream")
-    assert read_losses().dropped >= 1, "the reader observes later losses"
+    assert read_losses().dropped == 1, "the reader observes the single rejected line"

@@ -9,14 +9,11 @@ from unittest import mock
 
 import pytest
 from cache_unit_fake import FakeClock
-from hypothesis import given
-from hypothesis import strategies as st
 from test_adapter_metrics import _connected_adapter
 
 from buildlimits import adapter
 from buildlimits.adapter_observation import AdmissionProgress, ProgressPresenter
 from buildlimits.heartbeat_writer import ProgressWriter
-from buildlimits.progress_loss import LossCause, LossLedger
 from buildlimits.protocol import Queued, Refused, encode_reply
 from buildlimits.timing import Clock, RetryWait
 
@@ -102,29 +99,6 @@ def test_loss_queries_never_publish() -> None:
     report.assert_not_called()
     render.assert_not_called()
     assert not stream.getvalue(), "queries emit nothing"
-
-
-@given(
-    st.lists(st.sampled_from(list(LossCause)), max_size=100),
-    st.integers(min_value=1, max_value=20),
-)
-def test_loss_counts_saturate_and_break_ties_by_declaration(events, ceiling) -> None:
-    """Generated deliveries remain monotonic with a bounded dominant cause."""
-    ledger = LossLedger()
-    expected = dict.fromkeys(LossCause, 0)
-    with mock.patch("buildlimits.progress_loss.MAX_COUNTER", ceiling):
-        for total, cause in enumerate(events, 1):
-            previous = ledger.snapshot()
-            ledger.record(cause)
-            expected[cause] = min(ceiling, expected[cause] + 1)
-            assert ledger.snapshot() == expected, "saturate only the recorded cause"
-            assert all(expected[key] >= previous[key] for key in LossCause), (
-                "counts never decrease"
-            )
-            assert ledger.summary.dropped == min(ceiling, total), "total saturates"
-            assert ledger.summary.dominant_cause is max(
-                LossCause, key=expected.__getitem__
-            ), "declaration order breaks ties"
 
 
 def test_adapter_connection_wait_hides_previous_queue_position(

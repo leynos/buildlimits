@@ -1322,8 +1322,9 @@ agents and shells alike.
 _Table 3: Adapter environment variables._
 
 The two duration variables take seconds. A value that does not parse, or is not
-a finite positive number, is ignored as if it were unset, so a mistyped setting
-falls back to the default instead of failing the build.
+a finite positive number, is silently ignored as if it were unset. For
+progress, the next valid fallback setting wins before the default is used. A
+mistyped setting does not fail the build.
 
 ### Build-tree leases
 
