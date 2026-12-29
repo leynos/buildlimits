@@ -1,0 +1,9 @@
+# serializer version: 1
+# name: test_recovery_reports_stable_phase_and_origin_vocabulary
+  list([
+    'release distribution=<distribution> source=PyPI',
+    'release distribution=<distribution> source=GitHub',
+    'release distribution=<distribution> source=local',
+    'release phase=recover-release outcome=success elapsed_seconds=<seconds> run=<run>',
+  ])
+# ---

@@ -23,6 +23,9 @@ These documents take precedence over this guide when they disagree with it:
 - [ADR 019](adrs/adr-0019-lease-descriptors-close-on-exec.md) records why the
   adapters mark rust-cleanup lease descriptors close-on-exec and then remove
   the variable that names them.
+- [ADR 027](adrs/adr-0027-verified-release-publication.md) records the
+  release workflow's trusted publisher, draft-first order, and immutable
+  provenance rules.
 - The [repository layout](repository-layout.md) names every path and its
   responsibility.
 - The [documentation style guide](documentation-style-guide.md) governs all
@@ -63,6 +66,11 @@ investigating a specific failure; reconcile with `make all` before committing.
 | `make outcome-archive-bench` | Measures archiving one segment and prints a JSON report; see §9.1                                   |
 
 _Table 1: Make targets and the gates behind them._
+
+The release-specific tests are included in `make test`. Run them directly with
+`uv run --locked python -m pytest tests/test_release_recovery.py
+tests/test_release_qualification.py`
+when checking a release tooling change.
 
 Python sources are discovered through Git, tracked and untracked, so `git init`
 must have run before the first gate. `make all` starts with `make check-lock`,
@@ -3019,8 +3027,109 @@ composite actions.
 - `model-fidelity.yml` runs `make model-fidelity` on pull requests: all three
   drift reports and the drift tests, which compare the models with the
   production surface rather than exploring a state space.
-- `release.yml` builds the pure-Python wheel when a `v*.*.*` tag is pushed and
-  attaches it to the release.
+- `release.yml` defines `check-version`, `pure-wheel`, `attest`,
+  `publish-pypi`, `draft-release`, and `publish-release` jobs. Their dependency
+  order validates the tag and archive pair, creates and verifies the GitHub
+  draft before PyPI upload, then checks both destinations and retained
+  provenance before making the release public. The `publish-pypi` job uses
+  OpenID Connect (OIDC) Trusted Publishing in the protected `pypi` environment.
+  See the [release procedure](releasing.md) for publisher setup and recovery.
+
+### Release tooling
+
+Release helpers under `scripts/` are maintainer workflow adapters and their
+supporting validation. They are outside the installed `buildlimits` package.
+The runtime package does not depend on the release-only dependency group.
+`uv sync --locked --only-group release` installs the pinned Cyclopts and Cuprum
+clients used by the release workflow; the group is not part of project runtime
+dependencies.
+
+The release driver constructs `release_ports.ProvenancePolicy` with the
+repository, ref, commit, signer workflow and provenance predicate. Recovery
+receives independent recovery ports explicitly and never constructs client
+arguments. `release_files` owns hashing and `release_metadata` decodes remote
+inventories. Digest validation consumes precomputed local identities. The index
+policy reports retries through its supplied reporter, leaving log output to the
+CLI.
+
+| Module               | Responsibility and effect boundary                                                                                                                                                 |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `release_assets`     | Shared distribution records, filename checks and digest contracts. Delegates transport parsing and file hashing to their boundary modules.                                         |
+| `release_digests`    | Compares local, PyPI, and GitHub distribution digests. The comparisons consume digest values from the adapters.                                                                    |
+| `release_inventory`  | Pure qualification of filenames, decoded metadata, provisioning assets, wheel records and command declarations.                                                                    |
+| `release_provenance` | Checks GitHub's attestation JSON for a statement whose subject names the exact file and SHA-256 digest.                                                                            |
+| `release_curl`       | Holds the fixed HTTPS-only curl arguments used for PyPI index and file requests.                                                                                                   |
+| `release_index`      | `IndexPolicy` carries the fetch, sleep, and clock operations; `poll_index` owns bounded waiting for PyPI index visibility.                                                         |
+| `release_commands`   | Runs allowlisted `curl` and `gh` commands through Cuprum with deadlines; `download_pypi_file` also checks the downloaded digest.                                                   |
+| `release_recovery`   | `plan_recovery` records the release inventories and byte-source choices. `execute_recovery` verifies provenance, obtains canonical bytes, and uploads only missing release assets. |
+| `release_phase`      | Wraps a CLI action with one fixed outcome record, elapsed time, and workflow run identifier while preserving exceptions.                                                           |
+| `release_assets_cli` | The workflow entry point. Its commands validate build output, stage absent PyPI files, create the draft, recover canonical bytes and publish only after final checks.              |
+| `release_version`    | Checks the pushed tag against `[project].version` and writes the validated workflow outputs.                                                                                       |
+| `release_gh_version` | Rejects GitHub CLI versions older than 2.102.0 before provenance verification.                                                                                                     |
+
+The CLI composes workflow environment and command runners. `release_queries`
+owns curl response files, HTTP status decoding, GitHub JSON inventories and
+draft presence reads. `release_draft` receives the retry budget, sleep and
+report callbacks, then invokes its draft-creation port only after absent
+queries. `release_retry.pause_retry` shares only diagnostic reporting and
+waiting between these callers, leaving their budgets and decisions separate.
+`release_index` receives decoded inventories through its fetch operation and
+only decides whether visibility satisfies the expected filenames.
+`release_environment` validates workflow values at composition time,
+`release_files` streams digests and reads the distribution directory. Pure
+filename pair rules live in `release_assets`. `release_metadata` validates JSON
+values. Recovery plans use filenames for distributions and evidence. The store
+resolves them against explicit distribution and evidence directories. A single
+provenance-name rule in `release_recovery` validates extra draft assets and
+selects prior evidence. Draft and evidence rules consume values returned by
+queries and perform no client reads. `release_archive` reads ZIP, tar, email
+and CSV formats. `release_inventory` applies pure qualification rules to those
+decoded values before attestation.
+
+Draft discovery reads the complete paginated GitHub releases inventory for the
+repository bound by CLI composition. Successful inventories include visible
+unpublished drafts. Only validated inventories establish absence. Access
+failures, transport errors and malformed records abort before creation,
+including responses whose diagnostic text contains 404. Same-tag workflow
+concurrency serializes the presence check and draft creation.
+
+Draft policy consumes the named presence and creation operations on
+DraftOperations. The gateway translates those operations into GitHub calls. The
+CLI collects local digests and applies the pure draft digest comparison. The
+gateway receives a boolean prerelease flag and renders the client value.
+
+The release ports separate draft operations, GitHub asset transport, local
+artefact storage, canonical PyPI restoration and provenance verification.
+GitHubReleaseClient, ArtefactStore, PypiRestorer and ProvenanceVerifier each
+implement their own boundary. release_composition.recovery_ports constructs
+them from an explicit runner and store. RecoveryPorts groups their independent
+instances without merging their APIs. Recovery policy selects ByteSource values
+and copies the evidence list before adding prior bundles.
+
+PhaseContext supplies a run identifier, monotonic clock and diagnostic sink.
+Only CLI composition chooses the environment and real clock. Staging copies
+return their selected filenames. The outer CLI reports that result and writes
+the GitHub workflow output.
+
+The local pure-python-wheel action first builds the source archive, then builds
+the wheel from that archive. Its qualification command invokes
+release_qualification, which reads the project and archive values before
+calling the pure release_inventory.qualify policy. release_inventory_values
+defines the shared decoded values without importing any archive readers.
+Qualification precedes upload and attestation. The action installs each archive
+in its own virtual environment outside the checkout and renders its
+provisioning units. The archive end-to-end test also compares all seven
+rendered files, catching missing contents that an import from the working
+checkout would conceal.
+
+The `release` dependency group pins Cyclopts and Cuprum for this workflow. The
+runtime package has no dependency on either tool. The
+`tests/test_release_qualification.py` module checks the wheel and source
+archive inventory. `tests/test_release_recovery.py` exercises recovery,
+publication, provenance, and workflow boundaries. The workflow requires GitHub
+CLI 2.102.0 or newer because provenance verification depends on its
+identity-checking flags. The release procedure and imported source revisions
+are recorded in [ADR 027](adrs/adr-0027-verified-release-publication.md).
 
 Helper scripts follow the [scripting standards](scripting-standards.md):
 Cyclopts for command-line interfaces, `cuprum` for external commands, `pathlib`

@@ -5,6 +5,8 @@
 
 ## Guides
 
+- [Release procedure](releasing.md) covers publisher setup and safe retries.
+
 - [User's guide](users-guide.md) explains how to install, configure and
   operate compile admission: status, cache recovery, outcome recording, metrics
   and capacity changes.
@@ -98,6 +100,8 @@
   behaviour ships behind a default-off switch for issue #109.
 - [ADR 026: standalone provisioning](adrs/adr-0026-standalone-provisioning.md)
   records unit ownership and downstream migration.
+- [ADR 027: verified release publication](adrs/adr-0027-verified-release-publication.md)
+  records trusted publishing, draft-first ordering, and immutable provenance.
 - [ADR 019: lease descriptors close on exec](adrs/adr-0019-lease-descriptors-close-on-exec.md)
   records why the adapters mark rust-cleanup lease descriptors close-on-exec,
   why they keep their own copies, and why they then remove
