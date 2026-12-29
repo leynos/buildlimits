@@ -30,14 +30,14 @@ def test_built_archives_install_and_render_seven_units(tmp_path: Path) -> None:
         pytest.skip("release qualification needs Python 3.14")
 
     work = tmp_path.resolve(strict=True)
-    artifacts = work / "artifacts"
+    artefacts = work / "artefacts"
     build = _run(
-        [uv, "build", "--no-sources", "--out-dir", str(artifacts)],
+        [uv, "build", "--no-sources", "--out-dir", str(artefacts)],
         cwd=ROOT,
         env=os.environ.copy(),
     )
     assert build.returncode == 0, (build.stdout, build.stderr)
-    archives = sorted([*artifacts.glob("*.whl"), *artifacts.glob("*.tar.gz")])
+    archives = sorted([*artefacts.glob("*.whl"), *artefacts.glob("*.tar.gz")])
     assert len(archives) == 2, "build one wheel and one source archive"
 
     rendered: list[str] = []

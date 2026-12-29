@@ -19,7 +19,14 @@ _DIGEST_PREFIX = "sha256:"
 
 
 class ReleaseAssetError(ValueError):
-    """Raised when release artefacts or destination metadata are invalid."""
+    """Raised when release artefacts or destination metadata are invalid.
+
+    Examples
+    --------
+    >>> error = ReleaseAssetError("wheel digest differs")
+    >>> str(error)
+    'wheel digest differs'
+    """
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -32,6 +39,12 @@ class PypiFile:
         Lowercase hexadecimal SHA-256 digest.
     url : str
         Absolute HTTPS URL for the file bytes.
+
+    Examples
+    --------
+    >>> entry = PypiFile("a" * 64, "https://files.pythonhosted.org/pkg.whl")
+    >>> entry.url.endswith("pkg.whl")
+    True
     """
 
     sha256: str

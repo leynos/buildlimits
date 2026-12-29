@@ -218,6 +218,11 @@ def qualify(directory: Path, manifest: Path) -> None:
     ------
     ReleaseAssetError
         If the input violates the release contract.
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> qualify(Path("dist"), Path("pyproject.toml"))  # doctest: +SKIP
     """
     project = tomllib.loads(manifest.read_text(encoding="utf-8"))["project"]
     version = project["version"]

@@ -32,7 +32,13 @@ _CATALOGUE = ProgramCatalogue(
 
 
 class Result(typ.NamedTuple):
-    """Captured process output, normalized for the Buildlimits release driver."""
+    """Captured process output, normalized for the Buildlimits release driver.
+
+    Examples
+    --------
+    >>> Result(0, "version 1.0", "").returncode
+    0
+    """
 
     returncode: int
     stdout: str
@@ -64,11 +70,17 @@ async def _execute(arguments: list[str], deadline: float) -> Result:
 
 
 def run_command(arguments: list[str], *, timeout: float = 150) -> Result:
-    """Run an allowlisted client, for example run_command(['gh', '--version']).
+    """Run an allowlisted client, for example ``gh --version``.
 
     Returns
     -------
     Result
+
+    Examples
+    --------
+    >>> result = run_command(["gh", "--version"])
+    >>> result.returncode == 0
+    True
     """
     return asyncio.run(_execute(arguments, timeout))
 
@@ -104,6 +116,21 @@ def download_pypi_file(
     ------
     ReleaseAssetError
         If the input violates the release contract.
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> from scripts.release_assets import PypiFile
+    >>> from tempfile import TemporaryDirectory
+    >>> from unittest.mock import Mock
+    >>> with TemporaryDirectory() as root:
+    ...     destination = Path(root) / "pkg.whl"
+    ...     _ = destination.write_bytes(b"wheel")
+    ...     entry = PypiFile(sha256_file(destination), "https://example.org/pkg.whl")
+    ...     runner = Mock(return_value=Result(0, "", ""))
+    ...     download_pypi_file(entry, destination, runner=runner)
+    ...     destination.read_bytes()
+    b'wheel'
     """
     runner = run_command if runner is None else runner
     result = runner(

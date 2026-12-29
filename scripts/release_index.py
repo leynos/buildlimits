@@ -19,7 +19,14 @@ if typ.TYPE_CHECKING:
 
 @dc.dataclass(frozen=True, slots=True)
 class IndexPolicy:
-    """The bounded external operations used while waiting for index visibility."""
+    """The bounded external operations used while waiting for index visibility.
+
+    Examples
+    --------
+    >>> policy = IndexPolicy(lambda _: (404, ""), lambda _: None, lambda: 0.0)
+    >>> policy.attempts
+    12
+    """
 
     fetch: cabc.Callable[[str], tuple[int, str]]
     sleep: cabc.Callable[[float], None]

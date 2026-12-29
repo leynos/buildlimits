@@ -88,6 +88,13 @@ def main(lines: cabc.Iterable[str]) -> int:
     -------
     int
         ``0`` when the release is new enough, ``1`` otherwise.
+
+    Examples
+    --------
+    >>> main(["gh version 2.102.0 (2026-01-15)"])
+    0
+    >>> main(["gh version 2.101.0 (2026-01-15)"])
+    1
     """
     first = next(iter(lines), "")
     found = parse_version(first)

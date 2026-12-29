@@ -11,7 +11,18 @@ if typ.TYPE_CHECKING:
 
 @dc.dataclass(frozen=True, slots=True)
 class ProvenancePolicy:
-    """The signer and source identity permitted by this release invocation."""
+    """The signer and source identity permitted by this release invocation.
+
+    Examples
+    --------
+    >>> identity = ProvenancePolicy(
+    ...     "owner/project", "refs/tags/v1.0.0", "abc",
+    ...     "owner/project/.github/workflows/release.yml",
+    ...     "https://slsa.dev/provenance/v1",
+    ... )
+    >>> identity.ref
+    'refs/tags/v1.0.0'
+    """
 
     repository: str
     ref: str
@@ -21,7 +32,14 @@ class ProvenancePolicy:
 
 
 class ReleaseOperations(typ.Protocol):
-    """Named host effects whose ordering is selected by recovery policy."""
+    """Named host effects whose ordering is selected by recovery policy.
+
+    Examples
+    --------
+    A recovery adapter implements the named operations. For example, an
+    altered local archive is removed and fetched only after its advertised
+    digest is available.
+    """
 
     def verify(self, path: Path, bundle: Path, identity: ProvenancePolicy, /) -> bool:
         """Verify source and exact subject, e.g. altered bytes return False."""

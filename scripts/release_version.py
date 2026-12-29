@@ -113,7 +113,7 @@ def _project_version(root: Path) -> str:
 def main(
     environ: cabc.Mapping[str, str] | None = None, root: Path | None = None
 ) -> int:
-    """Check the tag and append version outputs for the workflow.
+    r"""Check the tag and append version outputs for the workflow.
 
     Parameters
     ----------
@@ -128,6 +128,20 @@ def main(
     -------
     int
         ``0`` when the tag matches the version, otherwise ``1``.
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as directory:
+    ...     root = Path(directory)
+    ...     manifest = root / "pyproject.toml"
+    ...     text = '[project]\nversion = "1.0.0"\n'
+    ...     _ = manifest.write_text(text, encoding="utf-8")
+    ...     output = root / "github-output"
+    ...     main({"RELEASE_TAG": "v1.0.0", "GITHUB_OUTPUT": str(output)}, root)
+    Release tag v1.0.0 matches pyproject.toml version 1.0.0.
+    0
     """
     environment = os.environ if environ is None else environ
     project_root = Path.cwd() if root is None else root

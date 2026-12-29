@@ -24,7 +24,14 @@ if typ.TYPE_CHECKING:
 
 @dc.dataclass(frozen=True, slots=True)
 class RecoveryPlan:
-    """Immutable inventory decisions made before any recovery writes."""
+    """Immutable inventory decisions made before any recovery writes.
+
+    Examples
+    --------
+    >>> plan = RecoveryPlan("v1.0.0", (), {}, {}, {})
+    >>> plan.tag
+    'v1.0.0'
+    """
 
     tag: str
     files: tuple[Path, ...]
@@ -128,7 +135,19 @@ def _replace_github_bytes(
 def fetch_or_reuse_distribution(
     plan: RecoveryPlan, path: Path, adapter: ReleaseOperations
 ) -> None:
-    """Prefer PyPI, then GitHub, then this run's attested build."""
+    """Prefer PyPI, then GitHub, then this run's attested build.
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> plan = RecoveryPlan("v1.0.0", (Path("build.whl"),), {}, {},
+    ...                     {"build.whl": "local"})
+    >>> from unittest.mock import Mock
+    >>> adapter = Mock()
+    >>> fetch_or_reuse_distribution(plan, plan.files[0], adapter)
+    >>> adapter.mock_calls
+    []
+    """
     tag, index, assets = plan.tag, plan.index, plan.assets
     name = path.name
     source = plan.sources[name]
@@ -156,6 +175,19 @@ def download_prior_bundles(
     ------
     ReleaseAssetError
         If this attempt produced an unexpected number of bundles.
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> directory = Path("dist")
+    >>> from unittest.mock import Mock
+    >>> adapter = Mock()
+    >>> adapter.bundles.return_value = [directory / "1-1.sigstore.json"]
+    >>> proofs = download_prior_bundles(
+    ...     "v1.0.0", {}, directory=directory, adapter=adapter
+    ... )
+    >>> [path.name for path in proofs]
+    ['1-1.sigstore.json']
     """
     bundles = adapter.bundles(directory)
     if len(bundles) != 1:
@@ -283,6 +315,20 @@ def execute_recovery(
     -------
     dict[str, str]
         Digests of the selected provenance bundles.
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> from unittest.mock import Mock
+    >>> from scripts.release_ports import ProvenancePolicy
+    >>> adapter = Mock()
+    >>> adapter.bundles.return_value = [Path("1-1.sigstore.json")]
+    >>> adapter.verify.return_value = True
+    >>> adapter.digest.return_value = "abc"
+    >>> plan = RecoveryPlan("v1", (Path("a.whl"),), {}, {}, {"a.whl": "local"})
+    >>> identity = Mock(spec=ProvenancePolicy)
+    >>> execute_recovery(plan, identity, adapter=adapter, directory=Path("."))
+    {'1-1.sigstore.json': 'abc'}
     """
     tag, files, assets = plan.tag, plan.files, plan.assets
     current, selected = _select_provenance(plan, identity, adapter, directory)
@@ -298,6 +344,11 @@ def require_bundles(selected: dict[str, str], assets: dict[str, str | None]) -> 
     ------
     ReleaseAssetError
         If the selected provenance is absent from GitHub or has changed.
+
+    Examples
+    --------
+    >>> require_bundles({"123-456.sigstore.json": "abc"},
+    ...                 {"123-456.sigstore.json": "abc"})
     """
     if not selected or any(
         assets.get(name) != digest for name, digest in selected.items()

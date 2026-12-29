@@ -20,7 +20,20 @@ if typ.TYPE_CHECKING:
 
 @dc.dataclass(frozen=True, slots=True)
 class ReleaseAdapter:
-    """Named release effects backed by one injected command runner."""
+    """Named release effects backed by one injected command runner.
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> from scripts.release_commands import Result
+    >>> with TemporaryDirectory() as directory:
+    ...     path = Path(directory) / "proof.json"
+    ...     _ = path.write_text("{}", encoding="utf-8")
+    ...     adapter = ReleaseAdapter(lambda _: Result(0, "", ""))
+    ...     len(adapter.digest(path))
+    64
+    """
 
     runner: cabc.Callable[[list[str]], Result]
     report: cabc.Callable[[str], None] = lambda _line: None

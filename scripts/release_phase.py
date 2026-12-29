@@ -25,6 +25,11 @@ def phase(name: str, action: cabc.Callable[[], object]) -> cabc.Callable[[], Non
     collections.abc.Callable[[], None]
         A workflow action that emits one bounded result line and preserves
         exceptions from the wrapped action.
+
+    Examples
+    --------
+    >>> phase("collect", lambda: None)()  # doctest: +ELLIPSIS
+    release phase=collect outcome=success elapsed_seconds=... run=...
     """
 
     def execute() -> None:
