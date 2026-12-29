@@ -810,16 +810,18 @@ refusal value for custody failures and `scope_placement` otherwise.
 which forks a child that waits on a barrier pipe. The supervisor starts a
 transient scope for the child's PID and waits until `/proc/PID/cgroup` names
 it, because `StartTransientUnit` returns before the move. For a strict request,
-after membership is confirmed, placement supplies the strict flag, scope and
-control descriptor to `lease_custody.arm_request_custody`. That policy asks the
-producer custodian to watch the placed scope. `Groups.release` lets the child
-continue only after membership is confirmed and the custodian returns the exact
-`armed` acknowledgement. Ordinary requests need only confirmed membership. See
-§10.2 and [RFC 0004](rfcs/rfc-0004-resource-lease-handoff.md) for the custody
-protocol and refusal handling. In the child, `launch._become_compiler` disables
-the inherited wake-up descriptor, closes unrelated inherited descriptors,
-applies the relocation plan within the reachable hard `RLIMIT_NOFILE`, then
-applies the caller's attributes.
+after membership is confirmed, placement binds the scope and control descriptor
+into an arming operation. It supplies that operation, the strict flag and
+control availability to `lease_custody.arm_request_custody`. The policy invokes
+the bound operation to ask the producer custodian to watch the placed scope.
+`Groups.release` lets the child continue only after membership is confirmed and
+the custodian returns the exact `armed` acknowledgement. Ordinary requests need
+only confirmed membership. See §10.2 and
+[RFC 0004](rfcs/rfc-0004-resource-lease-handoff.md) for the custody protocol
+and refusal handling. In the child, `launch._become_compiler` disables the
+inherited wake-up descriptor, closes unrelated inherited descriptors, applies
+the relocation plan within the reachable hard `RLIMIT_NOFILE`, then applies the
+caller's attributes.
 
 When the fork or pipe set-up fails, `launch.spawn_failure(spec, error)` builds
 the diagnostic that is logged and refused to the caller. It is bounded and
@@ -2197,7 +2199,8 @@ launch to `group_placement.place`. `PlacementFailure` carries `message` and a
 typed domain `refusal`; `supervisor_placement` maps this to scope placement or
 the bounded strict-custody refusals `lease_custody_refused`,
 `lease_custody_timeout` and `lease_custody_unavailable`. A refused placement
-has already abandoned the held child. `fail_placement` consumes that refusal.
+has already abandoned the held child. The caller maps its refusal to metrics
+separately, then passes the supervisor, entry and group ID to `fail_placement`.
 Placement applies returned descriptor changes to the pending request and waits
 up to five seconds for cgroup membership. Only after membership is confirmed
 does `lease_custody.arm_request_custody` invoke the injected
@@ -2230,7 +2233,7 @@ qualification. Hosted runners may reap orphaned processes, which invalidates
 the scenario that kills the launcher and observes its survivor. Use the
 reproducible checkout and launcher commands below on a disposable account whose
 manager permits that lifetime. The integration test pins rust-cleanup to
-`b39b20dfc8c4e4aec870935330fce354683ffb29`. It checks the checkout revision,
+`8cf3006a7c77c839ef0ed24e721ff40fa6cc5eb8`. It checks the checkout revision,
 working tree, launcher interpreter, editable source metadata and console entry
 point before running real scopes.
 
@@ -2241,7 +2244,7 @@ acceptance test from the Buildlimits checkout.
 RUST_CLEANUP_CHECKOUT="$HOME/src/rust-cleanup"
 git clone git@github.com:leynos/rust-cleanup.git "$RUST_CLEANUP_CHECKOUT"
 git -C "$RUST_CLEANUP_CHECKOUT" checkout --detach \
-  b39b20dfc8c4e4aec870935330fce354683ffb29
+  8cf3006a7c77c839ef0ed24e721ff40fa6cc5eb8
 make -C "$RUST_CLEANUP_CHECKOUT" build
 BUILD_LIMITS_LEASE_LAUNCHER="$RUST_CLEANUP_CHECKOUT/.venv/bin/rust-cleanup-lease" \
   make test-systemd-user

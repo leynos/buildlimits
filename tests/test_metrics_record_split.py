@@ -49,27 +49,44 @@ def test_per_request_records_carry_no_supervisor_wide_fields(
     )
 
 
-@pytest.mark.parametrize("strict", [False, True])
-def test_admission_reports_strict_cache_bypass(
-    supervisor, metrics, metric_sink, *, strict: bool
+@pytest.mark.parametrize(
+    "configuration",
+    [
+        (strict, mode, cacheable)
+        for strict in (False, True)
+        for mode in ("direct", "sccache")
+        for cacheable in (False, True)
+    ],
+)
+def test_admission_reports_strict_uncached_admission(
+    supervisor,
+    metrics,
+    metric_sink,
+    configuration: tuple[bool, typ.Literal["direct", "sccache"], bool],
 ) -> None:
     """The real admission producer distinguishes strict direct execution."""
     from buildlimits.metrics_records import Record
     from buildlimits.metrics_report import _cache
 
     supervisor.metrics = metrics
+    strict, cache_mode, cacheable = configuration
     entry = crate_pending(1)
-    entry.request = dataclasses.replace(entry.request, leased=strict)
+    supervisor.settings = dataclasses.replace(
+        supervisor.settings, cache_mode=cache_mode
+    )
+    entry.request = dataclasses.replace(
+        entry.request, leased=strict, cacheable=cacheable
+    )
     effect_dispatch.record_admitted(supervisor, entry, cached=False)
     fields = {
         key.removeprefix("BUILD_LIMITS_").lower(): value
         for key, value in metric_sink.records[0].items()
     }
-    assert fields["strict_cache_bypass"] == str(int(strict)), (
+    assert fields["strict_uncached_admission"] == str(int(strict)), (
         "emit a bounded strict distinction"
     )
     records = [Record("supervisor", "request_admitted", fields, None)]
     report = _cache(records + records)
-    assert report["strict_cache_bypasses"] == 2 * strict, (
+    assert report["strict_uncached_admissions"] == 2 * strict, (
         "aggregate strict admissions only"
     )

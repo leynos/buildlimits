@@ -345,7 +345,7 @@ def _gauges(records: cabc.Sequence[Record]) -> dict[str, object]:
 
 
 def _cache(records: cabc.Sequence[Record]) -> dict[str, object]:
-    """Count admission paths, strict bypasses and the eligible fallback ratio.
+    """Count admission paths, strict admissions and the eligible fallback ratio.
 
     Returns
     -------
@@ -354,12 +354,11 @@ def _cache(records: cabc.Sequence[Record]) -> dict[str, object]:
     """
     admissions = of_event(records, "request_admitted")
     paths = counts_by(admissions, "cache_path")
+    strict = counts_by(admissions, "strict_uncached_admission")
     eligible = paths.get("cached", 0) + paths.get("direct_fallback", 0)
     return {
         "paths": paths,
-        "strict_cache_bypasses": counts_by(admissions, "strict_cache_bypass").get(
-            "1", 0
-        ),
+        "strict_uncached_admissions": strict.get("1", 0),
         "direct_fallback_ratio": round(paths.get("direct_fallback", 0) / eligible, 6)
         if eligible
         else None,

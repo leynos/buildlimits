@@ -2653,7 +2653,8 @@ BUILD_LIMITS_MODEL_CHECK=1 uv run pytest -n 0 -m fizzbee tests
 Model authoring, the split into two halves and the developer's guide's account
 of the materializer are in the [developer's guide](developers-guide.md) §11.6.
 
-Strict lease admissions record `strict_cache_bypass=1` on their admission
-metric. The cache report counts these in `strict_cache_bypasses`, separately
-from cache availability fallbacks. Older records without this field add no
-strict bypasses. Strict custody always runs the contained compiler directly.
+Strict lease admissions record `strict_uncached_admission=1` on their admission
+metric. The cache report counts these in `strict_uncached_admissions`,
+including non-cacheable compilers and direct cache mode. This measures strict
+admissions rather than lost cache opportunities. Older records without the
+field add zero. Strict custody always runs the contained compiler directly.
