@@ -919,9 +919,9 @@ neither performs I/O.
 classifies reporting transitions without adapter types or I/O.
 `server_release` owns capacity selection and maturity. The focused reporting
 module compares those domain outputs with prior intervals and assigns
-operation/reason vocabulary. `drain_metrics` formats and emits the prepared
-values. This keeps classification separate from both release policy and sink
-delivery.
+operation/reason vocabulary. `drain_guidance` prepares journal wording.
+`settlement_reporting.record_settlement` delivers the prepared transitions and
+lines. This keeps classification separate from release policy and sink delivery.
 
 `drain_transaction.prepare` validates identities and captures the counts,
 settlement report and every journal line without changing command state or
@@ -1191,15 +1191,15 @@ command checks each selected group against the current identity and drain
 state, then formats release and retention wording. The synchronous ledger
 contract removes exactly those current groups. Release gauges project that
 removal from the pre-command counts. A formatter defect therefore leaves tokens
-owned and retryable. Once release commits, `drain_metrics.deliver` returns a
-failure result for any rejected sink call, including closed streams and custom
-sink errors. Only sink calls enter that boundary. Formatting, gauge preparation
-and policy errors propagate before commitment. Settlement transitions are also
-prepared without effects. A failed preparation retains the original mature
-interval and emits no completion event. After ownership release commits, only
-validated released identities contribute to the completed settlement count.
-This helper is specific to failure-isolated drain diagnostics and does not wrap
-admission commands.
+owned and retryable. Once release commits, `diagnostic_delivery.deliver`
+returns a failure result for any rejected sink call, including closed streams
+and custom sink errors. Only sink calls enter that boundary. Formatting, gauge
+preparation and policy errors propagate before commitment. Settlement
+transitions are also prepared without effects. A failed preparation retains the
+original mature interval and emits no completion event. After ownership release
+commits, only validated released identities contribute to the completed
+settlement count. This helper is specific to failure-isolated drain diagnostics
+and does not wrap admission commands.
 
 A long hold that opens no transaction, under the manual policy or with no
 request waiting, would leave nothing at warning.

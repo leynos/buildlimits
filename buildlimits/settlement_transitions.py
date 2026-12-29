@@ -2,8 +2,8 @@
 
 server_release owns selection and maturity. This module compares those domain
 outputs with prior intervals and assigns bounded reporting operations/reasons.
-drain_metrics formats and delivers the resulting immutable report. Classification
-has no I/O, cache adapter types or authority to release tokens.
+drain_guidance prepares wording and settlement_reporting delivers the report.
+Classification has no I/O, cache adapter types or authority to release tokens.
 """
 
 import typing as typ
