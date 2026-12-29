@@ -162,7 +162,7 @@ class Requests:
             body, fds = frame
             request = decode_request(body)
         except DescriptorTruncationError as error:
-            refusal = self._truncated(error.body)
+            refusal = self._observe_truncated_refusal(error.body)
             self._rejected(refusal.reason)
             return refuse_unrecorded(conn, fds, refusal)
         except (ProtocolError, OSError) as error:
@@ -184,7 +184,7 @@ class Requests:
                     observe_proxy(self.proxy, self.metrics, request.env)
                     return self._admit(conn, request, fds)
 
-    def _truncated(self, body: bytes | None) -> Refused:
+    def _observe_truncated_refusal(self, body: bytes | None) -> Refused:
         """Observe a complete truncated declaration and return its refusal.
 
         Returns

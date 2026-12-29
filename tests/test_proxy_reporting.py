@@ -27,7 +27,7 @@ from buildlimits.proxy_notes import (
     PROXY_ID_VARIABLE,
     PROXY_MS_VARIABLE,
 )
-from buildlimits.request_observation import observe_proxy_fields
+from buildlimits.request_observation import record_proxy_sample
 
 if typ.TYPE_CHECKING:
     from buildlimits.groups import Groups
@@ -152,7 +152,7 @@ def test_retry_window_refreshes_only_recent_observations() -> None:
         counter_ceiling=MAX_COUNTER, retry_window=2
     )
     for identity in "abacb":
-        observe_proxy_fields(
+        record_proxy_sample(
             observations, {PROXY_ID_VARIABLE: identity * 32, PROXY_MS_VARIABLE: "1"}
         )
     assert observations.summary.count == 4, "b is counted again after eviction"
@@ -203,8 +203,8 @@ def test_non_hexadecimal_identity_is_never_deduplicated() -> None:
     observations = proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER)
     env = {PROXY_ID_VARIABLE: "g" * 32, PROXY_MS_VARIABLE: "1"}
 
-    observe_proxy_fields(observations, env)
-    observe_proxy_fields(observations, env)
+    record_proxy_sample(observations, env)
+    record_proxy_sample(observations, env)
 
     assert observations.summary.count == 2, "both uncorrelated samples count"
 

@@ -17,7 +17,7 @@ from buildlimits import (
 from buildlimits.adapter_invocation import encode_compile_request
 from buildlimits.metrics_schema import MAX_COUNTER
 from buildlimits.protocol import decode_request, encode_request
-from buildlimits.request_observation import observe_proxy_fields
+from buildlimits.request_observation import record_proxy_sample
 
 
 def _advance_recent_model(recent: list[str], identity: str, window: int) -> bool:
@@ -45,10 +45,11 @@ def _advance_recent_model(recent: list[str], identity: str, window: int) -> bool
 @given(raw=st.text(max_size=128))
 def test_proxy_duration_parser_is_bounded_for_arbitrary_text(raw: str) -> None:
     """Only ASCII decimal observations within the duration ceiling survive."""
-    fields = observe_proxy_fields(
+    sample = record_proxy_sample(
         proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER),
         {proxy_notes.PROXY_MS_VARIABLE: raw},
     )
+    fields = None if sample is None else proxy_notes.proxy_sample_fields(sample)
     if fields is not None:
         elapsed = fields["proxy_seconds"]
         assert isinstance(elapsed, float), fields
@@ -61,10 +62,11 @@ def test_proxy_duration_parser_round_trips_every_allowed_integer(
     elapsed: int,
 ) -> None:
     """Every allowed millisecond value has one accepted decimal encoding."""
-    fields = observe_proxy_fields(
+    sample = record_proxy_sample(
         proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER),
         {proxy_notes.PROXY_MS_VARIABLE: str(elapsed)},
     )
+    fields = None if sample is None else proxy_notes.proxy_sample_fields(sample)
     assert fields == {"proxy_seconds": elapsed / 1000}, fields
 
 
@@ -88,7 +90,7 @@ def test_retry_window_matches_a_recent_identifier_model(
     for identity in identities:
         is_repeat = _advance_recent_model(recent, identity, window)
         counted += int(not is_repeat)
-        observe_proxy_fields(
+        record_proxy_sample(
             observations,
             {
                 proxy_notes.PROXY_ID_VARIABLE: identity,
@@ -121,7 +123,7 @@ def test_summary_counters_saturate_and_maxima_never_decrease(
     previous_max = observations.summary.max_ms
 
     for elapsed, reason in samples:
-        observe_proxy_fields(
+        record_proxy_sample(
             observations,
             {
                 proxy_notes.PROXY_MS_VARIABLE: str(elapsed),

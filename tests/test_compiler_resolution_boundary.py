@@ -12,7 +12,7 @@ from buildlimits import (
     resolution_failure,
 )
 from buildlimits.proxy_observation import ProxyObservations
-from buildlimits.request_observation import observe_proxy_fields
+from buildlimits.request_observation import record_proxy_sample
 
 
 def test_resolution_does_not_depend_on_the_wire_note_adapter() -> None:
@@ -33,9 +33,10 @@ def test_failure_vocabulary_is_accepted_by_notes_and_metrics() -> None:
     assert reasons == proxy_notes._FAILURES, "request reasons must match exactly"
     for reason in reasons:
         observations = ProxyObservations(counter_ceiling=100)
-        fields = observe_proxy_fields(
+        sample = record_proxy_sample(
             observations, {compiler_resolution.UNRESOLVED_VARIABLE: reason}
         )
+        fields = None if sample is None else proxy_notes.proxy_sample_fields(sample)
         assert fields == {"resolution_failure": reason}, reason
 
 

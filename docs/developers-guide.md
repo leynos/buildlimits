@@ -1497,24 +1497,26 @@ the event loop on the shared standard-error stream.
 counters to the independent status response, keeping them readable if both the
 metric and warning datagrams are lost.
 
-The request composition command is `request_observation.observe_proxy_fields`.
-It calls `proxy_notes.decode_proxy_sample`, passes the typed result to
-`ProxyObservations.receive` and projects an accepted result with
-`proxy_notes.proxy_sample_fields`. Decoding and projection do not mutate the
-observation collector. `resolution_failure` defines the closed failure type and
-set shared by resolution, request decoding and metrics. Reuse this vocabulary
-for those boundaries so that additional reasons cannot drift between them.
-`ProxyObservations` accepts an injected retry window size, defaulting to 4,096.
-`MetricsPort.emit` declares the `warn_on_loss` policy as a boolean with a safe
-default of `True`. The runtime still suppresses a warning only for an explicit
-`False`. `metrics_sink.MetricsSink` owns the transport protocol, re-exported by
-`metrics_validation` and `metrics`. `SupervisorTelemetry` pairs a default
-emitter with its own summary, while an injected emitter can supply an explicit
-summary reader. `metrics_warning` isolates diagnostic callback failures. If
-retry identity generation fails, `adapter_proxy.report_identity_loss` sends one
-fixed warning per invocation through a non-blocking native journal sink. Timing
-and failure notes still travel. A missing or full journal socket can lose that
-diagnostic.
+The request command `request_observation.record_proxy_sample` calls
+`proxy_notes.decode_proxy_sample`, records the typed result with
+`ProxyObservations.receive` and returns the accepted sample. The separate
+`observe_proxy` command projects it with `proxy_notes.proxy_sample_fields`
+before emission. `Requests._observe_truncated_refusal` makes truncation
+observation explicit in the request-accept path. Decoding and projection do not
+mutate the observation collector. `resolution_failure` defines the closed
+failure type and set shared by resolution, request decoding and metrics. Reuse
+this vocabulary for those boundaries so that additional reasons cannot drift
+between them. `ProxyObservations` accepts an injected retry window size,
+defaulting to 4,096. `MetricsPort.emit` declares the `warn_on_loss` policy as a
+boolean with a safe default of `True`. The runtime still suppresses a warning
+only for an explicit `False`. `metrics_sink.MetricsSink` owns the transport
+protocol, re-exported by `metrics_validation` and `metrics`.
+`SupervisorTelemetry` pairs a default emitter with its own summary, while an
+injected emitter can supply an explicit summary reader. `metrics_warning`
+isolates diagnostic callback failures. If retry identity generation fails,
+`adapter_metrics.report_identity_loss` sends one fixed warning per invocation
+through a non-blocking native journal sink. Timing and failure notes still
+travel. A missing or full journal socket can lose that diagnostic.
 
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a

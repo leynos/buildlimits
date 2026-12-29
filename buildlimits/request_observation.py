@@ -21,7 +21,7 @@ from buildlimits.proxy_notes import (
     proxy_sample_fields,
     retry_identity,
 )
-from buildlimits.proxy_observation import ProxyObservations
+from buildlimits.proxy_observation import ProxyObservations, ProxySample
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -70,24 +70,25 @@ def observe_proxy(
     env : Mapping[str, str]
         Notes decoded from a complete compile declaration.
     """
-    fields = observe_proxy_fields(proxy, env)
-    if fields is not None:
+    sample = record_proxy_sample(proxy, env)
+    if sample is not None:
+        fields = proxy_sample_fields(sample)
         metrics.emit("proxy_lookup", warn_on_loss=False, **fields)
 
 
-def observe_proxy_fields(
+def record_proxy_sample(
     proxy: ProxyObservations, env: cabc.Mapping[str, str]
-) -> dict[str, object] | None:
-    """Count valid request notes and project accepted samples into metric fields.
+) -> ProxySample | None:
+    """Record one valid decoded sample in the observation collector.
 
     Returns
     -------
-    dict[str, object] | None
-        Fixed fields, or None for absent, invalid or in-window repeated notes.
+    ProxySample | None
+        Accepted sample, or None for absent, invalid or repeated notes.
     """
     note = decode_proxy_sample(env)
     if note is None or not proxy.receive(
         note, retry_identity(env.get(PROXY_ID_VARIABLE, ""))
     ):
         return None
-    return proxy_sample_fields(note)
+    return note

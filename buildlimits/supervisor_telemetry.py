@@ -32,7 +32,8 @@ class SupervisorTelemetry:
         nothing below it consults the environment.
     metrics_summary : MetricsSummaryPort | None
         Read-only loss counters for the same emitter; absent uses the built-in
-        emitter's counters when metrics are also absent.
+        emitter's counters when metrics are absent. A concrete Metrics emitter
+        supplies its own counters. Custom emit-only ports may omit a summary.
     """
 
     metrics: MetricsPort | None = None
@@ -41,14 +42,21 @@ class SupervisorTelemetry:
     metrics_summary: MetricsSummaryPort | None = None
 
 
+class MetricPorts(typ.NamedTuple):
+    """The emitter and its optional summary selected together at composition."""
+
+    emitter: MetricsPort
+    summary: MetricsSummaryPort | None
+
+
 def metric_ports(
     telemetry: SupervisorTelemetry,
-) -> tuple[MetricsPort, MetricsSummaryPort | None]:
+) -> MetricPorts:
     """Resolve the event emitter and its optional readable loss counters.
 
     Returns
     -------
-    tuple[MetricsPort, MetricsSummaryPort | None]
+    MetricPorts
         The event emitter and its matching summary provider, when available.
 
     Examples
@@ -58,6 +66,8 @@ def metric_ports(
     True
     """
     if telemetry.metrics is not None:
-        return telemetry.metrics, telemetry.metrics_summary
+        emitter = telemetry.metrics
+        summary = emitter if isinstance(emitter, Metrics) else telemetry.metrics_summary
+        return MetricPorts(emitter, summary)
     metrics = Metrics()
-    return metrics, metrics
+    return MetricPorts(metrics, metrics)

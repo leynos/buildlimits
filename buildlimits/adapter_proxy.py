@@ -10,6 +10,7 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv, no
 import typing as typ
 import uuid
 
+from buildlimits.adapter_metrics import report_identity_loss
 from buildlimits.compiler_resolution import (
     COMPILER_VARIABLE,
     UNRESOLVED_VARIABLE,
@@ -17,7 +18,6 @@ from buildlimits.compiler_resolution import (
     Runner,
     Unresolved,
 )
-from buildlimits.journal_native import JournalSink
 from buildlimits.metrics_warning import WarningCallback, deliver_warning
 from buildlimits.proxy_notes import (
     MAX_PROXY_MS,
@@ -30,19 +30,6 @@ from buildlimits.toolchain_env import toolchain_environment
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-
-def report_identity_loss(message: str) -> None:
-    """Send one fixed diagnostic without waiting on the adapter's stderr.
-
-    For example, an unavailable identity source writes one native journal
-    warning while the compiler request retains its timing and failure notes.
-    """
-    sink = JournalSink(identifier="buildlimits-adapter")
-    try:
-        sink.emit_warning(message)
-    finally:
-        sink.close()
 
 
 def new_proxy_identity() -> str:

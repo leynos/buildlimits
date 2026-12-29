@@ -7,8 +7,8 @@ from supervisor_helpers import one_slot_supervisor
 from buildlimits.compiler_resolution import UNRESOLVED_VARIABLE
 from buildlimits.effect_dispatch import record_admitted
 from buildlimits.protocol import decode_request, encode_request
-from buildlimits.proxy_notes import PROXY_MS_VARIABLE
-from buildlimits.request_observation import observe_proxy_fields
+from buildlimits.proxy_notes import PROXY_MS_VARIABLE, proxy_sample_fields
+from buildlimits.request_observation import record_proxy_sample
 
 
 def test_direct_host_counts_only_timings_but_reports_all_failures() -> None:
@@ -20,7 +20,9 @@ def test_direct_host_counts_only_timings_but_reports_all_failures() -> None:
             {PROXY_MS_VARIABLE: "10000", UNRESOLVED_VARIABLE: "proxy_unanswered"},
             {UNRESOLVED_VARIABLE: "toolchain_argument"},
         ):
-            observed.append(observe_proxy_fields(host.supervisor.requests.proxy, env))
+            sample = record_proxy_sample(host.supervisor.requests.proxy, env)
+            assert sample is not None, "each valid observation is accepted"
+            observed.append(proxy_sample_fields(sample))
             record_admitted(
                 host.supervisor, launch_pending(("rustc",), env), cached=False
             )
@@ -70,7 +72,7 @@ def test_invalid_note_is_discarded_without_refusing_admission(
     )
     with one_slot_supervisor() as host:
         before = host.supervisor.status()["proxy_lookup"]
-        observe_proxy_fields(host.supervisor.requests.proxy, env)
+        record_proxy_sample(host.supervisor.requests.proxy, env)
         record_admitted(host.supervisor, entry, cached=False)
         assert host.supervisor.status()["proxy_lookup"] == before, "no sample"
         [event] = host.sink.of_event("request_admitted")
