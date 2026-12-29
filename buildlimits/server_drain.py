@@ -217,7 +217,7 @@ def release_drained_tokens(
                 ports.probe.drain_observation,
                 groups,
                 since=state.settling_since,
-                clock=ports.clock,
+                clock=ports.settlement_clock or ports.clock,
             ),
             pending=lambda decision: decision.reading.active_compiles > 0,
         )
@@ -235,7 +235,7 @@ def release_drained_tokens(
             state,
             error,
             DrainFaultPorts(
-                clock=ports.clock,
+                clock=ports.settlement_clock or ports.clock,
                 journal=ports.journal,
                 automatic_recovery_pending=ports.automatic_recovery_pending,
             ),
@@ -247,27 +247,16 @@ def release_drained_tokens(
 def _prepare_release(
     decision: DrainDecision,
     ports: DrainCommandPorts,
-    previous: server_release.SettleStarts,
-) -> tuple[tuple[Group, ...], str | None, dict[str, int | float | str | bool]]:
+    elapsed: float,
+) -> tuple[str | None, dict[str, int | float | str | bool]]:
     """Prepare wording and gauges before relinquishing current group identities.
 
     Returns
     -------
     tuple
-        Validated groups, optional journal line and projected release fields.
+        Prepared journal line and projected release fields.
     """
-    candidates = tuple(
-        group
-        for group in decision.releases
-        if ports.ledger.groups.get(group.group_id) is group
-        and group.state is GroupState.SERVER_DRAIN
-    )
-    elapsed = drain_metrics.prepare_settlement(
-        previous,
-        now=decision.observed_at,
-        decision=dc.replace(decision, releases=candidates),
-    ).elapsed
-    released = len(candidates)
+    released = len(decision.releases)
     line = (
         drain_guidance.release_line(
             decision.reading,
@@ -288,7 +277,7 @@ def _prepare_release(
         settling=len(decision.settling),
         settle_reason=decision.release_reason,
     )
-    return candidates, line, fields
+    return line, fields
 
 
 def _apply_decision(
@@ -306,11 +295,22 @@ def _apply_decision(
     list[Effect]
         The returns admission decides on for ``decision``.
     """
-    candidates, line, fields = _prepare_release(decision, ports, state.settling_since)
-    validated = dc.replace(decision, releases=candidates)
-    settlement = drain_metrics.prepare_settlement(
-        state.settling_since, now=decision.observed_at, decision=validated
+    candidates = tuple(
+        group
+        for group in decision.releases
+        if ports.ledger.groups.get(group.group_id) is group
+        and group.state is GroupState.SERVER_DRAIN
     )
+    validated = dc.replace(decision, releases=candidates)
+    # Prepare policy once, then formatting, before changing settlement or ownership.
+    # Only committed releases reach the prepared reporting below.
+    settlement = server_release.prepare_settlement(
+        state.settling_since,
+        now=decision.observed_at,
+        selection=server_release.Settlement(candidates, decision.settling),
+        reason=decision.release_reason,
+    )
+    line, fields = _prepare_release(validated, ports, settlement.elapsed)
     fault = (
         drain_guidance.retention_message(
             decision.reading, owners=decision.owners, cache_name=ports.cache_name

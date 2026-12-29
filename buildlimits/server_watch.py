@@ -104,6 +104,8 @@ class ServerWatch:
         Shared operation observer; never changes cache-accounting authority.
     journal : JournalPort
         Diagnostic sink the drain command writes through.
+    settlement_clock : Callable[[], float] | None
+        Optional settlement-only clock. Health and retry deadlines use clock.
     """
 
     server: DetachedCacheBackend
@@ -121,6 +123,7 @@ class ServerWatch:
     drain_metrics: DrainMetrics = dc.field(default_factory=DrainMetrics)
     journal: JournalPort = dc.field(default_factory=Journal)
     _cache_hold_until: float = 0.0
+    settlement_clock: cabc.Callable[[], float] | None = None
 
     @property
     def drain_fault(self) -> str | None:
@@ -269,6 +272,7 @@ class ServerWatch:
                 metrics=self.metrics,
                 journal=self.journal,
                 clock=self.clock,
+                settlement_clock=self.settlement_clock,
                 drain_age=self.drain_age,
                 observer=self.drain_metrics,
                 automatic_recovery_pending=self.automatic_recovery_pending,

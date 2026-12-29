@@ -108,6 +108,8 @@ class DrainCommandPorts:
         the journal wording for its guidance.
     cache_name : str
         The configured cache's name for journal and status wording.
+    settlement_clock : Callable[[], float] | None
+        Optional post-probe settlement time. Retry gates always use clock.
     """
 
     probe: DrainProbePort
@@ -119,6 +121,7 @@ class DrainCommandPorts:
     observer: DrainObserverPort
     automatic_recovery_pending: cabc.Callable[[], bool]
     cache_name: str
+    settlement_clock: cabc.Callable[[], float] | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)

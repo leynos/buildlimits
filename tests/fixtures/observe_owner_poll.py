@@ -1,69 +1,82 @@
-"""Signal an actual drain reading during the second client's jobserver wait.
+"""Observe an overlap through the drain command's injected clock and observer.
 
-For issue #104, tests/test_cache_recovery_systemd.py launches this subprocess
-probe as its isolated supervisor. It wraps buildlimits.server_drain's
-drain_decision, freezing only the settlement instant so a slow test cannot
-exhaust the five-second wait. The wrapper touches the observed marker only
-when the waiting marker exists and the reading sees one owner and one active
-compile. It returns the production decision unchanged. The probe runs
-buildlimits.service.main with the supplied configuration and exits with its
-result.
+The fixture calls the real ServerWatch command with a frozen clock on a clone
+that shares its ledger and drain state. Other watch operations retain real time.
+The ordinary service entry point owns startup and cleanup throughout the probe.
 """
 
+import dataclasses as dc
 import sys
 import typing as typ
 from pathlib import Path
 from unittest import mock
 
 from buildlimits import server_drain, service
+from buildlimits.server_watch import ServerWatch
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.admission import Group
-    from buildlimits.cache_backend import DrainObservation
-    from buildlimits.server_release import SettleStarts
+    from buildlimits.drain_ports import DrainObserverPort
+    from buildlimits.effects import Effect
 
 
-def observe(waiting: str, observed: str, config: str) -> None:
-    """Wrap the fixture's drain command without changing its decision."""
-    original = server_drain.drain_decision
-    frozen: float | None = None
+@dc.dataclass(slots=True)
+class OwnerPoll:
+    """Observe production decisions after the waiting client enters admission."""
 
-    def observed_read(
-        read: cabc.Callable[[], DrainObservation],
-        groups: cabc.Sequence[Group],
+    original: DrainObserverPort
+    waiting: Path
+    observed: Path
+
+    def call[T](
+        self,
+        operation: str,
+        action: cabc.Callable[[], T],
         *,
-        since: SettleStarts,
-        clock: cabc.Callable[[], float],
-    ) -> server_drain.DrainDecision:
-        """Mark the vulnerable one-owner reading only after the client waits.
+        pending: cabc.Callable[[T], bool] | None = None,
+    ) -> T:
+        """Return the real operation result and mark the required overlap.
 
         Returns
         -------
-        DrainDecision
-            The unchanged production decision.
+        T
+            The unchanged result from the production observer.
         """
+        armed = self.waiting.exists()
+        result = self.original.call(operation, action, pending=pending)
+        if not armed:
+            return result
+        if isinstance(result, server_drain.DrainDecision) and (
+            result.owners,
+            result.reading.active_compiles,
+        ) == (1, 1):
+            self.observed.touch()
+        return result
 
-        def settlement_clock() -> float:
-            """Freeze the first completed reading for the overlap assertion.
 
-            Returns
-            -------
-            float
-                The time sampled after the first successful probe.
-            """
-            nonlocal frozen
-            if frozen is None:
-                frozen = clock()
-            return frozen
+def observe(waiting: str, observed: str, config: str) -> None:
+    """Inject frozen drain time while preserving the service lifecycle."""
+    original = ServerWatch.release_drained_tokens
+    frozen: float | None = None
 
-        armed = Path(waiting).exists()
-        decision = original(read, groups, since=since, clock=settlement_clock)
-        covered = decision.owners == 1 and decision.reading.active_compiles == 1
-        if armed and covered:
-            Path(observed).touch()
-        return decision
+    def observed_drain(watch: ServerWatch) -> list[Effect]:
+        """Drive the real command through fixture-specific ports.
 
-    with mock.patch.object(server_drain, "drain_decision", observed_read):
+        Returns
+        -------
+        list[Effect]
+            The unchanged effects from the production drain command.
+        """
+        nonlocal frozen
+        if frozen is None:
+            frozen = watch.clock()
+        command = dc.replace(
+            watch,
+            settlement_clock=lambda: frozen,
+            drain_metrics=OwnerPoll(watch.drain_metrics, Path(waiting), Path(observed)),
+        )
+        return original(command)
+
+    with mock.patch.object(ServerWatch, "release_drained_tokens", observed_drain):
         sys.exit(service.main(["--config", config]))

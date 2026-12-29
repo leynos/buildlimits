@@ -915,12 +915,22 @@ kind and backs off. A release journals the observed roots and owners, and emits
 stopped-and-empty proof from a live reading with visible compiler roots, and
 neither performs I/O.
 
-`drain_metrics.record_settlement(ports, previous, *, now, decision=None)`
-compares the prior `SettleStarts` with the latest decision, or records an
-interrupted run when `decision` is absent after a failed probe. It returns the
-longest completed settle wait in seconds, or zero when no group completed a
-wait. For each changed transition it emits the bounded `server_drain_settle`
-metric with an operation counter (`settle_started`, `settle_restarted` or
+`server_release.prepare_settlement(previous, *, now, selection, reason)`
+classifies settlement transitions from domain groups and interval starts
+without adapter types or I/O. The command computes this report once after
+validating identities, reuses its elapsed duration for release preparation,
+then commits ownership and settlement before reporting completion. The
+failed-probe path uses `drain_metrics.record_settlement` to prepare
+interruption transitions. Settlement and readability delivery return a boolean
+indicating acceptance. Rejected emissions are discarded and never retried as
+control operations. The optional `DrainCommandPorts.settlement_clock` supplies
+only the instant sampled after a probe. Retry gates and deadlines continue using
+`clock`. The service leaves this optional port unset. The owner-overlap
+fixture supplies a frozen settlement clock through a watch clone while keeping
+the real command, service entry point and cleanup paths.
+
+For each changed transition it emits the bounded `server_drain_settle` metric
+with an operation counter (`settle_started`, `settle_restarted` or
 `settle_released`), `settle_seconds`, `settling` and `settle_reason`. It also
 writes an INFO journal line with the operation, group count, elapsed seconds,
 current settling count and reason (`selected`, `failed`, `unselected`,
