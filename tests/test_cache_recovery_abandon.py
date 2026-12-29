@@ -8,6 +8,7 @@ ever. The 300-second limit is a literal so a change to the constant is a
 disagreement.
 """
 
+import dataclasses as dc
 import typing as typ
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from cache_recovery_scenarios import retained_counts
 from priority_capture import capture_recovery, lines_at
 
 from buildlimits import cache_recovery
+from buildlimits import recovery_policy as policy_core
 from buildlimits.metrics import Metrics
 
 if typ.TYPE_CHECKING:
@@ -47,7 +49,10 @@ def _retire_scene(tmp_path: Path, *, barrier_written: bool) -> ScriptedCache:
         now += 1.0
     cache.snapshot[0] = RETURNED
     # Script a prior fault and a running age so the retirement must clear both.
-    cache.machine.record_fault("an earlier stop fault")
+    transaction = cache.machine.transaction
+    cache.machine.transaction.commit(
+        dc.replace(transaction.state, last_fault=policy_core.Fault.OPERATION)
+    )
     cache.machine.drain_age.record(1, now=0.0)
     assert tick_phase(cache, now) == "idle", "returned work opens no stop"
     return cache
@@ -61,7 +66,7 @@ def test_attribution_returning_the_last_token_retires_the_transaction(
 ) -> None:
     """A token that returned itself needs neither a stop nor a barrier."""
     cache = _retire_scene(tmp_path, barrier_written=barrier_written)
-    described = cache.machine.describe(STALE_SECONDS + 2.0)
+    described = cache.machine.view.describe(STALE_SECONDS + 2.0)
 
     assert not cache.cache.marker.exists(), "no barrier outlives the transaction"
     assert cache.cache.verbs == ["start"], "the unit is asked to start once"
@@ -126,7 +131,7 @@ def _failure_scene(
 def _exhausted(cache: ScriptedCache, now: float, metric_sink: RecordingSink) -> float:
     """Drive the failed retirement to its give-up limit and check the report."""
     now = _drive_to_idle(cache, now)
-    assert cache.machine.describe(now)["phase"] == "idle", (
+    assert cache.machine.view.describe(now)["phase"] == "idle", (
         "the transaction gives up at the failure limit"
     )
     failures = _failure_records(metric_sink)
@@ -186,7 +191,7 @@ def test_describing_a_transaction_does_not_age_its_clock(tmp_path: Path) -> None
     cache = scripted_machine(tmp_path, [BUSY], roots=2)
     cache.machine.drain_age.record(1, now=10.0)
 
-    cache.machine.describe(20.0)
+    cache.machine.view.describe(20.0)
 
     assert cache.machine.drain_age.since == pytest.approx(10.0), (
         "the query left the run alone"
@@ -197,7 +202,7 @@ def test_describing_a_transaction_does_not_start_its_clock(tmp_path: Path) -> No
     """A status query does not initialize an unstarted drain clock."""
     cache = scripted_machine(tmp_path, [BUSY], roots=2)
 
-    cache.machine.describe(20.0)
+    cache.machine.view.describe(20.0)
 
     assert cache.machine.drain_age.since is None, "the query did not start the run"
 

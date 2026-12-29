@@ -1,15 +1,17 @@
-"""Construct the cache watch and the recovery machine wired to it.
+"""Build the cache watch and recovery driver from shared transaction state.
 
-The two objects answer each other: recovery asks the watch for its live
-holdings, while the watch asks recovery whether automatic recovery is already
-pending. Neither can be built first in full, so this module owns the wiring and
-the one late-resolved probe that keeps the cycle lazy.
+The watch and ``CacheRecovery`` share one ``Transaction`` and retained-drain
+age. This module owns construction only; recovery policy stays in
+``recovery_policy`` and host effects stay in ``cache_recovery``.
 """
 
 import dataclasses as dc
+import functools as ft
 import typing as typ
 
-from buildlimits import cache_recovery, drain_status, recovery_starvation
+from buildlimits import drain_status, recovery_outlook, server_drain
+from buildlimits.cache_recovery import CacheRecovery, RecoveryInputs, Transaction
+from buildlimits.recovery_starvation import RetainedDrainAge
 from buildlimits.server_watch import ServerWatch
 
 if typ.TYPE_CHECKING:
@@ -58,29 +60,35 @@ class Wiring:
 
 def watch_and_recovery(
     wiring: Wiring,
-) -> tuple[ServerWatch, cache_recovery.CacheRecovery]:
+) -> tuple[ServerWatch, CacheRecovery]:
     """Build the cache watch, then the recovery machine wired to it.
 
-    The watch is built first because recovery reads its live holdings, so the
-    pending probe reached through ``holder`` is resolved late, per call, and
-    sees the finished recovery machine.
+    The pending probe reads the same transaction cell and drain observations
+    as the driver. It needs neither a reference to the driver nor status output.
 
     Returns
     -------
-    tuple[ServerWatch, cache_recovery.CacheRecovery]
+    tuple[ServerWatch, CacheRecovery]
         The cache watch, then the recovery machine.
 
     Examples
     --------
     ``watch_and_recovery(Wiring(settings, manager, clock, admission, metrics,
     server, backend))`` returns a watch whose ``automatic_recovery_pending``
-    reads the recovery machine built in the same call.
+    projects the current transaction without calling the driver.
     """
     settings = wiring.settings
     server = wiring.server
-    holder: list[cache_recovery.CacheRecovery] = []
+    transaction = Transaction(settings.cache_recovery)
+    drain = server_drain.DrainState()
 
-    drain_age = recovery_starvation.RetainedDrainAge()
+    drain_age = RetainedDrainAge()
+    inputs = RecoveryInputs(
+        counts=wiring.admission.counts,
+        # Read live: recovery asks on every step, not once per fault.
+        observe_drain=drain.recovery_observation,
+        cache_mode=settings.cache_mode,
+    )
 
     def automatic_recovery_pending() -> bool:
         """Report whether recovery has work it would start without demand.
@@ -88,19 +96,22 @@ def watch_and_recovery(
         Returns
         -------
         bool
-            Whether the recovery machine reports a pending automatic step.
+            Whether the snapshot and live observations imply a pending step.
         """
-        return bool(holder[0].describe(wiring.clock())["pending"])
+        now = wiring.clock()
+        reading = inputs.reading(transaction, now, drain_age.elapsed(now))
+        return recovery_outlook.project(transaction.state, reading).pending
 
     watch = ServerWatch(
         server,
         wiring.admission,
         settings.cache_mode,
         wiring.backend,
+        drain=drain,
         clock=wiring.clock,
         metrics=wiring.metrics,
         automatic_recovery_pending=automatic_recovery_pending,
-        drain_age=drain_age,
+        reset_drain_age=drain_age.reset,
     )
     # Installed once the watch exists, because the permission it answers for
     # cannot be read before then. A bound method rather than a closure or a
@@ -108,20 +119,15 @@ def watch_and_recovery(
     # later decisions are the ones that count, with no wrapper for DF12's
     # ``trivial-attribute-wrapper`` to reject.
     wiring.admission.cache_allowed = watch.cache_allowed
-    recovery = cache_recovery.CacheRecovery(
-        settings.cache_recovery,
+    recovery = CacheRecovery(
+        transaction,
         server,
         settings.recovery_marker,
-        counts=wiring.admission.counts,
-        # Read live: recovery asks on every step, not once per fault.
-        fault_kind=lambda: watch.drain_fault_kind,
-        zero_visible_roots=lambda: drain_status.zero_visible_roots(watch.drain),
-        roots_are_visible=lambda: drain_status.roots_are_visible(watch.drain),
-        cache_mode=settings.cache_mode,
+        inputs=inputs,
+        roots_are_visible=ft.partial(drain_status.roots_are_visible, drain),
         metrics=wiring.metrics,
         hold_cache=watch.hold_cache,
         release_cache=watch.release_cache,
         drain_age=drain_age,
     )
-    holder.append(recovery)
     return watch, recovery

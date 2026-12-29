@@ -8,6 +8,7 @@ document, the plain-text lines and the journal. The 300 second limit is a
 literal so a change to the production constant is a disagreement.
 """
 
+import dataclasses as dc
 import typing as typ
 
 import pytest
@@ -159,7 +160,7 @@ def test_a_manual_policy_keeps_the_mandatory_action(
 ) -> None:
     """An unreadable count under ``manual`` leaves the operator the only way out."""
     with busy_supervisor(tmp_path, monkeypatch) as harness:
-        harness.supervisor.recovery.policy = "manual"
+        harness.supervisor.recovery.transaction.policy = "manual"
         _exhaust_drain_retries(harness)
         document = status.describe(harness.supervisor)
         recovery = status_recovery(harness)
@@ -197,8 +198,11 @@ def test_a_resting_manual_policy_does_not_promise_an_automatic_start(
 ) -> None:
     """The cooldown line is hidden when the trigger can never act."""
     with busy_supervisor(tmp_path, monkeypatch) as harness:
-        harness.supervisor.recovery.policy = "manual"
-        monkeypatch.setattr(harness.supervisor.recovery, "_cooling", harness.now + 42.5)
+        harness.supervisor.recovery.transaction.policy = "manual"
+        transaction = harness.supervisor.recovery.transaction
+        harness.supervisor.recovery.transaction.commit(
+            dc.replace(transaction.state, cooling=harness.now + 42.5)
+        )
         assert not idle_lines(harness), "a manual policy never starts a recovery"
 
 
@@ -209,7 +213,10 @@ def test_the_cooldown_extends_the_countdown(
     with busy_supervisor(tmp_path, monkeypatch) as harness:
         harness.tick()
         harness.advance(299.0)
-        monkeypatch.setattr(harness.supervisor.recovery, "_cooling", harness.now + 42.5)
+        transaction = harness.supervisor.recovery.transaction
+        harness.supervisor.recovery.transaction.commit(
+            dc.replace(transaction.state, cooling=harness.now + 42.5)
+        )
         harness.tick()
         assert harness.described()["opens_in"] == pytest.approx(42.5), (
             "the cooldown is later"
@@ -306,7 +313,10 @@ def test_a_manager_fault_during_the_cooldown_shows_no_countdown(
     """A rest that the trigger cannot end is not announced as a wait."""
     with busy_supervisor(tmp_path, monkeypatch) as harness:
         harness.tick()
-        monkeypatch.setattr(harness.supervisor.recovery, "_cooling", harness.now + 60.0)
+        transaction = harness.supervisor.recovery.transaction
+        harness.supervisor.recovery.transaction.commit(
+            dc.replace(transaction.state, cooling=harness.now + 60.0)
+        )
         assert idle_lines(harness), "a healthy retained drain counts down the cooldown"
         harness.supervisor.server.drain.kind = "manager"
         assert status_recovery(harness)["cooling_for"] == pytest.approx(60.0), (

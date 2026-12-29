@@ -58,7 +58,7 @@ def _run_to_idle(cache: ScriptedCache, start: float) -> float:
         "the starving reading opens a transaction"
     )
     now = start
-    while cache.machine.describe(now)["phase"] != "idle":
+    while cache.machine.view.describe(now)["phase"] != "idle":
         now += 1.0
         if "stop" in cache.cache.verbs:
             cache.snapshot[0] = gauges(queued=1)
@@ -80,16 +80,16 @@ def _assert_rest(cache: ScriptedCache, ended: float, rest: float) -> None:
     rest : float
         The literal rest the ending must leave.
     """
-    assert cache.machine.describe(ended)["cooling_for"] == rest, (
+    assert cache.machine.view.describe(ended)["cooling_for"] == rest, (
         "the document reports the whole rest at the ending"
     )
     cache.snapshot[0] = _starving()
     cache.machine.tick(ended + rest - 0.5)
-    assert cache.machine.describe(ended + rest - 0.5)["phase"] == "idle", (
+    assert cache.machine.view.describe(ended + rest - 0.5)["phase"] == "idle", (
         "the trigger stays idle inside the rest"
     )
     cache.machine.tick(ended + rest)
-    assert cache.machine.describe(ended + rest)["phase"] == "quiescing", (
+    assert cache.machine.view.describe(ended + rest)["phase"] == "quiescing", (
         "the trigger acts again as soon as the rest ends"
     )
 
@@ -117,5 +117,5 @@ def test_a_refused_restart_holds_the_trigger_for_fifteen_minutes(
     cache = scripted_machine(tmp_path, [_starving()])
     cache.cache.refuse = "start"
     ended = _run_to_idle(cache, 0.0)
-    assert cache.machine.describe(ended)["last_fault"], "the ending was faulted"
+    assert cache.machine.view.describe(ended)["last_fault"], "the ending was faulted"
     _assert_rest(cache, ended, FAULTED_REST_SECONDS)

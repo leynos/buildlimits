@@ -39,7 +39,7 @@ def test_a_stale_hold_that_cannot_open_warns_once(
     """Nothing opens, so the retention itself is written at warning, once."""
     lines = capture_recovery(monkeypatch)
     cache = scripted_machine(tmp_path, [counts], roots=2)
-    cache.machine.policy = policy
+    cache.machine.transaction.policy = policy
     tick_phase(cache, 0.0)
     assert tick_phase(cache, STALE_LIMIT_SECONDS - 1.0) == "idle", "nothing opens"
     assert not lines_at(lines, "WARNING"), "a young hold is routine"

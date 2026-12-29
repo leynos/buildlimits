@@ -28,6 +28,8 @@ from cache_recovery_helpers import (
 
 from buildlimits import cache_recovery
 from buildlimits import sccache as sccache_module
+from buildlimits.cache_recovery import Transaction
+from buildlimits.recovery_starvation import DrainEvidence
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -66,14 +68,17 @@ def machine_for(
     state.record(tmp_path / CACHE_UNIT)
     state.marker = tmp_path / "cache-recovery"
     machine = cache_recovery.CacheRecovery(
-        mode,
+        Transaction(mode),
         sccache_module.ManagedSccache(
             CACHE_UNIT, tmp_path / "sccache.sock", manager_for(state)
         ),
         state.marker,
-        counts=lambda: snapshot if snapshot is not None else gauges(),
-        fault_kind=lambda: reading.kind,
-        zero_visible_roots=lambda: reading.proves_zero_roots,
+        inputs=cache_recovery.RecoveryInputs(
+            counts=lambda: snapshot if snapshot is not None else gauges(),
+            observe_drain=lambda: DrainEvidence(
+                reading.kind, reading.proves_zero_roots
+            ),
+        ),
         roots_are_visible=lambda: reading.shows_visible_roots,
     )
     return machine, state
@@ -100,7 +105,7 @@ def metered_machine(
         The machine and the scripted cache it controls.
     """
     machine, state = machine_for(tmp_path)
-    machine.counts = lambda: snapshot[0]
+    machine.inputs.counts = lambda: snapshot[0]
     machine.metrics = metrics
     state.snapshot = snapshot
     return machine, state
@@ -174,14 +179,15 @@ def scripted_machine(
     released: list[bool] = []
     held: list[float] = []
     machine = cache_recovery.CacheRecovery(
-        "starved",
+        Transaction("starved"),
         sccache_module.ManagedSccache(
             CACHE_UNIT, tmp_path / "sccache.sock", manager_for(state)
         ),
         state.marker,
-        counts=lambda: snapshot[0],
-        fault_kind=lambda: kind_cell[0],
-        zero_visible_roots=lambda: roots_cell[0] == 0,
+        inputs=cache_recovery.RecoveryInputs(
+            counts=lambda: snapshot[0],
+            observe_drain=lambda: DrainEvidence(kind_cell[0], roots_cell[0] == 0),
+        ),
         roots_are_visible=lambda: (
             (roots_cell[0] or 0) > 0 and kind_cell[0] == "live_work"
         ),
@@ -209,7 +215,7 @@ def tick_phase(cache: ScriptedCache, now: float) -> object:
         The phase the transaction document reports after the tick.
     """
     cache.machine.tick(now)
-    return cache.machine.describe(now)["phase"]
+    return cache.machine.view.describe(now)["phase"]
 
 
 def settle_transaction(
@@ -255,7 +261,7 @@ def settle_transaction(
     now = start
     for _ in range(ticks):
         now += MACHINE_STEP_SECONDS
-        if machine.describe(now)["phase"] == "accounting":
+        if machine.view.describe(now)["phase"] == "accounting":
             state.snapshot[0] = gauges()
             state.active = False
         machine.tick(now)

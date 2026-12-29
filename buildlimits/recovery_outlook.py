@@ -16,7 +16,7 @@ open transaction holds new compiles off the cache.
 
 import dataclasses as dc
 
-from buildlimits import recovery_starvation
+from buildlimits import recovery_policy, recovery_starvation
 from buildlimits.cache_modes import is_detached_mode
 from buildlimits.recovery_starvation import RECOVERY_STALE_DRAIN_SECONDS
 
@@ -116,3 +116,48 @@ def outlook(
         opens_in=wait,
         pending=wait is not None if is_idle else has_attempts_left,
     )
+
+
+def project(
+    state: recovery_policy.State, reading: recovery_starvation.StarvationReading
+) -> Outlook:
+    """Project one immutable state without rendering status or polling the host.
+
+    Returns
+    -------
+    Outlook
+        Eligibility and pending work at this instant.
+    """
+    return outlook(
+        reading,
+        is_idle=state.phase == "idle",
+        has_attempts_left=state.attempts < recovery_policy.RECOVERY_FAILURE_LIMIT,
+    )
+
+
+def describe(
+    state: recovery_policy.State,
+    view: Outlook,
+    now: float,
+    *,
+    diagnostic_text: str | None = None,
+) -> dict[str, object]:
+    """Build the recovery status fields from one state and outlook snapshot.
+
+    Returns
+    -------
+    dict[str, object]
+        The phase, failures, raw fault text, retry, cooldown, roots delay and
+        outlook. Human-readable escaping belongs to the status renderer.
+    """
+    return {
+        "phase": state.phase,
+        "attempts": state.attempts,
+        "last_fault": None if diagnostic_text is None else diagnostic_text[:400],
+        "retry_in": round(max(0.0, state.next_action - now), 3),
+        "cooling_for": round(max(0.0, state.cooling - now), 3),
+        "roots_waited": round(state.roots_waited(now), 3),
+        "automatic": view.automatic,
+        "opens_in": view.rounded_opens_in(),
+        "pending": view.pending,
+    }

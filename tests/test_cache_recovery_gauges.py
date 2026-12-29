@@ -84,7 +84,7 @@ def test_a_transition_records_the_reading_taken_at_that_moment(
     machine, state = metered_machine(tmp_path, metrics, snapshot=snapshot)
 
     now = settle_transaction(machine, state)
-    assert machine.describe(now)["phase"] == "idle", "the transaction completed"
+    assert machine.view.describe(now)["phase"] == "idle", "the transaction completed"
 
     readings = [_reading(record) for record in _records(metric_sink)]
     assert readings, "the transaction emitted records to read gauges from"
@@ -104,7 +104,7 @@ def test_a_completed_transaction_records_the_settled_reading(
     machine.request("manual", 0.0)
 
     now = settle_transaction(machine, state)
-    assert machine.describe(now)["phase"] == "idle", "the transaction completed"
+    assert machine.view.describe(now)["phase"] == "idle", "the transaction completed"
 
     completions = [
         record

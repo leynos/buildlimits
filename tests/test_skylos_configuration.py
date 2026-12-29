@@ -8,6 +8,12 @@ from pathlib import Path
 import pytest
 
 EXPECTED_ENTRYPOINTS = {
+    "buildlimits.cache_recovery.CacheRecovery.tick": "buildlimits/cache_recovery.py",
+    "buildlimits.cache_recovery.CacheRecovery.request_stop": "buildlimits/cache_recovery.py",
+    "buildlimits.cache_recovery.CacheRecovery._starved": "buildlimits/cache_recovery.py",
+    "buildlimits.cache_recovery.CacheRecovery._execute": "buildlimits/cache_recovery.py",
+    "buildlimits.cache_recovery.CacheRecovery._restart": "buildlimits/cache_recovery.py",
+    "buildlimits.cache_recovery.CacheRecovery.reclaim_after_accounting": "buildlimits/cache_recovery.py",
     "buildlimits.groups.Groups.advance": "buildlimits/groups.py",
     "buildlimits.groups.Groups.remove": "buildlimits/groups.py",
     "buildlimits.recovery_clock.RunSince.reset": "buildlimits/recovery_clock.py",
@@ -19,7 +25,6 @@ EXPECTED_ENTRYPOINTS = {
 # Files that need no exception stay in scope, so adding one back is noticed.
 SCOPED_PATHS = {
     *EXPECTED_ENTRYPOINTS.values(),
-    "buildlimits/cache_recovery.py",
     "buildlimits/nonblocking_child.py",
     "buildlimits/recovery_starvation.py",
 }

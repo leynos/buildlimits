@@ -15,7 +15,7 @@ from groups_helpers import refuse_fork
 from listener_helpers import watched_listener
 from request_helpers import launch_pending
 
-from buildlimits import journal, launch, recovery_guidance, recovery_reclaim
+from buildlimits import journal, launch, recovery_reclaim, recovery_reporting
 from buildlimits.cache_backend import LiveCacheWorkError
 from buildlimits.config import SupervisorConfig
 from buildlimits.descriptor_budget import DescriptorBudget
@@ -25,6 +25,7 @@ from buildlimits.journal_priority import Priority
 from buildlimits.journal_stream import JOURNAL_STREAM_VARIABLE, line_prefix
 from buildlimits.metrics import Metrics
 from buildlimits.recovery_barrier import RecoveryBarrier
+from buildlimits.recovery_policy import State
 from buildlimits.sccache import SccacheError
 from buildlimits.supervisor import Supervisor
 
@@ -120,12 +121,12 @@ type Scenario = cabc.Callable[[Path, pytest.MonkeyPatch], None]
 
 def _exhaustion(_tmp: Path, _patch: pytest.MonkeyPatch) -> None:
     """Report a recovery step that ran out of retries."""
-    recovery_guidance.report_exhaustion("stopping", Metrics())
+    recovery_reporting.report_exhaustion("stopping", Metrics())
 
 
 def _deadline_stop(_tmp: Path, _patch: pytest.MonkeyPatch) -> None:
     """Report a cache stop taken on the roots deadline."""
-    recovery_guidance.report_deadline_stop(30.0, "stopping", Metrics())
+    recovery_reporting.report_deadline_stop(30.0, "stopping", Metrics())
 
 
 def _opened_recovery(tmp: Path, _patch: pytest.MonkeyPatch) -> None:
@@ -135,7 +136,10 @@ def _opened_recovery(tmp: Path, _patch: pytest.MonkeyPatch) -> None:
 
 def _failed_recovery_step(tmp: Path, _patch: pytest.MonkeyPatch) -> None:
     """Fail one recovery step, which will be retried."""
-    machine_for(tmp)[0].fail(0.0, "cannot stop the cache")
+    machine, cache = machine_for(tmp)
+    machine.transaction.commit(State("stopping"))
+    cache.manager_down = True
+    machine.tick(0.0)
 
 
 def _unreadable_reclaim(tmp: Path, patch: pytest.MonkeyPatch) -> None:

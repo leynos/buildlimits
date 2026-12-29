@@ -339,9 +339,7 @@ def exists_or_unknown(path: Path) -> bool:
     return True
 
 
-def quiet_inputs(
-    supervisor: Supervisor, state: RecorderState, now: float
-) -> QuietInputs:
+def quiet_inputs(supervisor: Supervisor, state: RecorderState) -> QuietInputs:
     """Sample every quiet-gate clause without changing admission state.
 
     Parameters
@@ -350,20 +348,17 @@ def quiet_inputs(
         The running supervisor whose read-only state supplies the clauses.
     state : RecorderState
         The recorder state, read only to report a query already in flight.
-    now : float
-        Monotonic time used to describe recovery.
 
     Returns
     -------
     QuietInputs
         The current values used by the independent quiet-point gate.
     """
-    recovery = supervisor.recovery.describe(now)
     return QuietInputs(
         counts=supervisor.admission.counts(),
         is_reachable=supervisor.admission.cached,
         is_cache_allowed=supervisor.server.cache_allowed(),
-        is_recovery_idle=recovery["phase"] == "idle",
+        is_recovery_idle=supervisor.recovery.state.phase == "idle",
         has_barrier=exists_or_unknown(supervisor.settings.recovery_marker),
         has_query_in_flight=isinstance(state, Querying),
     )

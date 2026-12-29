@@ -144,7 +144,7 @@ class Fakes:
             metrics=self.metrics,
             journal=self.journal,
             clock=lambda: self.now[0],
-            drain_age=self.age,
+            reset_drain_age=self.age.reset,
             observer=self.observer,
             automatic_recovery_pending=lambda: self.pending[0],
             cache_name="sccache",

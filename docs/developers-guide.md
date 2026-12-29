@@ -391,7 +391,7 @@ Each module owns one decision. This table is the single module inventory.
 | `supervisor_requests`                                                              | Admission cancellation and connection retirement in one `cancel_and_retire_failed` batch                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `admission_cancellation`                                                           | Pure cancellation effect selection; `Admission.cancel_many` owns cancellation state                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `supervisor_outcome_setup`, `supervisor_outcomes`                                  | Resource-free disabled shell and failure-isolated recording shell. `is_gate_due(progress, now, next_gate_at)` decides when the baseline gate may fire and replaces `supervisor_outcomes._is_gate_due`: with a baseline it is false until a launch in the attribution window has ended, and then it waits for the later of the recorder's next read and the gate time. `mint_generation()` returns a random 32-character lowercase hexadecimal token per supervisor process, path-free and host-free; `launch_payload(entry, salt, generation)` is the single constructor of a cached launch's `LaunchPayload`, including its `supervisor_generation` |
-| `supervisor_wiring`                                                                | Builds the cache watch and recovery machine, including their late-resolved mutual probes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `supervisor_wiring`                                                                | Builds the cache watch and recovery driver with one shared drain-age reader and driver-owned transaction                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `supervisor_observability`                                                         | Composes cached pressure, periodic gauges and drain observation for existing owners                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `effect_dispatch`                                                                  | Effect handlers and their metric and health mappings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `requesters`, `pending_request`                                                    | Connections, queued requests and replies; recorded request data                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -422,7 +422,7 @@ Each module owns one decision. This table is the single module inventory.
 | `cache_backend`, `cache_backends`, `cache_modes`                                   | The backend protocols, the composition root that turns a mode into adapters, and the vocabulary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `kache`, `kache_guard`, `compiler_argv`                                            | The in-scope cache's composition and health; stray-process reports; leading cache-layer removal                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `server_drain`, `drain_ports`, `drain_status`, `drain_faults`, `server_release`    | The `SERVER_DRAIN` lifecycle, the narrow ports its command reads, the read-only guidance and root predicates, the fault report and its retry budget, and the attribution rule that selects the groups a visible-work reading releases                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `cache_recovery`, `recovery_*`                                                     | The recovery transaction, its barrier, reclamation, trigger and guidance                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `cache_recovery`, `recovery_*`                                                     | The driver-owned transaction cell and effects, pure recovery policy and outlook, barrier, reclamation, trigger and guidance                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `cache_quiesce`                                                                    | Start-up stop of a live managed cache under the barrier, before the strict accounting                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `bus_properties`, `systemd`                                                        | Validated public-bus fallback for unit queries; transient scopes and unit jobs through `busctl`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `cgroups`, `startup`, `proc_trees`                                                 | Control-group reads, the restart barrier, diagnostic process trees and shared `/proc` identity parsing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -743,12 +743,60 @@ terminations, notices emptied scopes, polls the cache while any group is in
 refreshes the cache's reachability.
 
 `Supervisor` delegates construction of the cache watch and recovery machine to
-`supervisor_wiring.watch_and_recovery`. The two answer each other: recovery
-reads the watch's live holdings, while the watch asks recovery whether
-automatic recovery is already pending. The watch is built first, its pending
-probe is a late-resolved closure over the recovery machine installed in the
-same call, and the watch's `cache_allowed` bound method is installed on
-admission there too.
+`supervisor_wiring.watch_and_recovery`. It builds one shared `RetainedDrainAge`
+and one `cache_recovery.Transaction`. The recovery import boundary is enforced
+by `tests/test_domain_imports.py`. `recovery_policy`, `recovery_effects`,
+`recovery_outlook` and `recovery_roots` import no wire, `cache_recovery`,
+`systemd`, `journal`, `recovery_guidance` or `recovery_reporting` modules.
+`recovery_guidance` additionally excludes metrics and reporting effects.
+`recovery_starvation` excludes requester, barrier, sccache, systemd and journal
+adapters. Both exclude wire modules.
+
+The policy returns typed permission-release, barrier-restoration, drain-age
+reset and opening effects. The driver interprets them in their selected order.
+`recovery_transaction.Transaction` holds the immutable policy snapshot and
+adapter-owned diagnostic text. Policy faults are typed categories. Status and
+journal projection cap diagnostic text at 400 characters and human output
+escapes it once. Successful transitions clear both the category and text.
+`Transaction.commit` publishes a snapshot without transition validation or
+synchronization. The supervisor calls the driver synchronously on its
+event-loop turn. `buildlimits/recovery_view.py` provides the shared read view.
+
+`CacheRecovery` owns the transaction cell and is its only production writer,
+publishing immutable `recovery_policy.State` snapshots through
+`Transaction.commit`. Replay tests supply their initial snapshot to the
+transaction constructor. Effect fakes are injected when the driver is
+constructed. The driver owns the mutable retained-drain clock. The watch
+receives only elapsed-time and invalidation callbacks. The watch and driver
+share `RecoveryInputs` to read admission counts, drain faults and root
+visibility. The probe's `DrainState.recovery_observation` returns immutable
+`DrainEvidence`. `RecoveryInputs.observe_drain` reads the classification and
+zero-root proof together from that value. The watch uses the current
+transaction snapshot and one `StarvationReading` to call
+`recovery_outlook.project`, then reads the pending flag without calling the
+driver or rendering status. The read-only `RecoveryView` owns status projection
+over a transaction snapshot, shared inputs and an explicit monotonic reading;
+production status and command paths use `CacheRecovery.view`.
+`CacheRecovery.request` returns a typed acceptance outcome, and
+`recovery_command.request_status` projects the wire response afterwards. Fault
+text stays raw in internal projections and is escaped once by the status
+renderer. Root verdicts return their next clock value explicitly. The outcome
+quiet gate also reads the current state without changing it. The watch's
+`cache_allowed` bound method is installed on admission in the same composition
+root.
+
+`recovery_policy.State` and `Plan` describe one transaction snapshot and the
+single operation selected for a poll. `Accepted`, `Pending` and `Failed` are
+the typed feedback variants, combined as `Result`, consumed by
+`recovery_policy.completed_state`. A `Plan` marks retained-drain age
+observations with `record_drain`; the driver applies only that requested clock
+update. `recovery_policy.restore_failed` schedules a failed barrier restoration
+and returns its reportable failure. The policy reuses `recovery_starvation` and
+`recovery_roots`, while `CacheRecovery` executes the selected manager and
+barrier effects. The cache adapter converts the raw stopped-and-empty response
+through `cache_accounting.accounting_fact`; `recovery_policy.accounting_result`
+accepts only its typed evidence. The ownership and transition boundary is
+recorded in [ADR 028](adrs/adr-0028-recovery-policy.md).
 
 Start-up takes a singleton lock and passes the restart barrier:
 `startup.drain_slice` terminates every scope under the compilers slice and
@@ -1145,14 +1193,20 @@ drain and recovery fields for maintenance decisions.
 
 `cache_recovery.CacheRecovery` is a four-phase machine — `quiescing`,
 `stopping`, `accounting`, `restarting` — advancing at most one step per tick.
-Its calls are bounded and its retries delayed. An automatic transaction whose
-retained tokens attribution returned before the stop has lost its premise:
-`CacheRecovery.premise_lapsed` detects it in `quiescing` or `stopping`, and
-`recovery_abandon.retire` clears the barrier, queues a start (a no-op while the
-unit still runs), releases the recovery hold and finishes the transaction, so
-the cache is never stopped for work admission no longer holds. The accounting
-phase verifies the strict stopped-and-empty proof itself through
-`recovery_account.account`, because the drain probe can return every token by
+[ADR 028](adrs/adr-0028-recovery-policy.md) describes how the supervisor
+serializes operations. Keep manager and barrier access in the driver. Use
+`recovery_policy.plan_tick` to select a plan from an immutable state and
+reading. Pass the observed result to `recovery_policy.completed_state` before
+dispatching another operation. The watch reads `recovery_outlook.project` and
+the outcome quiet gate reads the typed phase directly. Its calls are bounded
+and its retries delayed. An automatic transaction whose retained tokens
+attribution returned before the stop has lost its premise:
+`recovery_policy.plan_tick` detects it in `quiescing` or `stopping`, and the
+retirement operation clears the barrier, queues a start (a no-op while the unit
+still runs), releases the recovery hold and finishes the transaction, so the
+cache is never stopped for work admission no longer holds. The accounting phase
+verifies the strict stopped-and-empty proof itself through
+`cache.accounted_drain`, because the drain probe can return every token by
 attribution while the service is still live; a zero token count is not the
 transaction's proof. Both the automatic trigger and the stop guard in
 `recovery_starvation` read `Counts.cached_moving`, the running and draining
@@ -1186,13 +1240,13 @@ cannot confirm a visible root. The two policies share that arithmetic but keep
 separate `since` state, so resetting one clock does not reset the other's
 start. The accounting observation retires the age when a transaction releases
 the drain, so a drain that returns before the next idle tick starts its own
-clock. A retirement that gives up because the restart keeps failing
-(`recovery_abandon.retire`) retires the age too. A partial release also
-restarts the age for the groups that remain: the trigger cannot identify which
-token the reading returned, so a newer drain never inherits an older one's
-staleness proof. The age is sound for the remaining token: attribution has
-already returned everything below the cached groups' capacity, so a token still
-held after the stale limit is covering work no owner can explain.
+clock. A retirement that gives up because the restart keeps failing (the
+retirement operation) retires the age too. A partial release also restarts the
+age for the groups that remain: the trigger cannot identify which token the
+reading returned, so a newer drain never inherits an older one's staleness
+proof. The age is sound for the remaining token: attribution has already
+returned everything below the cached groups' capacity, so a token still held
+after the stale limit is covering work no owner can explain.
 `recovery_starvation.refusal` decides whether a transaction may open at all,
 and refuses only on a faulted manager transport. `blocked` decides whether the
 stop must wait, and adds the cached-moving clause. Opening early is safe
@@ -1205,12 +1259,12 @@ the `cache_recovery` event.
 A long hold that opens no transaction, under the manual policy or with no
 request waiting, would leave nothing at warning.
 `recovery_guidance.warn_if_stale` covers it. `CacheRecovery` calls it on each
-idle tick, before it asks `starvation`, and it writes one warning for each
-unbroken run held for `RECOVERY_STALE_DRAIN_SECONDS` or longer.
+idle tick, before it asks `starvation`. Its pure decision selects one warning
+for each unbroken run held for `RECOVERY_STALE_DRAIN_SECONDS` or longer.
 `RetainedDrainAge.is_announced` records that the run has been announced, and
-the function clears it when it next reads an age below the limit. It stays
-silent when `starvation` would open a transaction, because the opening writes
-its own warning, and in a mode that owns no managed server, which has no
+the driver updates it from the decision, clearing it below the age limit. It
+stays silent when `starvation` would open a transaction, because the opening
+writes its own warning, and in a mode that owns no managed server, which has no
 recovery to announce.
 
 Status reads the same clauses through
@@ -1222,32 +1276,34 @@ otherwise the later of the cooldown and the stale remainder. `starvation` and
 trigger would not perform; `blocked` gates the stop, not the opening, and so
 has no part in it. `RetainedDrainAge.elapsed(now)` reads the drain's start
 without recording it, so describing the machine between ticks moves nothing.
-`CacheRecovery.describe` adds `automatic`, `opens_in` and `pending` from
-`recovery_outlook.outlook`, and `status_render` prints the idle line from
-`opens_in`, honouring an explicit `null`, and falls back to `cooling_for` only
-for a document without the key. `status.describe` calls
-`drain_status.recovery_action` with the watch's `DrainState` and its
-`automatic_recovery_pending` callback; the predicate reads the guidance live
-from `drain_guidance`: the mandatory text, or the fallback text for a live-work
-fault while recovery is pending. A readable live retention is not a failed
-check: it sets `drain_fault`, `drain_fault_kind` and the live-work action but
-not `drain_attempts`. The action reads as the fallback while automatic recovery
-is pending and as the operator command otherwise, so a manual policy or an
-exhausted outlook still names who must act. Guidance also appears for a live
-count that cannot be read, and for the stopped-populated and manager faults.
-`recovery_stop.request_stop(cache, fault_kind)` owns the one refusal that
-stands between a transaction and a stop: it raises `SystemdError` without
-stopping the cache when the last drain fault was a `manager` transport fault,
-because a cache whose state cannot be read must not be stopped, and otherwise
-queues the stop. `CacheRecovery.request_stop` delegates to it and `_try_stop`
-calls that method. The `DrainLoop` internal-error action involves no cache
-recovery and stays mandatory. Deferred: shortening
+`RecoveryView.outlook(now)` and `RecoveryView.describe(now)` project the
+transaction and the same reading without running host effects or changing state.
+`recovery_outlook.project` derives eligibility, and
+`recovery_outlook.describe` assembles status fields from that immutable result.
+`status_render` prints the idle line from `opens_in`, honouring an explicit
+`null`, and falls back to `cooling_for` only for a document without the key.
+`status.describe` calls `drain_status.recovery_action` with the watch's
+`DrainState` and its `automatic_recovery_pending` callback; the predicate reads
+the guidance live from `drain_guidance`: the mandatory text, or the fallback
+text for a live-work fault while recovery is pending. A readable live retention
+is not a failed check: it sets `drain_fault`, `drain_fault_kind` and the
+live-work action but not `drain_attempts`. The action reads as the fallback
+while automatic recovery is pending and as the operator command otherwise, so a
+manual policy or an exhausted outlook still names who must act. Guidance also
+appears for a live count that cannot be read, and for the stopped-populated and
+manager faults. `recovery_stop.request_stop(cache, fault_kind)` owns the one
+refusal that stands between a transaction and a stop: it raises `SystemdError`
+without stopping the cache when the last drain fault was a `manager` transport
+fault, because a cache whose state cannot be read must not be stopped, and
+otherwise queues the stop. `CacheRecovery.request_stop` delegates to it and the
+driver calls that method. The `DrainLoop` internal-error action involves no
+cache recovery and stays mandatory. Deferred: shortening
 `RECOVERY_STALE_DRAIN_SECONDS` when retention covers most of the pool.
 
-The automatic stop has a second, longer deadline. `_try_stop` first applies
-`blocked`, then asks `recovery_roots.stop_verdict` whether the roots evidence
-suffices. The pure `roots_verdict` answers `exempt` for a manual transaction,
-`proven` when the probe saw zero roots, `deadline` once
+The automatic stop has a second, longer deadline. `recovery_policy._stop` first
+applies `blocked`, then asks `recovery_roots.stop_verdict` whether the roots
+evidence suffices. The pure `roots_verdict` answers `exempt` for a manual
+transaction, `proven` when the probe saw zero roots, `deadline` once
 `RECOVERY_ROOTS_GRACE_SECONDS` (600 s, twice the stale limit, defined in
 `recovery_starvation`) have passed, and otherwise `waiting`, which fails the
 attempt and backs off as before. The clock is
@@ -3171,3 +3227,14 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
+
+Recovery reporting is an effect boundary. `recovery_guidance` contains wording
+and the pure stale-warning decision. `recovery_reporting` writes journal and
+metric observations selected by the driver. Pure recovery policy imports
+neither unit. `recovery_command.request_status` owns the command followed by
+read-only projection, using one supplied observation time.
+
+`watch_and_recovery` always supplies the supervisor metrics port explicitly. The
+`CacheRecovery` default `Metrics` instance supports standalone callers and
+replay fixtures without requiring a configured external exporter. Production
+construction shares the configured port with the drain watch.

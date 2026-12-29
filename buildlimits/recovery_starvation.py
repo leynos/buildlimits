@@ -110,6 +110,14 @@ def cooldown_after(*, faulted: bool) -> float:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class DrainEvidence:
+    """One drain probe observation, e.g. an unknown root count proves no zero."""
+
+    fault_kind: str | None
+    zero_visible_roots: bool = False
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class StarvationReading:
     """Everything the automatic trigger must read to justify acting.
 
