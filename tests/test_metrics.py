@@ -109,7 +109,10 @@ def test_suppressed_proxy_warning_does_not_consume_later_warning() -> None:
     warnings: list[str] = []
     emitter = Metrics(sink, warn=warnings.append)
 
-    assert not emitter.emit("proxy_lookup"), "proxy metric is undelivered"
+    assert not emitter.emit("proxy_lookup", warn_on_loss=False), (
+        "proxy metric is undelivered"
+    )
+    assert not warnings, "quiet delivery must not warn before the later loss"
     assert not emitter.emit("request_admitted"), "unrelated metric is undelivered"
 
     assert warnings == [

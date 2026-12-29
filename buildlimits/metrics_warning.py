@@ -1,4 +1,9 @@
-"""Deliver best-effort metric diagnostics without changing admission policy."""
+"""Deliver best-effort metric diagnostics without changing admission policy.
+
+Metrics calls deliver_warning with the callback supplied by its composition
+owner. Supervisor telemetry normally supplies the native journal warning sink.
+Callback failures are isolated so admission does not depend on diagnostics.
+"""
 
 import contextlib
 import typing as typ

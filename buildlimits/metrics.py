@@ -1,4 +1,8 @@
-"""Emit bounded, identifier-free compile-admission records."""
+"""Emit bounded, identifier-free compile-admission records.
+
+Validation helpers are re-exported from metrics_validation and warning delivery
+from metrics_warning. Callers explicitly select whether a lost record can warn.
+"""
 
 import typing as typ
 
@@ -88,6 +92,8 @@ class MetricsPort(typ.Protocol):
         ----------
         event : str
             A member of the event catalogue.
+        warn_on_loss : object
+            Only an explicit False suppresses the diagnostic on delivery failure.
         **fields : object
             Scalar measurements whose names fix their kinds.
 
@@ -156,13 +162,17 @@ class Metrics:
         self.dropped_fields = 0
         self._warned = False
 
-    def emit(self, event: str, **fields: object) -> bool:
+    def emit(
+        self, event: str, *, warn_on_loss: object = True, **fields: object
+    ) -> bool:
         """Emit a bounded record, dropping invalid fields individually.
 
         Parameters
         ----------
         event : str
             A catalogue event; invalid events drop the whole record.
+        warn_on_loss : object
+            Only an explicit False suppresses the diagnostic on delivery failure.
         **fields : object
             Unprefixed measurements; unknown names never reach the sink.
 
@@ -173,7 +183,7 @@ class Metrics:
             event, a refused field set and a failing transport alike, so a
             caller can avoid acting on a record the operator never received.
         """
-        suppress_warning = isinstance(event, str) and event == "proxy_lookup"
+        suppress_warning = warn_on_loss is False
         if not isinstance(event, str) or event not in EVENTS:
             self._drop(suppress_warning=suppress_warning)
             return False

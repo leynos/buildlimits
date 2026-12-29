@@ -1,4 +1,9 @@
-"""Observation ports composed into one supervisor instance."""
+"""Compose observation ports into one supervisor instance.
+
+SupervisorTelemetry carries metrics, summary, tracing and routine-line ports.
+Supervisor obtains its metric emitter and summary reader through metric_ports,
+keeping transport construction outside its admission decisions.
+"""
 
 import dataclasses
 import typing as typ

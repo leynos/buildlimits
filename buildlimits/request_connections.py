@@ -271,8 +271,7 @@ def answer_recover(
 def truncation_refusal(
     body: bytes | None,
     budget: int,
-    observe: cabc.Callable[[cabc.Mapping[str, str]], None],
-) -> Refused:
+) -> tuple[Refused, CompileRequest | None]:
     """Classify a truncated receipt from its complete declaration when available.
 
     Parameters
@@ -281,12 +280,11 @@ def truncation_refusal(
         Complete bounded frame body, or None after an incomplete receipt.
     budget : int
         Known total request retention ceiling; zero permits an idle recheck.
-    observe : Callable
-        Record resolution notes only from a complete compile declaration.
 
     Returns
     -------
-    Refused
+    tuple[Refused, CompileRequest | None]
+        A refusal and a complete decoded compile declaration when available.
         A final descriptor refusal for a proven total-budget excess; otherwise
         a retryable busy refusal. Partial rights never prove permanent excess.
     """
@@ -294,16 +292,17 @@ def truncation_refusal(
         "busy", "descriptor receipt exhausted receiver headroom; retry admission"
     )
     if body is None:
-        return busy
+        return busy, None
     try:
         request = decode_request(body)
     except ProtocolError:
-        return busy
+        return busy, None
     if not isinstance(request, CompileRequest):
-        return busy
-    observe(request.env)
+        return busy, None
     refusal = total_budget_refusal(len(request.fd_targets), budget)
-    return busy if refusal is None else Refused(refusal.reason, refusal.message)
+    return (
+        busy if refusal is None else Refused(refusal.reason, refusal.message)
+    ), request
 
 
 def record_pending(

@@ -1,5 +1,6 @@
 """Tests for fetching, describing and printing the supervisor's status."""
 
+import contextlib
 import functools
 import json
 import socket
@@ -330,35 +331,38 @@ def test_an_idle_supervisor_describes_itself(
 
 def test_status_preserves_metric_drops_after_the_journal_recovers(
     tmp_path: Path,
+    owned: contextlib.ExitStack,
 ) -> None:
     """A shared journal outage remains visible in the status document."""
     path = tmp_path / "journal.sock"
-    sink = JournalSink(path, identifier="build-limits-supervisor")
-    metrics = Metrics(sink, warn=sink.emit_warning)
-    supervisor = Supervisor(
-        SupervisorConfig(slots=3),
-        typ.cast("UserManager", object()),
-        clock=lambda: 0.0,
-        telemetry=SupervisorTelemetry(metrics=metrics, metrics_summary=metrics),
+    sink = owned.enter_context(
+        contextlib.closing(JournalSink(path, identifier="build-limits-supervisor"))
     )
-    try:
-        assert not supervisor.metrics.emit("proxy_lookup"), "proxy record is lost"
-        assert not supervisor.metrics.emit("request_admitted"), (
-            "later record and its shared warning are lost"
+    metrics = Metrics(sink, warn=sink.emit_warning)
+    supervisor = owned.enter_context(
+        contextlib.closing(
+            Supervisor(
+                SupervisorConfig(slots=3),
+                typ.cast("UserManager", object()),
+                clock=lambda: 0.0,
+                telemetry=SupervisorTelemetry(metrics=metrics, metrics_summary=metrics),
+            )
         )
+    )
+    assert not supervisor.metrics.emit("proxy_lookup"), "proxy record is lost"
+    assert not supervisor.metrics.emit("request_admitted"), (
+        "later record and its shared warning are lost"
+    )
 
-        with journal_receiver(path) as receiver:
-            assert supervisor.metrics.emit("gauges"), "journal transport recovers"
-            assert receiver.recv(8192), "a record reaches the recovered journal"
-            document = status.describe(supervisor)
+    with journal_receiver(path) as receiver:
+        assert supervisor.metrics.emit("gauges"), "journal transport recovers"
+        assert receiver.recv(8192), "a record reaches the recovered journal"
+        document = status.describe(supervisor)
 
-        assert document["metric_delivery"] == {
-            "dropped_records": 2,
-            "dropped_fields": 0,
-        }, "status retains both metric losses after journal recovery"
-    finally:
-        sink.close()
-        supervisor.selector.close()
+    assert document["metric_delivery"] == {
+        "dropped_records": 2,
+        "dropped_fields": 0,
+    }, "status retains both metric losses after journal recovery"
 
 
 def test_readiness_uses_the_admission_queue_not_request_metadata() -> None:

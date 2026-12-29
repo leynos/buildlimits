@@ -59,7 +59,11 @@ def test_metric_warning_uses_nonblocking_native_datagram(
 
     receiver, sink = native_journal
     emitter = Metrics(UndeliveredMetrics(), warn=sink.emit_warning)
-    assert not emitter.emit("proxy_lookup"), "proxy metric is undelivered"
+    assert not emitter.emit("proxy_lookup", warn_on_loss=False), (
+        "proxy metric is undelivered"
+    )
+    with pytest.raises(TimeoutError):
+        receiver.recv(MAX_DATAGRAM_BYTES)
     assert not emitter.emit("request_admitted"), "later metric is undelivered"
     assert emitter.dropped_records == 2, "both losses remain counted"
     payload = receiver.recv(MAX_DATAGRAM_BYTES).decode("ascii").splitlines()

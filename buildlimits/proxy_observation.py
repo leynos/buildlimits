@@ -59,7 +59,20 @@ def _proxy_elapsed_ms(raw: str) -> int | None:
 
 @dc.dataclass(slots=True)
 class ProxySummary:
-    """Supervisor-lifetime totals, independent of cache outcome recording."""
+    """Supervisor-lifetime totals, independent of cache outcome recording.
+
+    Parameters
+    ----------
+    count : int
+        Number of observations carrying valid timing.
+    total_ms : int
+        Saturating total of observed milliseconds.
+    max_ms : int
+        Largest valid timed observation.
+    failures : dict[str, int]
+        Counts by closed failure reason, including failures without timing.
+        These counters need not describe the same population as count.
+    """
 
     count: int = 0
     total_ms: int = 0
@@ -120,6 +133,11 @@ class ProxyObservations:
     def receive(self, env: cabc.Mapping[str, str]) -> dict[str, object] | None:
         """Count and return a decoded lookup once, before queueing or refusal.
 
+        Parameters
+        ----------
+        env : Mapping[str, str]
+            Bounded notes from a complete decoded compile declaration.
+
         Returns
         -------
         dict[str, object] | None
@@ -147,6 +165,11 @@ class ProxyObservations:
     def is_repeat(self, identity: str) -> bool:
         """Check whether a valid identifier is still in the retry window.
 
+        Parameters
+        ----------
+        identity : str
+            Adapter observation token, ignored when malformed.
+
         Returns
         -------
         bool
@@ -159,6 +182,11 @@ class ProxyObservations:
 
         Invalid identifiers are intentionally ignored because they cannot
         safely identify a retry.
+
+        Parameters
+        ----------
+        identity : str
+            Adapter observation token, ignored when malformed.
         """
         if not self._valid_identity(identity):
             return

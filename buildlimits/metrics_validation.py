@@ -1,4 +1,10 @@
-"""Validate metric fields at the native journal boundary."""
+"""Validate and decode native journal metric fields.
+
+MetricsSink specifies the transport. refusal_reason, exit_outcome, bounded_field
+and decode_native_fields validate measurements using metrics_schema vocabulary.
+The metrics
+module re-exports these helpers for emitters and command adapters.
+"""
 
 import math
 import typing as typ

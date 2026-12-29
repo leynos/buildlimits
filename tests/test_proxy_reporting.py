@@ -1,5 +1,7 @@
 """Follow real proxy queries through the wire to a direct supervisor."""
 
+import collections.abc as cabc
+import contextlib
 import functools
 import json
 import socket
@@ -30,7 +32,7 @@ class ProxyUndeliveredSink:
     """Refuse proxy lookup metrics and accept unrelated metric records."""
 
     @staticmethod
-    def emit(record, **_options: object) -> bool:
+    def emit(record: cabc.Mapping[str, str], **_options: object) -> bool:
         """Refuse only proxy observations without raising."""
         return record.get("BUILD_LIMITS_EVENT") != "proxy_lookup"
 
@@ -92,7 +94,10 @@ def test_received_proxy_observation(
         )
     )
     frame = encode_compile_request(request)
-    with one_slot_supervisor() as host, socket.socket(socket.AF_UNIX) as listener:
+    with (
+        one_slot_supervisor() as host,
+        socket.socket(socket.AF_UNIX) as listener,
+    ):
         listener.bind("")
         listener.listen()
         supervisor = host.supervisor
@@ -199,7 +204,9 @@ def test_failed_proxy_metric_diagnostic_is_suppressed() -> None:
     warnings: list[str] = []
     emitter = Metrics(ProxyUndeliveredSink(), warn=warnings.append)
 
-    assert not emitter.emit("proxy_lookup", proxy_seconds=0.042), "send failed"
+    assert not emitter.emit("proxy_lookup", warn_on_loss=False, proxy_seconds=0.042), (
+        "send failed"
+    )
     assert emitter.dropped_records == 1, "the lost metric remains counted"
     assert not warnings, "the event-loop diagnostic is suppressed"
 
@@ -221,14 +228,21 @@ def test_failed_metric_diagnostic_cannot_block_a_later_build() -> None:
         request.env[PROXY_MS_VARIABLE] = "42"
         return encode_request(request)
 
-    def send_frame(listener: socket.socket, frame: bytes) -> socket.socket:
+    @contextlib.contextmanager
+    def send_frame(
+        listener: socket.socket, frame: bytes
+    ) -> cabc.Generator[socket.socket]:
         """Connect one requester and send its complete compile frame."""
-        client = socket.socket(socket.AF_UNIX)
-        client.connect(listener.getsockname())
-        client.sendall(frame)
-        return client
+        with socket.socket(socket.AF_UNIX) as client:
+            client.connect(listener.getsockname())
+            client.sendall(frame)
+            yield client
 
-    with one_slot_supervisor() as host, socket.socket(socket.AF_UNIX) as listener:
+    with (
+        one_slot_supervisor() as host,
+        socket.socket(socket.AF_UNIX) as listener,
+        contextlib.ExitStack() as clients,
+    ):
         listener.bind("")
         listener.listen()
         supervisor = host.supervisor
@@ -246,11 +260,12 @@ def test_failed_metric_diagnostic_cannot_block_a_later_build() -> None:
         # A mismatched descriptor declaration is refused after its proxy
         # observation has been emitted, so it starts the warning without
         # reaching placement or writing a routine admission line.
-        refused = send_frame(listener, request_frame("a", fd_targets=(999999,)))
+        clients.enter_context(
+            send_frame(listener, request_frame("a", fd_targets=(999999,)))
+        )
         supervisor._dispatch("listener")
-        refused.close()
 
-        later = send_frame(listener, request_frame("b"))
+        clients.enter_context(send_frame(listener, request_frame("b")))
         host.pool.scripted.append(Token(b"first"))
 
         def dispatch_later_build() -> None:
@@ -265,11 +280,10 @@ def test_failed_metric_diagnostic_cannot_block_a_later_build() -> None:
             # On the broken path, the warning holds the shared stream while
             # the event loop reaches the later admission's routine line.
             stream.warning_started.wait(0.25)
-            progressed_before_release = build_progressed.wait(0.25)
+            progressed_before_release = build_progressed.wait(5.0)
         finally:
             stream.release_warning.set()
             worker.join(timeout=2)
-            later.close()
 
     assert not worker.is_alive(), "the event-loop dispatch completed"
     assert progressed_before_release, "the later build was admitted without the stream"

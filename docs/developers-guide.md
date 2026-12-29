@@ -1480,12 +1480,13 @@ and the launched environment. They serve only to recognize retransmissions and
 confer no authority. Use `without_resolution_notes` for observation removal
 only. Each caller separately decides whether to preserve the compiler and
 marker variables. A dropped `proxy_lookup` metric is counted, but its local
-warning is suppressed without consuming the one-time warning for unrelated
-metric losses. The production callback sends that warning through the native
-journal's non-blocking datagram socket, so it cannot hold the event loop on the
-shared standard-error stream. `SupervisorTelemetry.metrics_summary` exposes the
-same emitter's capped loss counters to the independent status response, keeping
-them readable if both the metric and warning datagrams are lost.
+warning is suppressed explicitly with `warn_on_loss=False`, without consuming
+the one-time warning for unrelated metric losses. The production callback sends
+that warning through the native journal's non-blocking datagram socket, so it
+cannot hold the event loop on the shared standard-error stream.
+`SupervisorTelemetry.metrics_summary` exposes the same emitter's capped loss
+counters to the independent status response, keeping them readable if both the
+metric and warning datagrams are lost.
 
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a
@@ -1649,10 +1650,13 @@ manager.
 
 `request_observation.RequestObservation` bundles the places one request reports
 a terminal outcome: `metrics` is the failure-isolated emitter and `lines` is
-the supervisor's `RoutineLineWriter`. Every field defaults to `None`, and
-`Requests` substitutes its own defaults, so `Requests` takes one dependency
-bundle instead of a growing keyword list. The supervisor-wide gauges are not
-part of the bundle: they reach the journal through the periodic snapshot, and
+the supervisor's `RoutineLineWriter`. The `proxy` collector defaults to a new
+`ProxyObservations` per bundle and can be injected by the caller. The
+observation adapter owns metric delivery after pure truncation classification
+returns its decoded declaration. Other fields default to `None`, and `Requests`
+substitutes its own defaults, so `Requests` takes one dependency bundle instead
+of a growing keyword list. The supervisor-wide gauges are not part of the
+bundle: they reach the journal through the periodic snapshot, and
 `effect_dispatch.record_admitted` emits its own record rather than enriching
 one. The supervisor constructs the bundle from its own telemetry and passes it
 at creation; `Requests.finish` and `supervisor_placement.launch` then write

@@ -13,7 +13,11 @@ so a caller supplies only what it wants to observe.
 import dataclasses
 import typing as typ
 
+from buildlimits.proxy_observation import ProxyObservations
+
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from buildlimits.journal_policy import RoutineLineWriter
     from buildlimits.metrics import MetricsPort
 
@@ -24,6 +28,8 @@ class RequestObservation:
 
     Parameters
     ----------
+    proxy : ProxyObservations
+        Injected proxy observation collector with a fresh default per bundle.
     metrics : MetricsPort | None
         Injected failure-isolated metric emitter; absent uses the default
         transport.
@@ -33,5 +39,25 @@ class RequestObservation:
         operator default.
     """
 
+    proxy: ProxyObservations = dataclasses.field(default_factory=ProxyObservations)
     metrics: MetricsPort | None = None
     lines: RoutineLineWriter | None = None
+
+
+def observe_proxy(
+    proxy: ProxyObservations, metrics: MetricsPort, env: cabc.Mapping[str, str]
+) -> None:
+    """Report a decoded lookup without warning output on the admission path.
+
+    Parameters
+    ----------
+    proxy : ProxyObservations
+        The injected supervisor-lifetime observation collector.
+    metrics : MetricsPort
+        The validating metric delivery boundary.
+    env : Mapping[str, str]
+        Notes decoded from a complete compile declaration.
+    """
+    fields = proxy.receive(env)
+    if fields is not None:
+        metrics.emit("proxy_lookup", warn_on_loss=False, **fields)
