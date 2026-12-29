@@ -242,7 +242,7 @@ def test_the_report_line_names_counts_without_identifiers() -> None:
     )
     assert line == (
         "stop blocked: waiting 650s for 0 running, 1 draining and 2 server-drain "
-        "group(s) holding 3 token(s)"
+        "group(s) holding 3 token(s); see build-limits-status"
     ), "domain wording contains aggregate counts only"
 
 

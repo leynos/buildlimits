@@ -1,4 +1,4 @@
-"""Plan admission cancellation, then explicitly retire failed requester connections.
+"""Cancel and retire one failed requester cohort before returning its effects.
 
 One batch updates queue positions once while retaining running group ownership.
 """
@@ -11,7 +11,7 @@ if typ.TYPE_CHECKING:
     from buildlimits import admission, effects, requesters
 
 
-def cancel_failed(
+def cancel_and_retire_failed(
     requests: requesters.Requests, state: admission.Admission
 ) -> list[effects.Effect]:
     """Cancel one batch of failed connections with a single queue update.
@@ -19,16 +19,17 @@ def cancel_failed(
     Returns
     -------
     list[effects.Effect]
-        Effects for the supervisor to apply after retiring this batch. Any
+        Effects for the supervisor to apply after this batch has been retired. Any
         failures caused by publishing new positions belong to the next batch.
 
     Examples
     --------
-    ``cancel_failed(requests, state)`` returns an empty list when idle.
+    ``cancel_and_retire_failed(requests, state)`` returns an empty list when idle.
     """
-    return cancel_many(
-        state, set(requests.failed_replies).intersection(requests.pending)
-    )
+    failed = requests.failed_replies.copy()
+    effects = cancel_many(state, failed.intersection(requests.pending))
+    retire_failed(requests, failed)
+    return effects
 
 
 def retire_failed(requests: requesters.Requests, failed: set[int]) -> None:

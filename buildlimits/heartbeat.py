@@ -16,8 +16,6 @@ import time
 import typing as typ
 from pathlib import Path
 
-from buildlimits.stop_watch import StopStage
-
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -110,6 +108,21 @@ def heartbeat_seconds(env: cabc.Mapping[str, str]) -> float:
     )
 
 
+def waiting_reason(stage: str) -> str:
+    """Translate a validated stage, e.g. slow to the supervisor stop reason.
+
+    Returns
+    -------
+    str
+        Bounded wording, falling back to an ordinary compile slot.
+    """
+    return (
+        f"the supervisor stop ({stage})"
+        if stage in {"draining", "slow", "blocked"}
+        else "a compile slot"
+    )
+
+
 class Heartbeat:
     """Writes progress lines to standard error at a fixed interval.
 
@@ -146,11 +159,7 @@ class Heartbeat:
         previous supervisor's stop reason.
         """
         self.ahead = position
-        self.waiting_for = (
-            f"the supervisor stop ({stage})"
-            if stage in {stage.value for stage in StopStage}
-            else "a compile slot"
-        )
+        self.waiting_for = waiting_reason(stage)
 
     def admitted(self) -> None:
         """Switch from waiting lines to compiling lines."""
@@ -168,7 +177,7 @@ class Heartbeat:
         """
         return max(0.0, self.next_due - self.clock())
 
-    def tick(self, waiting_for: str | None = None) -> str | None:
+    def tick(self, waiting_for: str = "a compile slot") -> str | None:
         """Produce a line if one is due.
 
         Parameters
@@ -181,7 +190,6 @@ class Heartbeat:
         str | None
             The line to write, or ``None``.
         """
-        waiting_for = self.waiting_for if waiting_for is None else waiting_for
         now = self.clock()
         if now < self.next_due:
             return None

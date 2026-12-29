@@ -11,7 +11,6 @@ from buildlimits.admission import Admission
 from buildlimits.journal_priority import Priority
 from buildlimits.replies import Queued
 from buildlimits.stop_report_publication import ReportSinks
-from buildlimits.stop_report_wiring import report_port
 from buildlimits.supervisor_stop_report import report_due
 
 
@@ -99,7 +98,7 @@ def test_report_failures_are_recorded_and_do_not_skip_waiter_notifications(
         expected_reason = "publish"
 
     world.now[0] = reports.DRAIN
-    report_due(report_port(world.supervisor), sinks)
+    report_due(world.supervisor._report_port(), sinks)
 
     assert received == [(73, Queued(0, "slow"))], "the waiter sees the due stage"
     failures = world.event_fields("stop_progress_failed")
@@ -127,7 +126,7 @@ def test_claim_failure_uses_the_explicit_injected_seam(
     world.now[0] = reports.DRAIN
 
     report_due(
-        report_port(world.supervisor),
+        world.supervisor._report_port(),
         sinks,
         claim=mock.Mock(side_effect=RuntimeError("private claim detail")),
     )
@@ -156,7 +155,7 @@ def _run_keyerror_case(
     match operation:
         case "claim":
             report_due(
-                report_port(world.supervisor),
+                world.supervisor._report_port(),
                 sinks,
                 claim=mock.Mock(side_effect=KeyError("private claim detail")),
             )
@@ -182,7 +181,7 @@ def _run_keyerror_case(
             )
         case _:
             raise AssertionError(f"unknown report operation: {operation}")
-    report_due(report_port(world.supervisor), sinks)
+    report_due(world.supervisor._report_port(), sinks)
 
 
 @pytest.mark.parametrize("operation", ["claim", "render", "publish", "notify"])
@@ -233,11 +232,11 @@ def test_keyerror_in_failure_sinks_is_suppressed_but_keyboard_interrupt_propagat
     broken_sink = mock.Mock(side_effect=KeyError("private sink detail"))
     broken_sinks = ReportSinks(broken_sink, broken_sink)
     claim = mock.Mock(side_effect=KeyError("private claim detail"))
-    report_due(report_port(world.supervisor), broken_sinks, claim=claim)
+    report_due(world.supervisor._report_port(), broken_sinks, claim=claim)
 
     with pytest.raises(KeyboardInterrupt):
         report_due(
-            report_port(world.supervisor),
+            world.supervisor._report_port(),
             broken_sinks,
             claim=mock.Mock(side_effect=KeyboardInterrupt),
         )
@@ -285,7 +284,7 @@ def test_journal_and_metric_oserrors_are_independently_reported(
         journal_writer=fail_report_line,
         metric=world.failing_metric("stop_progress", OSError("private metric detail")),
     )
-    report_due(report_port(world.supervisor), sinks)
+    report_due(world.supervisor._report_port(), sinks)
 
     failures = world.event_fields("stop_progress_failed")
     expected = {"stop_progress_reason": "publish", "stop_progress_failure_count": 1}
@@ -327,7 +326,7 @@ def test_ordinary_journal_failure_still_attempts_progress_metric(
 
     world.now[0] = reports.DRAIN
     report_due(
-        report_port(world.supervisor),
+        world.supervisor._report_port(),
         _sinks(world, journal_writer=write),
     )
     assert world.progress_records() == [("slow", reports.DRAIN)], "metric attempted"

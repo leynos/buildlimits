@@ -20,6 +20,7 @@ from buildlimits import (
 from buildlimits.admission_state import snapshot
 from buildlimits.effects import NotifyQueued
 from buildlimits.journal_priority import Priority
+from buildlimits.metrics import gauge_fields
 from buildlimits.replies import Queued
 from buildlimits.stop_watch import StopBounds, StopStage, StopWatch
 
@@ -44,7 +45,10 @@ def test_due_report_needs_only_in_memory_ports() -> None:
     journal.assert_called_once_with(mock.ANY, priority=Priority.WARNING)
     assert "0 running" in journal.call_args.args[0], "render the supplied counts"
     metric.assert_called_once_with(
-        "stop_progress", stop_stage="slow", stop_seconds=10.0
+        "stop_progress",
+        **gauge_fields(snapshot([], queued=2, capacity=3)),
+        stop_stage="slow",
+        stop_seconds=10.0,
     )
     assert notify.call_count == len(waiting), "notify every waiter exactly once"
     for position, request in enumerate(waiting):
@@ -88,12 +92,21 @@ def test_progress_fault_is_recorded_without_masking_accounting(
             raise ValueError("private")
         world.write_log(message, **fields)
 
+    def tick() -> None:
+        """Run one accounting turn with the failing progress writer."""
+        stop_report_wiring.tick(
+            world.supervisor._report_port(),
+            stop_report_publication.ReportSinks(journal, world.supervisor.metrics.emit),
+            lambda: world.supervisor.exit_status,
+            advance,
+        )
+
     if accounting_fails:
         with pytest.raises(OSError, match="accounting") as raised:
-            stop_report_wiring.tick(world.supervisor, journal, advance)
+            tick()
         assert raised.value is accounting, "retain the original accounting fault"
     else:
-        stop_report_wiring.tick(world.supervisor, journal, advance)
+        tick()
     assert world.supervisor.admission.groups["g1"] is group, "retain group ownership"
     assert not world.groups.terminated, "reporting cannot cancel the compiler"
     assert world.supervisor.exit_status is None, "the service keeps draining"
@@ -118,3 +131,18 @@ def test_status_document_cannot_claim_a_due_report(
     expected = StopStage.SLOW if seconds == reports.DRAIN else StopStage.BLOCKED
     assert document["stop_stage"] == expected.value, "show the observed stage"
     assert world.supervisor.stop_watch == before, "leave the entire watch unchanged"
+
+
+def test_progress_metric_uses_the_rendered_count_snapshot() -> None:
+    """The line and metric describe the same single observation."""
+    counts = mock.Mock(return_value=snapshot([], queued=2, capacity=3))
+    journal, metric = mock.Mock(), mock.Mock()
+    stop_report_publication.render_and_publish(
+        counts,
+        stop_report_publication.ReportSinks(journal, metric),
+        StopStage.SLOW,
+        10.0,
+    )
+    counts.assert_called_once_with()
+    assert "0 running" in journal.call_args.args[0], "line uses the supplied snapshot"
+    assert metric.call_args.kwargs["queued"] == 2, "metric uses that same snapshot"

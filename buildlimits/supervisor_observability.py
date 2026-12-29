@@ -12,6 +12,7 @@ import contextlib
 import dataclasses as dc
 import typing as typ
 
+from buildlimits import supervisor_stop_report
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.listener_pressure import ListenerPressure
 from buildlimits.metrics_pressure import (
@@ -165,3 +166,20 @@ def _publish(publish: cabc.Callable[[], Publication]) -> Publication:
     with contextlib.suppress(Exception):
         return publish()
     return Publication.SUPPRESSED
+
+
+def report_port(supervisor: Supervisor) -> supervisor_stop_report.ReportPort:
+    """Compose live report inputs, e.g. after queue replacement on a later tick.
+
+    Returns
+    -------
+    supervisor_stop_report.ReportPort
+        The watch, observation readers and notification transport for this turn.
+    """
+    return supervisor_stop_report.ReportPort(
+        supervisor.stop_watch,
+        supervisor.clock,
+        supervisor.admission.counts,
+        supervisor.admission.queue,
+        supervisor.requests.notify,
+    )

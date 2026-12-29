@@ -14,6 +14,7 @@ from buildlimits import (
     group_recovery,
     startup,
     status,
+    stop_report_publication,
     stop_report_wiring,
     supervisor_accept,
     supervisor_observability,
@@ -91,7 +92,6 @@ class Supervisor:
             else RoutineLineWriter()
         )
         built = cache_backends.select(settings, self.manager)
-        # Composition sites ask this object for argv, environment and capability.
         self.backend: CacheBackend = built.composition
         self.admission = Admission(
             cache_detached=not self.backend.in_scope_work,
@@ -184,7 +184,6 @@ class Supervisor:
         self.server.refresh_cache_mode()
         self.outcomes, self.groups.labels = supervisor_outcomes.build_shell(self)
         supervisor_outcomes.start_labels(self)
-        # Only a backend that owns a detached service may run a recovery.
         if not self.backend.in_scope_work:
             self.requests.recovery = lambda: self.recovery.request(
                 "manual", self.clock()
@@ -251,9 +250,9 @@ class Supervisor:
     def _failed_replies(self) -> None:
         """Cancel disconnected requesters before any queued child can launch."""
         while self.requests.failed_replies:
-            failed = self.requests.failed_replies.copy()
-            effects = supervisor_requests.cancel_failed(self.requests, self.admission)
-            supervisor_requests.retire_failed(self.requests, failed)
+            effects = supervisor_requests.cancel_and_retire_failed(
+                self.requests, self.admission
+            )
             self._apply(effects)
 
     def _connection_ready(self, request_id: int) -> None:
@@ -309,7 +308,14 @@ class Supervisor:
 
     def _tick(self) -> None:
         """Run accounting and stop progress under the shutdown fault policy."""
-        stop_report_wiring.tick(self, log, self._advance_tick)
+        stop_report_wiring.tick(
+            self._report_port(),
+            stop_report_publication.ReportSinks(
+                log, self.metrics.emit, self.admission.counts
+            ),
+            lambda: self.exit_status,
+            self._advance_tick,
+        )
 
     def _advance_tick(self) -> None:
         """Advance draining groups, escalations and periodic checks."""
@@ -367,22 +373,24 @@ class Supervisor:
             self.emit_metric("pool_failure", operation="return")
             self._unhealthy(f"returning a token failed: {error}")
 
+    _report_port = supervisor_observability.report_port
+
     def emit_metric(self, key: str, **fields: object) -> bool:
         """Attach the current gauge snapshot and expose the sink acceptance.
 
         Returns
         -------
         bool
-            Whether the metric sink accepted the observation.
+            Sink acceptance.
         """
         return self.metrics.emit(key, **gauge_fields(self.admission.counts()), **fields)
 
     def status(self) -> dict[str, object]:
-        """Describe the supervisor's current state.
+        """Return a JSON-compatible supervisor status document.
 
         Returns
         -------
         dict[str, object]
-            A JSON-compatible status document; see :func:`status.describe`.
+            Current status without changing observations.
         """
         return status.describe(self)

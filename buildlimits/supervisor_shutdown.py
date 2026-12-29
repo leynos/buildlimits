@@ -20,11 +20,9 @@ import contextlib
 import typing as typ
 
 from buildlimits import (
-    stop_report_publication,
     stop_report_wiring,
     supervisor_observability,
     supervisor_signals,
-    supervisor_stop_report,
 )
 from buildlimits.admission_state import GroupState
 from buildlimits.effects import Exit
@@ -66,12 +64,6 @@ def request_graceful_stop(supervisor: Supervisor) -> None:
     supervisor._graceful_stop_requested = True
 
 
-def _begin_stop(supervisor: Supervisor, now: float) -> None:
-    """Record stop intent and start its schedule at the supplied instant."""
-    supervisor._stopping = True
-    supervisor.stop_watch.begin(now)
-
-
 def graceful_stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
     """Let running groups finish, launch nothing more, then exit.
 
@@ -88,12 +80,10 @@ def graceful_stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> 
     """
     if supervisor.admission.closing or not supervisor.admission.healthy:
         return
-    sinks = stop_report_wiring.report_sinks(supervisor, journal)
-    _begin_stop(supervisor, supervisor.clock())
-    supervisor_stop_report.publish_start(
-        stop_report_wiring.report_port(supervisor), sinks
+    supervisor._stopping = True
+    stop_report_wiring.start(
+        supervisor._report_port(), journal, supervisor.metrics.emit, _GRACEFUL_STOP
     )
-    stop_report_publication.announce(sinks, _GRACEFUL_STOP)
     notify_status(_STATUS)
     supervisor.emit_metric("health_changed", health="restarting")
     supervisor._apply(supervisor.admission.begin_closing())
@@ -172,10 +162,9 @@ def stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
     supervisor : Supervisor
         The supervisor to drain.
     """
-    sinks = stop_report_wiring.report_sinks(supervisor, journal)
-    _begin_stop(supervisor, supervisor.clock())
-    supervisor_stop_report.publish_start(
-        stop_report_wiring.report_port(supervisor), sinks
+    supervisor._stopping = True
+    stop_report_wiring.start(
+        supervisor._report_port(), journal, supervisor.metrics.emit
     )
     if supervisor.admission.healthy:
         journal("stopping: draining every compiler group before exit")

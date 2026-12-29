@@ -1,6 +1,6 @@
-"""Render aggregate counts for staged stop reports without host vocabulary.
+"""Render aggregate counts for staged stop reports with operator guidance.
 
-The publication adapter supplies journal priority and operator guidance.
+The publication adapter assigns priority and writes the completed line.
 """
 
 import typing as typ
@@ -23,5 +23,5 @@ def waiting_line(stage: StopStage, seconds: float, counts: Counts) -> str:
     return (
         f"{label}: waiting {seconds:.0f}s for {counts.running} running, "
         f"{counts.draining} draining and {counts.server_drain} server-drain "
-        f"group(s) holding {counts.held} token(s)"
+        f"group(s) holding {counts.held} token(s); see build-limits-status"
     )

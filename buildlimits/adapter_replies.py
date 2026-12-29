@@ -49,7 +49,7 @@ def next_reply(
         timeout = min(timeout, remaining)
     ready, _writable, _errored = select.select([conn], [], [], timeout)
     if not ready:
-        write_line(heartbeat.tick())
+        write_line(heartbeat.tick(waiting_for=heartbeat.waiting_for))
         return None
     return receive_reply(conn, heartbeat, deadline)
 

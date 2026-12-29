@@ -379,17 +379,18 @@ Each module owns one decision. This table is the single module inventory.
 | `config_priority`                                                                  | Validation and effective bypass bound for the admission-priority settings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `supervisor_accept`                                                                | Uses supplied read and pause callbacks with `Admission`; submits a pending entry with `preferred=entry.is_gating` and returns effects for `Supervisor` to apply                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `admission_state`                                                                  | Group lifecycle values; the identifier-free `Counts` snapshot and the `Gauges` read-only views                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `supervisor_telemetry`                                                             | Defines `SupervisorTelemetry`, the optional metrics, tracer and routine-line ports for `Supervisor` construction.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `supervisor`                                                                       | Event loop that carries out admission's effects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `supervisor_polling`                                                               | Poll cadence and ordered server, pool and cache checks; no token-release decisions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `supervisor_signals`, `supervisor_shutdown`                                        | `SIGCHLD` self-pipe wake-up; graceful and immediate stop sequencing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `stop_report_wiring`, `supervisor_stop_report`, `stop_watch`, `stop_bounds`        | `ReportPort`, stage scheduling and report orchestration                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `stop_report_policy`                                                               | `waiting_line`: counts-only stop wording                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `stop_report_publication`                                                          | `ReportSinks`, independent journal and metric writes, and bounded failure records                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `supervisor_requests`                                                              | Admission cancellation through `cancel_failed` and explicit connection retirement through `retire_failed`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `supervisor_requests`                                                              | Admission cancellation and connection retirement in one `cancel_and_retire_failed` batch                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `admission_cancellation`                                                           | Batched queue and group cancellation through `cancel_many`, shared by disconnect and failed-reply paths                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `supervisor_outcome_setup`, `supervisor_outcomes`                                  | Resource-free disabled shell and failure-isolated recording shell. `is_gate_due(progress, now, next_gate_at)` decides when the baseline gate may fire and replaces `supervisor_outcomes._is_gate_due`: with a baseline it is false until a launch in the attribution window has ended, and then it waits for the later of the recorder's next read and the gate time. `mint_generation()` returns a random 32-character lowercase hexadecimal token per supervisor process, path-free and host-free; `launch_payload(entry, salt, generation)` is the single constructor of a cached launch's `LaunchPayload`, including its `supervisor_generation` |
 | `supervisor_wiring`                                                                | Builds the cache watch and recovery machine, including their late-resolved mutual probes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `supervisor_observability`                                                         | Wires cached pressure, periodic gauges and drain observation into existing owners                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `supervisor_observability`                                                         | Composes stop-report ports, cached pressure, periodic gauges and drain observation for existing owners                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `effect_dispatch`                                                                  | Effect handlers and their metric and health mappings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `requesters`, `pending_request`                                                    | Connections, queued requests and replies; recorded request data                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `request_connections`                                                              | Unrecorded sockets, received rights and refusals                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -807,21 +808,21 @@ exception while writing the initial graceful-stop line is recorded as
 After accounting succeeds or raises an ordinary exception, the supervisor
 attempts stop progress while the watch has started and `exit_status` is unset.
 If accounting failed, the drain loop receives that same exception even if the
-progress attempt also fails. This boundary includes the state check and sink
-binding. If either fails, `record_journal_failure` attempts the same bounded
-warning through the supplied journal writer without trying to bind the metric
-writer again. Process-level interrupts propagate.
+progress attempt also fails. The narrow port supplies the state check and the
+supplied sinks contain ordinary publication faults. Process-level interrupts
+propagate.
 
-`stop_report_wiring.report_port` binds a `ReportPort` for one event-loop turn.
-Use this port only for staged broadcasts and stop reporting. It supplies the
-watch, clock, admission counts reader, queue and notification callable. Rebind
-it for each use so a later report sees the current queue. The port cannot
-release tokens or terminate groups. The separate `ReportSinks` supply journal
-and metric writers. The metric callable `Supervisor.emit_metric` returns the
-sink's acceptance result after attaching admission gauges. An unexpected
-ordinary fault dispatching a report produces a bounded `publish` diagnostic.
-Queue position updates use a separate read-only stage callable in
-`effect_dispatch`. They neither claim a report nor construct its sinks.
+`supervisor_observability.report_port`, bound as `Supervisor._report_port`,
+composes a `ReportPort` for one event-loop turn. Use this port only for staged
+broadcasts and stop reporting. It supplies the watch, clock, admission counts
+reader, queue and notification callable. Rebind it for each use so a later
+report sees the current queue. The port cannot release tokens or terminate
+groups. The separate `ReportSinks` supply journal and metric writers. The
+metric writer is supplied explicitly. Publication reads one counts snapshot for
+both the line and progress metric gauges. An unexpected ordinary fault
+dispatching a report produces a bounded `publish` diagnostic. Queue position
+updates use a separate read-only stage callable in `effect_dispatch`. They
+neither claim a report nor construct its sinks.
 
 `supervisor_stop_report.report_due(port, sinks)` claims the schedule and
 dispatches the due stage to two adapters. `stop_report_policy.waiting_line`
@@ -845,21 +846,21 @@ explicit sinks. The publication adapter appends the status command hint to the
 domain wording. `Requests.notify` uses `timeout=0.0` for these replies so a
 stalled adapter cannot delay reporting or other queue progress.
 `Heartbeat.queued(position, stage)` refreshes the position and names the stop
-in heartbeat lines. When `waiting_for` is `None`, `Heartbeat.tick()` uses the
-stored waiting reason. An ordinary frame clears the previous stop reason
-([ADR 018](adrs/adr-0018-bounded-supervisor-stop-reporting.md)).
+in heartbeat lines. The adapter passes the reason explicitly to
+`Heartbeat.tick(waiting_for=...)`. An ordinary frame clears the previous stop
+reason ([ADR 018](adrs/adr-0018-bounded-supervisor-stop-reporting.md)).
 
-Failed-reply cleanup uses `supervisor_requests.cancel_failed(requests, state)`
-to cancel a cohort and return admission effects for the supervisor to apply.
-The supervisor then calls `retire_failed(requests, failed)` to close ungrouped
-requesters and acknowledge the same failure batch before applying those
-effects. This order keeps descriptor closure and requester telemetry explicit.
-It delegates admission changes to `admission_cancellation.cancel_many`, which
-delegates queue and priority-ledger removal to `Admission.remove_requests`,
-marks group cancellation, then returns termination and queue-notification
-effects. Keep ordinary disconnects on the scalar cancellation API; batch failed
-replies before processing another compiler-pool event so surviving positions
-are published once.
+Failed-reply cleanup uses
+`supervisor_requests.cancel_and_retire_failed(requests, state)` to cancel a
+cohort and return admission effects for the supervisor to apply. The batch
+closes ungrouped requesters and acknowledges the captured failures before
+returning effects, so the caller cannot publish queue updates before
+retirement. It delegates admission changes to
+`admission_cancellation.cancel_many`, which delegates queue and priority-ledger
+removal to `Admission.remove_requests`, marks group cancellation, then returns
+termination and queue-notification effects. Keep ordinary disconnects on the
+scalar cancellation API; batch failed replies before processing another
+compiler-pool event so surviving positions are published once.
 
 Stop commands receive the journal writer at the supervisor boundary. The
 publication adapter owns initial announcement failures. The report unit claims
@@ -867,15 +868,15 @@ and dispatches stages while requester transport builds queue replies through
 `replies.queued_reply`. The decoder rejects unknown stages and normalizes
 omitted legacy values to `none`, matching status and metric observations.
 Normal queue frames continue to omit the optional field. `supervisor_telemetry`
-holds the existing observation inputs re-exported by `supervisor`.
+holds the new observation bundle for `supervisor`.
 
 The dedicated `stop_report_transport` unit owns stage-bearing queue delivery.
 It returns failure classes and has no connection-cleanup responsibility.
 `supervisor_stop_report.can_report` owns eligibility after stop start and
 before exit. Wiring binds collaborators and delegates that decision. The
-stop-start command records intent and starts the watch, then a separate wiring
-call publishes its stage through the bound port. Graceful shutdown builds its
-report sinks once.
+shutdown command records intent, then `stop_report_wiring.start` begins the
+watch and publishes its initial stage through the supplied port and writers. It
+constructs the sinks once.
 
 ## 7. Launching a compiler
 

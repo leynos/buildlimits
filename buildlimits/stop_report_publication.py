@@ -7,10 +7,12 @@ embedding exception messages or request identifiers.
 
 import contextlib
 import dataclasses as dc
+import functools as ft
 import typing as typ
 
 from buildlimits import stop_report_policy
 from buildlimits.journal_priority import Priority, metric_priority
+from buildlimits.metrics import gauge_fields
 from buildlimits.metrics_schema import MAX_COUNTER
 from buildlimits.stop_watch import StopStage
 
@@ -117,10 +119,14 @@ class ReportSinks:
         Journal boundary that accepts a message and priority.
     metric : Callable[..., bool]
         Return whether the metric sink accepted the observation.
+    counts : Callable[[], Counts] | None
+        Optional live gauge reader for failure records. Progress gauges use
+        the same snapshot as the rendered line.
     """
 
     journal_writer: cabc.Callable[..., None]
     metric: cabc.Callable[..., bool]
+    counts: cabc.Callable[[], Counts] | None = None
 
 
 def record_journal_failure(
@@ -146,8 +152,10 @@ def record_failure(
     """Record an identifier-free stop-report failure to independent sinks."""
     record_journal_failure(sinks.journal_writer, reason, error_type)
     with contextlib.suppress(Exception):
+        fields = {} if sinks.counts is None else gauge_fields(sinks.counts())
         sinks.metric(
             "stop_progress_failed",
+            **fields,
             stop_progress_reason=reason,
             stop_progress_failure_count=min(count, MAX_COUNTER),
         )
@@ -163,8 +171,8 @@ def render_and_publish(
     boundary = FailureBoundary()
     line = ""
     with boundary:
-        line = stop_report_policy.waiting_line(stage, seconds, counts())
-        line += "; see build-limits-status"
+        snapshot = counts()
+        line = stop_report_policy.waiting_line(stage, seconds, snapshot)
     if boundary.error_type is not None:
         record_failure(sinks, "render", boundary.error_type)
         return
@@ -175,7 +183,7 @@ def render_and_publish(
         publication_failures = publish(
             RenderedReport(stage, seconds, line),
             sinks.journal_writer,
-            sinks.metric,
+            ft.partial(sinks.metric, **gauge_fields(snapshot)),
         )
     if boundary.error_type is not None:
         record_failure(sinks, "publish", boundary.error_type)
