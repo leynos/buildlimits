@@ -43,13 +43,14 @@ def _members(directory: Path) -> list[int]:
     Returns
     -------
     list[int]
-        Processes read in directory order.
+        Processes read in sorted membership-path order.
     """
+    paths = sorted(
+        path / "cgroup.procs"
+        for path, _, _files in directory.walk(on_error=_unreadable)
+    )
     return [
-        int(pid)
-        for path, _, files in directory.walk(on_error=_unreadable)
-        if "cgroup.procs" in files
-        for pid in (path / "cgroup.procs").read_text(encoding="ascii").split()
+        int(pid) for path in paths for pid in path.read_text(encoding="ascii").split()
     ]
 
 

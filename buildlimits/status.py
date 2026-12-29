@@ -249,8 +249,13 @@ def _stray_status(supervisor: Supervisor) -> dict[str, object]:
             )
         except CacheError:
             fields[guard.status_key] = []
-            fields["stray_kache_observation_complete"] = False
-            fields["stray_kache_observation_source"] = "unavailable"
+            prefix = (
+                "stray_kache"
+                if guard.status_key == "stray_kache_processes"
+                else "stray_cache"
+            )
+            fields[f"{prefix}_observation_complete"] = False
+            fields[f"{prefix}_observation_source"] = "unavailable"
     return fields
 
 

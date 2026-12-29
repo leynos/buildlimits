@@ -63,6 +63,7 @@ def test_a_quiet_reading_is_not_journalled(
     """A guard that has never found anything says nothing at all."""
     lines = journalled_lines(monkeypatch)
 
+    (tmp_path / "cgroup.procs").touch()
     kache_guard.Strays().refresh(tmp_path, [])
 
     assert not lines, "silence before the first stray is the established behaviour"

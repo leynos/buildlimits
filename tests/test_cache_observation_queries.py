@@ -10,9 +10,20 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from kache_guard_helpers import cache_processes, journalled_lines, observed_stray
+from kache_guard_helpers import (
+    cache_processes,
+    fake_scope,
+    journalled_lines,
+    observed_stray,
+)
 
-from buildlimits import kache_guard, kache_observation, status, status_render
+from buildlimits import (
+    cache_guard,
+    kache_guard,
+    kache_observation,
+    status,
+    status_render,
+)
 from buildlimits.cache_backend import CacheError
 from buildlimits.config import SupervisorConfig
 from buildlimits.supervisor import Supervisor
@@ -113,3 +124,56 @@ def test_membership_file_failure_is_not_empty(tmp_path: Path) -> None:
     with mock.patch.object(Path, "read_text", side_effect=PermissionError("denied")):
         with pytest.raises(CacheError, match="cannot read cache containment"):
             kache_observation.membership(tmp_path, [])
+
+
+def test_observation_order_does_not_repeat_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache_processes: set[int]
+) -> None:
+    """Traversal order alone cannot change membership or journal a new stray."""
+    strays, lines = observed_stray(monkeypatch, tmp_path, cache_processes)
+    extra = fake_scope(tmp_path, "a-first", [4243])
+    cache_processes.add(4243)
+    scopes = [tmp_path / "buildlimits-forgotten.scope", extra]
+    rows = [(tmp_path, [], ["cgroup.procs"])] + [
+        (scope, [], ["cgroup.procs"]) for scope in scopes
+    ]
+    with mock.patch.object(
+        Path, "walk", side_effect=[iter(rows), iter(reversed(rows))]
+    ):
+        strays.refresh(tmp_path, [])
+        first = strays.pids
+        strays.refresh(tmp_path, [])
+    assert first == (4243, 4242), "membership follows sorted scope paths"
+    assert strays.pids == first, "traversal order cannot change the observation"
+    assert len(lines) == 1, "an unchanged observation is journalled once"
+
+
+@pytest.mark.parametrize("descendant", [False, True])
+def test_existing_directory_without_membership_is_unknown(
+    tmp_path: Path, descendant: bool
+) -> None:
+    """An incomplete scope cannot certify absence of uncovered processes."""
+    if descendant:
+        (tmp_path / "cgroup.procs").touch()
+        (tmp_path / "child.scope").mkdir()
+    with pytest.raises(CacheError, match="cannot read cache containment"):
+        kache_guard.Strays.observe(tmp_path, [])
+
+
+def test_alternate_observer_failure_has_neutral_provenance() -> None:
+    """Unavailable alternate evidence never claims to be a kache observation."""
+    with contextlib.closing(Supervisor(SupervisorConfig())) as supervisor:
+        supervisor.groups.guard = cache_guard.ContainmentObserver(
+            mock.Mock(side_effect=CacheError("unavailable")), mock.Mock()
+        )
+        reading = status.describe(supervisor)
+    assert reading["stray_cache_processes"] == [], "retain the alternate wire type"
+    assert reading["stray_cache_observation_complete"] is False, (
+        "alternate membership is explicitly unknown"
+    )
+    assert reading["stray_cache_observation_source"] == "unavailable", (
+        "preserve failure provenance"
+    )
+    assert "stray_kache_observation_complete" not in reading, (
+        "only kache owns kache provenance"
+    )

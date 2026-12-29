@@ -939,9 +939,11 @@ baseline and reports the failure once until observation succeeds again. Status
 preserves the existing process-list field and adds
 `stray_kache_observation_complete = false` and
 `stray_kache_observation_source = "unavailable"` only for an unreadable query.
-This additive provenance follows the typed-status vocabulary in #180. Rendered
-status names the observation as unknown. An empty list without these fields
-continues to mean that the successful read found no uncovered processes.
+Other observers use the backend-neutral `stray_cache_observation_complete` and
+`stray_cache_observation_source` fields for an unavailable query. This additive
+provenance follows the typed-status vocabulary in #180. Rendered status names
+the observation as unknown. An empty list without these fields continues to
+mean that the successful read found no uncovered processes.
 
 `supervisor` constructs the host adapters and `groups` places compiler children
 through `scope_placement.ScopePlacement`. The systemd adapter translates scope

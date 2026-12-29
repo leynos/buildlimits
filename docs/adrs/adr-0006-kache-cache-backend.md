@@ -724,11 +724,12 @@ reader does not carry its conclusions across to kache.
   `KACHE_SCHEDULER=0`, bounded by `BUILD_LOCK_TIMEOUT` for the waiting side.
 - **The stray-process guard is observational.** A stray kache process outside
   every scope is reported, not removed.
-- **An unreadable cgroup directory reads as no members.** `kache_guard` treats
-  a failed read as a missing one, so a diagnostic cannot fault status, and the
-  price is that a slice or scope nobody can read is indistinguishable from an
-  empty one. A scope that becomes unreadable while it still holds a stray would
-  let the read look clean.
+- **Unavailable membership remains unknown in status.** The strict containment
+  observer requires readable membership for the slice and every descendant. An
+  unreadable or missing membership file makes the observation unavailable.
+  Polling retains its previous reading and reports the failure. The standalone
+  tolerant `kache_guard.find` helper may skip unreadable membership. Neither
+  reading authorizes token return.
 - **`cache_recovery` being inert** means a shared configuration file says
   something that has no effect in kache mode. Status is the only surface that
   tells the operator.

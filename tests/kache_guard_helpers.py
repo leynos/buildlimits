@@ -128,6 +128,7 @@ def observed_stray(
         journals from now on, in order.
     """
     fake_scope(slice_dir, "forgotten", [4242])
+    (slice_dir / "cgroup.procs").touch()
     cache_processes.update({4242})
     lines = journalled_lines(monkeypatch)
     return kache_guard.Strays(), lines

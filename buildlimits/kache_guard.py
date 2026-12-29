@@ -80,7 +80,7 @@ class Strays:
     def observe(
         slice_dir: Path | None, admitted: cabc.Iterable[Path]
     ) -> tuple[int, ...]:
-        """Take a reading and keep it, without journalling anything.
+        """Take a reading without storing it or journalling anything.
 
         Status calls this so that an operator asking for the document gets a
         current answer. It deliberately leaves the journalled baseline alone:
@@ -91,7 +91,7 @@ class Strays:
         ----------
         slice_dir : Path | None
             The compilers slice, or ``None`` before the supervisor has passed
-            its restart barrier, when there is nothing to read yet.
+            its restart barrier, when containment evidence is not available yet.
         admitted : Iterable[Path]
             The scope directories of the groups admission currently holds.
 
@@ -124,7 +124,7 @@ class Strays:
         ----------
         slice_dir : Path | None
             The compilers slice, or ``None`` before the supervisor has passed
-            its restart barrier, when there is nothing to read yet.
+            its restart barrier, when containment evidence is not available yet.
         admitted : Iterable[Path]
             The scope directories of the groups admission currently holds.
         """
