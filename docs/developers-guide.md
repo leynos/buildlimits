@@ -773,9 +773,9 @@ visibility. The probe's `DrainState.recovery_observation` returns immutable
 zero-root proof together from that value. The watch uses the current
 transaction snapshot and one `StarvationReading` to call
 `recovery_outlook.project`, then reads the pending flag without calling the
-driver or rendering status. The read-only `RecoveryView` owns status projection
-over a transaction snapshot, shared inputs and an explicit monotonic reading;
-production status and command paths use `CacheRecovery.view`.
+driver or rendering status. The read-only `RecoveryView` supplies typed
+observations over a transaction snapshot, shared inputs and an explicit
+monotonic reading; production status and command paths use `CacheRecovery.view`.
 `CacheRecovery.request` returns a typed acceptance outcome, and
 `recovery_command.request_status` projects the wire response afterwards. Fault
 text stays raw in internal projections and is escaped once by the status
@@ -1147,9 +1147,24 @@ authoritative and never consume the rendered document.
 `recovery_outlook.RecoverySnapshot` holds `now`, the immutable
 `recovery_policy.State` and its typed `Outlook`. Keep it free of JSON keys and
 presentation rounding. `status_snapshot.recovery_document` owns that mapping
-and is also used by `RecoveryView.describe`, so the status and operator reply
+and is used by `recovery_command.describe`, so the status and operator reply
 keep the same recovery fields. Both preserve the original fault text. Only
 `status_render` escapes control characters for the single-line human report.
+`RecoveryView.describe` returns the typed `RecoverySnapshot` to the command
+adapter. `RecoveryView.outlook(now, counts=...)` accepts the already sampled
+admission counts so eligibility and status use the same observation.
+
+`status_snapshot.Pool.backend` is an explicitly supplied value. Its default is
+`None`, which omits `pool_backend`, `pool_scope` and `capacity_source`. A
+supplied `local` backend projects supervisor scope and enforced capacity. A
+supplied `guildmaster` backend projects shared scope and configured capacity.
+The live sampler currently leaves this value unknown. Integration with #169
+must supply it before live status can report those fields.
+
+`kache_guard.Strays.observed` records whether a guard poll had a slice path. It
+distinguishes an unavailable observation from the last guard poll, including an
+empty reading. It provides no completeness or freshness guarantee.
+
 The sampler converts retained group labels and directories to `str | None`
 before constructing `Compiler` read models.
 
@@ -1315,7 +1330,7 @@ otherwise the later of the cooldown and the stale remainder. `starvation` and
 trigger would not perform; `blocked` gates the stop, not the opening, and so
 has no part in it. `RetainedDrainAge.elapsed(now)` reads the drain's start
 without recording it, so describing the machine between ticks moves nothing.
-`RecoveryView.describe` adds `automatic`, `opens_in` and `pending` from
+`recovery_command.describe` adds `automatic`, `opens_in` and `pending` from
 `recovery_outlook.outlook`, and `status_render` prints the idle line from
 `opens_in`, honouring an explicit `null`, and falls back to `cooling_for` only
 for a document without the key. `status.sample` calls

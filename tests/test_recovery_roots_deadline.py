@@ -17,6 +17,7 @@ from cache_recovery_harness import hold_drained_group
 from cache_recovery_machines import scripted_machine, tick_phase
 from cache_recovery_scenarios import busy_supervisor, retained_counts
 
+from buildlimits import recovery_command
 from buildlimits.admission_state import Counts
 from buildlimits.recovery_roots import VisibleRootsGrace, roots_verdict
 
@@ -47,7 +48,9 @@ def _waited(cache: ScriptedCache, now: float) -> float:
     float
         The reported ``roots_waited`` seconds.
     """
-    return typ.cast("float", cache.machine.view.describe(now)["roots_waited"])
+    return typ.cast(
+        "float", recovery_command.describe(cache.machine.view, now)["roots_waited"]
+    )
 
 
 def _tick_each_second(cache: ScriptedCache, start: float, seconds: float) -> float:

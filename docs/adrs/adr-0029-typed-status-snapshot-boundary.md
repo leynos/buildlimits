@@ -18,7 +18,7 @@ Keep `status.sample` as the adapter that collects a `status_snapshot.Snapshot`
 from one supervisor turn. Keep the snapshot and
 `recovery_outlook.RecoverySnapshot` typed and free of host handles. Put status
 keys, optional-section rules and presentation rounding in
-`status_snapshot.project` and its recovery mapping. `CacheRecovery.describe`
+`status_snapshot.project` and its recovery mapping. `recovery_command.describe`
 uses the same recovery mapping so the operator reply and status document retain
 identical recovery fields.
 

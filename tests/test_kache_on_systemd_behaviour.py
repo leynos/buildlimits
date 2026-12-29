@@ -19,7 +19,7 @@ from systemd_harness import Harness, systemd_user_marks, wait_for
 from systemd_world import World as BaseWorld
 from systemd_world import parent_script, scenario_world
 
-from buildlimits import cgroups
+from buildlimits import cgroups, status_cli
 
 # A cancelled group is escalated after the harness's two-second grace, and the
 # stray guard only journals on its five-second poll.
@@ -216,11 +216,26 @@ def _fallback_metric(world: World) -> None:
 
 
 @then("status reports that stray process")
-def _reported(world: World) -> None:
+def _reported(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     """Check that status names the parked process and nothing else."""
     pid = world.parked().pid
     assert wait_for(lambda: world.h.status()["stray_kache_processes"] == [pid]), (
         world.h.status()
+    )
+    document = world.h.status()
+    assert document["stray_kache_observation_source"] == "last_guard_poll", (
+        "the real manager reading identifies its guard poll"
+    )
+    assert document["stray_kache_observation_complete"] is False, (
+        "a visible stray cannot establish completeness"
+    )
+    assert status_cli.main([], world.h.status, units=None) == 0, (
+        "diagnostic strays do not fail a healthy supervisor"
+    )
+    report = capsys.readouterr().out
+    assert str(pid) in report, "the command names the observed process"
+    assert "incomplete and potentially stale" in report, (
+        "the command explains the guard observation limit"
     )
 
 

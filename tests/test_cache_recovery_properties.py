@@ -72,6 +72,7 @@ from hypothesis.stateful import (
     run_state_machine_as_test,
 )
 
+from buildlimits import recovery_command
 from buildlimits.recovery_guidance import GUIDANCE
 
 
@@ -123,7 +124,9 @@ class InterruptedRecovery(RecoveryMachine):
             self.state.refuse = None
         else:
             self.tick_after(offset)
-            remaining = self.machine.view.describe(self.clock)["retry_in"]
+            remaining = recovery_command.describe(self.machine.view, self.clock)[
+                "retry_in"
+            ]
             self.search_events.backoff_interrupted += int(remaining != _NO_RETRY)
 
         self.model.server_drain = 1

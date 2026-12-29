@@ -11,6 +11,7 @@ import pytest
 from graceful_stop_helpers import RecordingGroups, build_running
 from request_helpers import crate_pending
 
+from buildlimits import recovery_command
 from buildlimits.admission import GroupState
 from buildlimits.effects import Exit
 from buildlimits.pool import Token
@@ -100,14 +101,14 @@ def test_only_server_drain_groups_open_the_recovery_that_releases_them(
     supervisor, _groups = running
     supervisor.request_graceful_stop()
     supervisor._tick()
-    assert supervisor.recovery.view.describe(0.0)["phase"] == "idle", (
-        "a running group is waited for, not recovered around"
-    )
+    assert (
+        recovery_command.describe(supervisor.recovery.view, 0.0)["phase"] == "idle"
+    ), "a running group is waited for, not recovered around"
     supervisor.admission.groups["g1"].state = GroupState.SERVER_DRAIN
     supervisor._tick()
-    assert supervisor.recovery.view.describe(0.0)["phase"] == "quiescing", (
-        "a server-drain-only supervisor opens the transaction that frees its tokens"
-    )
+    assert (
+        recovery_command.describe(supervisor.recovery.view, 0.0)["phase"] == "quiescing"
+    ), "a server-drain-only supervisor opens the transaction that frees its tokens"
 
 
 def test_the_status_text_says_the_supervisor_is_restarting(

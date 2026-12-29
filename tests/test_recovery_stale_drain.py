@@ -18,7 +18,7 @@ from cache_recovery_helpers import gauges
 from cache_recovery_machines import scripted_machine, tick_phase
 from cache_recovery_scenarios import busy_supervisor, retained_counts
 
-from buildlimits import cache_recovery
+from buildlimits import cache_recovery, recovery_command
 from buildlimits.admission_state import Counts
 from buildlimits.recovery_starvation import StarvationReading, starvation
 
@@ -153,7 +153,7 @@ def test_a_drain_cleared_during_accounting_starts_its_age_again(
     phase: object = "quiescing"
     for _ in range(10):
         now += 1.0
-        if cache.machine.view.describe(now)["phase"] == "accounting":
+        if recovery_command.describe(cache.machine.view, now)["phase"] == "accounting":
             cache.snapshot[0] = cleared
             cache.cache.active = False
         phase = tick_phase(cache, now)
@@ -182,12 +182,12 @@ def test_accounting_backs_off_a_manager_fault_but_waits_for_live_work(
     cache.machine.request("manual", 0.0)
     cache.machine.tick(0.0)
     cache.machine.tick(1.0)
-    assert cache.machine.view.describe(1.0)["phase"] == "accounting", (
-        "the stop is issued and the phase waits for its proof"
-    )
+    assert (
+        recovery_command.describe(cache.machine.view, 1.0)["phase"] == "accounting"
+    ), "the stop is issued and the phase waits for its proof"
 
     cache.machine.tick(2.0)
-    assert cache.machine.view.describe(2.0)["attempts"] == 0, (
+    assert recovery_command.describe(cache.machine.view, 2.0)["attempts"] == 0, (
         "a live service is an ordinary accounting wait"
     )
 
@@ -195,7 +195,7 @@ def test_accounting_backs_off_a_manager_fault_but_waits_for_live_work(
     now = 3.0
     for attempt in range(1, cache_recovery.RECOVERY_FAILURE_LIMIT + 1):
         cache.machine.tick(now)
-        document = cache.machine.view.describe(now)
+        document = recovery_command.describe(cache.machine.view, now)
         assert document["attempts"] == attempt, (
             f"attempt {attempt} is recorded without raising"
         )

@@ -12,7 +12,7 @@ import pytest
 from descriptor_helpers import still_open
 from pool_helpers import FakePool
 
-from buildlimits import cgroups, startup
+from buildlimits import cgroups, recovery_command, startup
 from buildlimits import supervisor as supervisor_module
 from buildlimits.config import SupervisorConfig
 from buildlimits.kache import Kache
@@ -213,9 +213,10 @@ def test_the_refusal_of_a_recovery_request_names_the_mode(
             )
             for _tick in range(3):
                 supervisor.recovery.tick(0.0)
-            assert supervisor.recovery.view.describe(0.0)["phase"] == "idle", (
-                "the transaction ran to its end in the mode that owns the cache"
-            )
+            assert (
+                recovery_command.describe(supervisor.recovery.view, 0.0)["phase"]
+                == "idle"
+            ), "the transaction ran to its end in the mode that owns the cache"
             assert marker.exists() is False, (
                 "a completed transaction leaves the cache free to start"
             )
