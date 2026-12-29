@@ -12,12 +12,13 @@ the binding changes. The workflow cannot prove account ownership.
 
 Qualify installation and the service configuration separately. On Python 3.14,
 run `uv build --no-create-gitignore` with an empty `dist` directory, then run
-`python -m scripts.release_inventory`. The build action installs each archive
-in a fresh environment and runs `build-limits-setup --render` outside the
-checkout. This leaves services inactive. The inventory requires a pure Python
-WHEEL header matching the filename and a complete RECORD with SHA-256 digests
-and sizes for every other wheel file. Exercise the isolated publication checks
-with `uv run --locked python -m pytest tests/test_release_recovery.py`.
+`uv run --locked --only-group release python -m scripts.release_qualification`.
+The build action installs each archive in a fresh environment and runs
+`build-limits-setup --render` outside the checkout. This leaves services
+inactive. The inventory requires a pure Python WHEEL header matching the
+filename and a complete RECORD with SHA-256 digests and sizes for every other
+wheel file. Exercise the isolated publication checks with
+`uv run --locked python -m pytest tests/test_release_recovery.py`.
 
 After release approval, the protected tag must equal `v` followed by the
 project version, for example `v0.3.0rc1` for a release candidate. Confirm the

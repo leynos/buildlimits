@@ -22,8 +22,14 @@ def test_release_action_qualifies_sdist_built_wheel_before_upload() -> None:
     build_script = build["run"]
     sdist_build = build_script.index("uv build --sdist")
     wheel_build = build_script.index("uv build --wheel")
-    qualification = build_script.index(
+    command = (
         "uv run --locked --only-group release python -m scripts.release_qualification"
+    )
+
+    qualification = build_script.index(command)
+    guide = ACTION.parents[3] / "docs/releasing.md"
+    assert f"`{command}`" in guide.read_text(encoding="utf-8"), (
+        "manual qualification must invoke the same archive validator as CI"
     )
 
     assert sdist_build < wheel_build, "the sdist must be built before its wheel"
