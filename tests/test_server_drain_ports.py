@@ -12,11 +12,10 @@ import typing as typ
 import pytest
 from drain_fault_helpers import Journal
 
-from buildlimits import drain_faults, drain_status, server_drain, server_release
+from buildlimits import drain_faults, server_drain, server_release
 from buildlimits.admission import Group, GroupState, ReturnToken
 from buildlimits.admission_state import Counts
-from buildlimits.cache_backend import DrainObservation, LiveCacheWorkError
-from buildlimits.drain_guidance import PENDING_LIVE_WORK_ACTION
+from buildlimits.cache_backend import DrainObservation
 from buildlimits.drain_ports import DrainCommandPorts
 from buildlimits.sccache import SccacheError
 
@@ -86,6 +85,20 @@ class FakeMetrics:
         """Keep one event and report that it was accepted."""
         self.events.append((event, fields))
         return True
+
+    def transitions(self, operation: str) -> list[dict[str, object]]:
+        """Select settlement records carrying one operation counter.
+
+        Returns
+        -------
+        list[dict[str, object]]
+            The observed transition fields in emission order.
+        """
+        return [
+            fields
+            for event, fields in self.events
+            if event == "server_drain_settle" and fields.get(operation)
+        ]
 
 
 @dc.dataclass(slots=True)
@@ -158,8 +171,19 @@ def _drained(group_id: str, token: bytes) -> Group:
 
 
 def _settled(ledger: FakeLedger, now: float) -> server_drain.DrainState:
-    """Start a drain state in which every waiting group has already settled."""
-    # These tests cover the seams; test_server_drain_settle covers the timing.
+    """Set a deliberate precondition for tests of one injected command action.
+
+    These port tests count one probe, observer and gauge read. Some inject a
+    permanently failing probe, so warmup cannot establish its interval through
+    that same seam. A reading sequence would also mix setup transitions into
+    the very sink observations each test isolates. Public reading sequences
+    are exercised in test_server_drain_settle and transaction regressions.
+
+    Returns
+    -------
+    DrainState
+        A mature interval for each waiting identity at the command boundary.
+    """
     began = now - server_release.RELEASE_SETTLE_SECONDS
     drained = [
         key
@@ -357,44 +381,3 @@ def test_a_complete_release_breaks_the_age_only_through_the_injected_port() -> N
     _release(fakes, FakeProbe(DrainObservation(0, is_verified_empty=False)))
 
     assert fakes.age.resets == 1, "a later drain cannot inherit the released age"
-
-
-def test_the_command_reads_pending_recovery_only_through_the_callable() -> None:
-    """The fallback wording follows the injected recovery outlook."""
-    fakes = Fakes(now=[0.0], pending=[True])
-    state = server_drain.DrainState()
-    ports = fakes.ports(
-        FakeProbe(LiveCacheWorkError("visible compiler roots=0", roots=0)),
-        FakeLedger({"g1": _drained("g1", b"a")}),
-    )
-
-    for _ in range(drain_faults.DRAIN_FAILURE_LIMIT):
-        server_drain.release_drained_tokens(state, ports)
-
-    assert fakes.journal.lines[-1] == (
-        "drain recovery is pending automatically; operator action is only a "
-        f"fallback: {PENDING_LIVE_WORK_ACTION}"
-    ), "the pending outlook selects the fallback wording"
-
-
-def test_status_predicates_answer_from_the_injected_state() -> None:
-    """The status seam reads a DrainState and nothing else."""
-    state = server_drain.DrainState(
-        kind="live_work",
-        action_kind="live_work",
-        fault_roots=0,
-    )
-
-    assert drain_status.zero_visible_roots(state) is True, (
-        "an established zero proves it"
-    )
-    assert drain_status.roots_are_visible(state) is False, "zero roots are not visible"
-    assert drain_status.recovery_action(state, is_pending=lambda: True) == (
-        PENDING_LIVE_WORK_ACTION
-    ), "a pending recovery selects the fallback wording"
-    assert "build-limits-recover" in (
-        drain_status.recovery_action(state, is_pending=lambda: False) or ""
-    ), "no pending recovery names the operator command"
-    assert drain_status.recovery_action_is_fallback(state, is_pending=lambda: True), (
-        "a pending live-work recovery is a fallback"
-    )

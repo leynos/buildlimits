@@ -5,8 +5,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
-from test_drain_release_transaction import _release_scene
-from test_server_drain_ports import FakeProbe
+from test_drain_release_transaction import _release_scene, _settling_scene
 
 from buildlimits import drain_guidance, server_drain
 from buildlimits.cache_backend import DrainObservation
@@ -16,18 +15,15 @@ if typ.TYPE_CHECKING:
     from buildlimits.admission import Admission
 
 
-@pytest.mark.parametrize("failure_point", ["formatter", "identity", "counts"])
+@pytest.mark.parametrize(
+    "failure_point", ["formatter", "settlement wording", "identity", "counts"]
+)
 def test_live_surplus_formatter_failure_preserves_settlement(
     failure_point: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Retry retains the mature interval and emits completion exactly once."""
-    ledger, fakes, ports = _release_scene()
-    ports = dc.replace(
-        ports, probe=FakeProbe(DrainObservation(0, is_verified_empty=False))
-    )
-    state = server_drain.DrainState()
-    assert not server_drain.release_drained_tokens(state, ports), "start settling"
+    ledger, fakes, ports, state = _settling_scene()
     fakes.now[0] = 6.0
     before = dc.replace(state, settling_since=dict(state.settling_since))
     records = list(fakes.metrics.events)
@@ -84,3 +80,20 @@ def test_replaced_identity_never_completes_the_old_settlement() -> None:
     assert not any(
         fields.get("settle_released") for _event, fields in fakes.metrics.events
     ), "stale selections do not complete"
+
+
+def test_last_drain_disappearance_reports_interrupted_settlement_once() -> None:
+    """Removing the last waiting group ends its public settling interval visibly."""
+    ledger, fakes, ports, state = _settling_scene()
+    ledger.groups.clear()
+    fakes.now[0] = 3.0
+    assert not server_drain.release_drained_tokens(state, ports), (
+        "nothing owns a return"
+    )
+    restarts = fakes.metrics.transitions("settle_restarted")
+    assert len(restarts) == 1, "disappearance interrupts the interval visibly"
+    assert restarts[0]["settle_seconds"] == pytest.approx(3.0), "use settlement time"
+    assert not state.settling_since, "the absent group leaves no interval"
+    recorded = list(fakes.metrics.events)
+    assert not server_drain.release_drained_tokens(state, ports), "absence stays quiet"
+    assert fakes.metrics.events == recorded, "clear the run after one interruption"

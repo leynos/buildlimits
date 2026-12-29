@@ -131,3 +131,24 @@ def _release_scene() -> tuple[Admission, Fakes, DrainCommandPorts]:
         ledger=ledger,
     )
     return ledger, fakes, ports
+
+
+def _settling_scene() -> tuple[
+    Admission, Fakes, DrainCommandPorts, server_drain.DrainState
+]:
+    """Reach a live settlement through the command's public reading seam.
+
+    Returns
+    -------
+    tuple
+        Ledger, observers, ports and the command-created interval state.
+    """
+    ledger, fakes, ports = _release_scene()
+    ports = dc.replace(
+        ports, probe=FakeProbe(DrainObservation(0, is_verified_empty=False))
+    )
+    state = server_drain.DrainState()
+    assert not server_drain.release_drained_tokens(state, ports), (
+        "start live settlement"
+    )
+    return ledger, fakes, ports, state

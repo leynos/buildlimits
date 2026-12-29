@@ -13,24 +13,21 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits import (
-    drain_guidance,
     drain_metrics,
+    drain_transaction,
     server_release,
-    settlement_transitions,
 )
 from buildlimits.admission import Group, GroupState
 from buildlimits.cache_backend import CacheError, DrainObservation
 from buildlimits.drain_faults import record_fault
-from buildlimits.drain_guidance import FAULT_PREFIXES, FaultKind
 from buildlimits.drain_ports import DrainFaultPorts
-from buildlimits.journal_priority import Priority
-from buildlimits.metrics import gauge_fields
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.admission import Effect
-    from buildlimits.drain_ports import DrainCommandPorts, JournalPort
+    from buildlimits.drain_guidance import FaultKind
+    from buildlimits.drain_ports import DrainCommandPorts
 
 
 @dc.dataclass(slots=True)
@@ -195,6 +192,10 @@ def release_drained_tokens(
         group.state is GroupState.SERVER_DRAIN for group in ports.ledger.groups.values()
     )
     if not waiting:
+        drain_metrics.record_settlement(
+            ports, state.settling_since, now=ports.settlement_clock()
+        )
+        state.settling_since = {}
         _clear_drain_fault(state)
         return []
     if ports.clock() < state.next_poll:
@@ -212,180 +213,56 @@ def release_drained_tokens(
             pending=lambda decision: decision.reading.active_compiles > 0,
         )
     except CacheError as error:
-        # An unknown load is not a low one, so it ends every settle period.
-        drain_metrics.record_settlement(
-            ports, state.settling_since, now=ports.settlement_clock()
-        )
-        state.settling_since = {}
-        drain_metrics.record_load_state(
-            ports.metrics,
-            ports.ledger.counts,
-            state,
-            unknown=True,
-        )
-        record_fault(
-            state,
-            error,
-            DrainFaultPorts(
-                clock=ports.clock,
-                journal=ports.journal,
-                automatic_recovery_pending=ports.automatic_recovery_pending,
-            ),
-        )
+        _interrupt_failed_probe(state, error, ports)
         return []
     return _apply_decision(state, decision, ports)
 
 
-def _prepare_release(
-    decision: DrainDecision,
-    ports: DrainCommandPorts,
-    elapsed: float,
-) -> tuple[str | None, dict[str, int | float | str | bool]]:
-    """Prepare wording and gauges before relinquishing current group identities.
-
-    Returns
-    -------
-    tuple
-        Prepared journal line and projected release fields.
-    """
-    released = len(decision.releases)
-    line = (
-        drain_guidance.release_line(
-            decision.reading,
-            owners=decision.owners,
-            released=released,
-            cache_name=ports.cache_name,
-        )
-        if released
-        else None
+def _interrupt_failed_probe(
+    state: DrainState, error: CacheError, ports: DrainCommandPorts
+) -> None:
+    """Report an interrupted interval and explicitly assign failed-read state."""
+    # An unknown load is not a low one, so it ends every settle period.
+    drain_metrics.record_settlement(
+        ports, state.settling_since, now=ports.settlement_clock()
     )
-    counts = ports.ledger.counts()
-    fields: dict[str, int | float | str | bool] = dict(gauge_fields(counts))
-    fields.update(
-        held=counts.held - released,
-        server_drain=counts.server_drain - released,
-        released=released,
-        settle_seconds=elapsed,
-        settling=len(decision.settling),
-        settle_reason=decision.release_reason,
+    state.settling_since = {}
+    drain_metrics.record_load_state(
+        ports.metrics,
+        ports.ledger.counts,
+        was_unknown=state.load_unknown,
+        unknown=True,
     )
-    return line, fields
+    state.load_unknown = True
+    record_fault(
+        state,
+        error,
+        DrainFaultPorts(
+            clock=ports.clock,
+            journal=ports.journal,
+            automatic_recovery_pending=ports.automatic_recovery_pending,
+        ),
+    )
 
 
 def _apply_decision(
-    state: DrainState,
-    decision: DrainDecision,
-    ports: DrainCommandPorts,
+    state: DrainState, decision: DrainDecision, ports: DrainCommandPorts
 ) -> list[Effect]:
-    """Apply a decision's release, metrics, journal and retention state.
-
-    Preparation completes before settlement or ownership changes. Reporting
-    follows the release, using only the validated current identities.
+    """Apply explicit preparation, commitment, state and reporting phases.
 
     Returns
     -------
     list[Effect]
-        The returns admission decides on for ``decision``.
+        The committed token returns, unaffected by diagnostic delivery failure.
     """
-    candidates = tuple(
-        group
-        for group in decision.releases
-        if ports.ledger.groups.get(group.group_id) is group
-        and group.state is GroupState.SERVER_DRAIN
-    )
-    validated = dc.replace(decision, releases=candidates)
-    # Prepare policy once, then formatting, before changing settlement or ownership.
-    # Only committed releases reach the prepared reporting below.
-    settlement = settlement_transitions.prepare_settlement(
-        state.settling_since,
-        now=decision.observed_at,
-        selection=server_release.Settlement(candidates, decision.settling),
-        reason=decision.release_reason,
-    )
-    line, fields = _prepare_release(validated, ports, settlement.elapsed)
-    fault = (
-        drain_guidance.retention_message(
-            decision.reading, owners=decision.owners, cache_name=ports.cache_name
-        )
-        if decision.remaining
-        else None
-    )
-    drain_metrics.record_load_state(
-        ports.metrics, ports.ledger.counts, state, unknown=False
-    )
-    _retire_query_state(state)
-    released = len(candidates)
-    if released:
-        ports.drain_age.reset()
-    if fault is not None:
-        _record_retention(
-            state,
-            decision,
-            journal=ports.journal,
-            fault=fault,
-        )
-    elif decision.settling:
-        # Keep the retained age, but an unsettled fall proves neither a
-        # continuous visible-root run nor permission to stop immediately.
-        state.fault_roots = None
-    else:
-        _clear_drain_fault(state)
-    effects = ports.ledger.release_drained(candidates)
-    state.settling_since = decision.settling
-    drain_metrics.record_prepared_settlement(ports, settlement)
-    if line is not None:
-        drain_metrics.record_release(ports, fields, line)
+    # Fallible preparation precedes ownership changes. Reporting follows commitment.
+    prepared = drain_transaction.prepare(state, decision, ports)
+    effects = drain_transaction.commit(ports, prepared)
+    drain_transaction.assign_state(state, prepared)
+    drain_transaction.report(ports, prepared)
     return effects
 
 
-def _retire_query_state(state: DrainState) -> None:
-    """Forget a failed probe's retry budget after a successful reading."""
-    state.attempts = 0
-    state.action_kind = None
-    state.journaled_action = None
-    state.next_poll = 0.0
-
-
-def _record_retention(
-    state: DrainState,
-    decision: DrainDecision,
-    *,
-    journal: JournalPort,
-    fault: str,
-) -> None:
-    """Record why tokens remain held and carry the root count to the trigger.
-
-    The decision is a success, so it does not count as a failed attempt. It
-    does install the live-work guidance, so status can name who must act when
-    automatic recovery is not pending; while one is pending the guidance keeps
-    the fallback wording that tells the operator to wait.
-    """
-    changed = fault != state.fault or state.kind != "live_work"
-    state.fault = fault
-    state.kind = "live_work"
-    # The guidance depends on whether automatic recovery is pending: the
-    # fallback wording while it is, the operator command otherwise. Manual
-    # policy and an exhausted outlook both make it the operator's call.
-    state.action_kind = "live_work"
-    state.fault_roots = decision.reading.active_compiles
-    if changed:
-        # Routine on a busy host: a cancelled build leaves a compiler tree for
-        # seconds. Past the stale limit the recovery machine warns, either by
-        # opening for it or, when none can open, with its own once-only line.
-        drain_metrics.deliver(
-            lambda: journal.write(
-                f"{FAULT_PREFIXES['live_work']}{fault}", priority=Priority.INFO
-            )
-        )
-
-
 def _clear_drain_fault(state: DrainState) -> None:
-    """End the query fault only after a successful check or no waiting work."""
-    state.fault = None
-    state.kind = None
-    state.attempts = 0
-    state.action_kind = None
-    state.journaled_action = None
-    state.next_poll = 0.0
-    state.fault_roots = None
-    state.settling_since = {}
+    """Clear fault guidance without silently consuming settlement transitions."""
+    drain_transaction.clear_fault(state)
