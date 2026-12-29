@@ -10,14 +10,32 @@ import dataclasses
 import os
 import typing as typ
 
+from buildlimits import cgroups
 from buildlimits.adapter_connection import AdapterError
-from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.protocol import Refused
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits import adapter_metrics, heartbeat_writer, tracing
+    from buildlimits import adapter_metrics, adapter_progress, heartbeat_writer, tracing
+
+
+DEFAULT_COMPILERS_SLICE = "buildlimits-compilers.slice"
+
+
+def in_admitted_scope(env: cabc.Mapping[str, str]) -> bool:
+    """Decide whether this process already runs inside an admitted scope.
+
+    Returns
+    -------
+    bool
+        Whether the current group belongs to the configured compiler slice.
+    """
+    own = cgroups.own_path()
+    if own is None:
+        return False
+    slice_unit = env.get("BUILD_LIMITS_COMPILERS_SLICE", DEFAULT_COMPILERS_SLICE)
+    return cgroups.is_admitted_scope(own, slice_unit)
 
 
 class BusyError(AdapterError):
@@ -77,7 +95,7 @@ class Invocation:
         One sink shared by progress and any terminal error.
     on_failure : Callable | None
         Convert admission errors to CLI diagnostics before summary emission.
-    renderer : Callable
+    renderer : Callable | None
         Convert observations into optional diagnostic lines for this invocation.
         Callback failures are ignored and callbacks run on the bounded output
         worker so diagnostics cannot abort or hold the compiler.
@@ -91,8 +109,8 @@ class Invocation:
     writer: heartbeat_writer.ProgressWriter | None = dataclasses.field(
         default=None, compare=False, repr=False
     )
-    renderer: cabc.Callable[[ProgressEvent], str | None] = dataclasses.field(
-        default=render, compare=False, repr=False
+    renderer: cabc.Callable[[adapter_progress.ProgressEvent], str | None] | None = (
+        dataclasses.field(default=None, compare=False, repr=False)
     )
     on_failure: cabc.Callable[[Exception], int] | None = dataclasses.field(
         default=None, compare=False, repr=False, kw_only=True

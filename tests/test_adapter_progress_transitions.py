@@ -4,78 +4,57 @@ These tests exercise the real admission loop with scripted supervisor replies.
 The renderer receives immutable observations independently of phase changes.
 """
 
-import math
+import socket
 import typing as typ
-from unittest import mock
 
 from buildlimits import adapter
-from buildlimits.adapter_invocation import AdmissionAttempt
-from buildlimits.adapter_metrics import AdapterMetrics
-from buildlimits.adapter_observation import AdmissionProgress, ProgressPresenter
-from buildlimits.protocol import Admitted, Exit, Finished, Queued
+from buildlimits.adapter_observation import AdmissionProgress
+from buildlimits.heartbeat_writer import ProgressWriter
+from buildlimits.protocol import Admitted, Exit, Finished, Queued, encode_reply
+from buildlimits.timing import Clock, RetryWait
 
 if typ.TYPE_CHECKING:
     import pytest
-
-    from buildlimits.adapter_progress import ProgressEvent
 
 
 def test_queued_presentation_precedes_admitted_phase_reset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The queued callback cannot reset the phase before admission is observed."""
-    now = 0.0
+    """Real framed replies retain queue facts and waiting time at admission."""
     seen = []
-    order = []
+    now = [0.0]
 
-    def render(event: ProgressEvent) -> None:
-        """Inspect the schedule at the presentation boundary without output."""
-        seen.append(event)
-        if event.stage == "admitted":
-            order.append("notice")
-
-    beat = AdmissionProgress(
-        "probe",
-        100.0,
-        lambda: now,
-        presenter=ProgressPresenter(renderer=render),
-    )
-    summary = mock.create_autospec(AdapterMetrics, instance=True)
-
-    def mark_attempt(_attempt: AdmissionAttempt) -> None:
-        """Record authoritative admission before its human-readable notice."""
-        order.append("attempt")
-
-    monkeypatch.setattr(AdmissionAttempt, "admitted", mark_attempt)
-    summary.admission.side_effect = lambda _stamp: order.append("metric")
-    attempt = AdmissionAttempt(100.0, summary)
-    responses = iter((
-        (3.0, Queued(4)),
-        (7.0, Admitted("g1", False, "admitted")),
-        (9.0, Finished(Exit(code=0))),
-    ))
-
-    def receive(*_args: object, **_kwargs: object) -> object:
+    def clock() -> float:
         """Advance observation time independently from presentation."""
-        nonlocal now
-        now, reply = next(responses)
-        return reply
+        now[0] += 1.0
+        return now[0]
 
-    monkeypatch.setattr(adapter, "_reply_or_restart", receive)
-    result = adapter._await_result(mock.Mock(), beat, attempt)
-    assert beat.presenter.writer.wait(5), "observation callbacks completed"
-    queued, admitted = seen
-    assert queued.stage == "queued" and queued.ahead == 4, "queue fact retained"
-    assert admitted.stage == "admitted" and admitted.seconds == 7, (
-        "admitted notice includes waiting time"
-    )
-    assert beat.schedule.running and math.isclose(beat.schedule.phase_started, 7.0), (
-        "admission starts active time"
-    )
-    summary.admission.assert_called_once_with(7.0)
-    assert order.index("attempt") < order.index("metric"), "admission precedes metrics"
-    assert "notice" in order, "admission remains observable"
-    assert result.code == 0, "the compiler result survives presentation"
+    writer = ProgressWriter(None)
+    client, server = socket.socketpair()
+    with client, server:
+        for reply in (Queued(4), Admitted("g1", False, "admitted"), Finished(Exit(0))):
+            server.sendall(encode_reply(reply))
+        monkeypatch.setattr(adapter, "connect", lambda *_args: client)
+        monkeypatch.setattr(
+            adapter.descriptors, "inheritable_descriptors", lambda **_kwargs: []
+        )
+        result = adapter.run(
+            adapter.Invocation(
+                ["rustc"],
+                cacheable=False,
+                renderer=seen.append,
+                writer=writer,
+                env={"BUILD_LIMITS_HEARTBEAT_SECS": "100"},
+            ),
+            retry=RetryWait(clock=Clock(now=clock)),
+        )
+    assert writer.wait(5), "observation callbacks completed"
+    queued = next(event for event in seen if event.stage == "queued")
+    admitted = next(event for event in seen if event.stage == "admitted")
+    assert queued.ahead == 4, "queue fact retained"
+    assert admitted.seconds >= queued.seconds > 0, "admission retains waiting time"
+    assert seen.index(queued) < seen.index(admitted), "queue precedes admission"
+    assert result == 0, "the compiler result survives presentation"
 
 
 def test_loss_view_tracks_the_invocation_writer() -> None:

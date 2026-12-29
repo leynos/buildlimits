@@ -4,6 +4,7 @@ import dataclasses as dc
 import socket
 import typing as typ
 from pathlib import Path
+from threading import Thread
 
 import pytest
 from cache_unit_fake import FakeClock
@@ -189,7 +190,6 @@ def test_restart_span_ends_at_admitted_before_finished_reply(
         client, supervisor = socket.socketpair()
         with client, supervisor:
             has_restarted = False
-            original_admitted = heartbeat.schedule.admitted
 
             def request() -> Exit:
                 """Restart once, then hold the compiler result until admitted."""
@@ -206,14 +206,10 @@ def test_restart_span_ends_at_admitted_before_finished_reply(
                 assert records[0]["BUILD_LIMITS_TRACE_OUTCOME"] == "admitted", (
                     "the retry span has ended before the result is sent"
                 )
-                original_admitted()
                 supervisor.sendall(encode_reply(Finished(DONE)))
 
-            monkeypatch.setattr(
-                heartbeat.schedule,
-                "admitted",
-                deliver_finished_after_observing_admission,
-            )
+            observer = Thread(target=deliver_finished_after_observing_admission)
+            observer.start()
             try:
                 pacing = retry_pacing(heartbeat, timing.sleep)
                 assert retry_request(request, pacing, attempt, retry) == DONE, (
@@ -223,7 +219,9 @@ def test_restart_span_ends_at_admitted_before_finished_reply(
                 with pytest.raises(socket.timeout):
                     receiver.recv(MAX_DATAGRAM_BYTES)
             finally:
+                observer.join(5)
                 sink.close()
+            assert not observer.is_alive(), "journal observer completed"
     _assert_admitted_span(records)
 
 

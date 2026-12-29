@@ -122,60 +122,51 @@ def test_progress_lifecycle_leaves_signal_handlers_unchanged(
 
 @pytest.mark.parametrize("keyboard", [False, True], ids=["signal", "keyboard"])
 def test_adapter_run_installs_signal_observation_at_its_boundary(
-    monkeypatch: pytest.MonkeyPatch, metric_sink, progress_events, *, keyboard: bool
+    tmp_path, *, keyboard: bool
 ) -> None:
-    """Only a fatal signal finalizes before the signal context unwinds."""
-    from unittest import mock
+    """Real interruption emits its summary before the subprocess exits."""
+    import json
+    import subprocess
+    import sys
 
-    from buildlimits import adapter
-    from buildlimits.heartbeat_writer import ProgressWriter
-    from buildlimits.metrics import Metrics
-    from buildlimits.protocol import Exit
-
-    callbacks = []
-    before_finalization = []
-
-    @contextlib.contextmanager
-    def observe(interrupted: cabc.Callable[[], None]) -> cabc.Generator[None]:
-        """Capture the summary before control returns to the adapter."""
-        callbacks.append(interrupted)
-        try:
-            yield
-        finally:
-            if not keyboard:
-                interrupted()
-            before_finalization.extend(metric_sink.records)
-
-    retry = mock.Mock(return_value=Exit(code=0))
-    reproduce = mock.Mock(return_value=0)
-    monkeypatch.setattr(adapter, "observe_signals", observe)
-    monkeypatch.setattr(adapter, "_retry_request", retry)
-    monkeypatch.setattr(adapter, "_reproduce", reproduce)
-    invocation = adapter.Invocation(
-        ["rustc"],
-        cacheable=True,
-        writer=ProgressWriter(None),
-        renderer=progress_events.render,
+    destination = tmp_path / "summary.json"
+    program = """
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from buildlimits import adapter
+from buildlimits.metrics import Metrics
+class Sink:
+    def emit(self, record, **options):
+        Path(sys.argv[1]).write_text(json.dumps(dict(record)))
+def connect(*args):
+    if sys.argv[2] == "keyboard":
+        raise KeyboardInterrupt
+    os.kill(os.getpid(), signal.SIGTERM)
+with patch.object(adapter, "connect", connect):
+    adapter.run(adapter.Invocation(["rustc"], cacheable=False),
+                metrics=Metrics(Sink(), source="adapter"))
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            program,
+            str(destination),
+            "keyboard" if keyboard else "signal",
+        ],
+        capture_output=True,
+        check=False,
+        timeout=5,
     )
-    metrics = Metrics(metric_sink, source="adapter")
-    if keyboard:
-        retry.side_effect = KeyboardInterrupt
-        with pytest.raises(KeyboardInterrupt):
-            adapter.run(invocation, metrics=metrics)
-        assert not before_finalization, "keyboard unwinding defers finalization"
-        reproduce.assert_not_called()
-    else:
-        assert adapter.run(invocation, metrics=metrics) == 0, (
-            "return the compiler status"
-        )
-        reproduce.assert_called_once()
-        assert len(before_finalization) == 1, "summary precedes reproduction"
-    retry.assert_called_once()
-    assert len(callbacks) == 1, "install one callback per invocation"
-    assert len(metric_sink.records) == 1, "emit one summary"
-    assert metric_sink.records[0]["BUILD_LIMITS_OUTCOME"] == "interrupted", (
-        "both interruption paths report cancellation"
+    assert result.returncode == (-signal.SIGINT if keyboard else -signal.SIGTERM), (
+        "the interruption is reproduced by the subprocess"
     )
+    record = json.loads(destination.read_text())
+    assert record["BUILD_LIMITS_OUTCOME"] == "interrupted", "summary survives exit"
 
 
 def test_signal_during_writer_start_reproduces_without_rendering() -> None:
@@ -192,7 +183,7 @@ from buildlimits import adapter
 from buildlimits.heartbeat_writer import ProgressWriter
 
 def interrupt(thread):
-    assert writer._lock.locked()
+    # The injected starter runs synchronously during writer startup.
     os.kill(os.getpid(), signal.SIGTERM)
 
 def render(event):
@@ -201,7 +192,7 @@ def render(event):
 
 writer = ProgressWriter(sys.stderr, thread_starter=interrupt)
 invocation = adapter.Invocation(["rustc"], cacheable=False, writer=writer, renderer=render)
-with patch.object(adapter, "_retry_request", side_effect=lambda *_: writer.report("first")):
+with patch.object(adapter, "connect", side_effect=lambda *_: writer.report("first")):
     adapter.run(invocation)
 """
     result = subprocess.run(

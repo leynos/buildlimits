@@ -334,8 +334,8 @@ def test_release_routes_warnings_to_the_injected_sink(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The lease unit needs neither stderr nor a delivery worker."""
-    monkeypatch.setenv(VARIABLE, "bad")
+    env = {VARIABLE: "bad"}
     messages: list[str] = []
-    lease_fds.release_and_warn(messages.append)
-    assert VARIABLE not in os.environ, "remove the lease environment before returning"
+    lease_fds.release_and_warn(messages.append, env)
+    assert VARIABLE not in env, "remove the lease environment before returning"
     assert len(messages) == 1 and "bad" in messages[0], "report the invalid entry once"

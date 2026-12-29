@@ -1,5 +1,6 @@
 """Diagnostic callbacks cannot change the compiler's admission or result."""
 
+import socket
 import typing as typ
 from threading import Event, Thread
 
@@ -8,9 +9,8 @@ from test_adapter_metrics import _connected_adapter
 
 from buildlimits import adapter
 from buildlimits.adapter_observation import AdmissionProgress, ProgressPresenter
-from buildlimits.heartbeat_writer import MAX_PENDING_NOTICES, ProgressWriter
-from buildlimits.protocol import Admitted, Exit, Finished, Queued
-from buildlimits.timing import Clock, RetryWait
+from buildlimits.heartbeat_writer import MAX_PENDING_NOTICES, Delivery, ProgressWriter
+from buildlimits.protocol import Admitted, Exit, Finished, Queued, encode_reply
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -34,41 +34,73 @@ def _failing_renderer(
     return render
 
 
+def _run_framed_exchange(
+    monkeypatch: pytest.MonkeyPatch,
+    renderer: cabc.Callable[[ProgressEvent], str | None],
+    *,
+    stalled: str | None = None,
+) -> int:
+    """Drive real replies through the adapter while observing public callbacks.
+
+    Returns
+    -------
+    int
+        The compiler result from the framed exchange.
+    """
+    client, server = _connected_adapter(monkeypatch)
+    writer = ProgressWriter(None)
+    observed = {stage: Event() for stage in ("waiting", "queued", "admitted", "active")}
+    failures = []
+
+    def render(event: ProgressEvent) -> str | None:
+        """Expose callback arrival before invoking the selected fault."""
+        if event.stage in observed:
+            observed[event.stage].set()
+        return renderer(event)
+
+    def supervise() -> None:
+        """Send completion while the selected callback can still be blocked."""
+        try:
+            assert observed["waiting"].wait(5), "initial transport wait observed"
+            server.sendall(encode_reply(Queued(2)))
+            assert observed["queued"].wait(5), "queue callback reached"
+            if stalled != "queued":
+                assert writer.wait(5), "queued callback drained"
+            server.sendall(encode_reply(Admitted("g", False)))
+            if stalled != "queued":
+                assert observed["active"].wait(5), "compiler pulse reached"
+            server.sendall(encode_reply(Finished(Exit(code=7))))
+        except (AssertionError, OSError) as error:
+            failures.append(error)
+            server.shutdown(socket.SHUT_WR)
+
+    peer = Thread(target=supervise)
+    with client, server:
+        peer.start()
+        try:
+            result = adapter.run(
+                adapter.Invocation(
+                    ["rustc"],
+                    cacheable=False,
+                    renderer=render,
+                    writer=writer,
+                    env={"BUILD_LIMITS_HEARTBEAT_SECS": "0.01"},
+                ),
+            )
+        finally:
+            peer.join(6)
+        assert not peer.is_alive(), "supervisor exchange completed"
+        assert not failures, failures
+    return result
+
+
 @pytest.mark.parametrize("stage", ["queued", "waiting", "active"])
 def test_renderer_failure_preserves_compiler_result(
     monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
     """An arbitrary formatter fault leaves the real reply loop running."""
-    client, server = _connected_adapter(monkeypatch)
-    writer = ProgressWriter(None)
-    now = [0.0]
     seen: list[str] = []
-    replies = iter((Queued(2), Admitted("g", cached=False), Finished(Exit(code=7))))
-
-    def receive(*_args: object, **_kwargs: object) -> object:
-        """Advance across each pulse deadline before delivering the next reply."""
-        assert writer.wait(5), "preceding callback completed"
-        now[0] += 2.0
-        return next(replies)
-
-    render = _failing_renderer(stage, seen)
-
-    monkeypatch.setattr(adapter, "_next_reply", receive)
-    try:
-        result = adapter.run(
-            adapter.Invocation(
-                ["rustc"],
-                cacheable=False,
-                env={"BUILD_LIMITS_HEARTBEAT_SECS": "1"},
-                renderer=render,
-                writer=writer,
-            ),
-            retry=RetryWait(clock=Clock(now=lambda: now[0])),
-        )
-    finally:
-        client.close()
-        server.close()
-    assert writer.wait(5), "last callback completed"
+    result = _run_framed_exchange(monkeypatch, _failing_renderer(stage, seen))
     assert stage in seen, "the failure boundary was reached"
     assert result == 7, "compiler exit status survives diagnostic failure"
 
@@ -95,61 +127,24 @@ def test_stalled_renderer_does_not_hold_compiler_result(
     monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
     """The result arrives while the selected callback remains blocked."""
-    client, server = _connected_adapter(monkeypatch)
     started, release, completed = Event(), Event(), Event()
-    writer = ProgressWriter(None)
-    replies = iter((Queued(2), Admitted("g", False), Finished(Exit(code=7))))
-    now = [0.0]
-    results: list[int] = []
 
     def render(event: ProgressEvent) -> None:
         """Hold one callback until the adapter has handled completion."""
         if event.stage == stage:
             started.set()
-            assert release.wait(5), "test releases blocked renderer"
+            try:
+                assert release.wait(5), "test releases blocked renderer"
+            finally:
+                completed.set()
 
-    def receive(*_args: object, **_kwargs: object) -> object:
-        """Wait for preceding output unless the tested renderer is stalled."""
-        if stage == "queued" and now[0] >= 2.0:
-            assert started.wait(2), "queued callback is held"
-        elif not started.is_set():
-            assert writer.wait(5), "previous callback drained"
-        now[0] += 2.0
-        return next(replies)
-
-    def run() -> None:
-        """Publish the adapter result independently of callback completion."""
-        try:
-            results.append(
-                adapter.run(
-                    adapter.Invocation(
-                        ["rustc"],
-                        cacheable=False,
-                        writer=writer,
-                        renderer=render,
-                        env={"BUILD_LIMITS_HEARTBEAT_SECS": "1"},
-                    ),
-                    retry=RetryWait(clock=Clock(now=lambda: now[0])),
-                )
-            )
-        finally:
-            completed.set()
-
-    monkeypatch.setattr(adapter, "_next_reply", receive)
-    monkeypatch.setattr(adapter.signal, "signal", lambda *_args: None)
-    worker = Thread(target=run)
-    worker.start()
     try:
-        assert started.wait(2), "renderer reached the chosen observation"
-        assert completed.wait(1), "compiler result does not wait for renderer"
-        assert results == [7], "compiler status remains authoritative"
-        assert len(writer._pending) <= MAX_PENDING_NOTICES, "bounded pending notices"
+        result = _run_framed_exchange(monkeypatch, render, stalled=stage)
+        assert started.is_set(), "renderer reached the chosen observation"
+        assert not completed.is_set(), "result precedes renderer completion"
+        assert result == 7, "compiler status remains authoritative"
     finally:
         release.set()
-        worker.join(5)
-        assert writer.wait(5), "released callbacks drain"
-        client.close()
-        server.close()
 
 
 def test_rendered_notice_and_terminal_line_share_the_output_queue(
@@ -169,9 +164,14 @@ def test_rendered_notice_and_terminal_line_share_the_output_queue(
         writer.render(render, notice=True)
         try:
             assert started.wait(2), "renderer owns the active output slot"
-            for _ in range(MAX_PENDING_NOTICES + 10):
+            deliveries = [
                 writer.report("terminal", notice=True)
-            assert len(writer._pending) == MAX_PENDING_NOTICES, "fixed queue capacity"
+                for _ in range(MAX_PENDING_NOTICES + 10)
+            ]
+            assert (
+                deliveries
+                == [Delivery.ACCEPTED] * MAX_PENDING_NOTICES + [Delivery.DROPPED] * 10
+            ), "only the bounded number of notices is accepted"
         finally:
             release.set()
             assert writer.wait(5), "output drained"

@@ -1,4 +1,19 @@
-"""Compiler adapters preserve invocation state and streams under admission."""
+"""Orchestrate one compiler invocation through admission and finalization.
+
+run requests admission, retries recoverable refusals, observes progress and
+finalizes metrics before reproducing the compiler result. rustc_main receives
+the RUSTC_WRAPPER arguments and permits proven toolchain queries to bypass
+admission. rustdoc_main resolves rustdoc and submits its invocation.
+Both entry points preserve inherited streams. Nested compiler invocations in
+an admitted scope retain that scope instead of acquiring a second token.
+
+adapter_connection owns connection deadlines; adapter_invocation holds inputs
+and attempt state; adapter_retry owns bounded retry policy. adapter_observation
+creates progress events and adapter_progress formats them. adapter_signals
+installs and restores cancellation handlers; adapter_lifecycle observes terminal
+transitions. adapter_metrics finalizes accounting. ProgressWriter cannot
+change admission, cancellation or accounting.
+"""
 
 import functools
 import os
@@ -7,14 +22,19 @@ import sys
 import typing as typ
 from pathlib import Path
 
-from buildlimits import attributes, cgroups, config, descriptors
+from buildlimits import attributes, config, descriptors
 from buildlimits.adapter_connection import SYSTEM_DIALLER as SYSTEM_DIALLER
 from buildlimits.adapter_connection import AdapterError as AdapterError
 from buildlimits.adapter_connection import Dialler as Dialler
 from buildlimits.adapter_connection import SupervisorClosedError, WaitTiming
 from buildlimits.adapter_connection import connect as connect
 from buildlimits.adapter_connection import unix_socket as unix_socket
-from buildlimits.adapter_invocation import AdmissionAttempt, Invocation, Progress
+from buildlimits.adapter_invocation import (
+    AdmissionAttempt,
+    Invocation,
+    Progress,
+    in_admitted_scope,
+)
 from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
 from buildlimits.adapter_invocation import refusal as _refusal
@@ -26,7 +46,6 @@ from buildlimits.adapter_observation import (
     report_transition,
 )
 from buildlimits.adapter_pacing import retry_pacing
-from buildlimits.adapter_progress import render
 from buildlimits.adapter_replies import next_reply as _next_reply
 from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce, observe_signals
@@ -63,25 +82,9 @@ if typ.TYPE_CHECKING:
     from buildlimits.protocol import Exit, Reply
 
 DEFAULT_UNAVAILABLE_SECONDS = 300.0
-DEFAULT_COMPILERS_SLICE = "buildlimits-compilers.slice"
 USAGE_STATUS = 2
 FAILURE_STATUS = 1
 _FAILURES = (AdapterError, attributes.AttributeCaptureError, ProtocolError, OSError)
-
-
-def in_admitted_scope(env: cabc.Mapping[str, str]) -> bool:
-    """Decide whether this process already runs inside an admitted scope.
-
-    Returns
-    -------
-    bool
-        Whether the current group belongs to the configured compiler slice.
-    """
-    own = cgroups.own_path()
-    if own is None:
-        return False
-    slice_unit = env.get("BUILD_LIMITS_COMPILERS_SLICE", DEFAULT_COMPILERS_SLICE)
-    return cgroups.is_admitted_scope(own, slice_unit)
 
 
 def run(
@@ -105,7 +108,7 @@ def run(
         clock=retry.clock.now,
         presenter=ProgressPresenter(
             invocation.writer,
-            renderer=None if invocation.renderer is render else invocation.renderer,
+            renderer=invocation.renderer,
         ),
     )
     unavailable = positive_seconds(
@@ -361,7 +364,7 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
 
 def _release_leases() -> None:
     """Route startup warnings before either adapter resolves its compiler."""
-    release_and_warn(ProgressWriter(sys.stderr).diagnostic)
+    release_and_warn(ProgressWriter(sys.stderr).diagnostic, os.environ)
 
 
 def rustc_main() -> int:

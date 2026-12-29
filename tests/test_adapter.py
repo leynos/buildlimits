@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from buildlimits import adapter
+from buildlimits import adapter, cgroups
 from buildlimits.adapter import AdapterError
 from buildlimits.adapter_signals import cancel_on_signal
 from buildlimits.protocol import Exit
@@ -50,7 +50,7 @@ def test_in_admitted_scope(
 ) -> None:
     """Only a scope under the configured compilers slice counts as admitted."""
     own = None if path is None else PurePosixPath(path)
-    monkeypatch.setattr(adapter.cgroups, "own_path", lambda: own)
+    monkeypatch.setattr(cgroups, "own_path", lambda: own)
     assert adapter.in_admitted_scope(env) is expected, "admission follows the slice"
 
 

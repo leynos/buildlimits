@@ -1,17 +1,23 @@
 """Guard unavailable-supervisor retries and observational loss access."""
 
+import dataclasses
 import io
+import socket
 from pathlib import Path
 from unittest import mock
 
 import pytest
+from cache_unit_fake import FakeClock
 from hypothesis import given
 from hypothesis import strategies as st
+from test_adapter_metrics import _connected_adapter
 
 from buildlimits import adapter
 from buildlimits.adapter_observation import AdmissionProgress, ProgressPresenter
 from buildlimits.heartbeat_writer import ProgressWriter
 from buildlimits.progress_loss import LossCause, LossLedger
+from buildlimits.protocol import Queued, Refused, encode_reply
+from buildlimits.timing import Clock, RetryWait
 
 
 @pytest.mark.parametrize("timeout", [0.01, 0.3, 10.0])
@@ -37,6 +43,7 @@ def test_failed_socket_creation_pulses_before_bounded_sleep(timeout: float) -> N
             adapter.WaitTiming(lambda: now[0], lambda: timeout),
             dialler,
         )
+    assert calls, "at least one unavailable attempt is exercised"
     elapsed = 0.0
     for pulse, sleep_call in zip(calls[::2], calls[1::2], strict=True):
         assert pulse == ("pulse", elapsed), "observe before every pause"
@@ -111,3 +118,63 @@ def test_loss_counts_saturate_and_break_ties_by_declaration(events, ceiling) -> 
             assert ledger.summary.dominant_cause is max(
                 LossCause, key=expected.__getitem__
             ), "declaration order breaks ties"
+
+
+def test_adapter_connection_wait_hides_previous_queue_position(
+    monkeypatch: pytest.MonkeyPatch, progress_writer, capfd
+) -> None:
+    """The actual retry orchestration wires unavailable waits without stale rank."""
+    clock = FakeClock()
+    connect = adapter.connect
+    attempts = []
+
+    client, server = _connected_adapter(monkeypatch)
+    with client, server:
+        server.sendall(encode_reply(Queued(9)))
+        server.sendall(encode_reply(Refused("restarting", "retry")))
+
+        def dial(
+            path: Path,
+            deadline: float,
+            timing: adapter.WaitTiming,
+            dialler: adapter.Dialler,
+        ) -> socket.socket:
+            """Serve queued replies once, then use the real connection loop."""
+            attempts.append(path)
+            if len(attempts) == 1:
+                return client
+            return connect(
+                path,
+                deadline,
+                timing,
+                dataclasses.replace(
+                    dialler,
+                    make_socket=mock.Mock(side_effect=OSError("unavailable")),
+                    sleep=clock.advance,
+                ),
+            )
+
+        monkeypatch.setattr(adapter, "connect", dial)
+        with pytest.raises(adapter.AdapterError, match="unavailable"):
+            adapter.run(
+                adapter.Invocation(
+                    ["rustc"],
+                    cacheable=False,
+                    writer=progress_writer,
+                    env={
+                        "BUILD_LIMITS_HEARTBEAT_SECS": "1",
+                        "BUILD_LIMITS_UNAVAILABLE_SECS": "3",
+                    },
+                ),
+                retry=RetryWait(
+                    clock=Clock(now=lambda: clock.time, sleep=clock.advance)
+                ),
+            )
+    assert len(attempts) >= 2, "queued admission reached an unavailable retry"
+    assert progress_writer.wait(5), "accepted output drains"
+    lines = capfd.readouterr().err.splitlines()
+    waits = [
+        line for line in lines if "waiting for the build-limits supervisor" in line
+    ]
+    assert waits, "the adapter supplied the unavailable-supervisor pulse"
+    assert all("ahead" not in line for line in waits), "old queue rank is hidden"
