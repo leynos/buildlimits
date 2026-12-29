@@ -91,7 +91,7 @@ def _connect_dialler(
     return adapter.connect(
         Path("/no/such/socket"),
         deadline,
-        adapter.WaitTiming(lambda: 0.0, lambda: 45.0),
+        adapter.WaitTiming(lambda: 0.0, lambda: 45.0, lambda: None),
         dialler,
     )
 

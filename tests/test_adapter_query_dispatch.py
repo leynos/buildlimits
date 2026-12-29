@@ -147,7 +147,7 @@ def test_unexempt_invocations_use_normal_admission(
         invocation: adapter.Invocation, *, observation: adapter.RunObservation
     ) -> int:
         """Capture the request rather than opening a supervisor connection."""
-        assert observation.observe_failure is not None, (
+        assert observation.failure_diagnostic is not None, (
             "the CLI observes terminal errors"
         )
         captured.append(invocation)

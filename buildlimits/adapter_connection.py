@@ -17,10 +17,11 @@ if typ.TYPE_CHECKING:
 
 @dc.dataclass(frozen=True, slots=True)
 class WaitTiming:
-    """Supply transport waits with a clock and next observation deadline."""
+    """Supply transport waits with a clock, deadline and explicit pulse observer."""
 
     clock: cabc.Callable[[], float]
     timeout: cabc.Callable[[], float]
+    pulse: cabc.Callable[[], None]
 
 
 class AdapterError(Exception):
@@ -54,14 +55,11 @@ class Dialler:
         Waits between attempts.
     attempted : Callable[[], None] | None
         Counts each physical connection attempt without retaining socket details.
-    pulse : Callable[[], None]
-        Offers a due wait observation without exposing the progress writer.
     """
 
     make_socket: cabc.Callable[[], socket.socket] = unix_socket
     sleep: cabc.Callable[[float], None] = time.sleep
     attempted: cabc.Callable[[], None] | None = None
-    pulse: cabc.Callable[[], None] = lambda: None
 
     def _record_attempt(self) -> None:
         """Notify an optional observer before allocating the attempt's socket."""
@@ -87,7 +85,7 @@ def connect(
     deadline : float
         The monotonic time after which to give up.
     timing : WaitTiming
-        Supplies the clock and time until the next observation.
+        Supplies the clock, next-observation timeout and required wait pulse.
     dialler : Dialler
         Creates sockets and waits between attempts.
 
@@ -119,7 +117,7 @@ def connect(
             if remaining <= 0:
                 msg = f"the build-limits supervisor is unavailable at {path}: {error}"
                 raise AdapterError(msg) from error
-            dialler.pulse()
+            timing.pulse()
             dialler.sleep(min(remaining, 1.0, max(0.05, timing.timeout())))
             continue
         return conn

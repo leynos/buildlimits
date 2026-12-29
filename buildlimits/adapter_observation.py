@@ -69,7 +69,15 @@ class ProgressPresenter:
         worker; omitting a renderer retains caller-side built-in formatting.
         Worker callbacks run without a stream:
         None is silent and a returned line records NO_STREAM.
+
+        Raises
+        ------
+        ValueError
+            If caller execution is requested for a custom renderer.
         """
+        if renderer is not None and execution is RendererExecution.CALLER:
+            msg = "custom renderer requires worker execution"
+            raise ValueError(msg)
         self.writer = writer if writer is not None else ProgressWriter(None)
         self.renderer = render if renderer is None else renderer
         self.execution = (

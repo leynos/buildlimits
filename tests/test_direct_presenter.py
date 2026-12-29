@@ -2,7 +2,9 @@
 
 from pathlib import Path
 from threading import Event, Thread
+from unittest import mock
 
+import pytest
 from progress_test_helpers import RecordingWriter
 
 from buildlimits.adapter_observation import ProgressPresenter
@@ -86,3 +88,14 @@ def test_default_presenter_keeps_caller_formatting() -> None:
     assert writer.lines == ["[rustc-heartbeat] demo: still compiling after 1s"], (
         "default text is offered synchronously"
     )
+
+
+def test_custom_renderer_cannot_select_caller_execution() -> None:
+    """A supplied callback must stay isolated even with an explicit policy."""
+    from buildlimits.adapter_observation import RendererExecution
+
+    renderer = mock.Mock(side_effect=AssertionError("caller callback ran"))
+
+    with pytest.raises(ValueError, match="custom renderer requires worker execution"):
+        ProgressPresenter(renderer=renderer, execution=RendererExecution.CALLER)
+    renderer.assert_not_called()

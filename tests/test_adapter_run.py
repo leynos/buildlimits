@@ -355,18 +355,21 @@ def test_observed_admission_failure_still_raises(
 ) -> None:
     """A completed observation cannot convert a library failure into a status."""
     supervisor_end.sendall(encode_reply(Refused("pool-closed", "no slots")))
-    errors = []
-
-    def observe(error: Exception) -> None:
-        """Observe the original error before its final admission record."""
-        assert not metric_sink.records, "summary follows the terminal observation"
-        errors.append(error)
+    writer = adapter.ProgressWriter(None)
+    diagnostic = adapter.FailureDiagnostic()
 
     with pytest.raises(adapter.AdapterError, match="no slots") as raised:
         adapter.run(
             adapter.Invocation(["rustc"], cacheable=False),
-            observation=adapter.RunObservation(observe_failure=observe),
+            observation=adapter.RunObservation(
+                presentation=adapter.Presentation(writer=writer),
+                failure_diagnostic=diagnostic,
+            ),
             metrics=Metrics(metric_sink, source="adapter"),
         )
-    assert errors == [raised.value], "observe once and re-raise the same exception"
+    assert str(raised.value) == "no slots", "preserve the admission error"
+    assert diagnostic.reported, "the concrete diagnostic was offered"
+    assert metric_sink.records[0]["BUILD_LIMITS_OUTCOME"] == "refused", (
+        "finalization retains the admission failure"
+    )
     assert len(metric_sink.records) == 1, "finalize the failed admission once"

@@ -2,6 +2,8 @@
 
 ## Status
 
+Accepted.
+
 The original progress decision was accepted on 2026-12-26. The sampled
 launch-time estimate was accepted separately on 2026-12-27. Use one reporter
 per invocation and measure elapsed time with a monotonic clock. Joint adoption

@@ -255,7 +255,8 @@ def test_due_pulse_is_independent_of_reply_readiness(
         def receive() -> Reply | None:
             """Poll the socket using only the supplied timing functions."""
             return _next_reply(
-                client, WaitTiming(beat.schedule.clock, beat.schedule.timeout)
+                client,
+                WaitTiming(beat.schedule.clock, beat.schedule.timeout, beat.pulse),
             )
 
         assert _reply_or_restart(receive, Progress(), beat.pulse) == expected, (
@@ -324,8 +325,8 @@ def test_progress_vocabulary(snapshot: SnapshotAssertion) -> None:
     assert lines == snapshot, "operator-facing prefixes and notices are stable"
 
 
-def test_admission_state_has_no_output_dependency() -> None:
-    """Admission observations return facts without constructing a writer."""
+def test_admission_observations_return_facts_and_consume_due_events() -> None:
+    """Queue transitions return facts and consume each due event once."""
     from buildlimits.heartbeat import Heartbeat
 
     now = 0.0
@@ -339,3 +340,12 @@ def test_admission_state_has_no_output_dependency() -> None:
     pulse = state.take_due_event()
     assert pulse is not None and pulse.stage == "waiting", "due event remains data"
     assert state.take_due_event() is None, "one observation consumes the deadline"
+
+
+def test_renderer_sanitizes_and_truncates_a_fixed_label() -> None:
+    """A newline is replaced and text after the 128-character boundary is omitted."""
+    event = ProgressEvent("active", "ab\n" + "x" * 125 + "discarded", 9)
+    expected = "[rustc-heartbeat] ab?" + "x" * 125 + ": still compiling after 9s"
+    assert render(event) == expected, (
+        "render exactly 128 printable label characters and omit the suffix"
+    )

@@ -2895,6 +2895,10 @@ reason when the code it names changes.
   `[[tool.skylos.dead_code.entrypoints]]`, with the call path that keeps it
   alive. `df12-skylos prune` lists the entries that no longer hide a finding;
   run it after refactoring a named member or updating the df12-python-lints pin.
+- **Heartbeat timeout.** `Heartbeat.timeout` is a dynamically supplied timing
+  callback. `WaitTiming` passes its bound method to transport waits, which
+  query the next observation deadline. The narrow Skylos entry preserves this
+  callback and does not exempt other heartbeat methods.
 - **Prediction benchmark.** Every predictor is called through the `Predictor`
   protocol, so no static edge reaches the concrete classes. Its Skylos entry
   points name the protocol-dispatched methods of `LastOutcome`, `RollingRate`,
@@ -3087,13 +3091,14 @@ schedule for the compiler phase. The adapter owns admission accounting and calls
 whether a notice was accepted, so it owns deduplication. Rejected notices
 remain eligible for a later attempt.
 
-Transport code uses the frozen `adapter_connection.WaitTiming` record, which
-contains only the monotonic clock and next-observation timeout callbacks.
-`adapter_replies.next_reply` and `receive_reply` take that record rather than
-the admission observer. `connect` receives a `Dialler` with a pulse callback,
-so socket retry waits can offer progress without knowing about the presenter or
-writer. The adapter checks for due pulses around reply reads and supplies the
-callback when connecting.
+Transport waits use the frozen `adapter_connection.WaitTiming` record with a
+clock, next-observation timeout and required pulse observer. Omitting the pulse
+is a construction error. `connect` calls that observer before each retry pause.
+The `Dialler` supplies only socket creation, sleeping and attempt accounting.
+Reply reads use the same timing values without issuing connection-wait pulses.
+The composition edge provides the unavailable-supervisor label without a stale
+queue rank. A custom renderer cannot select `RendererExecution.CALLER`;
+construction rejects that policy so arbitrary callbacks stay isolated.
 
 The built-in presenter suppresses repeated notices before calling
 `adapter_progress.render`. A supplied `Presentation.renderer` instead receives
@@ -3116,7 +3121,7 @@ submissions return `Delivery.DROPPED`. Worker startup and stream failures do
 not interrupt the compiler. `TerminalDiagnostic` shares a 50 ms budget between
 pending traffic and the last diagnostic. Shutdown may discard a pending notice.
 
-The CLI supplies a failure observer through `RunObservation`. The observer
+The CLI supplies a concrete `FailureDiagnostic` through `RunObservation`. It
 offers a terminal diagnostic before `adapter.run` finalizes the admission
 summary and re-raises. The CLI then maps that exception to its failure status.
 Preparation errors are reported at the CLI boundary, and an observed admission
@@ -3196,11 +3201,12 @@ unchanged. Tests requiring real backpressure retain the blocked-writer fixture.
 Compiler requests use `Invocation(argv, cacheable, env)`. The keyword
 `observation=RunObservation(presentation=Presentation(writer=..., renderer=...))`
 on `adapter.run` supplies invocation diagnostics independently. Its optional
-`observe_failure` callback observes an error before metrics finalization and
-has no error-to-status policy. Composition selects `RendererExecution.CALLER`
-for bounded built-in formatting and `RendererExecution.WORKER` for caller
-callbacks. Distinct refusal events stay eligible for bounded worker observation
-even after their human-readable notice has been accepted. Repeated observations
-can consume a queue slot or be lost under backpressure. Suppressing them before
-submission would hide retries from observers. Human-readable refusal lines are
-deduplicated on acceptance.
+`failure_diagnostic` accepts only the concrete bounded diagnostic value,
+rejecting arbitrary callbacks and subclasses before execution. It offers the
+error before metrics finalization and has no error-to-status policy.
+Composition selects `RendererExecution.CALLER` for bounded built-in formatting
+and `RendererExecution.WORKER` for caller callbacks. Distinct refusal events
+stay eligible for bounded worker observation even after their human-readable
+notice has been accepted. Repeated observations can consume a queue slot or be
+lost under backpressure. Suppressing them before submission would hide retries
+from observers. Human-readable refusal lines are deduplicated on acceptance.

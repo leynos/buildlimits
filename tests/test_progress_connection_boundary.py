@@ -3,6 +3,7 @@
 import dataclasses
 import io
 import socket
+from functools import partial
 from pathlib import Path
 from unittest import mock
 
@@ -34,13 +35,16 @@ def test_failed_socket_creation_pulses_before_bounded_sleep(timeout: float) -> N
     dialler = adapter.Dialler(
         make_socket=mock.Mock(side_effect=OSError("unavailable")),
         sleep=sleep,
-        pulse=lambda: calls.append(("pulse", now[0])),
     )
     with pytest.raises(adapter.AdapterError, match="unavailable"):
         adapter.connect(
             Path("/missing"),
             2.0,
-            adapter.WaitTiming(lambda: now[0], lambda: timeout),
+            adapter.WaitTiming(
+                lambda: now[0],
+                lambda: timeout,
+                lambda: calls.append(("pulse", now[0])),
+            ),
             dialler,
         )
     assert calls, "at least one unavailable attempt is exercised"
@@ -64,13 +68,16 @@ def test_unavailable_supervisor_uses_injected_writer(progress_writer, capfd) -> 
     dialler = adapter.Dialler(
         make_socket=mock.Mock(side_effect=OSError("unavailable")),
         sleep=lambda delay: now.__setitem__(0, now[0] + delay),
-        pulse=lambda: beat.pulse("the build-limits supervisor", show_position=False),
     )
     with pytest.raises(adapter.AdapterError):
         adapter.connect(
             Path("/missing"),
             3.0,
-            adapter.WaitTiming(lambda: now[0], lambda: 10.0),
+            adapter.WaitTiming(
+                lambda: now[0],
+                lambda: 10.0,
+                lambda: beat.pulse("the build-limits supervisor", show_position=False),
+            ),
             dialler,
         )
     assert progress_writer.wait(5), "accepted diagnostic finishes"
@@ -185,3 +192,9 @@ def test_adapter_connection_wait_hides_previous_queue_position(
     ]
     assert waits, "the adapter supplied the unavailable-supervisor pulse"
     assert all("ahead" not in line for line in waits), "old queue rank is hidden"
+
+
+def test_wait_timing_requires_an_explicit_observer() -> None:
+    """Connection timing cannot silently discard unavailable-supervisor pulses."""
+    with pytest.raises(TypeError):
+        partial(adapter.WaitTiming, lambda: 0.0, lambda: 1.0)()

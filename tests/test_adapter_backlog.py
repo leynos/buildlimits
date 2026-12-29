@@ -57,7 +57,9 @@ def _blocked(_report: int, path: Path) -> object:
                 path,
                 deadline,
                 adapter.WaitTiming(
-                    heartbeat.schedule.clock, heartbeat.schedule.timeout
+                    heartbeat.schedule.clock,
+                    heartbeat.schedule.timeout,
+                    heartbeat.pulse,
                 ),
             )
         except adapter.AdapterError:

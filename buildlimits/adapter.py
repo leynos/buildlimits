@@ -1,11 +1,9 @@
-"""Orchestrate compiler admission, progress, finalization and result reproduction.
+"""Compose compiler admission, progress, finalization and result reproduction.
 
-rustc_main handles compiler wrapping and query exemption. rustdoc_main submits
-rustdoc. Both preserve streams; nested tools retain their admitted scope.
-adapter_connection owns deadlines, adapter_invocation holds compile inputs,
-adapter_retry owns retry policy, and adapter_observation handles presentation.
-adapter_signals restores handlers, adapter_lifecycle observes transitions, and
-adapter_metrics finalizes accounting independently of output delivery.
+Connection and reply modules own transport; invocation and retry modules own
+request state and retry policy. Observation, lifecycle and metrics modules
+supply bounded presentation, transitions and accounting. Entry points preserve
+streams, query exemptions and existing scopes for nested tools.
 """
 
 import functools
@@ -31,7 +29,11 @@ from buildlimits.adapter_invocation import (
 from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
 from buildlimits.adapter_invocation import refusal as _refusal
-from buildlimits.adapter_lifecycle import RunObservation, observe_progress
+from buildlimits.adapter_lifecycle import (
+    FailureDiagnostic,
+    RunObservation,
+    observe_progress,
+)
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.adapter_observation import (
     AdmissionProgress,
@@ -127,8 +129,8 @@ def run(
             exit_ = _retry_request(request, pacing, attempt, retry)
             observe("finished")
     except _FAILURES as error:
-        if context.observe_failure is not None:
-            context.observe_failure(error)
+        if context.failure_diagnostic is not None:
+            context.failure_diagnostic.offer(heartbeat.presenter.writer, error)
         raise
     finally:
         summary.finish()
@@ -156,13 +158,14 @@ def _request_once(
         conn = connect(
             config.supervisor_socket(env),
             deadline,
-            WaitTiming(heartbeat.schedule.clock, heartbeat.schedule.timeout),
-            Dialler(
-                attempted=summary.attempted,
-                pulse=functools.partial(
+            WaitTiming(
+                heartbeat.schedule.clock,
+                heartbeat.schedule.timeout,
+                functools.partial(
                     heartbeat.pulse, "the build-limits supervisor", show_position=False
                 ),
             ),
+            Dialler(attempted=summary.attempted),
         )
     except AdapterError:
         summary.outcome = "connect_timeout"
@@ -239,14 +242,14 @@ def _await_result(
     RestartingError
         If the supervisor restarts before the compiler was admitted.
     """  # ruff: ignore[extraneous-docstring-exception] - raised via _refusal's result.
-    summary = attempt.summary
+    schedule = heartbeat.schedule
     progress = Progress()
     while True:
         reply = _reply_or_restart(
             functools.partial(
                 _next_reply,
                 conn,
-                WaitTiming(heartbeat.schedule.clock, heartbeat.schedule.timeout),
+                WaitTiming(schedule.clock, schedule.timeout, heartbeat.pulse),
                 deadline=deadline,
             ),
             progress,
@@ -265,14 +268,14 @@ def _await_result(
                 attempt.admitted()
                 # Present waiting elapsed time before resetting the active phase.
                 heartbeat.report_admission(notice)
-                summary.admission(heartbeat.schedule.phase_started)
+                attempt.summary.admission(heartbeat.schedule.phase_started)
             case Finished(exit=exit_):
-                summary.outcome = "completed"
+                attempt.summary.outcome = "completed"
                 return exit_
             case Refused():
                 error = _refusal(reply, progress)
                 if not isinstance(error, (BusyError, RestartingError)):
-                    summary.outcome = "refused"
+                    attempt.summary.outcome = "refused"
                 raise error
             case other:
                 msg = f"unexpected reply {other!r}"
@@ -308,14 +311,6 @@ def _reply_or_restart(
     return reply
 
 
-def _report_failure(writer: ProgressWriter, error: Exception) -> None:
-    """Offer one terminal error using the invocation budget.
-
-    For example, an unavailable supervisor offers one bounded stderr warning.
-    """
-    writer.diagnostic(f"build-limits: {error}")
-
-
 def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> int:
     """Run an adapter entry point.
 
@@ -325,13 +320,7 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
         The compiler's exit status, or the adapter's own failure status.
     """
     writer = ProgressWriter(sys.stderr)
-    reported = False
-
-    def report_failure(error: Exception) -> None:
-        """Observe one failure before summary finalization."""
-        nonlocal reported
-        reported = True
-        _report_failure(writer, error)
+    diagnostic = FailureDiagnostic()
 
     if not argv:
         writer.diagnostic("build-limits: no compiler given")
@@ -354,11 +343,10 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
             env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
         return run(
             Invocation(argv, cacheable, env),
-            observation=RunObservation(Presentation(writer=writer), report_failure),
+            observation=RunObservation(Presentation(writer=writer), diagnostic),
         )
     except _FAILURES as error:
-        if not reported:
-            report_failure(error)
+        diagnostic.offer(writer, error)
         return FAILURE_STATUS
 
 

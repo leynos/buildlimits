@@ -16,17 +16,52 @@ from buildlimits.protocol import ProtocolError
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits.heartbeat_writer import ProgressWriter
+
+
+@dataclasses.dataclass(slots=True)
+class FailureDiagnostic:
+    """Offer one bounded CLI diagnostic without choosing an exit status.
+
+    For example, FailureDiagnostic().offer(writer, error) submits one warning
+    before metrics finalize, using the writer's existing 50 ms budget.
+    """
+
+    reported: bool = dataclasses.field(default=False, init=False)
+
+    def offer(self, writer: ProgressWriter, error: Exception) -> None:
+        """Offer the first failure, e.g. repeated unwind paths stay silent."""
+        if not self.reported:
+            self.reported = True
+            writer.diagnostic(f"build-limits: {error}")
+
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class RunObservation:
-    """Invocation observations without error-to-status policy.
+    """Bind presentation and a concrete bounded failure diagnostic.
 
-    For example, RunObservation(observe_failure=record_error) observes an
-    admission failure before summary finalization while run still raises it.
+    For example, RunObservation(failure_diagnostic=FailureDiagnostic())
+    offers an admission error before summary finalization while run still raises.
+    Arbitrary observer callbacks are rejected without executing them.
     """
 
     presentation: Presentation = dataclasses.field(default_factory=Presentation)
-    observe_failure: cabc.Callable[[Exception], None] | None = None
+    failure_diagnostic: FailureDiagnostic | None = None
+
+    def __post_init__(self) -> None:
+        """Reject callback or subclass substitution at the diagnostic boundary.
+
+        Raises
+        ------
+        TypeError
+            If the failure reporter is not the concrete bounded diagnostic.
+        """
+        if (
+            self.failure_diagnostic is not None
+            and type(self.failure_diagnostic) is not FailureDiagnostic
+        ):
+            msg = "failure_diagnostic must be concrete FailureDiagnostic"
+            raise TypeError(msg)
 
 
 @contextlib.contextmanager
