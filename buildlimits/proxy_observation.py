@@ -4,16 +4,17 @@ ProxyObservations owns supervisor-lifetime totals and the bounded retry window.
 Valid identities deduplicate only while resident. Missing or invalid identities
 and retries after eviction count again. The request adapter proxy_notes owns
 wire decoding and metric field projection. Status reads ProxySummary without
-counting again. Counter saturation uses metrics_schema.MAX_COUNTER.
+counting again. The composition root supplies the counter ceiling.
 """
 
 import collections
 import dataclasses as dc
+import typing as typ
 
-from buildlimits.metrics_schema import MAX_COUNTER
+if typ.TYPE_CHECKING:
+    from buildlimits.compiler_resolution import ResolutionFailure
 
 RETRY_WINDOW = 4096
-IDENTITY_LENGTH = 32
 
 
 @dc.dataclass(slots=True)
@@ -41,21 +42,31 @@ class ProxySummary:
 
 @dc.dataclass(frozen=True, slots=True)
 class ProxySample:
-    """One validated observation, with no free-form labels."""
+    """Typed sample constructed after proxy_notes validates timing and reason."""
 
     elapsed: int | None
-    reason: str | None
+    reason: ResolutionFailure | None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class RetryIdentity:
+    """Opaque retry identity constructed after adapter wire validation."""
+
+    value: str
 
 
 class ProxyObservations:
     """Separate the bounded retry window from the public status summary."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, counter_ceiling: int) -> None:
         """Start a new supervisor lifetime."""
+        self.counter_ceiling = counter_ceiling
         self.summary = ProxySummary()
-        self._recent: collections.OrderedDict[str, None] = collections.OrderedDict()
+        self._recent: collections.OrderedDict[RetryIdentity, None] = (
+            collections.OrderedDict()
+        )
 
-    def receive(self, note: ProxySample, identity: str) -> bool:
+    def receive(self, note: ProxySample, identity: RetryIdentity | None) -> bool:
         """Count a typed lookup unless its valid identity remains in the retry window.
 
         Missing or invalid identities and retries after eviction can count again.
@@ -71,30 +82,34 @@ class ProxyObservations:
             return False
         summary = self.summary
         if note.elapsed is not None:
-            summary.count = min(MAX_COUNTER, summary.count + 1)
-            summary.total_ms = min(MAX_COUNTER, summary.total_ms + note.elapsed)
+            summary.count = min(self.counter_ceiling, summary.count + 1)
+            summary.total_ms = min(
+                self.counter_ceiling, summary.total_ms + note.elapsed
+            )
             summary.max_ms = max(summary.max_ms, note.elapsed)
         if note.reason is not None:
             failures = summary.failures
-            failures[note.reason] = min(MAX_COUNTER, failures.get(note.reason, 0) + 1)
+            failures[note.reason] = min(
+                self.counter_ceiling, failures.get(note.reason, 0) + 1
+            )
         return True
 
-    def is_repeat(self, identity: str) -> bool:
+    def is_repeat(self, identity: RetryIdentity | None) -> bool:
         """Check whether a valid identifier is still in the retry window.
 
         Parameters
         ----------
-        identity : str
-            Adapter observation token, ignored when malformed.
+        identity : RetryIdentity | None
+            Adapter-validated identity, or None when absent or malformed.
 
         Returns
         -------
         bool
             Whether this identifier was already in the retry window.
         """
-        return self._valid_identity(identity) and identity in self._recent
+        return identity is not None and identity in self._recent
 
-    def remember(self, identity: str) -> None:
+    def remember(self, identity: RetryIdentity | None) -> None:
         """Refresh or insert one valid identifier and evict the oldest entry.
 
         Invalid identifiers are intentionally ignored because they cannot
@@ -102,10 +117,10 @@ class ProxyObservations:
 
         Parameters
         ----------
-        identity : str
-            Adapter observation token, ignored when malformed.
+        identity : RetryIdentity | None
+            Adapter-validated identity, or None when absent or malformed.
         """
-        if not self._valid_identity(identity):
+        if identity is None:
             return
         if identity in self._recent:
             self._recent.move_to_end(identity)
@@ -113,16 +128,3 @@ class ProxyObservations:
         self._recent[identity] = None
         if len(self._recent) > RETRY_WINDOW:
             self._recent.popitem(last=False)
-
-    @staticmethod
-    def _valid_identity(identity: str) -> bool:
-        """Accept only the adapter's fixed-size lowercase hexadecimal token.
-
-        Returns
-        -------
-        bool
-            Whether the identity has the expected length and alphabet.
-        """
-        return len(identity) == IDENTITY_LENGTH and set(identity) <= set(
-            "0123456789abcdef"
-        )

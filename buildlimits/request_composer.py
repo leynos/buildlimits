@@ -19,9 +19,9 @@ from buildlimits.compiler_resolution import (
     RESOLUTION_FAILURES,
     UNRESOLVED_VARIABLE,
     locate_program,
-    without_resolution_notes,
 )
 from buildlimits.compiler_shim import MARKER_VARIABLE, ShimError, install_shim
+from buildlimits.proxy_notes import without_resolution_notes
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

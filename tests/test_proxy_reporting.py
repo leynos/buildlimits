@@ -17,13 +17,13 @@ from supervisor_helpers import one_slot_supervisor
 
 from buildlimits import adapter_proxy, frame_payload, journal, proxy_observation
 from buildlimits.adapter_invocation import encode_compile_request
-from buildlimits.compiler_resolution import PROXY_ID_VARIABLE, PROXY_MS_VARIABLE
 from buildlimits.effect_dispatch import record_admitted
 from buildlimits.journal_policy import RoutineLines, RoutineLineWriter
 from buildlimits.metrics import Metrics
+from buildlimits.metrics_schema import MAX_COUNTER
 from buildlimits.pool import Token
 from buildlimits.protocol import decode_request, encode_request
-from buildlimits.proxy_notes import proxy_fields
+from buildlimits.proxy_notes import PROXY_ID_VARIABLE, PROXY_MS_VARIABLE, proxy_fields
 
 if typ.TYPE_CHECKING:
     from buildlimits.groups import Groups
@@ -147,7 +147,7 @@ def test_retry_window_refreshes_only_recent_observations(
 ) -> None:
     """Activity keeps the first lookup resident while the second ages out."""
     monkeypatch.setattr(proxy_observation, "RETRY_WINDOW", 2)
-    observations = proxy_observation.ProxyObservations()
+    observations = proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER)
     for identity in "abacb":
         proxy_fields(
             observations, {PROXY_ID_VARIABLE: identity * 32, PROXY_MS_VARIABLE: "1"}
@@ -157,7 +157,12 @@ def test_retry_window_refreshes_only_recent_observations(
 
 def _two_entry_window(
     monkeypatch: pytest.MonkeyPatch,
-) -> tuple[proxy_observation.ProxyObservations, str, str, str]:
+) -> tuple[
+    proxy_observation.ProxyObservations,
+    proxy_observation.RetryIdentity,
+    proxy_observation.RetryIdentity,
+    proxy_observation.RetryIdentity,
+]:
     """Seed a two-entry retry window and return its three test identities.
 
     Returns
@@ -166,8 +171,10 @@ def _two_entry_window(
         The window and the first, second and third identities.
     """
     monkeypatch.setattr(proxy_observation, "RETRY_WINDOW", 2)
-    observations = proxy_observation.ProxyObservations()
-    first, second, third = (letter * 32 for letter in "abc")
+    observations = proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER)
+    first, second, third = (
+        proxy_observation.RetryIdentity(letter * 32) for letter in "abc"
+    )
     observations.remember(first)
     observations.remember(second)
     return observations, first, second, third
@@ -193,7 +200,7 @@ def test_repeat_queries_and_updates_have_distinct_recency_effects(
 
 def test_non_hexadecimal_identity_is_never_deduplicated() -> None:
     """Malformed identifiers cannot make a later observation disappear."""
-    observations = proxy_observation.ProxyObservations()
+    observations = proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER)
     env = {PROXY_ID_VARIABLE: "g" * 32, PROXY_MS_VARIABLE: "1"}
 
     proxy_fields(observations, env)

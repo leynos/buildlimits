@@ -7,8 +7,11 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 from outcome_test_helpers import outcome_module
 
+from buildlimits import proxy_notes
 from buildlimits.timing import Clock
 
 # Loaded lazily by name, as the other outcome tests do.
@@ -360,25 +363,32 @@ def test_the_failures_a_request_may_send_are_exactly_the_closed_reasons() -> Non
     assert declared == resolution.RESOLUTION_FAILURES, "the set and the type agree"
 
 
-@pytest.mark.parametrize(("end", "elapsed"), [(4.5, 3500), (62.0, 60000)])
-def test_slow_proxy_reports_elapsed_time(
-    tmp_path: Path,
-    end: float,
-    elapsed: int,
+@given(
+    start=st.just(0.0),
+    delta=st.floats(
+        min_value=0, max_value=1e100, allow_nan=False, allow_infinity=False
+    ),
+)
+@example(start=1.0, delta=3.5)
+@example(start=1.0, delta=61.0)
+def test_proxy_timing_clamps_every_nonnegative_delta(
+    tmp_path_factory: pytest.TempPathFactory, start: float, delta: float
 ) -> None:
-    """A delayed answer is timed even when the answer proves unusable."""
-    proxy = _proxy(tmp_path)
-    ticks = iter((1.0, end))
+    """Generated scheduler delays obey the producer millisecond ceiling."""
+    root = tmp_path_factory.mktemp("proxy-clamp")
+    proxy = _proxy(root)
     observed: list[int] = []
+    ticks = iter((start, start + delta))
     runtime = _resolution().ResolutionRuntime(
         run=_Runner(stdout="/no/such/toolchain"),
         clock=Clock(now=lambda: next(ticks)),
         on_proxy_lookup=observed.append,
     )
-    sent = runtime.prepare_environment(
-        (str(proxy),),
-        {},
-        str(tmp_path),
-    )
-    assert observed == [elapsed], "the injected monotonic clock controls the duration"
+    sent = runtime.prepare_environment((str(proxy),), {}, str(root))
     assert "BUILD_LIMITS_PROXY_MS" not in sent, "resolution does not attach telemetry"
+    assert sent["BUILD_LIMITS_COMPILER_UNRESOLVED"] == "proxy_answer_unusable", (
+        "an unusable answer remains unresolved"
+    )
+    assert observed == [min(int(delta * 1000), proxy_notes.MAX_PROXY_MS)], (
+        "report elapsed milliseconds up to the wire ceiling"
+    )

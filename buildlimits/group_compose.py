@@ -13,7 +13,7 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits.compiler_argv import compiler_argv
-from buildlimits.compiler_resolution import without_resolution_notes
+from buildlimits.proxy_notes import without_resolution_notes
 
 if typ.TYPE_CHECKING:
     from buildlimits.cache_backend import CacheBackend

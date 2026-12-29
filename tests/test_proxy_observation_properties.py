@@ -11,9 +11,11 @@ from buildlimits import (
     compiler_resolution,
     frame_payload,
     metrics_schema,
+    proxy_notes,
     proxy_observation,
 )
 from buildlimits.adapter_invocation import encode_compile_request
+from buildlimits.metrics_schema import MAX_COUNTER
 from buildlimits.protocol import decode_request, encode_request
 from buildlimits.proxy_notes import proxy_fields
 
@@ -44,24 +46,24 @@ def _advance_recent_model(recent: list[str], identity: str, window: int) -> bool
 def test_proxy_duration_parser_is_bounded_for_arbitrary_text(raw: str) -> None:
     """Only ASCII decimal observations within the duration ceiling survive."""
     fields = proxy_fields(
-        proxy_observation.ProxyObservations(),
-        {compiler_resolution.PROXY_MS_VARIABLE: raw},
+        proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER),
+        {proxy_notes.PROXY_MS_VARIABLE: raw},
     )
     if fields is not None:
         elapsed = fields["proxy_seconds"]
         assert isinstance(elapsed, float), fields
-        assert 0 <= elapsed <= compiler_resolution.MAX_PROXY_MS / 1000, elapsed
+        assert 0 <= elapsed <= proxy_notes.MAX_PROXY_MS / 1000, elapsed
         assert raw.isascii() and raw.isdecimal(), raw
 
 
-@given(elapsed=st.integers(min_value=0, max_value=compiler_resolution.MAX_PROXY_MS))
+@given(elapsed=st.integers(min_value=0, max_value=proxy_notes.MAX_PROXY_MS))
 def test_proxy_duration_parser_round_trips_every_allowed_integer(
     elapsed: int,
 ) -> None:
     """Every allowed millisecond value has one accepted decimal encoding."""
     fields = proxy_fields(
-        proxy_observation.ProxyObservations(),
-        {compiler_resolution.PROXY_MS_VARIABLE: str(elapsed)},
+        proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER),
+        {proxy_notes.PROXY_MS_VARIABLE: str(elapsed)},
     )
     assert fields == {"proxy_seconds": elapsed / 1000}, fields
 
@@ -78,7 +80,7 @@ def test_retry_window_matches_a_recent_identifier_model(
     """A repeated token counts again only after leaving the recency window."""
     window = 3
     with mock.patch.object(proxy_observation, "RETRY_WINDOW", window):
-        observations = proxy_observation.ProxyObservations()
+        observations = proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER)
         recent: list[str] = []
         counted = 0
 
@@ -88,8 +90,8 @@ def test_retry_window_matches_a_recent_identifier_model(
             proxy_fields(
                 observations,
                 {
-                    compiler_resolution.PROXY_ID_VARIABLE: identity,
-                    compiler_resolution.PROXY_MS_VARIABLE: "7",
+                    proxy_notes.PROXY_ID_VARIABLE: identity,
+                    proxy_notes.PROXY_MS_VARIABLE: "7",
                 },
             )
             assert observations.summary.count == counted, identities
@@ -98,7 +100,7 @@ def test_retry_window_matches_a_recent_identifier_model(
 @given(
     samples=st.lists(
         st.tuples(
-            st.integers(min_value=0, max_value=compiler_resolution.MAX_PROXY_MS),
+            st.integers(min_value=0, max_value=proxy_notes.MAX_PROXY_MS),
             st.sampled_from(tuple(sorted(compiler_resolution.RESOLUTION_FAILURES))),
         ),
         min_size=1,
@@ -109,7 +111,7 @@ def test_summary_counters_saturate_and_maxima_never_decrease(
     samples: list[tuple[int, str]],
 ) -> None:
     """Generated samples preserve every published counter and maximum bound."""
-    observations = proxy_observation.ProxyObservations()
+    observations = proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER)
     observations.summary.count = metrics_schema.MAX_COUNTER - 1
     observations.summary.total_ms = metrics_schema.MAX_COUNTER - 1
     observations.summary.failures = dict.fromkeys(
@@ -121,7 +123,7 @@ def test_summary_counters_saturate_and_maxima_never_decrease(
         proxy_fields(
             observations,
             {
-                compiler_resolution.PROXY_MS_VARIABLE: str(elapsed),
+                proxy_notes.PROXY_MS_VARIABLE: str(elapsed),
                 compiler_resolution.UNRESOLVED_VARIABLE: reason,
             },
         )
@@ -132,15 +134,13 @@ def test_summary_counters_saturate_and_maxima_never_decrease(
             0 <= count <= metrics_schema.MAX_COUNTER
             for count in summary.failures.values()
         ), summary.failures
-        assert previous_max <= summary.max_ms <= compiler_resolution.MAX_PROXY_MS, (
-            summary
-        )
+        assert previous_max <= summary.max_ms <= proxy_notes.MAX_PROXY_MS, summary
         assert summary.max_ms == max(previous_max, elapsed), summary
         previous_max = summary.max_ms
 
 
 @given(
-    elapsed=st.integers(min_value=0, max_value=compiler_resolution.MAX_PROXY_MS),
+    elapsed=st.integers(min_value=0, max_value=proxy_notes.MAX_PROXY_MS),
     headroom=st.integers(min_value=0, max_value=256),
 )
 def test_frame_fallback_drops_only_optional_notes_without_mutating_request(
@@ -148,16 +148,16 @@ def test_frame_fallback_drops_only_optional_notes_without_mutating_request(
 ) -> None:
     """Either full telemetry fits or a reduced copy preserves the request."""
     request = compile_request()
-    request.env[compiler_resolution.PROXY_ID_VARIABLE] = "a" * 32
-    request.env[compiler_resolution.PROXY_MS_VARIABLE] = str(elapsed)
+    request.env[proxy_notes.PROXY_ID_VARIABLE] = "a" * 32
+    request.env[proxy_notes.PROXY_MS_VARIABLE] = str(elapsed)
     original = dc.replace(request, env=dict(request.env))
     base_env = {
         key: value
         for key, value in request.env.items()
         if key
         not in {
-            compiler_resolution.PROXY_ID_VARIABLE,
-            compiler_resolution.PROXY_MS_VARIABLE,
+            proxy_notes.PROXY_ID_VARIABLE,
+            proxy_notes.PROXY_MS_VARIABLE,
         }
     }
     base_request = dc.replace(request, env=base_env)

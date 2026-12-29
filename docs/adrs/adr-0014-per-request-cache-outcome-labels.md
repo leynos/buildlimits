@@ -160,13 +160,14 @@ The compiler must be concrete and named `rustc`:
   necessary to fit the frame. The adapter attaches the retry identity and
   timing after compiler resolution; resolution values carry only the concrete
   path or closed failure reason. When the supervisor decodes a complete compile
-  declaration, `ProxySummary` validates and counts the duration and closed
-  resolution reason before admission. It emits one bounded `proxy_lookup`
-  metric at that boundary, including for a request later queued, refused or
-  cancelled. The `request_admitted` event does not repeat those proxy fields. A
-  failed metric send cannot delay admission. This observation is independent of
-  shim selection and outcome recording. It adds no network exchange. The values
-  are untrusted observations and never inform admission or cache policy.
+  declaration, `proxy_notes` validates wire timing, retry identity and the
+  closed resolution reason. `ProxyObservations` counts typed samples before
+  admission. `observe_proxy` emits one bounded `proxy_lookup` metric at that
+  request boundary, including for a request later queued, refused or cancelled.
+  The `request_admitted` event does not repeat those proxy fields. A failed
+  metric send cannot delay admission. This observation is independent of shim
+  selection and outcome recording. It adds no network exchange. The values are
+  untrusted observations and never inform admission or cache policy.
 - Anything else (`clippy-driver`, a name other than `rustc`, a resolution
   failure, a shim that cannot be installed) is not wrapped. That request falls
   back to the counter window (D6) and the failure is counted by a closed reason.

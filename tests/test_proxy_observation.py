@@ -4,10 +4,10 @@ import pytest
 from request_helpers import launch_pending
 from supervisor_helpers import one_slot_supervisor
 
-from buildlimits.compiler_resolution import PROXY_MS_VARIABLE, UNRESOLVED_VARIABLE
+from buildlimits.compiler_resolution import UNRESOLVED_VARIABLE
 from buildlimits.effect_dispatch import record_admitted
 from buildlimits.protocol import decode_request, encode_request
-from buildlimits.proxy_notes import proxy_fields
+from buildlimits.proxy_notes import PROXY_MS_VARIABLE, proxy_fields
 
 
 def test_direct_host_counts_only_timings_but_reports_all_failures() -> None:

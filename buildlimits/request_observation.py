@@ -11,8 +11,10 @@ so a caller supplies only what it wants to observe.
 """
 
 import dataclasses
+import functools
 import typing as typ
 
+from buildlimits.metrics_schema import MAX_COUNTER
 from buildlimits.proxy_notes import proxy_fields
 from buildlimits.proxy_observation import ProxyObservations
 
@@ -40,7 +42,11 @@ class RequestObservation:
         operator default.
     """
 
-    proxy: ProxyObservations = dataclasses.field(default_factory=ProxyObservations)
+    proxy: ProxyObservations = dataclasses.field(
+        default_factory=functools.partial(
+            ProxyObservations, counter_ceiling=MAX_COUNTER
+        )
+    )
     metrics: MetricsPort | None = None
     lines: RoutineLineWriter | None = None
 

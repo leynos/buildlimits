@@ -19,7 +19,7 @@ import typing as typ
 from pathlib import Path
 
 from buildlimits.compiler_shim import ShimError, is_rustup_proxy
-from buildlimits.metrics_schema import RESOLUTION_FAILURES as RESOLUTION_FAILURES
+from buildlimits.proxy_notes import MAX_PROXY_MS, without_resolution_notes
 from buildlimits.timing import SYSTEM_CLOCK, Clock
 from buildlimits.toolchain_env import toolchain_environment
 
@@ -51,10 +51,13 @@ type ResolutionFailure = typ.Literal[
 ``+toolchain``, a proxy that did not answer, an answer that is not a usable
 non-proxy compiler, or a compiler the file system could not be asked about."""
 
-PROXY_ID_VARIABLE = "BUILD_LIMITS_PROXY_ID"
-PROXY_MS_VARIABLE = "BUILD_LIMITS_PROXY_MS"
-MAX_PROXY_MS = 60_000
-"""Allow for scheduler delay beyond the ten-second subprocess timeout."""
+RESOLUTION_FAILURES: frozenset[ResolutionFailure] = frozenset({
+    "no_compiler",
+    "toolchain_argument",
+    "proxy_unanswered",
+    "proxy_answer_unusable",
+    "proxy_check_failed",
+})
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -318,21 +321,6 @@ def _is_executable(path: Path) -> bool:
         ``True`` when the file is executable.
     """
     return os.access(path, os.X_OK)
-
-
-def without_resolution_notes(env: cabc.Mapping[str, str]) -> dict[str, str]:
-    """Strip adapter observations before another lookup or compiler launch.
-
-    Returns
-    -------
-    dict[str, str]
-        A fresh environment retaining compiler and marker choices for the
-        caller to handle. For example, a proxy duration is never forwarded.
-    """
-    clean = dict(env)
-    for name in (PROXY_ID_VARIABLE, PROXY_MS_VARIABLE, UNRESOLVED_VARIABLE):
-        clean.pop(name, None)
-    return clean
 
 
 def prepare_request_environment(

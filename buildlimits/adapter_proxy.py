@@ -11,11 +11,10 @@ import typing as typ
 import uuid
 
 from buildlimits.compiler_resolution import (
-    PROXY_ID_VARIABLE,
-    PROXY_MS_VARIABLE,
     UNRESOLVED_VARIABLE,
     ResolutionRuntime,
 )
+from buildlimits.proxy_notes import PROXY_ID_VARIABLE, PROXY_MS_VARIABLE
 from buildlimits.timing import SYSTEM_CLOCK, Clock
 
 if typ.TYPE_CHECKING:

@@ -6,17 +6,42 @@ ProxyObservations. Malformed notes are ignored without affecting admission.
 
 import typing as typ
 
-from buildlimits.compiler_resolution import (
-    MAX_PROXY_MS,
-    PROXY_ID_VARIABLE,
-    PROXY_MS_VARIABLE,
-    RESOLUTION_FAILURES,
-    UNRESOLVED_VARIABLE,
-)
-from buildlimits.proxy_observation import ProxyObservations, ProxySample
+from buildlimits.proxy_observation import ProxyObservations, ProxySample, RetryIdentity
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from buildlimits.compiler_resolution import ResolutionFailure
+
+
+PROXY_ID_VARIABLE = "BUILD_LIMITS_PROXY_ID"
+PROXY_MS_VARIABLE = "BUILD_LIMITS_PROXY_MS"
+MAX_PROXY_MS = 60_000
+"""Allow for scheduler delay beyond the ten-second subprocess timeout."""
+
+
+UNRESOLVED_VARIABLE = "BUILD_LIMITS_COMPILER_UNRESOLVED"
+IDENTITY_LENGTH = 32
+_FAILURES = frozenset({
+    "no_compiler",
+    "toolchain_argument",
+    "proxy_unanswered",
+    "proxy_answer_unusable",
+    "proxy_check_failed",
+})
+
+
+def retry_identity(raw: str) -> RetryIdentity | None:
+    """Validate the adapter wire token before entering the domain retry window.
+
+    Returns
+    -------
+    RetryIdentity | None
+        A typed identity for 32 lowercase hexadecimal characters, else None.
+    """
+    if len(raw) != IDENTITY_LENGTH or not set(raw) <= set("0123456789abcdef"):
+        return None
+    return RetryIdentity(raw)
 
 
 def _proxy_elapsed_ms(raw: str) -> int | None:
@@ -51,12 +76,20 @@ def _sample(env: cabc.Mapping[str, str]) -> ProxySample | None:
     """
     reason = env.get(UNRESOLVED_VARIABLE)
     raw = env.get(PROXY_MS_VARIABLE)
-    if reason is not None and reason not in RESOLUTION_FAILURES:
+    if reason is not None and reason not in _FAILURES:
         return None
     if raw is None:
-        return ProxySample(None, reason) if reason is not None else None
+        return (
+            ProxySample(None, typ.cast("ResolutionFailure", reason))
+            if reason is not None
+            else None
+        )
     elapsed = _proxy_elapsed_ms(raw)
-    return ProxySample(elapsed, reason) if elapsed is not None else None
+    return (
+        ProxySample(elapsed, typ.cast("ResolutionFailure | None", reason))
+        if elapsed is not None
+        else None
+    )
 
 
 def _sample_fields(note: ProxySample) -> dict[str, object]:
@@ -86,6 +119,23 @@ def proxy_fields(
         Fixed fields, or None for absent, invalid or in-window repeated notes.
     """
     note = _sample(env)
-    if note is None or not proxy.receive(note, env.get(PROXY_ID_VARIABLE, "")):
+    if note is None or not proxy.receive(
+        note, retry_identity(env.get(PROXY_ID_VARIABLE, ""))
+    ):
         return None
     return _sample_fields(note)
+
+
+def without_resolution_notes(env: cabc.Mapping[str, str]) -> dict[str, str]:
+    """Strip adapter observations before another lookup or compiler launch.
+
+    Returns
+    -------
+    dict[str, str]
+        A fresh environment retaining compiler and marker choices for the
+        caller to handle. For example, a proxy duration is never forwarded.
+    """
+    clean = dict(env)
+    for name in (PROXY_ID_VARIABLE, PROXY_MS_VARIABLE, UNRESOLVED_VARIABLE):
+        clean.pop(name, None)
+    return clean

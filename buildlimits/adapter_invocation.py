@@ -13,8 +13,8 @@ from pathlib import Path
 
 from buildlimits import attributes
 from buildlimits.adapter_connection import AdapterError
-from buildlimits.compiler_resolution import PROXY_ID_VARIABLE, PROXY_MS_VARIABLE
 from buildlimits.protocol import CompileRequest, ProtocolError, Refused, encode_request
+from buildlimits.proxy_notes import PROXY_ID_VARIABLE, PROXY_MS_VARIABLE
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
