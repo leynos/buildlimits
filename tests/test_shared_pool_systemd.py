@@ -1,4 +1,8 @@
-"""Verify TokenPool reclamation with two supervisors and a real Guildmaster."""
+"""Verify shared reclamation with two supervisors and a real Guildmaster.
+
+These opted-in scenarios use a dedicated device to exercise independent owner
+lifetime and restart exclusion. LocalPool unit tests cover private capacity.
+"""
 
 import contextlib
 import os

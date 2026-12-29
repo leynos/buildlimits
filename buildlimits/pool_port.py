@@ -40,7 +40,11 @@ type PoolEvent = Token | PoolFailure
 
 
 class PoolPort(typ.Protocol):
-    """One outstanding demand, one event and one return per grant."""
+    """Supply grants while the caller owns each outstanding demand.
+
+    Callers return every grant exactly once with its unchanged identity, and
+    settle ownership before closing the port. Adapters define budget storage.
+    """
 
     @property
     def wake_fd(self) -> int:
@@ -62,15 +66,14 @@ class PoolPort(typ.Protocol):
     def budget_is_valid(self) -> bool:
         """Report whether the original budget remains valid.
 
-        An external device identity read propagates ``OSError`` when the path
-        cannot be inspected. Callers retain the cause when reporting pool
-        health.
+        An unavailable budget observation propagates ``OSError``. Callers
+        retain the cause when reporting pool health.
 
         Returns
         -------
         bool
             Whether the original budget can still be used. ``False`` reports a
-            closed local budget or a different device identity.
+            budget that can no longer admit work.
         """
         ...
 

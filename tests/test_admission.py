@@ -1,4 +1,8 @@
-"""Tests for the admission state machine."""
+"""Test admission transitions without host effects.
+
+These examples exercise the domain state machine's queue, token and group
+contracts. Driver and pool integration belongs to the supervisor suites.
+"""
 
 import ast
 from pathlib import Path
@@ -211,3 +215,14 @@ def test_counts_cover_all_group_states() -> None:
     admission.submit(4)
     counts = admission.counts()
     assert counts == Counts(1, 3, 1, 1, 1, 4, 2), "gauges measure each lifecycle state"
+
+
+def test_unobserved_permission_preserves_a_healthy_waiter() -> None:
+    """A missing permission sample returns the grant without consuming the request."""
+    admission = Admission(cached=True)
+    admission.submit(1)
+    effects = admission.token_arrived(b"a", cache_permitted=CachePermission.UNOBSERVED)
+    assert effects == [ReturnToken(b"a")], "unknown permission cannot authorize launch"
+    assert list(admission.queue) == [1], "the healthy request retains its place"
+    assert not admission.groups, "no group owns the returned grant"
+    assert not admission.token_requested, "the outstanding grant was settled"
