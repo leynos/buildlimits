@@ -650,25 +650,26 @@ Admission and release observations have separate callbacks.
 `placement_observation.observe` surrounds the workflow with tracing, including
 exceptional exits and the strongest stop mode observed during placement. The
 composition edge `supervisor_wiring.launch_group` binds those dependencies.
-`group_wiring.launch_group` receives explicit ports, resource owner and span
-factory. `draining_groups` selects only admission records in `DRAINING` state.
-Notify the requester before release. A failed reply abandons the child, while
-failed release performs its own cleanup. The adapter owns descriptors, scope
-membership verification, compiler ranking, labels and shutdown cleanup
-throughout. Descriptor inheritance follows ADR 019. A lease is a separate
-lifetime contract and cannot be inferred from an admission token.
+`group_wiring.launch_group` receives explicit ports and a placement record with
+its control, observation inputs and span factory. `draining_groups` selects
+only admission records in `DRAINING` state. Notify the requester before
+release. A failed reply abandons the child, while failed release performs its
+own cleanup. The adapter owns descriptors, scope membership verification,
+compiler ranking, labels and shutdown cleanup throughout. Descriptor
+inheritance follows ADR 019. A lease is a separate lifetime contract and cannot
+be inferred from an admission token.
 
 `group_drain` reads one explicit timestamp per tick. The original group record
 holds the deadline. Repeated cancellation preserves it, and failed escalation
 leaves it armed. `group_scope.Scopes` borrows that registry for one pass. Its
 Linux probes propagate read errors to the existing retry loop.
 `Scopes.population` is a query with no metric emission. The composition edge
-supplies `ObservedScopes` for drain passes, retaining attempt, failure and
-recovery metrics in the adapter. The domain control port contains signalling
-and population operations only. `Population` contains only `EMPTY` and
-`POPULATED`. Invalid or unavailable observations raise the original error and
-retain the group. The adapter never converts failed observations into evidence
-of emptiness. Neither an unknown observation nor successful signalling
+supplies `ObservedScopes.observe_population` for drain passes, retaining
+attempt, failure and recovery metrics in the adapter. The domain control port
+contains signalling and population operations only. `Population` contains only
+`EMPTY` and `POPULATED`. Invalid or unavailable observations raise the original
+error and retain the group. The adapter never converts failed observations into
+evidence of emptiness. Neither an unknown observation nor successful signalling
 establishes emptiness.
 
 The lifecycle port reports leader exits separately from empty draining scopes.
@@ -3137,3 +3138,33 @@ with cache mode, backend name and the metric sink. These records are internal
 placement collaborators. Reuse them for launch failure and admission
 observation, without passing the supervisor aggregate to those operations. Only
 the composition root binds event-loop stop flags and effect dispatch.
+
+The drain control command is `observe_population`. It records the attempt and
+its failure, pending or recovered result. The concrete `Scopes.population`
+query performs only a membership read. Its direct tests check metric absence,
+unchanged ownership and the identity of both OS and registry errors.
+
+`group_wiring.Placement` holds the narrow placement contract, observation
+inputs and optional span factory. Guard composition receives cache mode,
+in-scope capability, slice directory and scope paths explicitly. `Supervisor`
+supplies the stop observation and effect dispatcher through `LaunchControl`,
+and passes the labels callback explicitly for cleanup.
+
+`Groups.place` retains spawn, membership placement, OOM ranking and registry
+insertion because these steps share one held child and its failure cleanup. A
+failure must close that same child before registration or release. Splitting
+those responsibilities among owners would obscure their single lifetime.
+Deterministic admission, grace and escalation policy remains outside this Linux
+resource owner. The separate placement port supports scripted receipt tests
+while real-owner tests verify the Linux boundary and release failures.
+
+Cleanup yields each captured ending after resource removal and admission
+effects. The caller records it before requesting the next ending. This
+preserves the prior per-group order and prevents recorder failures from
+advancing cleanup of the next group. Outcome observation remains unable to
+authorize a token return.
+
+Termination and escalation require only `SignalControl`. The broader
+`ScopeControl` adds the population observation command for drain passes. This
+keeps a signal-only operation usable with the plain Linux scope adapter and
+prevents it from acquiring a metric-bearing observation dependency.

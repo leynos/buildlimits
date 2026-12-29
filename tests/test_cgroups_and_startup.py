@@ -372,3 +372,23 @@ def test_duplicate_population_observations_raise_eio(
         assert error.value.errno == errno.EIO, (
             "duplicate population evidence raises EIO"
         )
+
+
+def test_detached_events_require_confirmed_scope_removal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An open events file can outlive the kernel scope it describes."""
+    group = tmp_path / "ending.scope"
+    group.mkdir()
+
+    def detached(path: Path, **_kwargs: str) -> str:
+        """Model an events descriptor detached during a read."""
+        assert path == group / "cgroup.events", "read the selected scope"
+        raise OSError(errno.ENODEV, "detached events")
+
+    monkeypatch.setattr(Path, "read_text", detached)
+    with pytest.raises(OSError, match="detached events") as exc:
+        cgroups.is_populated(group)
+    assert exc.value.errno == errno.ENODEV, "a surviving scope is unverified"
+    group.rmdir()
+    assert not cgroups.is_populated(group), "the scope was removed during the read"

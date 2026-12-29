@@ -94,7 +94,7 @@ class ObservedScopes(Scopes):
     unchanged. Direct Scopes queries remain available without observation.
     """
 
-    def population(self, group_id: str) -> Population:
+    def observe_population(self, group_id: str) -> Population:
         """Record one query, preserving its result and original exception.
 
         Returns

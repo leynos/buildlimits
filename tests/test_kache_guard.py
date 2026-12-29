@@ -28,12 +28,11 @@ from kache_stand_in import (
 from buildlimits import kache_guard
 from buildlimits.cache_backend import CacheBackend, DirectCache
 from buildlimits.config import SupervisorConfig
-from buildlimits.groups import Groups, Running
+from buildlimits.groups import Groups
 from buildlimits.kache import Kache
 from buildlimits.sccache import ManagedSccache
 
 if typ.TYPE_CHECKING:
-    from buildlimits.launch import HeldChild
     from buildlimits.systemd import UserManager
 
 __all__ = ["cache_processes"]  # Re-exported so pytest finds the fixture here.
@@ -240,25 +239,12 @@ def test_the_guard_is_gated_on_the_capability_not_the_mode(
 ) -> None:
     """Only a mode that is a cache *and* works in scope can leave a daemon behind."""
     groups = _groups(selector, cache_mode, in_scope=in_scope)
-    assert kache_guard.guarded(groups) is expected, (
-        "the read is skipped for every mode that cannot start a cache in a scope"
-    )
-
-
-def test_a_held_group_covers_its_scope(selector: selectors.BaseSelector) -> None:
-    """Every group whose scope has not emptied is what admission still holds."""
-    groups = _groups(selector)
-    groups.running["g1"] = Running(
-        "g1", 1, Path("/slice/buildlimits-g1.scope"), typ.cast("HeldChild", object())
-    )
-    groups.running["g2"] = Running(
-        "g2", 2, Path("/slice/buildlimits-g2.scope"), typ.cast("HeldChild", object())
-    )
-
-    assert kache_guard.admitted_scopes(groups) == [
-        Path("/slice/buildlimits-g1.scope"),
-        Path("/slice/buildlimits-g2.scope"),
-    ], "the covered scopes are exactly the running groups'"
+    assert (
+        kache_guard.guarded(
+            groups.settings.cache_mode, in_scope_work=groups.backend.in_scope_work
+        )
+        is expected
+    ), "the read is skipped for every mode that cannot start a cache in a scope"
 
 
 def test_the_guard_finds_a_real_process_named_kache_that_it_was_shown(

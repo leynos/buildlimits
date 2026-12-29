@@ -5,12 +5,10 @@ compiler-group lifetime and admission retains authority over token returns.
 """
 
 import dataclasses as dc
-import functools as ft
 import typing as typ
 
 from buildlimits import (
     group_control,
-    kache_guard,
     placement_observation,
     supervisor_placement,
 )
@@ -70,31 +68,29 @@ def placement_inputs(
     return group_control.PlacementInputs(wall_clock, refresh_guard, cache_notice)
 
 
-def launch_group(
+@dc.dataclass(frozen=True, slots=True)
+class Placement[Receipt: group_control.Held]:
+    """Placement collaborators, e.g. a held receipt remains with its control."""
+
+    control: group_control.Placement[Receipt]
+    inputs: group_control.PlacementInputs
+    start: cabc.Callable[[str], placement_observation.Span | None] | None
+
+
+def launch_group[Receipt: group_control.Held](
     ports: supervisor_placement.LaunchPorts,
-    groups: Groups,
-    start: cabc.Callable[[str], placement_observation.Span | None] | None,
+    placement: Placement[Receipt],
     effect: Launch,
 ) -> None:
-    """Place through explicit ports and record the supplied span factory."""
+    """Place through narrow ports, e.g. observation surrounds reply and release."""
     placement_observation.observe(
         lambda: supervisor_placement.launch(
             ports,
             effect,
-            groups,
-            placement_inputs(
-                groups.wall_clock,
-                groups.cache_notice,
-                ft.partial(
-                    kache_guard.refresh,
-                    enabled=kache_guard.guarded(groups),
-                    guard=groups.guard,
-                    slice_dir=groups.slice_dir,
-                    admitted=kache_guard.admitted_scopes(groups),
-                ),
-            ),
+            placement.control,
+            placement.inputs,
         ),
-        start,
+        placement.start,
         ports.stop_mode,
     )
 

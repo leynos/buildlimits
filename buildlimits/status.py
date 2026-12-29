@@ -245,9 +245,13 @@ def _stray_kache_processes(supervisor: Supervisor) -> list[int]:
         guarded or the guard found none.
     """
     groups = supervisor.groups
-    if not kache_guard.guarded(groups):
+    if not kache_guard.guarded(
+        groups.settings.cache_mode, in_scope_work=groups.backend.in_scope_work
+    ):
         return []
-    groups.guard.observe(groups.slice_dir, kache_guard.admitted_scopes(groups))
+    groups.guard.observe(
+        groups.slice_dir, [running.scope_dir for running in groups.running.values()]
+    )
     return groups.guard.describe()
 
 

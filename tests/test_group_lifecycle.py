@@ -37,7 +37,7 @@ class Script:
         if self.fail_signal:
             raise ProcessLookupError
 
-    def population(self, group_id: str) -> Population:
+    def observe_population(self, group_id: str) -> Population:
         """Return the observation even when a preceding signal succeeded."""
         self.probes.append(group_id)
         return self.state
@@ -175,7 +175,7 @@ def test_production_drain_sequence_preserves_per_record_order() -> None:
     from buildlimits.group_control import ScopeControl
 
     control = mock.create_autospec(ScopeControl, instance=True, spec_set=True)
-    control.population.return_value = Population.EMPTY
+    control.observe_population.return_value = Population.EMPTY
     records = [Record("first", 0.0), Record("second", 0.0)]
     assert group_drain.signal_due_and_observe_empty(
         control,
@@ -188,7 +188,7 @@ def test_production_drain_sequence_preserves_per_record_order() -> None:
         for scope in ("first", "second")
         for call in (
             mock.call.signal_scope(scope, force=True),
-            mock.call.population(scope),
+            mock.call.observe_population(scope),
         )
     ]
     assert control.mock_calls == expected, (

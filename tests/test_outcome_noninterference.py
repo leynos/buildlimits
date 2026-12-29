@@ -236,10 +236,10 @@ def test_empty_observation_follows_admission_effects() -> None:
         admission.groups.__getitem__,
         admission.group_emptied,
         apply,
-        record,
         lambda *_: None,
     )
-    group_recovery.empty_groups({"g1"}, control, ports)
+    for ending in group_recovery.empty_groups({"g1"}, control, ports):
+        record(ending)
     assert order == ["applied", "emptied"], "ending observation follows empty effects"
 
 

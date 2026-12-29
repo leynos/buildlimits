@@ -16,6 +16,7 @@ from buildlimits.protocol import Admitted
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits import supervisor_outcome_setup
     from buildlimits.effects import Launch
     from buildlimits.groups import Groups
     from buildlimits.pending_request import Pending
@@ -115,7 +116,15 @@ def exec_outcome(
 
 
 def empty_groups(
-    groups: Groups, draining: cabc.Set[str], ports: group_recovery.EmptyPorts
-) -> None:
-    """Apply verified scope cleanup through the supplied admission callbacks."""
-    group_recovery.empty_groups(draining, groups, ports)
+    groups: group_control.DrainControl,
+    draining: cabc.Set[str],
+    ports: group_recovery.EmptyPorts,
+) -> cabc.Iterator[supervisor_outcome_setup.GroupEnding]:
+    """Yield each ending after successful cleanup and admission effects.
+
+    Returns
+    -------
+    Iterator[GroupEnding]
+        Lazy cleanup results for immediate recording by the caller.
+    """
+    return group_recovery.empty_groups(draining, groups, ports)

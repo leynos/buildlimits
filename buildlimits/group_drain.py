@@ -11,11 +11,11 @@ from buildlimits.group_control import Population
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.group_control import Deadline, ScopeControl
+    from buildlimits.group_control import Deadline, ScopeControl, SignalControl
 
 
 def terminate(
-    control: ScopeControl, running: Deadline, now: float, grace: float
+    control: SignalControl, running: Deadline, now: float, grace: float
 ) -> None:
     """Arm before signalling so even a failed signal cannot extend grace.
 
@@ -26,7 +26,7 @@ def terminate(
     control.signal_scope(running.group_id, force=False)
 
 
-def escalate(control: ScopeControl, running: Deadline, now: float) -> None:
+def escalate(control: SignalControl, running: Deadline, now: float) -> None:
     """Signal an expired deadline once, retaining it if signalling fails."""
     if running.kill_at is not None and now >= running.kill_at:
         control.signal_scope(running.group_id, force=True)
@@ -51,7 +51,7 @@ def observe_empty(
     """
     return (
         running.group_id in draining
-        and control.population(running.group_id) is Population.EMPTY
+        and control.observe_population(running.group_id) is Population.EMPTY
     )
 
 

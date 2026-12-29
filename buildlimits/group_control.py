@@ -72,8 +72,8 @@ class Deadline(typ.Protocol):
     kill_at: float | None
 
 
-class ScopeControl(typ.Protocol):
-    """Effects and observations for one pass over draining groups."""
+class SignalControl(typ.Protocol):
+    """Signal-only control, e.g. graceful termination does not read population."""
 
     def signal_scope(self, group_id: str, *, force: bool) -> None:
         """Request graceful termination or escalate a due cancellation.
@@ -87,7 +87,11 @@ class ScopeControl(typ.Protocol):
         """
         ...
 
-    def population(self, group_id: str) -> Population:
+
+class ScopeControl(SignalControl, typ.Protocol):
+    """Signals and observed population for one pass over draining groups."""
+
+    def observe_population(self, group_id: str) -> Population:
         """Read membership without changing compiler-group lifecycle state.
 
         Implementations may record observation metrics. For example, the Linux

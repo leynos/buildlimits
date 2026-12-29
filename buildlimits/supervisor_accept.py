@@ -14,6 +14,7 @@ if typ.TYPE_CHECKING:
     from buildlimits.admission import Admission
     from buildlimits.effects import Effect
     from buildlimits.pending_request import Pending
+    from buildlimits.supervisor import Supervisor
 
 
 def accept(
@@ -55,3 +56,19 @@ def accept(
         cacheable=entry.request.cacheable,
         preferred=entry.is_gating,
     )
+
+
+def failed_replies(supervisor: Supervisor) -> None:
+    """Cancel disconnected requesters before any queued child can launch."""
+    while supervisor.requests.failed_replies:
+        for request_id in tuple(supervisor.requests.failed_replies):
+            supervisor._cancel_pending(request_id)
+            supervisor.requests.failed_replies.discard(request_id)
+
+
+def connection_ready(supervisor: Supervisor, request_id: int) -> None:
+    """Cancel a request whose requester has gone away."""
+    entry = supervisor.requests.disconnected(request_id)
+    if entry is None:
+        return
+    supervisor._cancel_pending(request_id)

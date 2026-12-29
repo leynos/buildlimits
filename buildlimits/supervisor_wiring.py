@@ -16,24 +16,28 @@ from buildlimits import (
     effect_dispatch,
     group_recovery,
     group_wiring,
+    kache_guard,
     recovery_starvation,
     supervisor_placement,
     supervisor_shutdown,
 )
-from buildlimits.effects import Launch
 from buildlimits.journal import admitted_line
 from buildlimits.server_watch import ServerWatch
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits import config
-    from buildlimits.admission import Admission
-    from buildlimits.cache_backend import CacheBackend, DetachedCacheBackend
-    from buildlimits.metrics import MetricsPort
-    from buildlimits.pending_request import Pending
-    from buildlimits.supervisor import Supervisor
-    from buildlimits.systemd import UserManager
+    import buildlimits.supervisor as supervisor_module
+    from buildlimits import (
+        admission,
+        cache_backend,
+        config,
+        effects,
+        metrics,
+        outcome_request_label,
+        pending_request,
+        systemd,
+    )
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -44,30 +48,30 @@ class Wiring:
     ----------
     settings : config.SupervisorConfig
         The validated supervisor configuration.
-    manager : UserManager
+    manager : systemd.UserManager
         The user manager port used to drive the cache unit.
     clock : Callable[[], float]
         Monotonic time, read per call by every late probe.
-    admission : Admission
-        Admission books; recovery reports its token counts here.
-    metrics : MetricsPort
+    admission : admission.Admission
+        admission.Admission books; recovery reports its token counts here.
+    metrics : metrics.MetricsPort
         Event metrics shared by the watch and recovery.
-    server : DetachedCacheBackend
+    server : cache_backend.DetachedCacheBackend
         The managed server the composition root built. The watch probes it and
         recovery drives its lifecycle, so both must see the same instance.
-    backend : CacheBackend
+    backend : cache_backend.CacheBackend
         The backend the configured mode selected. The watch reads it for the
         composition answer, which every cache mode asks, including the
         in-scope ones whose work never leaves its group.
     """
 
     settings: config.SupervisorConfig
-    manager: UserManager
+    manager: systemd.UserManager
     clock: cabc.Callable[[], float]
-    admission: Admission
-    metrics: MetricsPort
-    server: DetachedCacheBackend
-    backend: CacheBackend
+    admission: admission.Admission
+    metrics: metrics.MetricsPort
+    server: cache_backend.DetachedCacheBackend
+    backend: cache_backend.CacheBackend
 
 
 def watch_and_recovery(
@@ -141,25 +145,37 @@ def watch_and_recovery(
     return watch, recovery
 
 
-def exec_outcome(supervisor: Supervisor, group_id: str) -> None:
+def exec_outcome(supervisor: supervisor_module.Supervisor, group_id: str) -> None:
     """Bind only the group owner and pending requests to execution recovery."""
     supervisor_placement.exec_outcome(
         supervisor.groups, supervisor.requests.pending, group_id
     )
 
 
+@dc.dataclass(frozen=True, slots=True)
+class LaunchControl:
+    """Event-loop callbacks, e.g. stop is observed again after placement."""
+
+    stop_mode: cabc.Callable[[], str]
+    apply: cabc.Callable[[list[effects.Effect]], None]
+
+
 def launch_group(
-    supervisor: Supervisor, request_id: int, group_id: str, *, cached: bool
+    supervisor: supervisor_module.Supervisor,
+    effect: effects.Launch,
+    control: LaunchControl,
 ) -> None:
     """Compose explicit launch ports, e.g. stop is honoured before refusal."""
     requests = supervisor.requests
     admission = supervisor.admission
-    apply_effects = supervisor._apply
+    apply_effects = control.apply
     routine_lines = supervisor.routine_lines
     outcomes = supervisor.outcomes
     backend_name = supervisor.backend.name
 
-    def launched(entry: Pending, group_id: str, *, cached: bool) -> None:
+    def launched(
+        entry: pending_request.Pending, group_id: str, *, cached: bool
+    ) -> None:
         """Write the routine line before recording a successful launch."""
         routine_lines.write(
             admitted_line(entry, cached=cached, cache_name=backend_name),
@@ -171,48 +187,69 @@ def launch_group(
         """Apply failure effects, e.g. return a token after a refused placement."""
         apply_effects(admission.launch_failed(group_id))
 
-    stop_mode = ft.partial(
-        group_wiring.stop_mode,
-        lambda: supervisor._stop_requested,
-        lambda: supervisor._graceful_stop_requested or admission.closing,
-    )
     failure = supervisor_shutdown.PlacementFailure(
         ft.partial(supervisor_shutdown.honour_stop_request, supervisor),
         lambda: admission.winding_down,
         launch_failed,
     )
-    observation = effect_dispatch.AdmissionObservation(
-        supervisor.settings.cache_mode, backend_name, supervisor.metrics
-    )
     ports = supervisor_placement.LaunchPorts(
         lookup=requests.pending.__getitem__,
         notify=requests.notify,
         clock=supervisor.clock,
-        stop_mode=stop_mode,
+        stop_mode=control.stop_mode,
         fail_placement=ft.partial(supervisor_shutdown.fail_placement, failure),
         launch_failed=launch_failed,
-        admitted=ft.partial(effect_dispatch.record_admitted, observation),
+        admitted=ft.partial(
+            effect_dispatch.record_admitted,
+            effect_dispatch.AdmissionObservation(
+                supervisor.settings.cache_mode, backend_name, supervisor.metrics
+            ),
+        ),
         launched=launched,
+    )
+    groups = supervisor.groups
+    placement_inputs = group_wiring.placement_inputs(
+        groups.wall_clock,
+        groups.cache_notice,
+        ft.partial(
+            kache_guard.refresh,
+            enabled=kache_guard.guarded(
+                groups.settings.cache_mode, in_scope_work=groups.backend.in_scope_work
+            ),
+            guard=groups.guard,
+            slice_dir=groups.slice_dir,
+            admitted=[running.scope_dir for running in groups.running.values()],
+        ),
     )
     group_wiring.launch_group(
         ports,
-        supervisor.groups,
-        None if supervisor.tracer is None else supervisor.tracer.start,
-        Launch(request_id, group_id, cached),
+        group_wiring.Placement(
+            groups,
+            placement_inputs,
+            None if supervisor.tracer is None else supervisor.tracer.start,
+        ),
+        effect,
     )
 
 
-def empty_groups(supervisor: Supervisor) -> None:
+def empty_groups(
+    supervisor: supervisor_module.Supervisor,
+    apply: cabc.Callable[[list[effects.Effect]], None],
+    take_evidence: cabc.Callable[
+        [str, effects.Exit | None], outcome_request_label.RequestEvidence | None
+    ],
+) -> None:
     """Bind cleanup callbacks at the supervisor composition boundary."""
     ports = group_recovery.EmptyPorts(
         supervisor.admission.groups.__getitem__,
         supervisor.admission.group_emptied,
-        supervisor._apply,
-        supervisor.outcomes.emptied,
-        supervisor.groups.labels.take,
+        apply,
+        take_evidence,
     )
-    supervisor_placement.empty_groups(
+    endings = supervisor_placement.empty_groups(
         supervisor.groups,
         group_wiring.draining_groups(supervisor.admission.groups),
         ports,
     )
+    for ending in endings:
+        supervisor.outcomes.emptied(ending)
