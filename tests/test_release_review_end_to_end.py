@@ -30,6 +30,8 @@ def test_built_archives_install_and_render_seven_units(tmp_path: Path) -> None:
         pytest.skip("release qualification needs Python 3.14")
 
     work = tmp_path.resolve(strict=True)
+    # Rendering needs an executable path but never starts the cache server.
+    (work / "sccache").symlink_to(sys.executable)
     artefacts = work / "artefacts"
     build = _run(
         [uv, "build", "--no-sources", "--out-dir", str(artefacts)],
@@ -64,7 +66,7 @@ def test_built_archives_install_and_render_seven_units(tmp_path: Path) -> None:
                 "--history",
             ],
             cwd=work,
-            env={**os.environ, "PYTHONPATH": ""},
+            env={**os.environ, "PYTHONPATH": "", "PATH": str(work)},
         )
         assert result.returncode == 0, (archive.name, result.stdout, result.stderr)
         rendered.append(result.stdout.replace(str(environment), "<environment>"))
