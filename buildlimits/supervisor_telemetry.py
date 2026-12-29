@@ -60,5 +60,4 @@ def metric_ports(
     if telemetry.metrics is not None:
         return telemetry.metrics, telemetry.metrics_summary
     metrics = Metrics()
-    summary = telemetry.metrics_summary
-    return metrics, summary if summary is not None else metrics
+    return metrics, metrics

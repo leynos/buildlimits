@@ -19,9 +19,7 @@ import typing as typ
 from pathlib import Path
 
 from buildlimits.compiler_shim import ShimError, is_rustup_proxy
-from buildlimits.proxy_notes import MAX_PROXY_MS, without_resolution_notes
 from buildlimits.timing import SYSTEM_CLOCK, Clock
-from buildlimits.toolchain_env import toolchain_environment
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -83,6 +81,7 @@ type Resolution = Resolved | Unresolved
 class ResolutionRuntime:
     """Dependencies for one compiler resolution and its optional observation."""
 
+    max_elapsed_ms: int
     run: Runner = subprocess.run
     clock: Clock = SYSTEM_CLOCK
     on_proxy_lookup: ProxyLookupObserver | None = None
@@ -109,41 +108,13 @@ class ResolutionRuntime:
         """
         if self.on_proxy_lookup is None:
             return resolve_compiler_may_start_proxy(argv, env, cwd, run=self.run)
-        runner = _MeasuredRunner(self.run, self.clock, self.on_proxy_lookup)
+        runner = _MeasuredRunner(
+            self.run, self.clock, self.on_proxy_lookup, self.max_elapsed_ms
+        )
         try:
             return resolve_compiler_may_start_proxy(argv, env, cwd, run=runner)
         finally:
             runner.observe_completion()
-
-    def prepare_environment(
-        self, argv: cabc.Sequence[str], env: cabc.Mapping[str, str], cwd: str
-    ) -> dict[str, str]:
-        """Return a compiler environment with only resolution choices applied.
-
-        Parameters
-        ----------
-        argv : Sequence[str]
-            The compiler invocation, compiler first.
-        env : Mapping[str, str]
-            The request's environment.
-        cwd : str
-            The request's working directory.
-
-        Returns
-        -------
-        dict[str, str]
-            A fresh environment with the concrete compiler or closed failure
-            reason. Observation notes remain the adapter's responsibility.
-        """
-        sent = without_resolution_notes(env)
-        sent.pop(COMPILER_VARIABLE, None)
-        found = self.resolve_compiler(argv, sent, cwd)
-        if isinstance(found, Unresolved):
-            sent[UNRESOLVED_VARIABLE] = found.reason
-        elif found.path != argv[0]:
-            sent[COMPILER_VARIABLE] = found.path
-            sent = toolchain_environment((found.path, *argv[1:]), sent, cwd)
-        return sent
 
 
 @dc.dataclass(slots=True)
@@ -153,6 +124,7 @@ class _MeasuredRunner:
     runner: Runner
     clock: Clock
     observer: ProxyLookupObserver
+    max_elapsed_ms: int
     started_at: float | None = None
 
     def __call__(
@@ -173,7 +145,8 @@ class _MeasuredRunner:
         if self.started_at is None:
             return
         elapsed_ms = min(
-            int(max(0.0, self.clock.now() - self.started_at) * 1000), MAX_PROXY_MS
+            int(max(0.0, self.clock.now() - self.started_at) * 1000),
+            self.max_elapsed_ms,
         )
         self.observer(elapsed_ms)
 
@@ -321,40 +294,3 @@ def _is_executable(path: Path) -> bool:
         ``True`` when the file is executable.
     """
     return os.access(path, os.X_OK)
-
-
-def prepare_request_environment(
-    argv: cabc.Sequence[str],
-    env: cabc.Mapping[str, str],
-    cwd: str,
-    *,
-    run: Runner = subprocess.run,
-) -> dict[str, str]:
-    """Run the resolution and return the environment to send with the request.
-
-    Resolving may start the rustup proxy, which is why this is named for what it
-    does rather than as a query. The environment names the concrete compiler if
-    it moved. Any caller-supplied value is dropped first: only this function's
-    own answer may name the compiler the supervisor wraps.
-
-    Parameters
-    ----------
-    argv : Sequence[str]
-        The compiler invocation, compiler first.
-    env : Mapping[str, str]
-        The request's environment.
-    cwd : str
-        The request's working directory.
-    run : Runner
-        The process runner, replaceable in tests.
-
-    Returns
-    -------
-    dict[str, str]
-        A copy of ``env`` with ``BUILD_LIMITS_COMPILER`` set when the concrete
-        compiler differs from ``argv[0]``, and the loader path repaired for
-        that compiler as rustup would have repaired it, or with
-        ``BUILD_LIMITS_COMPILER_UNRESOLVED`` set to the closed reason when no
-        compiler could be named.
-    """
-    return ResolutionRuntime(run=run).prepare_environment(argv, env, cwd)

@@ -17,7 +17,7 @@ from buildlimits import (
 from buildlimits.adapter_invocation import encode_compile_request
 from buildlimits.metrics_schema import MAX_COUNTER
 from buildlimits.protocol import decode_request, encode_request
-from buildlimits.proxy_notes import proxy_fields
+from buildlimits.proxy_notes import observe_proxy_fields
 
 
 def _advance_recent_model(recent: list[str], identity: str, window: int) -> bool:
@@ -45,7 +45,7 @@ def _advance_recent_model(recent: list[str], identity: str, window: int) -> bool
 @given(raw=st.text(max_size=128))
 def test_proxy_duration_parser_is_bounded_for_arbitrary_text(raw: str) -> None:
     """Only ASCII decimal observations within the duration ceiling survive."""
-    fields = proxy_fields(
+    fields = observe_proxy_fields(
         proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER),
         {proxy_notes.PROXY_MS_VARIABLE: raw},
     )
@@ -61,7 +61,7 @@ def test_proxy_duration_parser_round_trips_every_allowed_integer(
     elapsed: int,
 ) -> None:
     """Every allowed millisecond value has one accepted decimal encoding."""
-    fields = proxy_fields(
+    fields = observe_proxy_fields(
         proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER),
         {proxy_notes.PROXY_MS_VARIABLE: str(elapsed)},
     )
@@ -79,22 +79,23 @@ def test_retry_window_matches_a_recent_identifier_model(
 ) -> None:
     """A repeated token counts again only after leaving the recency window."""
     window = 3
-    with mock.patch.object(proxy_observation, "RETRY_WINDOW", window):
-        observations = proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER)
-        recent: list[str] = []
-        counted = 0
+    observations = proxy_observation.ProxyObservations(
+        counter_ceiling=MAX_COUNTER, retry_window=window
+    )
+    recent: list[str] = []
+    counted = 0
 
-        for identity in identities:
-            is_repeat = _advance_recent_model(recent, identity, window)
-            counted += int(not is_repeat)
-            proxy_fields(
-                observations,
-                {
-                    proxy_notes.PROXY_ID_VARIABLE: identity,
-                    proxy_notes.PROXY_MS_VARIABLE: "7",
-                },
-            )
-            assert observations.summary.count == counted, identities
+    for identity in identities:
+        is_repeat = _advance_recent_model(recent, identity, window)
+        counted += int(not is_repeat)
+        observe_proxy_fields(
+            observations,
+            {
+                proxy_notes.PROXY_ID_VARIABLE: identity,
+                proxy_notes.PROXY_MS_VARIABLE: "7",
+            },
+        )
+        assert observations.summary.count == counted, identities
 
 
 @given(
@@ -120,7 +121,7 @@ def test_summary_counters_saturate_and_maxima_never_decrease(
     previous_max = observations.summary.max_ms
 
     for elapsed, reason in samples:
-        proxy_fields(
+        observe_proxy_fields(
             observations,
             {
                 proxy_notes.PROXY_MS_VARIABLE: str(elapsed),

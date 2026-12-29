@@ -11,7 +11,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 from outcome_test_helpers import outcome_module
 
-from buildlimits import proxy_notes
+from buildlimits import adapter_proxy, proxy_notes
 from buildlimits.timing import Clock
 
 # Loaded lazily by name, as the other outcome tests do.
@@ -205,7 +205,9 @@ def test_an_explicit_toolchain_argument_is_not_resolved(tmp_path: Path) -> None:
 
     observed: list[int] = []
     runtime = _resolution().ResolutionRuntime(
-        run=runner, on_proxy_lookup=observed.append
+        max_elapsed_ms=proxy_notes.MAX_PROXY_MS,
+        run=runner,
+        on_proxy_lookup=observed.append,
     )
     found = runtime.resolve_compiler((str(proxy), "+nightly", "-vV"), {}, str(tmp_path))
 
@@ -235,7 +237,7 @@ def test_prepare_request_environment_names_the_compiler_for_the_supervisor(
     toolchain = _toolchain(tmp_path, "stable")
     proxy = _proxy(tmp_path)
 
-    env = _resolution().prepare_request_environment(
+    env = adapter_proxy.prepare_request_environment(
         (str(proxy), "-vV"),
         {"PATH": "/usr/bin"},
         str(tmp_path),
@@ -250,7 +252,7 @@ def test_prepare_request_environment_drops_a_stale_caller_value(tmp_path: Path) 
     """A caller cannot name the compiler the supervisor will wrap."""
     proxy = _proxy(tmp_path)
 
-    env = _resolution().prepare_request_environment(
+    env = adapter_proxy.prepare_request_environment(
         (str(proxy), "-vV"),
         {"BUILD_LIMITS_COMPILER": "/evil/rustc"},
         str(tmp_path),
@@ -272,7 +274,7 @@ def test_resolving_a_proxy_keeps_rustups_loader_path_repair(tmp_path: Path) -> N
     (toolchain / "lib" / "librustc_driver-abc.so").write_bytes(b"")
     proxy = _proxy(tmp_path)
 
-    env = _resolution().prepare_request_environment(
+    env = adapter_proxy.prepare_request_environment(
         (str(proxy), "-vV"),
         {"PATH": "/usr/bin", "LD_LIBRARY_PATH": "/poisoned"},
         str(tmp_path),
@@ -329,7 +331,7 @@ def test_an_unresolved_request_tells_the_supervisor_why(
     """The closed reason travels with the request, so it can be counted."""
     proxy = _proxy(tmp_path)
 
-    env = _resolution().prepare_request_environment(
+    env = adapter_proxy.prepare_request_environment(
         (str(proxy), "-vV"),
         {"BUILD_LIMITS_COMPILER_UNRESOLVED": "caller's own note"},
         str(tmp_path),
@@ -345,7 +347,7 @@ def test_a_resolved_request_carries_no_reason(tmp_path: Path) -> None:
     toolchain = _toolchain(tmp_path, "stable")
     compiler = str(toolchain / "bin" / "rustc")
 
-    env = _resolution().prepare_request_environment(
+    env = adapter_proxy.prepare_request_environment(
         (compiler, "-vV"),
         {"BUILD_LIMITS_COMPILER_UNRESOLVED": "proxy_unanswered"},
         str(tmp_path),
@@ -380,11 +382,14 @@ def test_proxy_timing_clamps_every_nonnegative_delta(
     observed: list[int] = []
     ticks = iter((start, start + delta))
     runtime = _resolution().ResolutionRuntime(
+        max_elapsed_ms=proxy_notes.MAX_PROXY_MS,
         run=_Runner(stdout="/no/such/toolchain"),
         clock=Clock(now=lambda: next(ticks)),
         on_proxy_lookup=observed.append,
     )
-    sent = runtime.prepare_environment((str(proxy),), {}, str(root))
+    sent = adapter_proxy.prepare_resolved_environment(
+        runtime, (str(proxy),), {}, str(root)
+    )
     assert "BUILD_LIMITS_PROXY_MS" not in sent, "resolution does not attach telemetry"
     assert sent["BUILD_LIMITS_COMPILER_UNRESOLVED"] == "proxy_answer_unusable", (
         "an unusable answer remains unresolved"

@@ -58,8 +58,11 @@ class RetryIdentity:
 class ProxyObservations:
     """Separate the bounded retry window from the public status summary."""
 
-    def __init__(self, *, counter_ceiling: int) -> None:
+    def __init__(
+        self, *, counter_ceiling: int, retry_window: int = RETRY_WINDOW
+    ) -> None:
         """Start a new supervisor lifetime."""
+        self.retry_window = retry_window
         self.counter_ceiling = counter_ceiling
         self.summary = ProxySummary()
         self._recent: collections.OrderedDict[RetryIdentity, None] = (
@@ -126,5 +129,5 @@ class ProxyObservations:
             self._recent.move_to_end(identity)
             return
         self._recent[identity] = None
-        if len(self._recent) > RETRY_WINDOW:
+        if len(self._recent) > self.retry_window:
             self._recent.popitem(last=False)

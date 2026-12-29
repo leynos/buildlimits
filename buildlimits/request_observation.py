@@ -15,7 +15,7 @@ import functools
 import typing as typ
 
 from buildlimits.metrics_schema import MAX_COUNTER
-from buildlimits.proxy_notes import proxy_fields
+from buildlimits.proxy_notes import observe_proxy_fields
 from buildlimits.proxy_observation import ProxyObservations
 
 if typ.TYPE_CHECKING:
@@ -65,6 +65,6 @@ def observe_proxy(
     env : Mapping[str, str]
         Notes decoded from a complete compile declaration.
     """
-    fields = proxy_fields(proxy, env)
+    fields = observe_proxy_fields(proxy, env)
     if fields is not None:
         metrics.emit("proxy_lookup", warn_on_loss=False, **fields)

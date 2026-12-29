@@ -108,7 +108,7 @@ def _sample_fields(note: ProxySample) -> dict[str, object]:
     return fields
 
 
-def proxy_fields(
+def observe_proxy_fields(
     proxy: ProxyObservations, env: cabc.Mapping[str, str]
 ) -> dict[str, object] | None:
     """Count valid request notes and project accepted samples into metric fields.

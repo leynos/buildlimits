@@ -1,6 +1,6 @@
 """Typed domain proxy samples and retry identities have no wire policy."""
 
-from buildlimits.proxy_notes import proxy_fields, retry_identity
+from buildlimits.proxy_notes import observe_proxy_fields, retry_identity
 from buildlimits.proxy_observation import ProxyObservations, ProxySample
 
 
@@ -29,7 +29,7 @@ def test_invalid_sample_cannot_cross_the_request_boundary() -> None:
         {"BUILD_LIMITS_PROXY_MS": "60001"},
         {"BUILD_LIMITS_COMPILER_UNRESOLVED": "secret"},
     ):
-        assert proxy_fields(observations, env) is None, (
+        assert observe_proxy_fields(observations, env) is None, (
             "invalid wire fields produce no sample"
         )
     assert observations.summary.count == 0, "invalid input leaves the count unchanged"

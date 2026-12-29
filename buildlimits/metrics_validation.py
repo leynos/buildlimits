@@ -1,15 +1,14 @@
 """Validate and decode native journal metric fields.
 
-MetricsSink specifies the transport. refusal_reason, exit_outcome, bounded_field
-and decode_native_fields validate measurements using metrics_schema vocabulary.
-The metrics
-module re-exports these helpers for emitters and command adapters.
+MetricsSink is re-exported from metrics_sink, which specifies transport.
+refusal_reason, exit_outcome, bounded_field and decode_native_fields validate
+measurements using metrics_schema vocabulary. The metrics module re-exports
+these helpers for emitters and command adapters.
 """
 
 import math
 import typing as typ
 
-from buildlimits.journal_priority import Priority
 from buildlimits.metrics_schema import (
     BOOLEANS,
     DURATIONS,
@@ -18,36 +17,12 @@ from buildlimits.metrics_schema import (
     REASONS,
     VOCABULARIES,
 )
+from buildlimits.metrics_sink import MetricsSink as MetricsSink
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.effects import Exit
-
-
-class MetricsSink(typ.Protocol):
-    """Transport for a validated native journal record."""
-
-    def emit(
-        self, record: cabc.Mapping[str, str], /, *, priority: Priority = Priority.INFO
-    ) -> bool:
-        """Send one bounded record.
-
-        Parameters
-        ----------
-        record : Mapping[str, str]
-            ASCII native journal fields with a fixed vocabulary.
-        priority : Priority
-            The priority the emitter decided; the transport only writes it.
-
-        Returns
-        -------
-        bool
-            Whether the record reached its destination. A transport configured
-            to discard records deliberately reports ``True``; one that wanted
-            to send but could not reports ``False``, so a caller that must know
-            what the operator saw can tell the two apart.
-        """
 
 
 def refusal_reason(reason: str) -> str:

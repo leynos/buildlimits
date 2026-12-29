@@ -9,6 +9,8 @@ from buildlimits import adapter, adapter_proxy
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
+    from buildlimits.compiler_resolution import ResolutionRuntime
+
 
 def _capture_runs(monkeypatch: pytest.MonkeyPatch) -> list[adapter.Invocation]:
     """Replace the adapter's run with a recorder that always succeeds."""
@@ -25,8 +27,8 @@ def test_a_cacheable_request_carries_the_resolved_compiler(
     """The adapter names the compiler in the request environment."""
     captured = _capture_runs(monkeypatch)
     monkeypatch.setattr(
-        adapter_proxy.ResolutionRuntime,
-        "prepare_environment",
+        adapter_proxy,
+        "prepare_resolved_environment",
         lambda _runtime, _argv, env, _cwd: {
             **env,
             "BUILD_LIMITS_COMPILER": "/tc/bin/rustc",
@@ -48,7 +50,7 @@ def test_proxy_notes_are_attached_at_the_adapter_edge(
     unresolved_environment = {"BUILD_LIMITS_COMPILER_UNRESOLVED": "proxy_unanswered"}
 
     def prepared(
-        runtime: adapter_proxy.ResolutionRuntime,
+        runtime: ResolutionRuntime,
         _argv: object,
         _env: object,
         _cwd: object,
@@ -58,9 +60,7 @@ def test_proxy_notes_are_attached_at_the_adapter_edge(
         runtime.on_proxy_lookup(42)
         return dict(unresolved_environment)
 
-    monkeypatch.setattr(
-        adapter_proxy.ResolutionRuntime, "prepare_environment", prepared
-    )
+    monkeypatch.setattr(adapter_proxy, "prepare_resolved_environment", prepared)
     monkeypatch.chdir(tmp_path)
 
     status = adapter._main(
@@ -88,7 +88,11 @@ def test_missing_identity_source_keeps_proxy_observation() -> None:
         message = "random bytes unavailable"
         raise OSError(message)
 
-    observed = adapter_proxy.attach_proxy_observation(env, 42, unavailable)
+    warnings: list[str] = []
+    observed = adapter_proxy.attach_proxy_observation(
+        env, 42, unavailable, warn=warnings.append
+    )
+    assert warnings == ["buildlimits: proxy retry identity unavailable"], warnings
 
     assert observed["BUILD_LIMITS_PROXY_MS"] == "42", observed
     assert observed["BUILD_LIMITS_COMPILER_UNRESOLVED"] == "proxy_unanswered", observed
@@ -101,8 +105,8 @@ def test_an_uncacheable_request_is_not_resolved(
     """Rustdoc and uncached work never pay for a resolution."""
     captured = _capture_runs(monkeypatch)
     monkeypatch.setattr(
-        adapter_proxy.ResolutionRuntime,
-        "prepare_environment",
+        adapter_proxy,
+        "prepare_resolved_environment",
         lambda *_a, **_k: pytest.fail("an uncacheable request must not be resolved"),
     )
     monkeypatch.chdir(tmp_path)
@@ -120,8 +124,8 @@ def test_a_cache_layer_is_stripped_before_the_compiler_is_resolved(
     captured = _capture_runs(monkeypatch)
     seen: list[tuple[str, ...]] = []
     monkeypatch.setattr(
-        adapter_proxy.ResolutionRuntime,
-        "prepare_environment",
+        adapter_proxy,
+        "prepare_resolved_environment",
         lambda _runtime, argv, env, _cwd: seen.append(tuple(argv)) or dict(env),
     )
     monkeypatch.chdir(tmp_path)

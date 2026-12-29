@@ -1458,10 +1458,14 @@ maps it to a result. On the adapter side,
 `compiler_resolution.resolve_compiler_may_start_proxy` (named for the proxy it
 may run) returns only `Resolved` or an `Unresolved` carrying a closed reason.
 It measures a proxy query through the injected `Clock` and reports the bounded
-duration to the adapter's observer port; `prepare_request_environment` only
-builds the compiler environment. Store format version 6 changes no row shape;
-it only admits the `request` attribution, and `encode_line` refuses it beneath
-an older header.
+duration to the adapter's observer port using an injected millisecond ceiling.
+`adapter._main` calls `adapter_proxy.prepare_compile_environment`, which
+constructs the resolution runtime and calls `prepare_resolved_environment`
+before attaching observation notes. The adapter owns environment cleanup and
+loader-path repair. `prepare_request_environment` in the same adapter module is
+the injected-runner entry point for environment preparation. Store format
+version 6 changes no row shape; it only admits the `request` attribution, and
+`encode_line` refuses it beneath an older header.
 
 At the adapter edge, one random `BUILD_LIMITS_PROXY_ID` is attached per timed
 lookup or resolution failure and reused across retries. The optional
@@ -1491,6 +1495,18 @@ the event loop on the shared standard-error stream.
 `SupervisorTelemetry.metrics_summary` exposes the same emitter's capped loss
 counters to the independent status response, keeping them readable if both the
 metric and warning datagrams are lost.
+
+The proxy observation command is `proxy_notes.observe_proxy_fields`: it counts
+a decoded sample before projecting metric fields. `ProxyObservations` accepts
+an injected retry window size, defaulting to 4,096. `MetricsPort.emit` declares
+the `warn_on_loss` policy explicitly. `metrics_sink.MetricsSink` owns the
+transport protocol, re-exported by `metrics_validation` and `metrics`.
+`SupervisorTelemetry` pairs a default emitter with its own summary, while an
+injected emitter can supply an explicit summary reader. `metrics_warning`
+isolates diagnostic callback failures. If retry identity generation fails,
+`adapter_proxy.report_identity_loss` sends one fixed warning per invocation
+through a non-blocking native journal sink. Timing and failure notes still
+travel. A missing or full journal socket can lose that diagnostic.
 
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a

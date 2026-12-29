@@ -23,7 +23,11 @@ from buildlimits.metrics import Metrics
 from buildlimits.metrics_schema import MAX_COUNTER
 from buildlimits.pool import Token
 from buildlimits.protocol import decode_request, encode_request
-from buildlimits.proxy_notes import PROXY_ID_VARIABLE, PROXY_MS_VARIABLE, proxy_fields
+from buildlimits.proxy_notes import (
+    PROXY_ID_VARIABLE,
+    PROXY_MS_VARIABLE,
+    observe_proxy_fields,
+)
 
 if typ.TYPE_CHECKING:
     from buildlimits.groups import Groups
@@ -142,22 +146,19 @@ def test_optional_timing_at_frame_limit(monkeypatch: pytest.MonkeyPatch) -> None
     )
 
 
-def test_retry_window_refreshes_only_recent_observations(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_retry_window_refreshes_only_recent_observations() -> None:
     """Activity keeps the first lookup resident while the second ages out."""
-    monkeypatch.setattr(proxy_observation, "RETRY_WINDOW", 2)
-    observations = proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER)
+    observations = proxy_observation.ProxyObservations(
+        counter_ceiling=MAX_COUNTER, retry_window=2
+    )
     for identity in "abacb":
-        proxy_fields(
+        observe_proxy_fields(
             observations, {PROXY_ID_VARIABLE: identity * 32, PROXY_MS_VARIABLE: "1"}
         )
     assert observations.summary.count == 4, "b is counted again after eviction"
 
 
-def _two_entry_window(
-    monkeypatch: pytest.MonkeyPatch,
-) -> tuple[
+def _two_entry_window() -> tuple[
     proxy_observation.ProxyObservations,
     proxy_observation.RetryIdentity,
     proxy_observation.RetryIdentity,
@@ -170,8 +171,9 @@ def _two_entry_window(
     tuple[ProxyObservations, str, str, str]
         The window and the first, second and third identities.
     """
-    monkeypatch.setattr(proxy_observation, "RETRY_WINDOW", 2)
-    observations = proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER)
+    observations = proxy_observation.ProxyObservations(
+        counter_ceiling=MAX_COUNTER, retry_window=2
+    )
     first, second, third = (
         proxy_observation.RetryIdentity(letter * 32) for letter in "abc"
     )
@@ -180,18 +182,16 @@ def _two_entry_window(
     return observations, first, second, third
 
 
-def test_repeat_queries_and_updates_have_distinct_recency_effects(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_repeat_queries_and_updates_have_distinct_recency_effects() -> None:
     """A query is read-only, while the named update refreshes a repeated token."""
-    observations, first, second, third = _two_entry_window(monkeypatch)
+    observations, first, second, third = _two_entry_window()
 
     assert observations.is_repeat(first), "the identifier is in the window"
     observations.remember(third)
     assert not observations.is_repeat(first), "the oldest identifier was evicted"
     assert observations.is_repeat(second), "the second identifier stayed recent"
 
-    observations, first, second, third = _two_entry_window(monkeypatch)
+    observations, first, second, third = _two_entry_window()
     observations.remember(first)
     observations.remember(third)
     assert observations.is_repeat(first), "the refreshed identifier stays recent"
@@ -203,8 +203,8 @@ def test_non_hexadecimal_identity_is_never_deduplicated() -> None:
     observations = proxy_observation.ProxyObservations(counter_ceiling=MAX_COUNTER)
     env = {PROXY_ID_VARIABLE: "g" * 32, PROXY_MS_VARIABLE: "1"}
 
-    proxy_fields(observations, env)
-    proxy_fields(observations, env)
+    observe_proxy_fields(observations, env)
+    observe_proxy_fields(observations, env)
 
     assert observations.summary.count == 2, "both uncorrelated samples count"
 

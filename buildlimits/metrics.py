@@ -85,7 +85,9 @@ class NullSink:
 class MetricsPort(typ.Protocol):
     """Failure-isolated domain port for metric events."""
 
-    def emit(self, event: str, **fields: object) -> bool:
+    def emit(
+        self, event: str, *, warn_on_loss: object = True, **fields: object
+    ) -> bool:
         """Record one event without affecting admission.
 
         Parameters
