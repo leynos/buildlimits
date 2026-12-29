@@ -42,6 +42,10 @@ class ProgressPresenter:
 
         For example, ProgressPresenter(renderer=custom) runs custom on the
         output worker, so callback failures cannot interrupt admission.
+        None selects bounded built-in formatting on the caller thread. Every
+        explicitly supplied callable runs on the worker, including an explicit
+        render function. Callbacks run even without a stream so an observer
+        can return None silently or return a line counted as NO_STREAM.
         """
         self.writer = writer if writer is not None else ProgressWriter(None)
         self.renderer = render if renderer is None else renderer

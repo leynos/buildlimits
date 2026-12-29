@@ -3065,6 +3065,13 @@ presentation. `report_transition` presents the event returned by
 pulse after each reply read, including a ready reply. Only a due pulse advances
 the deadline in `take_due_event`.
 
+`Invocation.renderer=None` selects bounded built-in formatting on the caller
+thread. Every explicitly supplied callable runs on the output worker, including
+an explicitly passed built-in renderer. Callbacks still observe events when the
+writer has no stream. A completed callback returning a line records
+`no_stream`; returning `None` stays silent. Callbacks pending at finalization
+retain an unknown outcome and never hold completion open.
+
 The progress output adapter owns the borrowed stream, worker and pending queue
 as one delivery resource. The presenter owns admission event formatting and
 notice deduplication. Keeping the worker and queue together makes the busy
@@ -3111,9 +3118,10 @@ pending traffic and the last diagnostic. Shutdown may discard a pending notice.
 The CLI sets `Invocation.on_failure` so `adapter.run` offers a terminal error
 before finalizing the admission summary. A terminal line that cannot be offered
 within the budget increments `BUILD_LIMITS_PROGRESS_DROPPED` with cause
-`diagnostic_budget`, `render_exception`. Timing out after acceptance leaves
-delivery unknown. Library callers receive exceptions by default. Usage errors,
-preparation failures and direct execution paths have no admission summary.
+`diagnostic_budget`. Completed formatter exceptions instead use
+`render_exception`. Timing out after acceptance leaves delivery unknown.
+Library callers receive exceptions by default. Usage errors, preparation
+failures and direct execution paths have no admission summary.
 
 For admission metrics, `AdmissionProgress.loss_view` exposes the read-only
 summary. Pass a `LossRecorder` to `ProgressWriter` to substitute accounting

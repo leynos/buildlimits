@@ -179,7 +179,7 @@ class ProgressWriter:
             output = payload if isinstance(payload, bytes) else None
             if not isinstance(payload, bytes):
                 output = _render_payload(payload, self._losses)
-            if output is not None and stream is not None:
+            if output is not None:
                 self._write_payload(stream, output)
             with self._lock:
                 if self._pending:
@@ -189,8 +189,11 @@ class ProgressWriter:
                     self._thread = None
                 return
 
-    def _write_payload(self, stream: typ.TextIO, payload: bytes) -> None:
+    def _write_payload(self, stream: typ.TextIO | None, payload: bytes) -> None:
         """Record output failures without terminating the queue worker."""
+        if stream is None:
+            self._losses.record(LossCause.NO_STREAM)
+            return
         try:
             written = self._write(stream.fileno(), payload)
         except OSError, ValueError, RuntimeError, AttributeError:

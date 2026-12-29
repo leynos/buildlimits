@@ -10,11 +10,15 @@ from test_adapter_metrics import _connected_adapter
 from buildlimits import adapter
 from buildlimits.adapter_observation import AdmissionProgress, ProgressPresenter
 from buildlimits.heartbeat_writer import MAX_PENDING_NOTICES, Delivery, ProgressWriter
+from buildlimits.metrics import Metrics
+from buildlimits.progress_loss import LossCause
 from buildlimits.protocol import Admitted, Exit, Finished, Queued, encode_reply
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
+
+    from conftest import RecordingSink
 
     from buildlimits.adapter_progress import ProgressEvent
 
@@ -39,6 +43,7 @@ def _run_framed_exchange(
     renderer: cabc.Callable[[ProgressEvent], str | None],
     *,
     stalled: str | None = None,
+    metrics: Metrics | None = None,
 ) -> int:
     """Drive real replies through the adapter while observing public callbacks.
 
@@ -69,6 +74,8 @@ def _run_framed_exchange(
             server.sendall(encode_reply(Admitted("g", False)))
             if stalled != "queued":
                 assert observed["active"].wait(5), "compiler pulse reached"
+            if stalled is None:
+                assert writer.wait(5), "callbacks completed before result finalization"
             server.sendall(encode_reply(Finished(Exit(code=7))))
         except (AssertionError, OSError) as error:
             failures.append(error)
@@ -86,6 +93,7 @@ def _run_framed_exchange(
                     writer=writer,
                     env={"BUILD_LIMITS_HEARTBEAT_SECS": "0.01"},
                 ),
+                metrics=metrics,
             )
         finally:
             peer.join(6)
@@ -184,7 +192,6 @@ def test_rendered_notice_and_terminal_line_share_the_output_queue(
 
 def test_formatter_fault_is_known_loss_while_silence_is_not() -> None:
     """A completed failed callback records loss without counting silent jobs."""
-    from buildlimits.progress_loss import LossCause
 
     def fail() -> str:
         """Refuse formatting before any bytes are available."""
@@ -200,3 +207,40 @@ def test_formatter_fault_is_known_loss_while_silence_is_not() -> None:
     writer.render(lambda: None)
     assert writer.wait(5), "silent callback completed"
     assert writer.dropped == 1, "silence offers no output"
+
+
+@pytest.mark.parametrize("line", ["observation", None])
+def test_completed_callback_without_stream_counts_only_output(line: str | None) -> None:
+    """An observer still runs without a stream, with loss only for actual output."""
+    calls = []
+
+    def render() -> str | None:
+        """Observe execution and return the selected presentation."""
+        calls.append("called")
+        return line
+
+    writer = ProgressWriter(None)
+    writer.render(render)
+    assert writer.wait(5), "callback completed before inspecting its losses"
+    assert calls == ["called"], "missing output never suppresses observation"
+    assert writer.dropped == int(line is not None), "silent observations lose no line"
+    expected = None if line is None else LossCause.NO_STREAM
+    assert writer.loss_summary.dominant_cause is expected, "fixed missing-stream cause"
+
+
+def test_finished_summary_counts_completed_rendered_output(
+    monkeypatch: pytest.MonkeyPatch, metric_sink: RecordingSink
+) -> None:
+    """Completion reports an admitted callback whose missing output is already known."""
+
+    def render(event: ProgressEvent) -> str | None:
+        """Offer a single admission line and keep other observations silent."""
+        return "admitted" if event.stage == "admitted" else None
+
+    result = _run_framed_exchange(
+        monkeypatch, render, metrics=Metrics(metric_sink, source="adapter")
+    )
+    assert result == 7, "diagnostic loss preserves the compiler result"
+    record = metric_sink.records[0]
+    assert record["BUILD_LIMITS_PROGRESS_DROPPED"] == "1", "one completed output lost"
+    assert record["BUILD_LIMITS_PROGRESS_LOSS_CAUSE"] == "no_stream", "fixed cause"
