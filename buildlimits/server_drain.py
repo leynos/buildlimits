@@ -1,33 +1,23 @@
 """Release server-drain tokens from one attributed reading.
 
-The decision and the command are separate. :func:`drain_decision` reads the
-cache and the admission ledger and returns what should happen without writing
-anything; :func:`release_drained_tokens` applies that decision, including the
-admission release, metrics, journal and retry state. :class:`DrainState` holds
-the probe's mutable bookkeeping, so the command mutates an explicit object
-rather than private fields of the watch. Its ``settling_since`` mapping tracks
-the start of each uninterrupted live surplus across readings. Only a verified
-stopped-and-empty cache can bypass the five-second settle period.
-
-The command acts only through
-:class:`buildlimits.drain_ports.DrainCommandPorts`: the cache probe, the
-admission ledger, the metrics and journal sinks, the clock and the retained
-age. The status predicates live in :mod:`buildlimits.drain_status` and read
-the same :class:`DrainState`.
-
-The capacity rule lives in :mod:`buildlimits.server_release`; the retention
-and release wording lives in :mod:`buildlimits.drain_guidance`. What remains
-here is one policy: the one-second probe, its fault classification, the retry
-budget and the release that acts once readings agree. Those pieces change
-together whenever a fault kind or a probe rule changes, so a split by
-presentation, retry and state would put one state machine in three modules
-with no caller boundary between them.
+The pure decision selects groups using server_release policy. The command
+prepares settlement_transitions and drain_guidance before changing token
+ownership, then delivers observations through drain_metrics. DrainCommandPorts
+supplies the probe, ledger, sinks and distinct gate and settlement clocks.
+DrainState retains uninterrupted selection times, fault classification and the
+retry budget. Failed probes interrupt the interval. Only verified empty stopped
+caches bypass settlement. Read-only status predicates live in drain_status.
 """
 
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import drain_guidance, drain_metrics, server_release
+from buildlimits import (
+    drain_guidance,
+    drain_metrics,
+    server_release,
+    settlement_transitions,
+)
 from buildlimits.admission import Group, GroupState
 from buildlimits.cache_backend import CacheError, DrainObservation
 from buildlimits.drain_faults import record_fault
@@ -217,13 +207,15 @@ def release_drained_tokens(
                 ports.probe.drain_observation,
                 groups,
                 since=state.settling_since,
-                clock=ports.settlement_clock or ports.clock,
+                clock=ports.settlement_clock,
             ),
             pending=lambda decision: decision.reading.active_compiles > 0,
         )
     except CacheError as error:
         # An unknown load is not a low one, so it ends every settle period.
-        drain_metrics.record_settlement(ports, state.settling_since, now=ports.clock())
+        drain_metrics.record_settlement(
+            ports, state.settling_since, now=ports.settlement_clock()
+        )
         state.settling_since = {}
         drain_metrics.record_load_state(
             ports.metrics,
@@ -235,7 +227,7 @@ def release_drained_tokens(
             state,
             error,
             DrainFaultPorts(
-                clock=ports.settlement_clock or ports.clock,
+                clock=ports.clock,
                 journal=ports.journal,
                 automatic_recovery_pending=ports.automatic_recovery_pending,
             ),
@@ -304,7 +296,7 @@ def _apply_decision(
     validated = dc.replace(decision, releases=candidates)
     # Prepare policy once, then formatting, before changing settlement or ownership.
     # Only committed releases reach the prepared reporting below.
-    settlement = server_release.prepare_settlement(
+    settlement = settlement_transitions.prepare_settlement(
         state.settling_since,
         now=decision.observed_at,
         selection=server_release.Settlement(candidates, decision.settling),

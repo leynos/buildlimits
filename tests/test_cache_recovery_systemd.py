@@ -1,4 +1,8 @@
-"""Opt-in systemd acceptance for attributed and recovered sccache work."""
+"""Opt-in systemd acceptance for attributed and recovered sccache work.
+
+It validates server_drain and cache recovery against real user-systemd scopes,
+processes and jobserver tokens through the opt-in harness.
+"""
 
 import collections.abc as cabc
 import json

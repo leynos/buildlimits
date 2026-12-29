@@ -1,4 +1,8 @@
-"""Settlement diagnostics follow transitions, independently of token returns."""
+"""Settlement diagnostics follow transitions, independently of token returns.
+
+It verifies settlement reporting from server_drain through drain_metrics,
+including interrupted waits, committed releases and independent sink failures.
+"""
 
 import dataclasses as dc
 

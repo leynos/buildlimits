@@ -1,17 +1,17 @@
 """Emit drain and settlement metrics and journal records.
 
-When :mod:`buildlimits.server_drain` applies a decision, :func:`record_load_state`
-tracks whether cache load is known and emits settlement transitions prepared
-by :mod:`buildlimits.server_release`. That policy module defines
-``SettleStarts`` and decides when a surplus has settled. This module makes no
-release decisions. It suppresses sink failures so that a broken journal or
-metrics sink cannot prevent a token return.
+When server_drain applies a decision, record_load_state tracks readability.
+settlement_transitions classifies reporting operations from the domain outputs
+of server_release, which owns selection and maturity. This module formats and
+delivers the prepared transitions through failure-isolated sinks. It makes no
+release decision. Delivery results report rejection; the command intentionally
+discards them so diagnostics cannot prevent or retry a token return.
 """
 
 import contextlib
 import typing as typ
 
-from buildlimits import server_release
+from buildlimits import server_release, settlement_transitions
 from buildlimits.cache_backend import LiveCacheWorkError
 from buildlimits.drain_summary import SuccessSummary
 from buildlimits.journal_priority import Priority
@@ -251,7 +251,7 @@ def record_settlement(
         if decision
         else None
     )
-    prepared = server_release.prepare_settlement(
+    prepared = settlement_transitions.prepare_settlement(
         previous,
         now=now,
         selection=selection,
@@ -261,7 +261,8 @@ def record_settlement(
 
 
 def record_prepared_settlement(
-    ports: drain_ports.DrainCommandPorts, prepared: server_release.SettlementReport
+    ports: drain_ports.DrainCommandPorts,
+    prepared: settlement_transitions.SettlementReport,
 ) -> bool:
     """Deliver prepared transitions, discarding rejected emissions.
 
@@ -279,7 +280,7 @@ def record_prepared_settlement(
 def _settle_event(
     ports: drain_ports.DrainCommandPorts,
     current: int,
-    change: server_release.SettleTransition,
+    change: settlement_transitions.SettleTransition,
 ) -> bool:
     """Deliver to independent sinks, discarding rejected emissions.
 

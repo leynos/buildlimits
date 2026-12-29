@@ -1,12 +1,23 @@
 """Drain diagnostics expose rejected delivery without repeating transitions."""
 
+import dataclasses as dc
+import typing as typ
 from unittest import mock
 
 import pytest
 from test_drain_release_transaction import _release_scene
 
-from buildlimits import drain_metrics, server_drain, server_release
+from buildlimits import (
+    drain_metrics,
+    server_drain,
+    server_release,
+    settlement_transitions,
+)
+from buildlimits.metrics import Metrics
 from buildlimits.server_drain import DrainState
+
+if typ.TYPE_CHECKING:
+    from conftest import RecordingSink
 
 
 @pytest.mark.parametrize("raises", [False, True])
@@ -22,7 +33,7 @@ def test_settlement_delivery_reports_rejection_and_attempts_both_sinks(
     monkeypatch.setattr(type(fakes.metrics), "emit", metric)
     monkeypatch.setattr(type(fakes.journal), "write", journal)
     selection = server_release.Settlement((), {"g1": 0.0})
-    report = server_release.prepare_settlement({}, now=0.0, selection=selection)
+    report = settlement_transitions.prepare_settlement({}, now=0.0, selection=selection)
     assert not drain_metrics.record_prepared_settlement(ports, report), (
         "report rejection"
     )
@@ -48,10 +59,21 @@ def test_readability_delivery_reports_rejection_without_replaying(
     metric.assert_called_once()
 
 
-def test_release_prepares_settlement_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The report and release fields share one policy computation."""
+def test_release_report_matches_the_committed_interval(
+    metric_sink: RecordingSink,
+) -> None:
+    """The returned token and journal records share the mature interval."""
     _ledger, _fakes, ports = _release_scene()
-    prepare = mock.Mock(wraps=server_release.prepare_settlement)
-    monkeypatch.setattr(server_release, "prepare_settlement", prepare)
-    assert server_drain.release_drained_tokens(DrainState(), ports), "the token returns"
-    prepare.assert_called_once()
+    ports = dc.replace(ports, metrics=Metrics(metric_sink))
+    state = DrainState(settling_since={"g1": -6.0})
+    assert server_drain.release_drained_tokens(state, ports), "the token returns"
+    completed = metric_sink.of_event("server_drain_settle")
+    released = metric_sink.of_event("server_drain_released")
+    assert len(completed) == len(released) == 1, "one committed release is observed"
+    assert (
+        completed[0]["BUILD_LIMITS_SETTLE_SECONDS"]
+        == released[0]["BUILD_LIMITS_SETTLE_SECONDS"]
+    ), "wire reports share interval evidence"
+    assert float(released[0]["BUILD_LIMITS_SETTLE_SECONDS"]) == pytest.approx(6.0), (
+        "the mature duration is preserved"
+    )

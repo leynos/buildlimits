@@ -1,4 +1,8 @@
-"""Properties of the capacity and settle rules that release server-drain groups."""
+"""Properties of the capacity and settle rules that release server-drain groups.
+
+It compares server_release capacity and settlement outputs with generated
+histories, guarding ordering and retained ownership invariants.
+"""
 
 import dataclasses as dc
 import itertools
