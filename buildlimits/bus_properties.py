@@ -2,7 +2,7 @@
 
 The systemd adapter uses service_properties and control_unit for supervisor and
 status operations, falling back from unavailable private transport. Setup
-preflight uses activate_and_identify_manager for the PID and ordered unit paths.
+activation is owned by setup_activation.
 BusCallError means command failure before a typed response. BusQueryError also
 covers malformed evidence. Neither becomes an idle server.
 """
@@ -63,7 +63,7 @@ def busctl_argv(*arguments: str) -> list[str]:
     ]
 
 
-def _value(runner: Runner, *arguments: str) -> dict[str, object]:
+def read_value(runner: Runner, *arguments: str) -> dict[str, object]:
     """Run a typed JSON bus query, retaining only bounded fault context.
 
     Returns
@@ -126,8 +126,8 @@ def _snapshot(runner: Runner, path: str, interface: str) -> dict[str, object]:
     ------
     BusQueryError
         If the response has no typed property map.
-    """  # ruff: ignore[extraneous-docstring-exception] - _value and _single_typed raise it.
-    response = _value(
+    """  # ruff: ignore[extraneous-docstring-exception] - read_value and _single_typed raise it.
+    response = read_value(
         runner,
         "call",
         SERVICE,
@@ -155,7 +155,7 @@ def _unit_path(runner: Runner, unit: str) -> str:
     BusQueryError
         If the manager response has no valid unit object path.
     """
-    response = _value(
+    response = read_value(
         runner, "call", SERVICE, ROOT, SERVICE + ".Manager", "GetUnit", "s", unit
     )
     path = _single_path(response)
@@ -280,8 +280,8 @@ def control_unit(runner: Runner, verb: str, unit: str, mode: str = "replace") ->
     ------
     BusQueryError
         If the bus refuses the job or the response is not a job object path.
-    """  # ruff: ignore[extraneous-docstring-exception] - _value raises it indirectly.
-    response = _value(runner, *control_unit_argv(verb, unit, mode))
+    """  # ruff: ignore[extraneous-docstring-exception] - read_value raises it indirectly.
+    response = read_value(runner, *control_unit_argv(verb, unit, mode))
     _single_path(response)
 
 
@@ -354,47 +354,3 @@ def _single_typed[T](
     if not isinstance(entry, kind):
         raise BusQueryError(message)
     return entry
-
-
-def activate_and_identify_manager(runner: Runner) -> tuple[int, list[str]]:
-    """Activate and identify the manager for explicit standalone setup.
-
-    Querying UnitPath can activate the user manager through the bus broker.
-    Standalone setup calls this probe only during explicit apply preflight.
-
-    Returns
-    -------
-    tuple[int, list[str]]
-        The bus owner's process ID and ordered directories, e.g. user units.
-
-    Raises
-    ------
-    BusQueryError
-        If either property is unavailable or malformed.
-    """
-    # Address the manager first. A broker PID lookup alone cannot activate
-    # a manager whose well-known name has not yet been registered.
-    paths = _value(
-        runner, "get-property", SERVICE, ROOT, f"{SERVICE}.Manager", "UnitPath"
-    )
-    bus = "org.freedesktop.DBus"
-    owner = _value(
-        runner,
-        "call",
-        bus,
-        "/org/freedesktop/DBus",
-        bus,
-        "GetConnectionUnixProcessID",
-        "s",
-        SERVICE,
-    )
-    match owner, paths:
-        case {"type": "u", "data": [value]}, {"type": "as", "data": list() as roots}:
-            pid = nonnegative_integer(value)
-            absolute_paths = all(
-                isinstance(path, str) and path.startswith("/") for path in roots
-            )
-            if pid and absolute_paths:
-                return pid, roots
-    message = "Check user manager PID and UnitPath on the user bus"
-    raise BusQueryError(message)

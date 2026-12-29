@@ -58,6 +58,7 @@ class Inputs:
     probe: cabc.Callable[[cabc.Mapping[str, str]], HostProbe]
     assets: Path = ASSETS
     activate: cabc.Callable[[], tuple[int, list[Path]]] = activate_manager
+    is_executable: cabc.Callable[[Path], bool] = lambda path: os.access(path, os.X_OK)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -88,7 +89,11 @@ def compose_plan(options: setup_options.SetupOptions, inputs: Inputs) -> Plan:
         setup_render.asset_fields(
             options,
             binary,
-            installed_scripts(inputs.records("buildlimits"), history=options.history),
+            installed_scripts(
+                inputs.records("buildlimits"),
+                history=options.history,
+                is_executable=inputs.is_executable,
+            ),
         ),
         inputs.assets,
     )
@@ -129,7 +134,14 @@ def system_inputs(
     Inputs
         Environment, home and readers for this invocation.
     """
-    return Inputs(os.environ, Path.home(), shutil.which, records, host_probe)
+    return Inputs(
+        os.environ,
+        Path.home(),
+        shutil.which,
+        records,
+        host_probe,
+        is_executable=lambda path: os.access(path, os.X_OK),
+    )
 
 
 def main(

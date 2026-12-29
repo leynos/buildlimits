@@ -1,7 +1,8 @@
 """Parse and validate standalone setup choices before inspecting the host.
 
 setup_cli composes environment and executable lookup, then passes them to
-these option helpers. Failures raise SetupError before rendering or writes.
+these option helpers. Invalid command arguments exit through argparse. Semantic
+failures raise SetupError before rendering or writes.
 """
 
 import argparse

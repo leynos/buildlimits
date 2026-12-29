@@ -3162,19 +3162,29 @@ complete files into place.
 `setup_manager.HostProbe` holds only read-only callables. Controller, manager
 socket, device and backend-socket observations are all deferred until invoked
 during explicit preflight. Constructing a probe reads no filesystem resource.
-The resource observations are independent of supervisor health checks.
+The resource observations are independent of supervisor health checks. Every
+probe can raise `SetupError` when inspection fails. A missing resource returns
+false, while denied inspection preserves its cause. Console script checks use
+`Inputs.is_executable`, supplied by the command adapter. Publication validates
+all destinations before calculating the missing files, then uses an exclusive
+hard link so a racing writer is preserved.
 
 `buildlimits/setup_activation.py` owns cold-registration retry policy.
 `activate_and_read_limits` combines the explicit activation command with a
 kernel read. `activate_and_identify` runs
-`bus_properties.activate_and_identify_manager` once, then retries transport
+`setup_activation.activate_and_identify_manager` once, then retries transport
 failures after the injected delays `(0.1, 0.3)`. The default therefore allows
 three complete attempts. Exhaustion names that count in the final diagnostic.
 `BusCallError(BusQueryError)` denotes a command failure before a typed reply
 and is the only retry signal. Malformed evidence raises `BusQueryError` without
 sleeping or retrying. Each activation attempt queries the manager's unit paths
 before asking the broker for its owner PID, preserving cold-bus registration.
-The activating bus function replaces the earlier `manager_identity` query name.
+`setup_activation.retry_activation` receives the attempt callable, delays and
+sleep dependency separately from manager identity decoding. The bus module
+provides `read_value` for bounded typed response reading shared with existing
+service queries. It executes only the supplied bus operation and never selects
+activation policy. This is the existing decoder exposed to the command adapter,
+so no additional bus client or decoding policy is introduced.
 
 `buildlimits/setup_limits.py` owns the separate kernel query.
 `manager_limits(pid, roots, prlimit)` reads the process's `RLIMIT_NOFILE` hard

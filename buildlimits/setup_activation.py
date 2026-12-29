@@ -8,6 +8,7 @@ separate kernel query, and actionable failures become SetupError.
 import typing as typ
 
 from buildlimits import bus_properties, systemd
+from buildlimits.json_values import nonnegative_integer
 from buildlimits.setup_contract import SetupError
 from buildlimits.setup_limits import manager_limits
 
@@ -57,20 +58,88 @@ def activate_and_identify(
     tuple[int, list[str]]
         Validated identity from one complete activation attempt.
 
+    Exhausted transport attempts propagate BusCallError with their count.
+    """
+    return retry_activation(
+        lambda: activate_and_identify_manager(runner), retry_delays, sleep
+    )
+
+
+def retry_activation(
+    attempt: cabc.Callable[[], tuple[int, list[str]]],
+    retry_delays: cabc.Sequence[float],
+    sleep: cabc.Callable[[float], None],
+) -> tuple[int, list[str]]:
+    """Retry transport failures with the supplied delays, e.g. two waits.
+
+    Returns
+    -------
+    tuple[int, list[str]]
+        The first successful identity.
+
     Raises
     ------
     bus_properties.BusCallError
-        When all attempts fail, including their total count.
+        When all attempts fail.
     """
     for delay in retry_delays:
         try:
-            return bus_properties.activate_and_identify_manager(runner)
+            return attempt()
         except bus_properties.BusCallError:
             sleep(delay)
     try:
-        return bus_properties.activate_and_identify_manager(runner)
+        return attempt()
     except bus_properties.BusCallError as error:
         message = (
             f"Manager activation failed after {len(retry_delays) + 1} attempts: {error}"
         )
         raise bus_properties.BusCallError(message) from error
+
+
+def activate_and_identify_manager(runner: Runner) -> tuple[int, list[str]]:
+    """Activate and identify the manager for explicit standalone setup.
+
+    Querying UnitPath can activate the user manager through the bus broker.
+    Standalone setup calls this probe only during explicit apply preflight.
+
+    Returns
+    -------
+    tuple[int, list[str]]
+        The bus owner's process ID and ordered directories, e.g. user units.
+
+    Raises
+    ------
+    BusQueryError
+        If either property is unavailable or malformed.
+    """
+    # Address the manager first. A broker PID lookup alone cannot activate
+    # a manager whose well-known name has not yet been registered.
+    paths = bus_properties.read_value(
+        runner,
+        "get-property",
+        bus_properties.SERVICE,
+        bus_properties.ROOT,
+        f"{bus_properties.SERVICE}.Manager",
+        "UnitPath",
+    )
+    bus = "org.freedesktop.DBus"
+    owner = bus_properties.read_value(
+        runner,
+        "call",
+        bus,
+        "/org/freedesktop/DBus",
+        bus,
+        "GetConnectionUnixProcessID",
+        "s",
+        bus_properties.SERVICE,
+    )
+    match owner, paths:
+        case {"type": "u", "data": [value]}, {"type": "as", "data": list() as roots}:
+            pid = nonnegative_integer(value)
+            absolute_paths = all(
+                isinstance(path, str) and path.startswith("/") for path in roots
+            )
+            if pid and absolute_paths:
+                return pid, roots
+    message = "Check user manager PID and UnitPath on the user bus"
+    raise bus_properties.BusQueryError(message)

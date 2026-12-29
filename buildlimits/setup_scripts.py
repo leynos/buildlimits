@@ -11,6 +11,7 @@ import os
 import typing as typ
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from importlib import metadata
 from pathlib import Path
 
@@ -18,7 +19,10 @@ from buildlimits.setup_contract import SetupError
 
 
 def installed_scripts(
-    files: list[metadata.PackagePath] | None, *, history: bool
+    files: list[metadata.PackagePath] | None,
+    *,
+    history: bool,
+    is_executable: cabc.Callable[[Path], bool] = lambda path: os.access(path, os.X_OK),
 ) -> dict[str, Path]:
     """Validate the installation and return template commands for selected units.
 
@@ -36,14 +40,18 @@ def installed_scripts(
         message = "Reinstall Buildlimits with its distribution metadata"
         raise SetupError(message)
     for name in ("status", "rustc", "rustdoc"):
-        _command(files, name)
-    scripts = {"supervisor": _command(files, "supervisor")}
+        _command(files, name, is_executable)
+    scripts = {"supervisor": _command(files, "supervisor", is_executable)}
     if history:
-        scripts["archive"] = _command(files, "outcome-archive")
+        scripts["archive"] = _command(files, "outcome-archive", is_executable)
     return scripts
 
 
-def _command(files: list[metadata.PackagePath], name: str) -> Path:
+def _command(
+    files: list[metadata.PackagePath],
+    name: str,
+    is_executable: cabc.Callable[[Path], bool],
+) -> Path:
     """Select one recorded console script, e.g. build-limits-rustc.
 
     This leaf filesystem adapter validates the actual installed path at use
@@ -69,7 +77,7 @@ def _command(files: list[metadata.PackagePath], name: str) -> Path:
     if not executable.is_file():
         message = f"Reinstall Buildlimits, missing executable {executable}"
         raise SetupError(message)
-    if not os.access(executable, os.X_OK):
+    if not is_executable(executable):
         message = f"Reinstall Buildlimits, non-executable command {executable}"
         raise SetupError(message)
     return executable

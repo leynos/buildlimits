@@ -22,8 +22,18 @@ if typ.TYPE_CHECKING:
 
 @dc.dataclass(frozen=True, slots=True)
 class HostProbe:
-    """Deferred read-only resource observations used by explicit preflight."""
+    """Deferred read-only resource observations used by explicit preflight.
 
+    Each of has_controllers, has_manager_socket, device_ready and is_socket
+    performs inspection when called. Missing resources return False.
+
+    Raises
+    ------
+    SetupError
+        Any observation can fail if filesystem inspection is denied.
+    """
+
+    # Each reader raises SetupError when inspection fails.
     has_controllers: cabc.Callable[[], bool]
     has_manager_socket: cabc.Callable[[], bool]
     device_ready: cabc.Callable[[Path], bool]

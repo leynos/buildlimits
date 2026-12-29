@@ -121,3 +121,47 @@ def test_host_observations_are_all_deferred(tmp_path: Path) -> None:
     observe.assert_not_called()
     assert probe.has_controllers(), "sample controllers only when requested"
     assert observe.call_count == 1, "perform one explicit observation"
+
+
+@pytest.mark.parametrize("kind", ["file", "directory"])
+def test_manager_probe_rejects_non_socket(tmp_path: Path, kind: str) -> None:
+    """An existing path cannot stand in for the manager's listening socket."""
+    private = tmp_path / "systemd/private"
+    private.parent.mkdir()
+    if kind == "file":
+        private.touch()
+    else:
+        private.mkdir()
+    probe = setup_cli.host_probe({"XDG_RUNTIME_DIR": str(tmp_path)})
+    assert not probe.has_manager_socket(), "manager requires a Unix socket"
+
+
+@pytest.mark.parametrize("kind", ["socket", "file", "missing"])
+def test_backend_probe_observes_socket_kind(tmp_path: Path, kind: str) -> None:
+    """The real backend probe classifies the inode rather than its presence."""
+    path = tmp_path / "backend"
+    with socket.socket(socket.AF_UNIX) as connection:
+        match kind:
+            case "socket":
+                connection.bind(str(path))
+            case "file":
+                path.touch()
+        probe = setup_cli.host_probe({"XDG_RUNTIME_DIR": str(tmp_path)})
+        assert probe.is_socket(path) == (kind == "socket"), "only a socket can serve"
+
+
+def test_installed_commands_use_injected_access_check(tmp_path: Path) -> None:
+    """The command boundary can refuse a recorded executable before rendering."""
+    metadata = tmp_path / "buildlimits-1.dist-info"
+    metadata.mkdir()
+    command = tmp_path / "build-limits-status"
+    command.touch(mode=0o700)
+    (metadata / "RECORD").write_text(f"{command.name},,")
+    denied = mock.Mock(return_value=False)
+    with pytest.raises(setup_contract.SetupError, match="non-executable"):
+        setup_scripts.installed_scripts(
+            importlib.metadata.PathDistribution(metadata).files,
+            history=False,
+            is_executable=denied,
+        )
+    denied.assert_called_once_with(command.resolve())

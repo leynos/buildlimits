@@ -39,7 +39,7 @@ def test_setup_refuses_invalid_manager_identity(owner: object, paths: object) ->
         return subprocess.CompletedProcess(list(argv), 0, json.dumps(value), "")
 
     with pytest.raises(bus_properties.BusQueryError):
-        bus_properties.activate_and_identify_manager(run)
+        setup_activation.activate_and_identify_manager(run)
 
 
 def test_setup_preserves_manager_search_order() -> None:
@@ -57,7 +57,7 @@ def test_setup_preserves_manager_search_order() -> None:
         )
         return subprocess.CompletedProcess(list(argv), 0, json.dumps(value), "")
 
-    assert bus_properties.activate_and_identify_manager(run) == (123, roots), (
+    assert setup_activation.activate_and_identify_manager(run) == (123, roots), (
         "retain the manager identity and precedence"
     )
     assert calls[0][-1] == "UnitPath", "activate the manager before asking for its PID"
@@ -79,3 +79,21 @@ def test_invalid_discovery_is_not_retried() -> None:
             runner=run, prlimit=lambda *_: (1, 65536), sleep=sleeps.append
         )
     assert not sleeps, "retry only transport-level BusCallError"
+
+
+def test_bus_query_only_runs_the_supplied_read() -> None:
+    """Reading a property never discovers or activates another manager owner."""
+    run = mock.Mock(
+        return_value=subprocess.CompletedProcess(
+            [], 0, '{"type":"as","data":["/units"]}', ""
+        )
+    )
+    value = bus_properties.read_value(
+        run, "get-property", "service", "/object", "interface", "UnitPath"
+    )
+    run.assert_called_once_with(
+        bus_properties.busctl_argv(
+            "get-property", "service", "/object", "interface", "UnitPath"
+        )
+    )
+    assert value == {"type": "as", "data": ["/units"]}, "retain the typed reply"
