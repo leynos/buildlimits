@@ -18,8 +18,13 @@ from buildlimits.protocol import Queued, Refused, encode_reply
 from buildlimits.timing import Clock, RetryWait
 
 
-@pytest.mark.parametrize("timeout", [0.01, 0.3, 10.0])
-def test_failed_socket_creation_pulses_before_bounded_sleep(timeout: float) -> None:
+@pytest.mark.parametrize(
+    ("timeout", "expected_sleeps"),
+    [(0.01, [0.05] * 40), (0.3, [0.3] * 6 + [0.2]), (10.0, [1.0, 1.0])],
+)
+def test_failed_socket_creation_pulses_before_bounded_sleep(
+    timeout: float, expected_sleeps: list[float]
+) -> None:
     """Every unavailable attempt reports before its bounded transport pause."""
     now = [0.0]
     calls: list[tuple[str, float]] = []
@@ -45,13 +50,12 @@ def test_failed_socket_creation_pulses_before_bounded_sleep(timeout: float) -> N
             dialler,
         )
     assert calls, "at least one unavailable attempt is exercised"
+    sleeps = [delay for kind, delay in calls if kind == "sleep"]
+    assert sleeps == pytest.approx(expected_sleeps), "fixed retry partitions"
     elapsed = 0.0
     for pulse, sleep_call in zip(calls[::2], calls[1::2], strict=True):
         assert pulse == ("pulse", elapsed), "observe before every pause"
         assert sleep_call[0] == "sleep", "sleep follows the pulse"
-        assert sleep_call[1] == pytest.approx(
-            min(2.0 - elapsed, 1.0, max(0.05, timeout))
-        ), "bound each retry by the deadline and pulse interval"
         elapsed += sleep_call[1]
 
 

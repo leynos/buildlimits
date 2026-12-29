@@ -174,18 +174,11 @@ def report_transition(
 
 
 def make_presenter(presentation: Presentation) -> ProgressPresenter:
-    """Bind explicit execution at composition, e.g. custom runs on WORKER.
+    """Compose inputs with the presenter's single default execution policy.
 
     Returns
     -------
     ProgressPresenter
         Presentation with the caller's writer and isolated custom callbacks.
     """
-    execution = (
-        RendererExecution.CALLER
-        if presentation.renderer is None
-        else RendererExecution.WORKER
-    )
-    return ProgressPresenter(
-        presentation.writer, presentation.renderer, execution=execution
-    )
+    return ProgressPresenter(presentation.writer, presentation.renderer)

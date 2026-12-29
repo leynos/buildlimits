@@ -65,7 +65,7 @@ def test_refusal_exits_despite_stalled_stderr(tmp_path: Path, stalled: int) -> N
 
 
 def _exchange(conn: socket, lease: int, lease_path: Path) -> None:
-    """Run a bounded stand-in compiler while holding a real admission grant."""
+    """Run a stand-in compiler with a fixture ledger and a real tree lease."""
     frame = recv_frame(conn)
     assert frame is not None, "the adapter submitted a request"
     body, descriptors = frame
@@ -84,12 +84,18 @@ def _exchange(conn: socket, lease: int, lease_path: Path) -> None:
         conn.sendall(protocol.encode_reply(protocol.Admitted("g1", False)))
         _assert_lease_is_held(lease_path)
         result = run(COMPILER, timeout=5, check=False)
-        assert ledger.counts().held == 1, "retain capacity until verified completion"
+        assert ledger.counts().held == 1, (
+            "the fixture ledger retains its synthetic grant during the command"
+        )
         status = protocol.Exit(code=result.returncode)
         ledger.leader_exited("g1", status)
         effects = ledger.group_emptied("g1")
-        assert ReturnToken(b"+") in effects, "return the grant after completion"
-        assert not ledger.counts().held, "the blocked writer owns no grant"
+        assert ReturnToken(b"+") in effects, (
+            "the fixture ledger returns its grant after completion"
+        )
+        assert not ledger.counts().held, (
+            "the fixture ledger holds no grant after its empty-group event"
+        )
         conn.sendall(protocol.encode_reply(protocol.Finished(status)))
 
 

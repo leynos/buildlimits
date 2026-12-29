@@ -3189,8 +3189,9 @@ skips unless `BUILD_LIMITS_HOST_ACCEPTANCE=1` and a user manager is available.
 It starts a test supervisor to check token and lease lifetime under
 backpressure. Neither check contacts a deployed service.
 
-The adapter's `make_presenter` boundary selects caller execution for the
-built-in bounded renderer and worker execution for supplied callbacks. Direct
+The adapter's `make_presenter` boundary composes inputs through
+`ProgressPresenter`, which alone selects the default execution policy: caller
+execution for built-in formatting and worker execution for callbacks. Direct
 `ProgressPresenter(renderer=custom)` construction uses the same safe default;
 an explicit execution policy remains available. A bounded offer can be
 rejected, and accepted work can remain pending at exit without reaching its
