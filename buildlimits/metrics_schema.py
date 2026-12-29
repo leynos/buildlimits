@@ -352,6 +352,7 @@ COUNTERS = frozenset({
     "oom_rank_refusals",
 })
 BOOLEANS = frozenset({
+    "strict_cache_bypass",
     "reachable",
     "load_unknown",
     "fd_budget_known",

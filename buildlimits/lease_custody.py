@@ -1,6 +1,6 @@
 """Own strict custody eligibility, descriptor budgets and refusal vocabulary.
 
-The placement adapter supplies a strict flag, control descriptor and arming
+The placement adapter supplies a strict flag, control availability and arming
 port. Transport maps socket and scope errors into the bounded domain refusals.
 """
 
@@ -9,7 +9,6 @@ import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
 
 class CustodyRefusal(enum.StrEnum):
@@ -30,11 +29,10 @@ class CustodyRefusal(enum.StrEnum):
 
 
 def arm_request_custody(
-    scope: Path,
-    control_fd: int | None,
     *,
+    has_control: bool,
     strict: bool,
-    arm: cabc.Callable[[Path, int], CustodyRefusal | None],
+    arm: cabc.Callable[[], CustodyRefusal | None],
 ) -> CustodyRefusal | None:
     """Arm a request's strict custody right before its child is released.
 
@@ -45,9 +43,9 @@ def arm_request_custody(
     """
     if not strict:
         return None
-    if control_fd is None:
+    if not has_control:
         return CustodyRefusal.REFUSED
-    return arm(scope, control_fd)
+    return arm()
 
 
 def descriptor_count(target_count: int, *, strict: bool) -> int:

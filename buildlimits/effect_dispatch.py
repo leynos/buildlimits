@@ -84,6 +84,7 @@ def record_admitted(supervisor: Supervisor, entry: Pending, *, cached: bool) -> 
     supervisor.metrics.emit(
         "request_admitted",
         cache_path=entry.cache_path,
+        strict_cache_bypass=entry.request.leased,
         cache_backend=supervisor.backend.name,
         priority_class=entry.priority_class.value,
         wait_seconds=0.0 if entry.admitted is None else entry.admitted - entry.arrived,

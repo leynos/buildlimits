@@ -2208,10 +2208,11 @@ default implementation, `lease_custody_transport.arm_custody`, returns a typed
 `CustodyRefusal` on failure. The transport opens the placed scope's
 `cgroup.events` descriptor, sends the arming packet with that descriptor, and
 accepts only the exact `armed` acknowledgement before barrier release.
-`lease_custody` retains offer parsing, descriptor-role checks and close-on-exec
-marking, while
-`lease_custody.arm_request_custody(entry, scope, control_fd, *, arm=...)`
-preserves the caller-facing handoff contract. Product-bound descriptor tests
+`lease_offer` owns parsing and descriptor-role inspection. `adapter_invocation`
+marks validated descriptors close-on-exec.
+`lease_custody.arm_request_custody(*, has_control, strict, arm)` selects
+eligibility using values and a zero-argument operation. Placement binds the
+scope path and descriptor inside that operation. Product-bound descriptor tests
 exercise failed duplication through `lease_offer.inspect_descriptor_roles`. The
 last-holder flock test covers the kernel locking probe, not the custody
 lifecycle. Custody refusals use bounded `lease_custody_refused`,
@@ -2229,7 +2230,7 @@ qualification. Hosted runners may reap orphaned processes, which invalidates
 the scenario that kills the launcher and observes its survivor. Use the
 reproducible checkout and launcher commands below on a disposable account whose
 manager permits that lifetime. The integration test pins rust-cleanup to
-`5be6696a1d3fb44e9e5204a7c0f68a3b6e49eb95`. It checks the checkout revision,
+`b39b20dfc8c4e4aec870935330fce354683ffb29`. It checks the checkout revision,
 working tree, launcher interpreter, editable source metadata and console entry
 point before running real scopes.
 
@@ -2240,7 +2241,7 @@ acceptance test from the Buildlimits checkout.
 RUST_CLEANUP_CHECKOUT="$HOME/src/rust-cleanup"
 git clone git@github.com:leynos/rust-cleanup.git "$RUST_CLEANUP_CHECKOUT"
 git -C "$RUST_CLEANUP_CHECKOUT" checkout --detach \
-  5be6696a1d3fb44e9e5204a7c0f68a3b6e49eb95
+  b39b20dfc8c4e4aec870935330fce354683ffb29
 make -C "$RUST_CLEANUP_CHECKOUT" build
 BUILD_LIMITS_LEASE_LAUNCHER="$RUST_CLEANUP_CHECKOUT/.venv/bin/rust-cleanup-lease" \
   make test-systemd-user
@@ -3193,3 +3194,9 @@ preserves the existing refusal for an incompatible strict frame.
 `CustodyRefusal` belongs to the policy module. The transport maps socket and
 scope-file failures into that vocabulary and the composition root supplies the
 arming operation.
+
+Adapter dispatch distinguishes an unavailable own-cgroup observation from a
+confirmed outside-scope result. An ordinary invocation preserves its existing
+query-exemption or admission policy when the observation is unavailable. A
+strict lease invocation reports `scope unavailable` and fails before dispatch,
+since it cannot establish that it is outside an already admitted scope.

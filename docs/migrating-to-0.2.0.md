@@ -363,3 +363,9 @@ restores the per-request journal lines as well as removing the model check, so a
 `$XDG_CACHE_HOME/buildlimits/fizzbee/` and the `.tools/fizzbee` link may be
 deleted; neither is read by the package. Trace files committed as evidence are
 ordinary tracked files and are removed by the same revert.
+
+## Planned strict lease handoff
+
+Strict resource lease handoff is planned for 0.3.0. Its rollout requires a
+compatible cleaner and a contained uncached compiler. See the
+[detailed migration guide](migrating-to-0.3.0.md) before enabling it.

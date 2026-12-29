@@ -147,6 +147,9 @@ def test_entrypoints_send_a_strict_request_with_only_the_control_role(
     [
         pytest.param(("invalid", "invalid_offer"), id="invalid-input"),
         pytest.param(
+            ("unconnected", "custodian_unavailable"), id="unconnected-control"
+        ),
+        pytest.param(
             ("unavailable", "custodian_unavailable"), id="unavailable-control-right"
         ),
         pytest.param(
@@ -177,6 +180,11 @@ def test_entry_distinguishes_invalid_and_unavailable_offers(
             monkeypatch.setenv(LEASES, f"v1:{lease_fd}")
             if kind == "unavailable":
                 monkeypatch.setenv(CONTROL, "v1:2147483647")
+            elif kind == "unconnected":
+                control = resources.enter_context(
+                    socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+                )
+                monkeypatch.setenv(CONTROL, f"v1:{control.fileno()}")
             else:
                 control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
                 resources.enter_context(control)
@@ -206,6 +214,7 @@ def test_entry_distinguishes_invalid_and_unavailable_offers(
         expected = {
             "invalid": "build-limits: invalid resource lease offer\n",
             "unavailable": "build-limits: resource lease custodian unavailable\n",
+            "unconnected": "build-limits: resource lease custodian unavailable\n",
             "descriptor-unavailable": (
                 "build-limits: resource lease descriptors unavailable\n"
             ),

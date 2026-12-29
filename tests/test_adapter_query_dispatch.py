@@ -129,13 +129,10 @@ def test_main_decision_returns_the_selected_adapter_path(
 ) -> None:
     """The dispatcher returns one explicit result for each policy outcome."""
     admitted, exempt_queries, is_query, expected = case
-    monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: admitted)
-    monkeypatch.setattr(
-        adapter, "is_toolchain_query", lambda _argv, _env, _cwd: is_query
-    )
-
     decision = adapter._main_decision(
-        ["rustc", "-vV"], {}, "/workspace", exempt_queries=exempt_queries
+        admitted=admitted,
+        is_query=is_query,
+        exempt_queries=exempt_queries,
     )
 
     assert decision is expected, "the caller gets a typed dispatch decision"
@@ -147,11 +144,7 @@ def test_admitted_scope_keeps_precedence_over_query_exemption(
     """Already-admitted work keeps its original argv and emits no summary."""
     argv = ["rustc", "-vV"]
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: True)
-    monkeypatch.setattr(
-        adapter,
-        "is_toolchain_query",
-        pytest.fail,
-    )
+    monkeypatch.setattr(adapter, "is_toolchain_query", pytest.fail)
     monkeypatch.setattr(
         adapter_invocation,
         "AdapterMetrics",
@@ -169,6 +162,41 @@ def test_admitted_scope_keeps_precedence_over_query_exemption(
     assert (command, tuple(args)) == ("rustc", tuple(argv)), (
         "the admitted path preserves the original arguments"
     )
+
+
+def test_scope_read_failure_is_reported_at_adapter_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unavailable scope read fails closed before query or admission work."""
+    monkeypatch.setattr(
+        adapter.cgroups,
+        "own_path",
+        lambda: None,
+    )
+    monkeypatch.setattr(adapter, "is_toolchain_query", pytest.fail)
+    monkeypatch.setattr(adapter, "run", pytest.fail)
+    errors: list[str] = []
+    monkeypatch.setattr(adapter, "_stderr", errors.append)
+
+    status = adapter._main(
+        ["rustc", "-vV"],
+        cacheable=True,
+        options=adapter.MainOptions(exempt_queries=True, control=7),
+    )
+
+    assert status == adapter.FAILURE_STATUS, "an unreadable scope cannot be guessed"
+    assert errors == ["build-limits: scope unavailable"], "report the boundary error"
+
+
+def test_main_decision_only_uses_supplied_query_results() -> None:
+    """Decision selection does not read process state or mutate its inputs."""
+    results = {"admitted": False, "is_query": True, "exempt_queries": True}
+    original = results.copy()
+
+    decision = adapter._main_decision(**results)
+
+    assert decision is adapter.MainDecision.EXEMPT_QUERY, "select from supplied facts"
+    assert results == original, "classification values remain untouched"
 
 
 @pytest.mark.parametrize(
@@ -285,3 +313,18 @@ def test_target_probe_with_estate_flags_is_recorded_as_exempt(
         "exempt"
     ], "the probe is counted once as an exempt outcome"
     assert events == ["metric", "close"], "summary is recorded before exec"
+
+
+def test_unavailable_scope_preserves_ordinary_admission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ordinary work retains admission when its own cgroup cannot be read."""
+    monkeypatch.setattr(adapter.cgroups, "own_path", lambda: None)
+    calls: list[object] = []
+    monkeypatch.setattr(
+        adapter, "run", lambda invocation, **_kw: calls.append(invocation) or 0
+    )
+    assert adapter._main(["rustc", "crate.rs"], cacheable=False) == 0, (
+        "ordinary work still requests admission"
+    )
+    assert len(calls) == 1, "unavailable observation does not bypass admission"

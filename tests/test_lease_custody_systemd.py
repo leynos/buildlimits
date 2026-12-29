@@ -1,7 +1,7 @@
 """Qualify RFC 0004 custody against real compiler scopes and a pinned launcher.
 
 BUILD_LIMITS_LEASE_LAUNCHER selects the clean rust-cleanup checkout pinned to
-5be6696a1d3fb44e9e5204a7c0f68a3b6e49eb95. Tests also require a public user
+b39b20dfc8c4e4aec870935330fce354683ffb29. Tests also require a public user
 manager and explicit host acceptance. The suite probes launcher identity,
 producer death, supervisor loss, surviving compiler locks and final drain
 against the buildlimits adapter and group custody boundaries.
@@ -21,7 +21,7 @@ from harness_processes import kill_group, own_process
 from systemd_harness import Harness, systemd_user_marks, wait_for
 
 _LAUNCHER = os.environ.get("BUILD_LIMITS_LEASE_LAUNCHER")
-_PINNED_RUST_CLEANUP_REVISION = "5be6696a1d3fb44e9e5204a7c0f68a3b6e49eb95"
+_PINNED_RUST_CLEANUP_REVISION = "b39b20dfc8c4e4aec870935330fce354683ffb29"
 pytestmark = [
     *systemd_user_marks("needs the public user manager"),
     pytest.mark.skipif(not _LAUNCHER, reason="requires the matching v1 launcher"),

@@ -131,12 +131,8 @@ def _cache_outcomes(records: cabc.Sequence[Record]) -> dict[str, object]:
     Returns
     -------
     dict[str, object]
-        An empty mapping when no outcome telemetry exists, otherwise bounded
-        counts and attribution coverage.
+        Bounded counts and coverage, or {} for an empty outcome reading.
 
-    Examples
-    --------
-    A reading without ``cache_outcome`` rows has no outcome section data.
     """
     outcome_records = of_event(records, "cache_outcome")
     cached_admissions = sum(
@@ -349,17 +345,21 @@ def _gauges(records: cabc.Sequence[Record]) -> dict[str, object]:
 
 
 def _cache(records: cabc.Sequence[Record]) -> dict[str, object]:
-    """Count admission cache paths and fallbacks among cache-eligible groups.
+    """Count admission paths, strict bypasses and the eligible fallback ratio.
 
     Returns
     -------
     dict[str, object]
-        Cache-path counts and fallback ratio; no eligible groups means ``None``.
+        Counts and a fallback ratio, ``None`` when no group was cache-eligible.
     """
-    paths = counts_by(of_event(records, "request_admitted"), "cache_path")
+    admissions = of_event(records, "request_admitted")
+    paths = counts_by(admissions, "cache_path")
     eligible = paths.get("cached", 0) + paths.get("direct_fallback", 0)
     return {
         "paths": paths,
+        "strict_cache_bypasses": counts_by(admissions, "strict_cache_bypass").get(
+            "1", 0
+        ),
         "direct_fallback_ratio": round(paths.get("direct_fallback", 0) / eligible, 6)
         if eligible
         else None,

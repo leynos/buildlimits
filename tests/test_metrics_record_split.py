@@ -6,8 +6,10 @@ rare transition records, so `metrics_schema.SUPERVISOR_WIDE_FIELDS` must never
 appear on an admission, a terminal result or a pre-registration refusal.
 """
 
+import dataclasses
 import typing as typ
 
+import pytest
 from request_helpers import crate_pending
 from supervisor_helpers import supervisor
 
@@ -44,4 +46,30 @@ def test_per_request_records_carry_no_supervisor_wide_fields(
     }
     assert not produced & SUPERVISOR_WIDE_FIELDS, (
         "a per-request record must not duplicate the periodic snapshot"
+    )
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_admission_reports_strict_cache_bypass(
+    supervisor, metrics, metric_sink, *, strict: bool
+) -> None:
+    """The real admission producer distinguishes strict direct execution."""
+    from buildlimits.metrics_records import Record
+    from buildlimits.metrics_report import _cache
+
+    supervisor.metrics = metrics
+    entry = crate_pending(1)
+    entry.request = dataclasses.replace(entry.request, leased=strict)
+    effect_dispatch.record_admitted(supervisor, entry, cached=False)
+    fields = {
+        key.removeprefix("BUILD_LIMITS_").lower(): value
+        for key, value in metric_sink.records[0].items()
+    }
+    assert fields["strict_cache_bypass"] == str(int(strict)), (
+        "emit a bounded strict distinction"
+    )
+    records = [Record("supervisor", "request_admitted", fields, None)]
+    report = _cache(records + records)
+    assert report["strict_cache_bypasses"] == 2 * strict, (
+        "aggregate strict admissions only"
     )

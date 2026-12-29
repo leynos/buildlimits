@@ -91,17 +91,17 @@ class MainOptions:
     clock: cabc.Callable[[], float] = SYSTEM_CLOCK.now
 
 
-def in_admitted_scope(env: cabc.Mapping[str, str]) -> bool:
+def in_admitted_scope(env: cabc.Mapping[str, str]) -> bool | None:
     """Decide whether this process already runs inside an admitted scope.
 
     Returns
     -------
-    bool
-        Whether the process's own control group is a compiler scope.
+    bool | None
+        Membership, or None when the scope observation is unavailable.
     """
     own = cgroups.own_path()
     if own is None:
-        return False
+        return None
     slice_unit = env.get("BUILD_LIMITS_COMPILERS_SLICE", DEFAULT_COMPILERS_SLICE)
     return cgroups.is_admitted_scope(own, slice_unit)
 
@@ -234,12 +234,7 @@ def _main(
     try:
         cwd = str(Path.cwd())
         env = toolchain_environment(argv, os.environ, cwd)
-        decision = _main_decision(
-            argv,
-            env,
-            cwd,
-            exempt_queries=options.exempt_queries,
-        )
+        decision = _observe_dispatch(argv, env, cwd, options)
         if decision is not MainDecision.REQUEST_ADMISSION:
             _perform_dispatch(argv, env, decision, options)
         cacheable = should_use_cache(
@@ -266,6 +261,34 @@ def _main(
         return FAILURE_STATUS
 
 
+def _observe_dispatch(
+    argv: list[str], env: dict[str, str], cwd: str, options: MainOptions
+) -> MainDecision:
+    """Read classification inputs before applying the pure dispatch policy.
+
+    Returns
+    -------
+    MainDecision
+        Existing scope, eligible query or normal admission.
+
+    Raises
+    ------
+    AdapterError
+        A strict invocation's own scope cannot be observed.
+    """
+    admitted = in_admitted_scope(env)
+    if admitted is None and options.control is not None:
+        message = "scope unavailable"
+        raise AdapterError(message)
+    admitted = bool(admitted)
+    is_query = (
+        not admitted and options.exempt_queries and is_toolchain_query(argv, env, cwd)
+    )
+    return _main_decision(
+        admitted=admitted, is_query=is_query, exempt_queries=options.exempt_queries
+    )
+
+
 def _perform_dispatch(
     argv: list[str],
     env: dict[str, str],
@@ -285,10 +308,9 @@ def _perform_dispatch(
 
 
 def _main_decision(
-    argv: list[str],
-    env: cabc.Mapping[str, str],
-    cwd: str,
     *,
+    admitted: bool,
+    is_query: bool,
     exempt_queries: bool,
 ) -> MainDecision:
     """Choose whether this invocation reuses, bypasses or requests admission.
@@ -298,9 +320,9 @@ def _main_decision(
     MainDecision
         The selected dispatch path.
     """
-    if in_admitted_scope(env):
+    if admitted:
         return MainDecision.ADMITTED
-    if exempt_queries and is_toolchain_query(argv, env, cwd):
+    if exempt_queries and is_query:
         return MainDecision.EXEMPT_QUERY
     return MainDecision.REQUEST_ADMISSION
 

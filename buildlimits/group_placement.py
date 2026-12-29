@@ -6,13 +6,13 @@ child abandonment and OOM ranking here. It requests strict custody through
 to :mod:`buildlimits.lease_custody_transport`. ``Groups`` retains label, logging
 and registry updates through explicit ``PendingPlacementUpdates``.
 
-Wait at most five seconds for scope membership before acknowledging custody
-and allowing the held child to execute.
+Wait up to five seconds for membership before acknowledging and releasing.
 """
 
 import collections.abc as cabc
 import dataclasses as dc
 import enum
+import functools
 import typing as typ
 from pathlib import Path
 
@@ -315,12 +315,7 @@ def _place_scope_and_arm_custody(
 
     Examples
     --------
-    A rejected membership probe returns a scope-placement failure::
-
-        failure = _place_scope_and_arm_custody(
-            request, ports, child, control_fd
-        )
-        assert failure is None or isinstance(failure, PlacementFailure)
+    A rejected membership probe returns PlacementFailure before arming.
     """
     scope_failure = place_in_scope(
         ports.manager,
@@ -330,11 +325,16 @@ def _place_scope_and_arm_custody(
     )
     if scope_failure is not None:
         return PlacementFailure(scope_failure.message)
+
+    arm = (
+        functools.partial(ports.custody_arm, request.scope_dir, control_fd)
+        if control_fd is not None
+        else lambda: lease_custody.CustodyRefusal.REFUSED
+    )
     refusal = lease_custody.arm_request_custody(
-        request.scope_dir,
-        control_fd,
+        has_control=control_fd is not None,
         strict=request.entry.request.leased,
-        arm=ports.custody_arm,
+        arm=arm,
     )
     if refusal is None:
         return None

@@ -28,16 +28,14 @@ def test_cache_policy_excludes_every_lease(*, cacheable: bool, leased: bool) -> 
 
 @pytest.mark.parametrize("leased", [False, True])
 @pytest.mark.parametrize("control", [None, 42])
-def test_arming_requires_both_roles(
-    tmp_path: Path, *, leased: bool, control: int | None
-) -> None:
+def test_arming_requires_both_roles(*, leased: bool, control: int | None) -> None:
     """Only a strict request carrying control can call the custody transport."""
     arm = mock.Mock(return_value=CustodyRefusal.TIMED_OUT)
     result = lease_custody.arm_request_custody(
-        tmp_path, control, strict=leased, arm=arm
+        has_control=control is not None, strict=leased, arm=arm
     )
     if leased and control is not None:
-        arm.assert_called_once_with(tmp_path, control)
+        arm.assert_called_once_with()
         assert result is CustodyRefusal.TIMED_OUT, "propagate the transport refusal"
     else:
         arm.assert_not_called()
