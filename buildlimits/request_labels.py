@@ -71,7 +71,10 @@ class LabelSource(typ.Protocol):
     def take(self, group_id: str, exit_: Exit | None, /) -> AnyEvidence | None:
         """Take the group's evidence once, or return ``None``.
 
-        Shim sources delete the marker. Event sources consume the match.
+        This is a command that can perform filesystem I/O and mutate source
+        state. Shim sources read and delete the marker. Kache sources sample
+        the event log, claim matched events and expire remembered requests.
+        Each source collects a group's evidence at most once.
         """
         ...
 

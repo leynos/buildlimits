@@ -24,10 +24,8 @@ from buildlimits.kache_assignment import candidate_owners as _candidate_owners
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits.kache_values import EventKind, OutputDirectory
     from buildlimits.outcome_request_label import KacheVerdict as Verdict
-
-_HIT_RESULTS = frozenset({"local_hit", "remote_hit"})
-_MISS_RESULT = "miss"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -38,24 +36,24 @@ class KacheEvent:
     ----------
     crate_name : str
         The reported crate name, or empty when the event did not name one.
-    result : str
-        kache's own result word, for example ``miss`` or ``local_hit``.
+    result : EventKind
+        The closed domain classification ``hit``, ``miss`` or ``unmapped``.
     at : float
         When kache wrote the event, in seconds since the epoch.
     out_paths : tuple[str, ...]
         The files a miss rebuilt. A hit carries none.
     cache_key : str | None
         kache's key, kept as a diagnostic and never as an identity.
-    out_directories : tuple[str, ...]
-        Normalized parent directories translated by the filesystem adapter.
+    out_directories : tuple[OutputDirectory, ...]
+        Normalized parent values from kache_directory.output_directory.
     """
 
     crate_name: str
-    result: str
+    result: EventKind
     at: float
     out_paths: tuple[str, ...]
     cache_key: str | None
-    out_directories: tuple[str, ...] = ()
+    out_directories: tuple[OutputDirectory, ...] = ()
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -68,8 +66,8 @@ class AdmittedRequest:
         The admission group, which is the request's identity here.
     crate_name : str
         The ``--crate-name`` of the request, or empty for an unknown rival.
-    out_dir : str
-        The absolute ``--out-dir`` of the request, or empty if unknown.
+    out_dir : OutputDirectory | None
+        The normalized request output directory, or None when unknown.
     started : float
         When the supervisor composed the request, in seconds since the epoch.
     ended : float | None
@@ -83,7 +81,7 @@ class AdmittedRequest:
 
     group_id: str
     crate_name: str
-    out_dir: str
+    out_dir: OutputDirectory | None
     started: float
     ended: float | None
     is_awaiting: bool = False
@@ -145,9 +143,9 @@ def _verdict_of(event: KacheEvent, *, is_directory_match: bool) -> Verdict:
     Verdict
         A label, or ``kache_unmapped`` for a result that is not one.
     """
-    if event.result in _HIT_RESULTS:
+    if event.result == "hit":
         return "hit"
-    if event.result == _MISS_RESULT and is_directory_match:
+    if event.result == "miss" and is_directory_match:
         return "miss"
     return "kache_unmapped"
 
@@ -227,8 +225,9 @@ def resolve(
 
     Examples
     --------
-    >>> request = AdmittedRequest("g", "c", "/o", 10.0, 12.0)
-    >>> hit = KacheEvent("c", "local_hit", 11.0, (), None)
+    >>> from buildlimits.kache_values import OutputDirectory
+    >>> request = AdmittedRequest("g", "c", OutputDirectory("/o"), 10.0, 12.0)
+    >>> hit = KacheEvent("c", "hit", 11.0, (), None)
     >>> resolve(request, (), (hit,), 1.0).verdict
     'hit'
     >>> resolve(request, (), (), 1.0).verdict

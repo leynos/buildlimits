@@ -6,6 +6,7 @@ from pathlib import Path
 import kache_event_fixtures as fixtures
 import pytest
 
+from buildlimits.kache_directory import output_directory
 from buildlimits.kache_event_parser import parse_event
 from buildlimits.kache_events import EventTail, TailLimits
 from buildlimits.kache_file import OSFileReader
@@ -32,9 +33,13 @@ def test_translated_directories_drive_pure_assignment() -> None:
     from buildlimits.kache_assignment import is_ours
     from buildlimits.kache_join import AdmittedRequest, KacheEvent
 
-    request = AdmittedRequest("g", "fixture", "/o1", 1.0, 2.0)
-    matching = KacheEvent("fixture", "miss", 1.5, ("/o1//lib.rlib",), None, ("/o1",))
-    other = KacheEvent("fixture", "miss", 1.5, ("/else/lib.rlib",), None, ("/else",))
+    request = AdmittedRequest("g", "fixture", output_directory("/o1"), 1.0, 2.0)
+    matching = KacheEvent(
+        "fixture", "miss", 1.5, ("/o1//lib.rlib",), None, (output_directory("/o1"),)
+    )
+    other = KacheEvent(
+        "fixture", "miss", 1.5, ("/else/lib.rlib",), None, (output_directory("/else"),)
+    )
     assert is_ours(request, matching), "translated matching parent is accepted"
     assert not is_ours(request, other), "different translated parent is rejected"
 
@@ -156,7 +161,7 @@ def test_valid_event_after_nested_json_line_survives(
     tail.refresh_events(seen_at=42.5)
     assert refused == [nested], "the decoder RecursionError path was exercised once"
     assert tail.counts["malformed"] == 1, "the refused line is counted once"
-    assert [event.result for event in tail.events] == ["local_hit"], (
+    assert [event.result for event in tail.events] == ["hit"], (
         "the real decoder retains the following valid event"
     )
     assert tail.last_gap == pytest.approx(42.5), (

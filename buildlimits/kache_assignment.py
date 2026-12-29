@@ -23,8 +23,6 @@ the fixed ceiling keeps a single join bounded and makes it fail closed when it
 does.
 """
 
-_MISS_RESULT = "miss"
-
 
 def _overlaps(first: AdmittedRequest, second: AdmittedRequest, slack: float) -> bool:
     """Say whether the requests' widened event windows intersect.
@@ -71,9 +69,7 @@ def _event_identity_matches(request: AdmittedRequest, event: KacheEvent) -> bool
         or event.crate_name == request.crate_name
     )
     directory_matches = (
-        event.result != _MISS_RESULT
-        or not event.out_directories
-        or is_ours(request, event)
+        event.result != "miss" or not event.out_directories or is_ours(request, event)
     )
     return name_matches and directory_matches
 
@@ -90,9 +86,11 @@ def _could_own_peer_event(
     """
     if peer.ended is not None and not peer.is_awaiting:
         return False
-    end = float("inf") if peer.ended is None else peer.ended
-    time_matches = peer.started - slack <= event.at <= end + slack
-    return time_matches and _event_identity_matches(peer, event)
+    return (
+        _event_identity_matches(peer, event)
+        and peer.started - slack <= event.at
+        and (peer.ended is None or event.at <= peer.ended + slack)
+    )
 
 
 def _peer_can_own_event(
@@ -151,7 +149,7 @@ def candidate_owners(
     --------
     >>> from buildlimits.kache_join import AdmittedRequest, KacheEvent
     >>> request = AdmittedRequest("g", "c", "/out", 10.0, 12.0)
-    >>> event = KacheEvent("c", "local_hit", 11.0, (), None)
+    >>> event = KacheEvent("c", "hit", 11.0, (), None)
     >>> candidate_owners(request, (), (event,), 1.0)
     ([(0,)], set(), 0)
     """

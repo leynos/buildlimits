@@ -17,6 +17,7 @@ import types
 import typing as typ
 from pathlib import Path
 
+from buildlimits.kache_directory import output_directory
 from buildlimits.kache_events import EventTail
 from buildlimits.kache_fallbacks import FallbackPolicy
 from buildlimits.kache_file import OSFileReader
@@ -78,6 +79,17 @@ class KacheLabels:
         """Prepare the label source without reading the event log.
 
         Call start before admitting requests to anchor existing history.
+
+        Parameters
+        ----------
+        events_path : Path
+            Configured local event log, anchored only when start is called.
+        reader : FileReader | None
+            Filesystem operations, defaulting to OSFileReader at composition.
+        clock : Callable[[], float]
+            Epoch seconds, defaulting to wall time to match kache timestamps.
+        slack : float
+            Seconds widening both boundaries of each request's event window.
         """
         self._tail = EventTail(
             events_path, reader=reader if reader is not None else OSFileReader()
@@ -124,7 +136,7 @@ class KacheLabels:
             return unchanged
         name = _option(argv, "--crate-name") or ""
         out_dir = _option(argv, "--out-dir")
-        absolute = str(Path(cwd) / out_dir) if out_dir else ""
+        absolute = output_directory(str(Path(cwd) / out_dir)) if out_dir else None
         request = AdmittedRequest(group_id, name, absolute, self._clock(), None)
         item = RememberedRequest(request)
         if self._policy.runtime_overridden(env):

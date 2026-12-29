@@ -7,7 +7,13 @@ the shim-based ``RequestLabels`` and ``NO_LABELS`` from
 :mod:`buildlimits.kache_labels`. Sccache uses the shim; kache uses its event
 log when ``kache_cache_dir`` is set; all other configurations keep the counter
 window. The composition root calls start to anchor the current end of
-``events.jsonl`` before admission; later refreshes happen when a group ends.
+``events.jsonl`` before admission. Later refreshes happen when a group ends.
+
+This composition edge selects the default wall clock because kache timestamps
+are RFC3339 epoch times. Tests can inject a clock to control request windows.
+The default OSFileReader supplies bounded nonblocking reads of the local store,
+whose path this configuration owns. Tests can inject the FileReader port to
+exercise unavailable or changing files without changing attribution policy.
 """
 
 import typing as typ

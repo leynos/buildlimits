@@ -8,6 +8,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from kache_label_fixtures import KacheLabelWorld, admit_pair, make_entry
 
+from buildlimits.kache_directory import output_directory
 from buildlimits.kache_join import AdmittedRequest, KacheEvent, resolve
 
 
@@ -42,13 +43,27 @@ def test_settled_peer_cannot_account_for_an_extra_event(tmp_path: Path) -> None:
 
 def test_awaiting_peer_outside_the_event_window_is_not_an_allowance() -> None:
     """An awaiting peer cannot account for an event beyond its widened life."""
-    current = AdmittedRequest("current", "fixture", "/current", 100.0, 110.0)
+    current = AdmittedRequest(
+        "current", "fixture", output_directory("/current"), 100.0, 110.0
+    )
     awaiting = AdmittedRequest(
-        "awaiting", "fixture", "/awaiting", 90.0, 99.8, is_awaiting=True
+        "awaiting",
+        "fixture",
+        output_directory("/awaiting"),
+        90.0,
+        99.8,
+        is_awaiting=True,
     )
     events = (
-        KacheEvent("fixture", "miss", 101.5, ("/current/lib.rlib",), None),
-        KacheEvent("fixture", "local_hit", 102.0, (), None),
+        KacheEvent(
+            "fixture",
+            "miss",
+            101.5,
+            ("/current/lib.rlib",),
+            None,
+            (output_directory("/current/lib.rlib", is_file=True),),
+        ),
+        KacheEvent("fixture", "hit", 102.0, (), None),
     )
 
     resolution = resolve(current, (awaiting,), events, 1.0)
@@ -88,12 +103,14 @@ def test_generated_peer_windows_cannot_reuse_one_early_hit(
     end_offsets: list[int],
 ) -> None:
     """Different peer windows and directories still need distinct events."""
-    current = AdmittedRequest("current", "fixture", "/out/current", 100.0, 110.0)
+    current = AdmittedRequest(
+        "current", "fixture", output_directory("/out/current"), 100.0, 110.0
+    )
     peers = tuple(
         AdmittedRequest(
             f"peer-{index}",
             "fixture",
-            f"/out/peer-{index}",
+            output_directory(f"/out/peer-{index}"),
             98.0 + offset / 10,
             99.5 + offset / 10,
             is_awaiting=True,
@@ -101,9 +118,16 @@ def test_generated_peer_windows_cannot_reuse_one_early_hit(
         for index, offset in enumerate(end_offsets)
     )
     events = (
-        KacheEvent("fixture", "local_hit", 100.5, (), "early"),
-        KacheEvent("fixture", "local_hit", 105.0, (), "current-hit"),
-        KacheEvent("fixture", "miss", 106.0, ("/out/current/lib.rlib",), "miss"),
+        KacheEvent("fixture", "hit", 100.5, (), "early"),
+        KacheEvent("fixture", "hit", 105.0, (), "current-hit"),
+        KacheEvent(
+            "fixture",
+            "miss",
+            106.0,
+            ("/out/current/lib.rlib",),
+            "miss",
+            (output_directory("/out/current/lib.rlib", is_file=True),),
+        ),
     )
 
     resolution = resolve(current, peers, events, 1.0)

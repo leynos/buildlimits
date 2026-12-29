@@ -3,11 +3,15 @@
 import datetime as dt
 import json
 import re
-from pathlib import PurePosixPath
+import typing as typ
 
+from buildlimits.kache_directory import output_directory
 from buildlimits.kache_join import KacheEvent
 
-_UNMAPPED = "unmapped"
+if typ.TYPE_CHECKING:
+    from buildlimits.kache_values import EventKind
+
+_UNMAPPED: EventKind = "unmapped"
 _FRACTION = re.compile(r"(\.\d{6})\d+")
 
 
@@ -49,6 +53,21 @@ def _unmapped_without_name(
         return None
     moment = _epoch(document.get("ts"))
     return KacheEvent("", _UNMAPPED, seen_at if moment is None else moment, (), None)
+
+
+def _result_kind(value: object) -> EventKind:
+    """Translate a wire result word into the closed domain vocabulary.
+
+    Returns
+    -------
+    EventKind
+        One of the three classifications accepted by the pure join.
+    """
+    if isinstance(value, str) and value in {"local_hit", "remote_hit"}:
+        return "hit"
+    if value == "miss":
+        return "miss"
+    return "unmapped"
 
 
 def parse_event(line: str, *, seen_at: float = 0.0) -> KacheEvent | None:
@@ -93,14 +112,16 @@ def parse_event(line: str, *, seen_at: float = 0.0) -> KacheEvent | None:
     key = document.get("cache_key")
     return KacheEvent(
         name,
-        result if isinstance(result, str) and moment is not None else _UNMAPPED,
+        _result_kind(result) if moment is not None else _UNMAPPED,
         seen_at if moment is None else moment,
         tuple(p for p in paths if isinstance(p, str))
         if isinstance(paths, list)
         else (),
         key if isinstance(key, str) else None,
         tuple(
-            str(PurePosixPath(path).parent) for path in paths if isinstance(path, str)
+            output_directory(path, is_file=True)
+            for path in paths
+            if isinstance(path, str)
         )
         if isinstance(paths, list)
         else (),

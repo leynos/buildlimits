@@ -28,7 +28,7 @@ def test_an_event_line_is_read_as_name_result_and_time() -> None:
     )
     assert (event.crate_name, event.result, event.cache_key) == (
         "fixture",
-        "local_hit",
+        "hit",
         "abc",
     ), "A well-formed line becomes one event with an epoch time (check 2)"
     assert event.out_paths == ("/o/libx.rlib",), (
@@ -61,6 +61,14 @@ def test_an_event_without_a_crate_name_is_unmapped(name: object) -> None:
     )
 
 
+@pytest.mark.parametrize("result", ["error", "skip", "uncacheable", [], 4])
+def test_other_wire_results_are_unmapped(result: object) -> None:
+    """Only hit and miss wire words enter the domain vocabulary."""
+    event = parse_event(_event_line(result=result))
+    assert event is not None, "the JSON object remains observable"
+    assert event.result == "unmapped", "unknown wire words cannot enter the join"
+
+
 @pytest.mark.parametrize("field", ["result", "ts"])
 def test_an_event_missing_a_field_is_kept_but_unmappable(field: str) -> None:
     """A named crate without a result or time still blocks a guessed label."""
@@ -68,7 +76,7 @@ def test_an_event_missing_a_field_is_kept_but_unmappable(field: str) -> None:
     assert event is not None, (
         "A named crate without a result or time still blocks a guessed label (check 1)"
     )
-    assert event.result not in {"local_hit", "remote_hit", "miss"}, (
+    assert event.result == "unmapped", (
         "A named crate without a result or time still blocks a guessed label (check 2)"
     )
     expected_at = 500.0 if field == "ts" else 1796990416.142924
@@ -103,7 +111,7 @@ def test_the_tail_starts_at_the_end_of_an_existing_log(tmp_path: Path) -> None:
     _append(log, _event_line(result="miss"))
     tail = _started_tail(log)
     _append_and_read(tail, log, _event_line(result="local_hit"))
-    assert _names(tail.events) == ["local_hit"], "only what arrived afterwards"
+    assert _names(tail.events) == ["hit"], "only what arrived afterwards"
 
 
 def test_the_tail_reads_a_log_created_after_it_started_from_the_top(
@@ -117,7 +125,7 @@ def test_the_tail_reads_a_log_created_after_it_started_from_the_top(
     _append_and_read(
         tail, log, _event_line(result="miss"), _event_line(result="local_hit")
     )
-    assert _names(tail.events) == ["miss", "local_hit"], (
+    assert _names(tail.events) == ["miss", "hit"], (
         "Kache creates the log lazily, so the first event must not be skipped"
     )
 
@@ -130,7 +138,7 @@ def test_the_tail_never_rereads_what_it_has_consumed(tmp_path: Path) -> None:
     first_offset = tail.offset
     tail.refresh_events()
     _append_and_read(tail, log, _event_line(result="local_hit"))
-    assert _names(tail.events) == ["miss", "local_hit"], (
+    assert _names(tail.events) == ["miss", "hit"], (
         "A second refresh adds only the new lines (check 1)"
     )
     assert tail.offset > first_offset, (
@@ -148,7 +156,7 @@ def test_a_partial_last_line_waits_for_its_newline(tmp_path: Path) -> None:
         "A write kache has not finished is not an event yet, and is not lost (check 1)"
     )
     _append_and_read(tail, log, whole[20:])
-    assert _names(tail.events) == ["local_hit"], (
+    assert _names(tail.events) == ["hit"], (
         "A write kache has not finished is not an event yet, and is not lost (check 2)"
     )
     assert tail.counts["malformed"] == 0, (
@@ -176,7 +184,7 @@ def test_a_truncated_log_is_read_again_from_the_top(tmp_path: Path) -> None:
     _append_and_read(tail, log, _event_line(result="miss"), _event_line(result="miss"))
     log.write_text(_event_line(result="local_hit"), encoding="utf-8")
     tail.refresh_events()
-    assert _names(tail.events)[-1] == "local_hit", (
+    assert _names(tail.events)[-1] == "hit", (
         "A log that shrank was replaced, so the offset no longer means anything (check 1)"
     )
     assert tail.counts["resyncs"] == 1, (
@@ -193,7 +201,7 @@ def test_a_rotated_log_is_followed_by_inode(tmp_path: Path) -> None:
     _append_and_read(
         tail, log, _event_line(result="local_hit"), _event_line(result="local_hit")
     )
-    assert _names(tail.events) == ["miss", "local_hit", "local_hit"], (
+    assert _names(tail.events) == ["miss", "hit", "hit"], (
         "A new file at the old path is a new log, however large it has grown (check 1)"
     )
     assert tail.counts["resyncs"] == 1, (
@@ -228,9 +236,7 @@ def test_the_buffer_is_bounded_and_counts_what_it_drops(tmp_path: Path) -> None:
     log = tmp_path / "events.jsonl"
     tail = EventTail(log, reader=OSFileReader(), limits=TailLimits(max_events=3))
     tail.start()
-    _append(
-        log, *[_event_line(result="local_hit", crate_name=f"c{i}") for i in range(5)]
-    )
+    _append(log, *[_event_line(result="hit", crate_name=f"c{i}") for i in range(5)])
     tail.refresh_events(seen_at=12.0)
     assert tail.last_gap == pytest.approx(12), "overflow invalidates concurrent joins"
     assert [event.crate_name for event in tail.events] == ["c2", "c3", "c4"], (

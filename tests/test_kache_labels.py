@@ -186,7 +186,7 @@ def test_evicted_awaiting_request_withholds_an_overlapping_event(
     assert world.end("new") == "kache_evidence_missing", (
         "evicting an awaiting peer keeps its possible event out of later labels"
     )
-    assert [event.result for event in world.labels._tail.events] == ["local_hit"], (
+    assert [event.result for event in world.labels._tail.events] == ["hit"], (
         "the withheld event remains unclaimed"
     )
 

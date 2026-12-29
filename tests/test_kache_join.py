@@ -7,9 +7,13 @@ import typing as typ
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from kache_join_fixtures import _event
+from kache_join_fixtures import _event, _request
 
 from buildlimits.kache_assignment import has_one_to_one_assignment
+from buildlimits.kache_directory import output_directory
+
+if typ.TYPE_CHECKING:
+    from buildlimits.kache_values import EventKind
 from buildlimits.kache_join import (
     AdmittedRequest,
     KacheEvent,
@@ -20,13 +24,6 @@ from buildlimits.kache_join import (
 _SLACK = 1.0
 _LABELS = {"hit", "miss"}
 _UNATTRIBUTED = {"kache_ambiguous", "kache_evidence_missing", "kache_unmapped"}
-
-
-def _request(
-    group: str = "g1", *, start: float = 100.0, end: float = 110.0, out: str = "/o1"
-) -> AdmittedRequest:
-    """Build one admitted request that has ended."""
-    return AdmittedRequest(group, "fixture", out, start, end)
 
 
 def _verdict(
@@ -41,15 +38,13 @@ def _verdict(
 @pytest.mark.parametrize(
     ("events", "expected"),
     [
-        ([_event("local_hit")], "hit"),
-        ([_event("remote_hit")], "hit"),
+        ([_event("hit")], "hit"),
         ([_event("miss", out="/o1")], "miss"),
         ([], "kache_evidence_missing"),
-        ([_event("error")], "kache_unmapped"),
-        ([_event("skip")], "kache_unmapped"),
+        ([_event("unmapped")], "kache_unmapped"),
         ([_event("miss")], "kache_unmapped"),
-        ([_event("local_hit", at=50.0)], "kache_evidence_missing"),
-        ([_event("local_hit", name="other")], "kache_evidence_missing"),
+        ([_event("hit", at=50.0)], "kache_evidence_missing"),
+        ([_event("hit", name="other")], "kache_evidence_missing"),
     ],
 )
 def test_a_lone_request_takes_its_one_matching_event(
@@ -62,7 +57,7 @@ def test_a_lone_request_takes_its_one_matching_event(
 def test_missing_and_ambiguous_requests_remain_awaiting() -> None:
     """The domain result carries whether a late event can still be a peer."""
     missing = resolve(_request(), (), (), _SLACK)
-    live_peer = AdmittedRequest("g2", "fixture", "/o2", 100.0, None)
+    live_peer = AdmittedRequest("g2", "fixture", output_directory("/o2"), 100.0, None)
     ambiguous = resolve(_request(), (live_peer,), (_event(),), _SLACK)
 
     assert missing.verdict == "kache_evidence_missing", "the event did not arrive"
@@ -82,7 +77,7 @@ def test_incomplete_event_history_remains_awaited() -> None:
 
 def test_an_extra_event_in_the_window_is_a_foreign_writer() -> None:
     """More events than admitted requests means someone else wrote one."""
-    events = [_event("local_hit"), _event("local_hit", at=106.0)]
+    events = [_event("hit"), _event("hit", at=106.0)]
     assert _verdict(_request(), events) == "kache_ambiguous", "never a guessed hit"
 
 
@@ -96,7 +91,7 @@ def test_a_foreign_miss_in_another_directory_is_not_this_requests_hit() -> None:
 def test_a_peer_cannot_account_for_a_miss_outside_its_directory() -> None:
     """The event budget counts only peers that could own the extra miss."""
     request = _request("g1", out="/o1")
-    peer = AdmittedRequest("g2", "fixture", "/o2", 100.0, None)
+    peer = AdmittedRequest("g2", "fixture", output_directory("/o2"), 100.0, None)
     events = [_event("miss", out="/o1"), _event("miss", at=106.0, out="/other")]
 
     assert _verdict(request, events, (peer,)) == "kache_ambiguous", (
@@ -107,10 +102,10 @@ def test_a_peer_cannot_account_for_a_miss_outside_its_directory() -> None:
 def test_concurrent_requests_of_one_name_are_told_apart_only_by_a_miss() -> None:
     """Only a miss names its output directory, so a hit with a peer is ambiguous."""
     first = _request("g1", out="/o1")
-    second = AdmittedRequest("g2", "fixture", "/o2", 102.0, None)
-    events = [_event("miss", out="/o1"), _event("local_hit", at=106.0)]
+    second = AdmittedRequest("g2", "fixture", output_directory("/o2"), 102.0, None)
+    events = [_event("miss", out="/o1"), _event("hit", at=106.0)]
     assert _verdict(first, events, (second,)) == "miss", "matched by its directory"
-    assert _verdict(second, [_event("local_hit", at=106.0)], (first,)) == "hit", (
+    assert _verdict(second, [_event("hit", at=106.0)], (first,)) == "hit", (
         "after the miss is claimed, the settled peer cannot obscure the remaining hit"
     )
 
@@ -118,8 +113,8 @@ def test_concurrent_requests_of_one_name_are_told_apart_only_by_a_miss() -> None
 def test_a_request_with_a_peer_and_no_directory_match_is_ambiguous() -> None:
     """Two admitted requests and one anonymous event cannot be assigned."""
     first = _request("g1", out="/o1")
-    second = AdmittedRequest("g2", "fixture", "/o2", 102.0, None)
-    assert _verdict(first, [_event("local_hit")], (second,)) == "kache_ambiguous", (
+    second = AdmittedRequest("g2", "fixture", output_directory("/o2"), 102.0, None)
+    assert _verdict(first, [_event("hit")], (second,)) == "kache_ambiguous", (
         "Two admitted requests and one anonymous event cannot be assigned"
     )
 
@@ -184,7 +179,7 @@ def test_assignment_fails_closed_when_its_edge_budget_is_exhausted() -> None:
 def test_a_peer_that_does_not_overlap_is_not_a_peer() -> None:
     """Sequential requests of one name resolve on their own."""
     later = _request("g2", start=200.0, end=210.0)
-    events = [_event("local_hit")]
+    events = [_event("hit")]
     assert _verdict(_request(), events) == "hit", "the later request is no peer"
     assert resolve(later, (_request(),), (), _SLACK).verdict == (
         "kache_evidence_missing"
@@ -193,8 +188,10 @@ def test_a_peer_that_does_not_overlap_is_not_a_peer() -> None:
 
 def test_a_request_that_is_still_owed_an_event_is_a_peer_within_the_slack() -> None:
     """A late event of the previous request could be mistaken for this one's."""
-    owed = AdmittedRequest("g0", "fixture", "/o0", 90.0, 99.8, is_awaiting=True)
-    settled = AdmittedRequest("g0", "fixture", "/o0", 90.0, 99.8)
+    owed = AdmittedRequest(
+        "g0", "fixture", output_directory("/o0"), 90.0, 99.8, is_awaiting=True
+    )
+    settled = AdmittedRequest("g0", "fixture", output_directory("/o0"), 90.0, 99.8)
     started_next = _request(start=100.0, end=110.0)
     assert _verdict(started_next, [_event(at=100.5)], (owed,)) == "kache_ambiguous", (
         "an owed event keeps its request a peer"
@@ -217,7 +214,9 @@ def test_awaiting_peer_eligibility_follows_both_widened_windows(
     gap: float, event_at: float, expected: str
 ) -> None:
     """An awaiting peer owns events through the two-slack window boundary."""
-    awaiting = AdmittedRequest("old", "fixture", "/old", 90.0, 100.0, is_awaiting=True)
+    awaiting = AdmittedRequest(
+        "old", "fixture", output_directory("/old"), 90.0, 100.0, is_awaiting=True
+    )
     later = _request("new", start=100.0 + gap, end=110.0 + gap, out="/new")
     event = _event(at=event_at)
 
@@ -236,7 +235,7 @@ def test_awaiting_peer_eligibility_follows_both_widened_windows(
 
 def test_sequential_requests_that_each_settled_never_collide() -> None:
     """Back-to-back requests that each claimed an event are not rivals."""
-    previous = AdmittedRequest("g0", "fixture", "/o0", 99.0, 99.9)
+    previous = AdmittedRequest("g0", "fixture", output_directory("/o0"), 99.0, 99.9)
     assert _verdict(_request(start=100.0), [_event()], (previous,)) == "hit", (
         "back-to-back settled requests do not collide"
     )
@@ -244,15 +243,15 @@ def test_sequential_requests_that_each_settled_never_collide() -> None:
 
 def test_a_live_request_is_judged_to_the_given_clock() -> None:
     """A request that has not ended is still a peer for its overlap."""
-    live = AdmittedRequest("g2", "fixture", "/o2", 104.0, None)
-    assert _verdict(_request(), [_event("local_hit")], (live,)) == "kache_ambiguous", (
+    live = AdmittedRequest("g2", "fixture", output_directory("/o2"), 104.0, None)
+    assert _verdict(_request(), [_event("hit")], (live,)) == "kache_ambiguous", (
         "A request that has not ended is still a peer for its overlap"
     )
 
 
 def test_the_events_a_request_claims_are_reported() -> None:
     """A resolved request names the event it consumed, so none is reused."""
-    event = _event("local_hit")
+    event = _event("hit")
     assert resolve(_request(), (), (event,), _SLACK).claimed == (event,), (
         "A resolved request names the event it consumed, so none is reused (check 1)"
     )
@@ -263,8 +262,13 @@ def test_the_events_a_request_claims_are_reported() -> None:
 
 _names = st.sampled_from(["fixture", "other"])
 _times = st.floats(min_value=90.0, max_value=125.0, allow_nan=False)
-_results = st.sampled_from(["local_hit", "remote_hit", "miss", "error", "skip"])
-_outs = st.sampled_from([None, "/o1", "/o2", "/elsewhere"])
+_results: st.SearchStrategy[EventKind] = st.sampled_from(["hit", "miss", "unmapped"])
+_outs = st.sampled_from([
+    None,
+    output_directory("/o1"),
+    output_directory("/o2"),
+    "/elsewhere",
+])
 
 
 @st.composite
@@ -272,10 +276,11 @@ def _events(draw: st.DrawFn) -> KacheEvent:
     """Draw one arbitrary event, foreign or not."""
     out = draw(_outs)
     paths = () if out is None else (f"{out}/libfixture.rlib",)
-    directories = () if out is None else (out,)
+    directories = () if out is None else (output_directory(out),)
+    result = draw(_results)
     return KacheEvent(
         draw(_names),
-        draw(_results),
+        result,
         draw(_times),
         paths,
         draw(st.sampled_from(["k", "j"])),
@@ -309,10 +314,7 @@ def test_a_hit_always_has_a_hit_event_in_its_window(events: list[KacheEvent]) ->
         and request.started - _SLACK <= event.at <= (request.ended or 0) + _SLACK
     ]
     if verdict == "hit":
-        assert [event.result for event in in_window] in (
-            ["local_hit"],
-            ["remote_hit"],
-        ), (
+        assert [event.result for event in in_window] == ["hit"], (
             "No hit is ever produced without a hit event for the request's name (check 1)"
         )
     if verdict == "miss":
@@ -338,7 +340,9 @@ def test_sequential_claims_never_reuse_an_event(
 ) -> None:
     """Generated overlaps and event sets preserve one-to-one claims."""
     remembered = [
-        AdmittedRequest(f"g{index}", name, f"/o{index}", start, start + duration)
+        AdmittedRequest(
+            f"g{index}", name, output_directory(f"/o{index}"), start, start + duration
+        )
         for index, (name, start, duration) in enumerate(request_specs)
     ]
     remaining = tuple(

@@ -74,8 +74,8 @@ def test_a_rotation_before_open_rewinds_and_withholds_affected_labels(
         "rotation makes this request's event history incomplete"
     )
     assert [event.result for event in labels._tail.events] == [
-        "local_hit",
-        "local_hit",
+        "hit",
+        "hit",
     ], "all replacement-file events remain unclaimed after the gap"
     assert labels._tail.last_gap == pytest.approx(now), (
         "the affected event window crosses the detected rotation"
@@ -99,7 +99,7 @@ def test_a_same_file_truncation_before_open_rewinds_and_records_a_gap(
 
     assert tail.counts["resyncs"] == 1, "the same inode shrank behind the cursor"
     assert tail.last_gap == pytest.approx(12.0), "the truncation invalidates the window"
-    assert [event.result for event in tail.events] == ["local_hit"], (
+    assert [event.result for event in tail.events] == ["hit"], (
         "the new file contents were read"
     )
 
@@ -135,7 +135,7 @@ def test_a_rotation_after_open_discards_the_stale_file_read(
     tail.refresh_events(seen_at=14.0)
 
     assert tail.is_caught_up, "the replacement file was read from its beginning"
-    assert [event.result for event in tail.events] == ["miss", "local_hit"], (
+    assert [event.result for event in tail.events] == ["miss", "hit"], (
         "both replacement events arrive on the next refresh"
     )
 
