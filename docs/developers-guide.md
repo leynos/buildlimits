@@ -1131,8 +1131,12 @@ removal from the pre-command counts. A formatter defect therefore leaves tokens
 owned and retryable. Once release commits, `drain_metrics.deliver` returns a
 failure result for any rejected sink call, including closed streams and custom
 sink errors. Only sink calls enter that boundary. Formatting, gauge preparation
-and policy errors propagate before commitment. This helper is specific to
-failure-isolated drain diagnostics and does not wrap admission commands.
+and policy errors propagate before commitment. Settlement transitions are also
+prepared without effects. A failed preparation retains the original mature
+interval and emits no completion event. After ownership release commits, only
+validated released identities contribute to the completed settlement count.
+This helper is specific to failure-isolated drain diagnostics and does not wrap
+admission commands.
 
 A long hold that opens no transaction, under the manual policy or with no
 request waiting, would leave nothing at warning.

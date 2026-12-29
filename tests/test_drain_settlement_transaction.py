@@ -1,0 +1,86 @@
+"""Settlement transitions describe committed releases across preparation failures."""
+
+import dataclasses as dc
+import typing as typ
+from unittest import mock
+
+import pytest
+from test_drain_release_transaction import _release_scene
+from test_server_drain_ports import FakeProbe
+
+from buildlimits import drain_guidance, server_drain
+from buildlimits.cache_backend import DrainObservation
+from buildlimits.effects import ReturnToken
+
+if typ.TYPE_CHECKING:
+    from buildlimits.admission import Admission
+
+
+@pytest.mark.parametrize("failure_point", ["formatter", "identity", "counts"])
+def test_live_surplus_formatter_failure_preserves_settlement(
+    failure_point: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retry retains the mature interval and emits completion exactly once."""
+    ledger, fakes, ports = _release_scene()
+    ports = dc.replace(
+        ports, probe=FakeProbe(DrainObservation(0, is_verified_empty=False))
+    )
+    state = server_drain.DrainState()
+    assert not server_drain.release_drained_tokens(state, ports), "start settling"
+    fakes.now[0] = 6.0
+    before = dc.replace(state, settling_since=dict(state.settling_since))
+    records = list(fakes.metrics.events)
+    lines = list(fakes.journal.lines)
+    with monkeypatch.context() as patch:
+        _fail_preparation(patch, ledger, failure_point)
+        with pytest.raises(ValueError, match="bad preparation"):
+            server_drain.release_drained_tokens(state, ports)
+    assert ledger.groups.keys() == {"g1"}, "ownership remains held"
+    assert state == before, "failed preparation preserves the mature interval"
+    assert fakes.metrics.events == records, "failed preparation emits no transition"
+    assert fakes.journal.lines == lines, "failed preparation emits no release line"
+    assert server_drain.release_drained_tokens(state, ports) == [ReturnToken(b"a")], (
+        "retry immediately consumes the previously mature interval"
+    )
+    assert not state.settling_since and not ledger.groups, "release commits once"
+    completed = [
+        fields
+        for event, fields in fakes.metrics.events
+        if event == "server_drain_settle" and fields.get("settle_released")
+    ]
+    assert len(completed) == 1 and completed[0]["settle_seconds"] == pytest.approx(
+        6.0
+    ), "one completed transition keeps the full elapsed time"
+
+
+def _fail_preparation(patch: pytest.MonkeyPatch, ledger: Admission, point: str) -> None:
+    """Inject errors into real preparation seams before ownership changes."""
+    failure = mock.Mock(side_effect=ValueError("bad preparation"))
+    match point:
+        case "formatter":
+            patch.setattr(drain_guidance, "release_line", failure)
+        case "counts":
+            patch.setattr(type(ledger), "counts", failure)
+        case _:
+            groups = mock.Mock(wraps=ledger.groups)
+            groups.get = failure
+            patch.setattr(ledger, "groups", groups)
+
+
+def test_replaced_identity_never_completes_the_old_settlement() -> None:
+    """A mature saved decision cannot complete a replacement group's interval."""
+    ledger, fakes, ports = _release_scene()
+    original = ledger.groups["g1"]
+    decision = server_drain.DrainDecision(
+        DrainObservation(0, is_verified_empty=False), 6.0, 0, (original,), {}, False
+    )
+    ledger.groups["g1"] = dc.replace(original, token=b"replacement")
+    state = server_drain.DrainState(settling_since={"g1": 0.0})
+    assert not server_drain._apply_decision(state, decision, ports), (
+        "retain replacement"
+    )
+    assert ledger.groups["g1"].token == b"replacement", "ownership remains current"
+    assert not any(
+        fields.get("settle_released") for _event, fields in fakes.metrics.events
+    ), "stale selections do not complete"

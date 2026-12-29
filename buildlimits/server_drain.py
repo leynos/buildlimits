@@ -245,7 +245,9 @@ def release_drained_tokens(
 
 
 def _prepare_release(
-    decision: DrainDecision, ports: DrainCommandPorts, elapsed: float
+    decision: DrainDecision,
+    ports: DrainCommandPorts,
+    previous: server_release.SettleStarts,
 ) -> tuple[tuple[Group, ...], str | None, dict[str, int | float | str | bool]]:
     """Prepare wording and gauges before relinquishing current group identities.
 
@@ -260,6 +262,11 @@ def _prepare_release(
         if ports.ledger.groups.get(group.group_id) is group
         and group.state is GroupState.SERVER_DRAIN
     )
+    elapsed = drain_metrics.prepare_settlement(
+        previous,
+        now=decision.observed_at,
+        decision=dc.replace(decision, releases=candidates),
+    ).elapsed
     released = len(candidates)
     line = (
         drain_guidance.release_line(
@@ -291,40 +298,39 @@ def _apply_decision(
 ) -> list[Effect]:
     """Apply a decision's release, metrics, journal and retention state.
 
-    A successful probe retires the retry budget a faulted manager spent. The
-    retention message is kept for a live reading that still leaves tokens
-    held, so the journal records the withholding once per change rather than
-    once per poll. A surplus that is only settling leaves the classification
-    as the last reading set it: a settling token is held for a covered tree,
-    not for visible live work, and clearing a standing fault for a few seconds
-    would break the continuous live-work run the starvation trigger measures.
+    Preparation completes before settlement or ownership changes. Reporting
+    follows the release, using only the validated current identities.
 
     Returns
     -------
     list[Effect]
         The returns admission decides on for ``decision``.
     """
+    candidates, line, fields = _prepare_release(decision, ports, state.settling_since)
+    validated = dc.replace(decision, releases=candidates)
+    settlement = drain_metrics.prepare_settlement(
+        state.settling_since, now=decision.observed_at, decision=validated
+    )
+    fault = (
+        drain_guidance.retention_message(
+            decision.reading, owners=decision.owners, cache_name=ports.cache_name
+        )
+        if decision.remaining
+        else None
+    )
     drain_metrics.record_load_state(
-        ports.metrics,
-        ports.ledger.counts,
-        state,
-        unknown=False,
+        ports.metrics, ports.ledger.counts, state, unknown=False
     )
     _retire_query_state(state)
-    elapsed = drain_metrics.record_settlement(
-        ports, state.settling_since, now=decision.observed_at, decision=decision
-    )
-    state.settling_since = decision.settling
-    candidates, line, fields = _prepare_release(decision, ports, elapsed)
     released = len(candidates)
     if released:
         ports.drain_age.reset()
-    if decision.remaining:
+    if fault is not None:
         _record_retention(
             state,
             decision,
             journal=ports.journal,
-            cache_name=ports.cache_name,
+            fault=fault,
         )
     elif decision.settling:
         # Keep the retained age, but an unsettled fall proves neither a
@@ -333,6 +339,8 @@ def _apply_decision(
     else:
         _clear_drain_fault(state)
     effects = ports.ledger.release_drained(candidates)
+    state.settling_since = decision.settling
+    drain_metrics.record_prepared_settlement(ports, settlement)
     if line is not None:
         drain_metrics.record_release(ports, fields, line)
     return effects
@@ -351,7 +359,7 @@ def _record_retention(
     decision: DrainDecision,
     *,
     journal: JournalPort,
-    cache_name: str,
+    fault: str,
 ) -> None:
     """Record why tokens remain held and carry the root count to the trigger.
 
@@ -360,11 +368,6 @@ def _record_retention(
     automatic recovery is not pending; while one is pending the guidance keeps
     the fallback wording that tells the operator to wait.
     """
-    fault = drain_guidance.retention_message(
-        decision.reading,
-        owners=decision.owners,
-        cache_name=cache_name,
-    )
     changed = fault != state.fault or state.kind != "live_work"
     state.fault = fault
     state.kind = "live_work"
