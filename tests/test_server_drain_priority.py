@@ -16,8 +16,9 @@ def test_a_retention_line_is_routine_not_a_warning() -> None:
     """Holding a token for visible work does not appear in ``-p warning``."""
     fakes = Fakes(now=[0.0])
     _release(fakes, FakeProbe(DrainObservation(1, is_verified_empty=False)))
-    assert fakes.journal.lines[-1].startswith("holding tokens for "), (
-        fakes.journal.lines
+    lines = fakes.journal.lines
+    assert sum(line.startswith("holding tokens for ") for line in lines) == 1, (
+        "exactly one retention notice accompanies the settlement transition"
     )
     assert fakes.journal.priorities == [Priority.INFO, Priority.INFO], (
         "a routine retention is below warning priority"

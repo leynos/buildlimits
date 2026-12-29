@@ -241,31 +241,60 @@ def record_settlement(
     float
         Longest wait among released groups, zero for an immediate release.
     """
+    prepared = prepare_settlement(previous, now=now, decision=decision)
+    record_prepared_settlement(ports, prepared)
+    return prepared.elapsed
+
+
+class Settlement(typ.NamedTuple):
+    """Prepared transition values, computed before committing a release."""
+
+    current: int
+    elapsed: float
+    transitions: tuple[_Transition, ...]
+
+
+def prepare_settlement(
+    previous: server_release.SettleStarts,
+    *,
+    now: float,
+    decision: server_drain.DrainDecision | None = None,
+) -> Settlement:
+    """Compute transitions without emitting them or changing settlement state.
+
+    Returns
+    -------
+    Settlement
+        Aggregate operations and elapsed duration ready for committed reporting.
+    """
     waiting = decision.settling if decision else {}
     released = {group.group_id for group in decision.releases} if decision else set()
     ended = previous.keys() - waiting.keys()
     reset = ended - released
     completed = ended & released
     elapsed = max((now - previous[key] for key in completed), default=0.0)
-    current = len(waiting)
     started = len(waiting.keys() - previous.keys())
-    _settle_event(
-        ports, current, _Transition("settle_started", started, 0.0, "selected")
-    )
     interrupted = max((now - previous[key] for key in reset), default=0.0)
     reason = "failed" if decision is None else "unselected"
-    _settle_event(
-        ports, current, _Transition("settle_restarted", len(reset), interrupted, reason)
+    transitions = (
+        _Transition("settle_started", started, 0.0, "selected"),
+        _Transition("settle_restarted", len(reset), interrupted, reason),
     )
     if decision is not None:
-        _settle_event(
-            ports,
-            current,
+        transitions += (
             _Transition(
                 "settle_released", len(completed), elapsed, decision.release_reason
             ),
         )
-    return elapsed
+    return Settlement(len(waiting), elapsed, transitions)
+
+
+def record_prepared_settlement(
+    ports: drain_ports.DrainCommandPorts, prepared: Settlement
+) -> None:
+    """Deliver prepared transitions after the corresponding release commits."""
+    for transition in prepared.transitions:
+        _settle_event(ports, prepared.current, transition)
 
 
 class _Transition(typ.NamedTuple):
