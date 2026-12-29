@@ -1,7 +1,8 @@
 """Preserve read-only archive access while explicit maintenance policy is absent.
 
-The store fixture contains a valid sealed segment. Inspection computes its plan
-without loading a deployment configuration.
+Inspection uses a valid sealed segment and computes its plan
+without loading a deployment configuration. Retention starts in an empty
+directory so any unexpected maintenance output is visible.
 """
 
 import datetime as dt
@@ -28,3 +29,12 @@ def test_inspect_allows_missing_explicit_configuration(tmp_path: Path) -> None:
         ])
         == 0
     ), "inspection never requires the explicit maintenance policy"
+
+
+def test_retain_refuses_missing_explicit_configuration(tmp_path: Path) -> None:
+    """Retention must fail before creating a store or recording a report."""
+    arguments = command_arguments(
+        tmp_path / "cache-outcomes.jsonl", tmp_path / "missing.toml"
+    )
+    assert main(["retain", *arguments]) == 2, "reject the absent retention policy"
+    assert not list(tmp_path.iterdir()), "the store and report directory stays empty"
