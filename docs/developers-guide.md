@@ -398,7 +398,8 @@ Each module owns one decision. This table is the single module inventory.
 | `compiler_shim`                                                                    | Generates the per-compiler POSIX shell shim sccache runs; refuses rustup proxies (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `compiler_resolution`                                                              | Resolves a rustup proxy to its concrete compiler; `ResolutionRuntime` groups the query runner, injected clock and optional measurement observer (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `adapter_proxy`                                                                    | Coordinates compiler resolution and attaches the bounded timing and retry identity at the adapter edge                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `proxy_observation`                                                                | Validates adapter proxy notes, counts each decoded lookup and failure before placement, and maintains the bounded retry-identity window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `proxy_observation`                                                                | Counts typed proxy samples and failures before placement and maintains the bounded retry-identity window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `proxy_notes`                                                                      | Decodes request proxy notes and projects accepted samples into fixed metric fields                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `request_marker`                                                                   | Parses and bounds the per-request marker files the shim writes (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `outcome_request_label`                                                            | Pure classification of one request from argv class, exit and shim evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `outcome_recorder_request`                                                         | Reducer path for request-labelled launches, outside the counter window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -1466,27 +1467,28 @@ At the adapter edge, one random `BUILD_LIMITS_PROXY_ID` is attached per timed
 lookup or resolution failure and reused across retries. The optional
 `BUILD_LIMITS_PROXY_MS` value is decimal milliseconds capped at `MAX_PROXY_MS`
 (60,000); frame encoding drops it with the identifier only when the optional
-notes would exceed the request limit. `proxy_observation` validates notes and
-tracks the last 4,096 identifiers in recency order for this supervisor only. If
-identifier generation fails, the timing and failure reason still travel without
-an identifier. A truncated descriptor transfer can still carry a complete
-compile declaration. Its refusal path uses the same retry window.
-`Requests.accept` counts observations on decode, before descriptor pressure or
-queuing can prevent placement. `ProxySummary` backs the `proxy_lookup` section
-in status, and one `proxy_lookup` journal metric carries the fields for each
-accepted observation. `request_admitted` does not repeat those fields, so
-reports cannot count one lookup twice. Keep identifiers out of status, metrics
-and the launched environment. They serve only to recognize retransmissions and
-confer no authority. Use `without_resolution_notes` for observation removal
-only. Each caller separately decides whether to preserve the compiler and
-marker variables. A dropped `proxy_lookup` metric is counted, but its local
-warning is suppressed explicitly with `warn_on_loss=False`, without consuming
-the one-time warning for unrelated metric losses. The production callback sends
-that warning through the native journal's non-blocking datagram socket, so it
-cannot hold the event loop on the shared standard-error stream.
-`SupervisorTelemetry.metrics_summary` exposes the same emitter's capped loss
-counters to the independent status response, keeping them readable if both the
-metric and warning datagrams are lost.
+notes would exceed the request limit. `proxy_notes` validates wire notes and
+projects metric fields at the request edge. `proxy_observation` counts typed
+samples and tracks the last 4,096 identifiers in recency order for this
+supervisor only. If identifier generation fails, the timing and failure reason
+still travel without an identifier. A truncated descriptor transfer can still
+carry a complete compile declaration. Its refusal path uses the same retry
+window. `Requests.accept` counts observations on decode, before descriptor
+pressure or queuing can prevent placement. `ProxySummary` backs the
+`proxy_lookup` section in status, and one `proxy_lookup` journal metric carries
+the fields for each accepted observation. `request_admitted` does not repeat
+those fields, so reports cannot count one lookup twice. Keep identifiers out of
+status, metrics and the launched environment. They serve only to recognize
+retransmissions and confer no authority. Use `without_resolution_notes` for
+observation removal only. Each caller separately decides whether to preserve
+the compiler and marker variables. A dropped `proxy_lookup` metric is counted,
+but its local warning is suppressed explicitly with `warn_on_loss=False`,
+without consuming the one-time warning for unrelated metric losses. The
+production callback sends that warning through the native journal's
+non-blocking datagram socket, so it cannot hold the event loop on the shared
+standard-error stream. `SupervisorTelemetry.metrics_summary` exposes the same
+emitter's capped loss counters to the independent status response, keeping them
+readable if both the metric and warning datagrams are lost.
 
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a

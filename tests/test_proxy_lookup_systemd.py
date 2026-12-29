@@ -8,30 +8,30 @@ import rustup_proxy_support
 import systemd_harness
 import systemd_world
 from pytest_bdd import given, scenarios, then, when
+from pytest_bdd.parsers import parse
 
-pytestmark = [
-    *systemd_harness.systemd_user_marks(
-        "needs an opted-in systemd user manager and busctl"
-    ),
-    pytest.mark.timeout(180),
-]
+pytestmark = systemd_harness.systemd_user_marks(
+    "proxy lookup requires an opted-in systemd user manager and busctl"
+)
+pytestmark.append(pytest.mark.timeout(180))
 
 scenarios("features/proxy_lookup_on_systemd.feature")
 
 
 class World(systemd_world.World):
-    """One direct supervisor and the proxy lookup its adapter observes."""
+    """One isolated supervisor and the proxy lookup its adapter observes."""
 
 
 world = systemd_world.scenario_world(World)
 
 
-@given("a supervisor with cache outcome recording disabled")
-def _start_supervisor(world: World) -> None:
-    """Start the normal host configuration with outcome recording off."""
+@given(parse('a supervisor with cache outcome recording "{mode}"'))
+def _start_supervisor(world: World, mode: str) -> None:
+    """Start the requested outcome policy for the same proxy observations."""
     world.harness = systemd_harness.Harness(
         1,
-        options=systemd_harness.HarnessOptions(cache_outcomes="off"),
+        cached=mode == "record",
+        options=systemd_harness.HarnessOptions(cache_outcomes=mode),
     )
     world.h.start()
 
@@ -60,7 +60,7 @@ def _compile_through_proxy(world: World) -> None:
 
 @then("status and journal report one proxy lookup without duplicate admission fields")
 def _lookup_is_reported_once(world: World) -> None:
-    """Compare status with the journal when cache outcome recording is off."""
+    """Compare status with the journal independently of outcome recording."""
     status = world.h.status()
     summary = status["proxy_lookup"]
     assert summary["count"] == 1, summary

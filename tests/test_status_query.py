@@ -338,7 +338,14 @@ def test_status_preserves_metric_drops_after_the_journal_recovers(
     sink = owned.enter_context(
         contextlib.closing(JournalSink(path, identifier="build-limits-supervisor"))
     )
-    metrics = Metrics(sink, warn=sink.emit_warning)
+    warnings: list[str] = []
+
+    def warn(message: str) -> None:
+        """Record warning attempts before using the unavailable shared journal."""
+        warnings.append(message)
+        sink.emit_warning(message)
+
+    metrics = Metrics(sink, warn=warn)
     supervisor = owned.enter_context(
         contextlib.closing(
             Supervisor(
@@ -349,10 +356,15 @@ def test_status_preserves_metric_drops_after_the_journal_recovers(
             )
         )
     )
-    assert not supervisor.metrics.emit("proxy_lookup"), "proxy record is lost"
+    assert not supervisor.metrics.emit("proxy_lookup", warn_on_loss=False), (
+        "proxy record is lost"
+    )
+    assert not warnings, "the quiet proxy loss leaves the warning available"
     assert not supervisor.metrics.emit("request_admitted"), (
         "later record and its shared warning are lost"
     )
+
+    assert len(warnings) == 1, "the later loss attempts a shared-journal warning"
 
     with journal_receiver(path) as receiver:
         assert supervisor.metrics.emit("gauges"), "journal transport recovers"

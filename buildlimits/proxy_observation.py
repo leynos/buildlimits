@@ -1,60 +1,19 @@
-"""Validate proxy notes and count each decoded lookup once.
+"""Count typed proxy observations independently of delivery and outcome recording.
 
-The adapter sends bounded timing and closed resolution-failure notes through
-the compile request environment. ``requesters.Requests.accept`` feeds decoded
-notes here before placement, so refusals and cancellations remain visible.
-``ProxyObservations.receive`` updates supervisor-lifetime totals and returns
-the fixed fields for the one ``proxy_lookup`` metric; status reads the same
-``ProxySummary`` without counting again. Only valid identifiers in the bounded
-retry window are deduplicated; missing or invalid identifiers and retries after
-eviction can count again. Malformed notes never become labels or affect
-admission.
-
-The wire names, duration ceiling and failure vocabulary come from
-``compiler_resolution``. Counter saturation uses ``metrics_schema.MAX_COUNTER``.
+ProxyObservations owns supervisor-lifetime totals and the bounded retry window.
+Valid identities deduplicate only while resident. Missing or invalid identities
+and retries after eviction count again. The request adapter proxy_notes owns
+wire decoding and metric field projection. Status reads ProxySummary without
+counting again. Counter saturation uses metrics_schema.MAX_COUNTER.
 """
 
 import collections
 import dataclasses as dc
-import typing as typ
 
-from buildlimits.compiler_resolution import (
-    MAX_PROXY_MS,
-    PROXY_ID_VARIABLE,
-    PROXY_MS_VARIABLE,
-    RESOLUTION_FAILURES,
-    UNRESOLVED_VARIABLE,
-)
 from buildlimits.metrics_schema import MAX_COUNTER
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
 
 RETRY_WINDOW = 4096
 IDENTITY_LENGTH = 32
-
-
-def _proxy_elapsed_ms(raw: str) -> int | None:
-    """Parse bounded proxy timing from its decimal environment representation.
-
-    Returns
-    -------
-    int | None
-        Parsed milliseconds, or ``None`` for a malformed or excessive value.
-
-    Examples
-    --------
-    ``"31"`` returns ``31``. ``"31ms"`` returns ``None``.
-    """
-    if len(raw) > len(str(MAX_PROXY_MS)):
-        return None
-    if not raw.isascii() or not raw.isdecimal():
-        return None
-    elapsed = int(raw)
-    if elapsed > MAX_PROXY_MS:
-        return None
-    return elapsed
 
 
 @dc.dataclass(slots=True)
@@ -81,45 +40,11 @@ class ProxySummary:
 
 
 @dc.dataclass(frozen=True, slots=True)
-class _Sample:
+class ProxySample:
     """One validated observation, with no free-form labels."""
 
     elapsed: int | None
     reason: str | None
-
-
-def _sample(env: cabc.Mapping[str, str]) -> _Sample | None:
-    """Return a validated note, ignoring absent and malformed observations.
-
-    Returns
-    -------
-    _Sample | None
-        A validated elapsed time or failure, or neither when absent.
-    """
-    reason = env.get(UNRESOLVED_VARIABLE)
-    raw = env.get(PROXY_MS_VARIABLE)
-    if reason is not None and reason not in RESOLUTION_FAILURES:
-        return None
-    if raw is None:
-        return _Sample(None, reason) if reason is not None else None
-    elapsed = _proxy_elapsed_ms(raw)
-    return _Sample(elapsed, reason) if elapsed is not None else None
-
-
-def _sample_fields(note: _Sample) -> dict[str, object]:
-    """Project one validated lookup into the fixed metric vocabulary.
-
-    Returns
-    -------
-    dict[str, object]
-        For example, a 31 ms lookup contributes ``proxy_seconds=0.031``.
-    """
-    fields: dict[str, object] = {}
-    if note.elapsed is not None:
-        fields["proxy_seconds"] = note.elapsed / 1000
-    if note.reason is not None:
-        fields["resolution_failure"] = note.reason
-    return fields
 
 
 class ProxyObservations:
@@ -130,28 +55,20 @@ class ProxyObservations:
         self.summary = ProxySummary()
         self._recent: collections.OrderedDict[str, None] = collections.OrderedDict()
 
-    def receive(self, env: cabc.Mapping[str, str]) -> dict[str, object] | None:
-        """Count and return a decoded lookup once, before queueing or refusal.
+    def receive(self, note: ProxySample, identity: str) -> bool:
+        """Count a typed lookup unless its valid identity remains in the retry window.
 
-        Parameters
-        ----------
-        env : Mapping[str, str]
-            Bounded notes from a complete decoded compile declaration.
+        Missing or invalid identities and retries after eviction can count again.
 
         Returns
         -------
-        dict[str, object] | None
-            Fixed metric fields for the first valid observation, or ``None``
-            when the note is absent, malformed or an in-window retry.
+        bool
+            Whether this sample was accepted into the lifetime summary.
         """
-        note = _sample(env)
-        if note is None:
-            return None
-        identity = env.get(PROXY_ID_VARIABLE, "")
         repeated = self.is_repeat(identity)
         self.remember(identity)
         if repeated:
-            return None
+            return False
         summary = self.summary
         if note.elapsed is not None:
             summary.count = min(MAX_COUNTER, summary.count + 1)
@@ -160,7 +77,7 @@ class ProxyObservations:
         if note.reason is not None:
             failures = summary.failures
             failures[note.reason] = min(MAX_COUNTER, failures.get(note.reason, 0) + 1)
-        return _sample_fields(note)
+        return True
 
     def is_repeat(self, identity: str) -> bool:
         """Check whether a valid identifier is still in the retry window.

@@ -13,6 +13,7 @@ so a caller supplies only what it wants to observe.
 import dataclasses
 import typing as typ
 
+from buildlimits.proxy_notes import proxy_fields
 from buildlimits.proxy_observation import ProxyObservations
 
 if typ.TYPE_CHECKING:
@@ -58,6 +59,6 @@ def observe_proxy(
     env : Mapping[str, str]
         Notes decoded from a complete compile declaration.
     """
-    fields = proxy.receive(env)
+    fields = proxy_fields(proxy, env)
     if fields is not None:
         metrics.emit("proxy_lookup", warn_on_loss=False, **fields)

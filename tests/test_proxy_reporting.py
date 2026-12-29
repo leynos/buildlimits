@@ -23,6 +23,7 @@ from buildlimits.journal_policy import RoutineLines, RoutineLineWriter
 from buildlimits.metrics import Metrics
 from buildlimits.pool import Token
 from buildlimits.protocol import decode_request, encode_request
+from buildlimits.proxy_notes import proxy_fields
 
 if typ.TYPE_CHECKING:
     from buildlimits.groups import Groups
@@ -148,7 +149,9 @@ def test_retry_window_refreshes_only_recent_observations(
     monkeypatch.setattr(proxy_observation, "RETRY_WINDOW", 2)
     observations = proxy_observation.ProxyObservations()
     for identity in "abacb":
-        observations.receive({PROXY_ID_VARIABLE: identity * 32, PROXY_MS_VARIABLE: "1"})
+        proxy_fields(
+            observations, {PROXY_ID_VARIABLE: identity * 32, PROXY_MS_VARIABLE: "1"}
+        )
     assert observations.summary.count == 4, "b is counted again after eviction"
 
 
@@ -193,8 +196,8 @@ def test_non_hexadecimal_identity_is_never_deduplicated() -> None:
     observations = proxy_observation.ProxyObservations()
     env = {PROXY_ID_VARIABLE: "g" * 32, PROXY_MS_VARIABLE: "1"}
 
-    observations.receive(env)
-    observations.receive(env)
+    proxy_fields(observations, env)
+    proxy_fields(observations, env)
 
     assert observations.summary.count == 2, "both uncorrelated samples count"
 
@@ -211,6 +214,25 @@ def test_failed_proxy_metric_diagnostic_is_suppressed() -> None:
     assert not warnings, "the event-loop diagnostic is suppressed"
 
 
+def proxy_request_frame(identity: str, *, fd_targets: tuple[int, ...] = ()) -> bytes:
+    """Encode a compile with one bounded proxy observation."""
+    request = compile_request(fd_targets)
+    request.env[PROXY_ID_VARIABLE] = identity * 32
+    request.env[PROXY_MS_VARIABLE] = "42"
+    return encode_request(request)
+
+
+@contextlib.contextmanager
+def send_proxy_frame(
+    listener: socket.socket, frame: bytes
+) -> cabc.Generator[socket.socket]:
+    """Connect one requester and send its complete compile frame."""
+    with socket.socket(socket.AF_UNIX) as client:
+        client.connect(listener.getsockname())
+        client.sendall(frame)
+        yield client
+
+
 def test_failed_metric_diagnostic_cannot_block_a_later_build() -> None:
     """A blocked metric warning cannot hold later supervisor dispatches."""
     build_progressed = threading.Event()
@@ -220,23 +242,6 @@ def test_failed_metric_diagnostic_cannot_block_a_later_build() -> None:
         ProxyUndeliveredSink(),
         warn=functools.partial(journal.log, stream=stream_writer),
     )
-
-    def request_frame(identity: str, *, fd_targets: tuple[int, ...] = ()) -> bytes:
-        """Encode a compile with one bounded proxy observation."""
-        request = compile_request(fd_targets)
-        request.env[PROXY_ID_VARIABLE] = identity * 32
-        request.env[PROXY_MS_VARIABLE] = "42"
-        return encode_request(request)
-
-    @contextlib.contextmanager
-    def send_frame(
-        listener: socket.socket, frame: bytes
-    ) -> cabc.Generator[socket.socket]:
-        """Connect one requester and send its complete compile frame."""
-        with socket.socket(socket.AF_UNIX) as client:
-            client.connect(listener.getsockname())
-            client.sendall(frame)
-            yield client
 
     with (
         one_slot_supervisor() as host,
@@ -261,12 +266,14 @@ def test_failed_metric_diagnostic_cannot_block_a_later_build() -> None:
         # observation has been emitted, so it starts the warning without
         # reaching placement or writing a routine admission line.
         clients.enter_context(
-            send_frame(listener, request_frame("a", fd_targets=(999999,)))
+            send_proxy_frame(listener, proxy_request_frame("a", fd_targets=(999999,)))
         )
-        supervisor._dispatch("listener")
+        initial_dispatched = threading.Event()
 
-        clients.enter_context(send_frame(listener, request_frame("b")))
-        host.pool.scripted.append(Token(b"first"))
+        def dispatch_initial_build() -> None:
+            """Observe whether the first proxy loss returns without stream release."""
+            supervisor._dispatch("listener")
+            initial_dispatched.set()
 
         def dispatch_later_build() -> None:
             """Drive the real listener and token handlers for the later build."""
@@ -274,17 +281,27 @@ def test_failed_metric_diagnostic_cannot_block_a_later_build() -> None:
             supervisor._dispatch("pool")
             build_progressed.set()
 
+        initial_worker = threading.Thread(target=dispatch_initial_build)
         worker = threading.Thread(target=dispatch_later_build)
-        worker.start()
+        initial_worker.start()
         try:
-            # On the broken path, the warning holds the shared stream while
-            # the event loop reaches the later admission's routine line.
-            stream.warning_started.wait(0.25)
+            assert initial_dispatched.wait(5.0), (
+                "the proxy loss returns before any diagnostic stream release"
+            )
+            assert not stream.warning_started.is_set(), (
+                "the proxy observation does not attempt a blocking diagnostic"
+            )
+            clients.enter_context(send_proxy_frame(listener, proxy_request_frame("b")))
+            host.pool.scripted.append(Token(b"first"))
+            worker.start()
             progressed_before_release = build_progressed.wait(5.0)
         finally:
             stream.release_warning.set()
-            worker.join(timeout=2)
+            initial_worker.join(timeout=2)
+            if worker.ident is not None:
+                worker.join(timeout=2)
 
+    assert not initial_worker.is_alive(), "the initial dispatch completed"
     assert not worker.is_alive(), "the event-loop dispatch completed"
     assert progressed_before_release, "the later build was admitted without the stream"
     assert any("admitted request" in line for line in stream.lines), stream.lines

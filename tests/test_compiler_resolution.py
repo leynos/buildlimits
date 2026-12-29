@@ -200,12 +200,16 @@ def test_an_explicit_toolchain_argument_is_not_resolved(tmp_path: Path) -> None:
     proxy = _proxy(tmp_path)
     runner = _Runner(stdout=f"{_toolchain(tmp_path, 'nightly')}\n")
 
-    found = _resolution().resolve_compiler_may_start_proxy(
-        (str(proxy), "+nightly", "-vV"), {}, str(tmp_path), run=runner
+    observed: list[int] = []
+    runtime = _resolution().ResolutionRuntime(
+        run=runner, on_proxy_lookup=observed.append
     )
+    found = runtime.resolve_compiler((str(proxy), "+nightly", "-vV"), {}, str(tmp_path))
 
     assert found == _resolution().Unresolved("toolchain_argument"), "a named reason"
     assert not runner.calls, "and nothing was run"
+
+    assert not observed, "an explicit toolchain never reports a proxy lookup"
 
 
 def test_a_bare_name_is_looked_up_on_the_request_path(tmp_path: Path) -> None:
@@ -356,12 +360,15 @@ def test_the_failures_a_request_may_send_are_exactly_the_closed_reasons() -> Non
     assert declared == resolution.RESOLUTION_FAILURES, "the set and the type agree"
 
 
+@pytest.mark.parametrize(("end", "elapsed"), [(4.5, 3500), (62.0, 60000)])
 def test_slow_proxy_reports_elapsed_time(
     tmp_path: Path,
+    end: float,
+    elapsed: int,
 ) -> None:
     """A delayed answer is timed even when the answer proves unusable."""
     proxy = _proxy(tmp_path)
-    ticks = iter((1.0, 4.5))
+    ticks = iter((1.0, end))
     observed: list[int] = []
     runtime = _resolution().ResolutionRuntime(
         run=_Runner(stdout="/no/such/toolchain"),
@@ -373,5 +380,5 @@ def test_slow_proxy_reports_elapsed_time(
         {},
         str(tmp_path),
     )
-    assert observed == [3500], "the injected monotonic clock controls the duration"
+    assert observed == [elapsed], "the injected monotonic clock controls the duration"
     assert "BUILD_LIMITS_PROXY_MS" not in sent, "resolution does not attach telemetry"

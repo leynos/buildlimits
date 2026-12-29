@@ -15,6 +15,7 @@ from buildlimits import (
 )
 from buildlimits.adapter_invocation import encode_compile_request
 from buildlimits.protocol import decode_request, encode_request
+from buildlimits.proxy_notes import proxy_fields
 
 
 def _advance_recent_model(recent: list[str], identity: str, window: int) -> bool:
@@ -42,10 +43,14 @@ def _advance_recent_model(recent: list[str], identity: str, window: int) -> bool
 @given(raw=st.text(max_size=128))
 def test_proxy_duration_parser_is_bounded_for_arbitrary_text(raw: str) -> None:
     """Only ASCII decimal observations within the duration ceiling survive."""
-    elapsed = proxy_observation._proxy_elapsed_ms(raw)
-
-    assert elapsed is None or 0 <= elapsed <= compiler_resolution.MAX_PROXY_MS, elapsed
-    if elapsed is not None:
+    fields = proxy_fields(
+        proxy_observation.ProxyObservations(),
+        {compiler_resolution.PROXY_MS_VARIABLE: raw},
+    )
+    if fields is not None:
+        elapsed = fields["proxy_seconds"]
+        assert isinstance(elapsed, float), fields
+        assert 0 <= elapsed <= compiler_resolution.MAX_PROXY_MS / 1000, elapsed
         assert raw.isascii() and raw.isdecimal(), raw
 
 
@@ -54,7 +59,11 @@ def test_proxy_duration_parser_round_trips_every_allowed_integer(
     elapsed: int,
 ) -> None:
     """Every allowed millisecond value has one accepted decimal encoding."""
-    assert proxy_observation._proxy_elapsed_ms(str(elapsed)) == elapsed, elapsed
+    fields = proxy_fields(
+        proxy_observation.ProxyObservations(),
+        {compiler_resolution.PROXY_MS_VARIABLE: str(elapsed)},
+    )
+    assert fields == {"proxy_seconds": elapsed / 1000}, fields
 
 
 @given(
@@ -76,10 +85,13 @@ def test_retry_window_matches_a_recent_identifier_model(
         for identity in identities:
             is_repeat = _advance_recent_model(recent, identity, window)
             counted += int(not is_repeat)
-            observations.receive({
-                compiler_resolution.PROXY_ID_VARIABLE: identity,
-                compiler_resolution.PROXY_MS_VARIABLE: "7",
-            })
+            proxy_fields(
+                observations,
+                {
+                    compiler_resolution.PROXY_ID_VARIABLE: identity,
+                    compiler_resolution.PROXY_MS_VARIABLE: "7",
+                },
+            )
             assert observations.summary.count == counted, identities
 
 
@@ -106,10 +118,13 @@ def test_summary_counters_saturate_and_maxima_never_decrease(
     previous_max = observations.summary.max_ms
 
     for elapsed, reason in samples:
-        observations.receive({
-            compiler_resolution.PROXY_MS_VARIABLE: str(elapsed),
-            compiler_resolution.UNRESOLVED_VARIABLE: reason,
-        })
+        proxy_fields(
+            observations,
+            {
+                compiler_resolution.PROXY_MS_VARIABLE: str(elapsed),
+                compiler_resolution.UNRESOLVED_VARIABLE: reason,
+            },
+        )
         summary = observations.summary
         assert 0 <= summary.count <= metrics_schema.MAX_COUNTER, summary
         assert 0 <= summary.total_ms <= metrics_schema.MAX_COUNTER, summary
