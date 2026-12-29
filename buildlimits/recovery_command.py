@@ -6,7 +6,7 @@ command acceptance independently of read-only status.
 
 import typing as typ
 
-from buildlimits import status_snapshot
+from buildlimits import recovery_projection
 
 if typ.TYPE_CHECKING:
     from buildlimits.cache_recovery import CacheRecovery
@@ -33,4 +33,4 @@ def describe(view: RecoveryView, now: float) -> dict[str, object]:
     dict[str, object]
         Recovery fields with original fault text, e.g. phase is idle.
     """
-    return status_snapshot.recovery_document(view.describe(now))
+    return recovery_projection.recovery_document(view.describe(now))

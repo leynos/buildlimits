@@ -14,13 +14,15 @@ made domain code responsible for a presentation format.
 
 ## Decision
 
-Keep `status.sample` as the adapter that collects a `status_snapshot.Snapshot`
-from one supervisor turn. Keep the snapshot and
+Keep `status.collect` as the supervisor composition edge. It captures narrow
+`status_sampling.Inputs` for `status.sample`, whose descriptor probes are
+injected. Snapshot construction classifies readiness once through
+`status_readiness`, before JSON projection. Keep the snapshot and
 `recovery_outlook.RecoverySnapshot` typed and free of host handles. Put status
 keys, optional-section rules and presentation rounding in
-`status_snapshot.project` and its recovery mapping. `recovery_command.describe`
-uses the same recovery mapping so the operator reply and status document retain
-identical recovery fields.
+`status_snapshot.project` and the neutral `recovery_projection` mapping.
+`recovery_command.describe` uses the same recovery mapping so the operator
+reply and status document retain identical recovery fields.
 
 Convert retained compiler labels and directories to `str | None` at the
 sampling boundary. Unknown or invalid metadata stays `None` rather than

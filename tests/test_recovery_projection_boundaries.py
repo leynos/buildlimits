@@ -10,8 +10,8 @@ import dataclasses as dc
 from buildlimits import (
     recovery_guidance,
     recovery_outlook,
+    recovery_projection,
     status_render,
-    status_snapshot,
 )
 from buildlimits.admission_state import Counts
 from buildlimits.recovery_policy import State
@@ -64,7 +64,7 @@ def test_recovery_fault_stays_raw_until_rendering_escapes_one_line() -> None:
         diagnostic_text=fault,
     )
 
-    document = status_snapshot.recovery_document(snapshot)
+    document = recovery_projection.recovery_document(snapshot)
     assert document["last_fault"] == fault, "the structured projection stays raw"
 
     lines = status_render.render({"cache_recovery": document}).splitlines()

@@ -16,10 +16,11 @@ import copy
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import admission_readiness
+from buildlimits import recovery_projection, status_readiness
 from buildlimits.priority_policy import PriorityClass
 
 if typ.TYPE_CHECKING:
+    from buildlimits.admission_readiness import AdmissionReadiness
     from buildlimits.admission_state import Counts
     from buildlimits.recovery_outlook import RecoverySnapshot
 
@@ -121,6 +122,11 @@ class Snapshot:
     queued: tuple[Waiting, ...]
     groups: tuple[Compiler, ...]
     diagnostics: Diagnostics
+    readiness: AdmissionReadiness = dc.field(init=False)
+
+    def __post_init__(self) -> None:
+        """Capture readiness once, e.g. before projecting the snapshot twice."""
+        object.__setattr__(self, "readiness", status_readiness.classify(self))
 
 
 def _admission(snapshot: Snapshot) -> dict[str, object]:
@@ -132,19 +138,7 @@ def _admission(snapshot: Snapshot) -> dict[str, object]:
         Readiness and bounded operational counts.
     """
     counts = snapshot.pool.counts
-    recovery = snapshot.recovery
-    readiness = admission_readiness.classify(
-        admission_readiness.ReadinessFacts(
-            healthy=snapshot.lifecycle.healthy,
-            closing=snapshot.lifecycle.closing,
-            counts=counts,
-            drain_fault_kind=snapshot.cache.kind,
-            recovery_automatic=recovery.outlook.automatic,
-            recovery_phase=recovery.state.phase,
-            recovery_attempts=recovery.state.attempts,
-            recovery_pending=recovery.outlook.pending,
-        )
-    )
+    readiness = snapshot.readiness
     gating = sum(item.priority == PriorityClass.GATING for item in snapshot.queued)
     return {
         "state": readiness.state,
@@ -187,7 +181,7 @@ def project(snapshot: Snapshot) -> dict[str, object]:
         "cache_mode": cache.mode,
         "caching": cache.enabled,
         **cache.stray_fields(),
-        "cache_recovery": recovery_document(snapshot.recovery),
+        "cache_recovery": recovery_projection.recovery_document(snapshot.recovery),
         "admission": _admission(snapshot),
         "queued": [
             {
@@ -221,32 +215,6 @@ def project(snapshot: Snapshot) -> dict[str, object]:
     if snapshot.diagnostics.retention is not None:
         document["retention"] = copy.deepcopy(snapshot.diagnostics.retention)
     return document
-
-
-def recovery_document(snapshot: RecoverySnapshot) -> dict[str, object]:
-    """Render recovery read-model values in the status presentation layer.
-
-    Returns
-    -------
-    dict[str, object]
-        Recovery details using the stable status keys and three-decimal times.
-    """
-    wait = snapshot.outlook.opens_in
-    state = snapshot.state
-    now = snapshot.now
-    return {
-        "phase": state.phase,
-        "attempts": state.attempts,
-        "last_fault": (
-            None if snapshot.diagnostic_text is None else snapshot.diagnostic_text[:400]
-        ),
-        "retry_in": round(max(0.0, state.next_action - now), 3),
-        "cooling_for": round(max(0.0, state.cooling - now), 3),
-        "roots_waited": round(state.roots_waited(now), 3),
-        "automatic": snapshot.outlook.automatic,
-        "opens_in": None if wait is None else round(wait, 3),
-        "pending": snapshot.outlook.pending,
-    }
 
 
 def _pool_metadata(pool: Pool) -> dict[str, str]:

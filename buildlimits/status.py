@@ -4,7 +4,8 @@ Guildmaster reports no free, held or waiting counts, and probing its pool by
 reading it would take a token. The status therefore comes from the
 supervisor's own state: capacity, held tokens, waiting requests, running and
 draining groups, and whether new groups are being cached. :func:`describe`
-samples typed observations inside the supervisor through :func:`sample`,
+captures typed observations at the supervisor composition edge through
+:func:`collect`, which calls the narrow :func:`sample` adapter,
 then calls :func:`buildlimits.status_snapshot.project`. The resulting
 :class:`~buildlimits.status_snapshot.Snapshot` contains
 :class:`~buildlimits.admission_state.Counts`,
@@ -16,14 +17,14 @@ fetches it, :mod:`buildlimits.status_render` presents it, and
 :mod:`buildlimits.status_cli` is the operator command.
 """
 
-import resource
 import typing as typ
 
-from buildlimits import descriptors, drain_status, kache_guard, recovery_outlook
+from buildlimits import drain_status, kache_guard, recovery_outlook
+from buildlimits.status_sampling import DescriptorProbes, Inputs, system_probes
+from buildlimits.status_sampling import sample as sample
 from buildlimits.status_snapshot import (
     Cache,
     Compiler,
-    Diagnostics,
     Lifecycle,
     Pool,
     Snapshot,
@@ -64,11 +65,13 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
         file's retained row count, bytes and observation span. Closed-history
         counts belong to the archive command's report, which owns that state.
     """
-    return project(sample(supervisor, supervisor.clock()))
+    return project(collect(supervisor, supervisor.clock()))
 
 
-def sample(supervisor: Supervisor, now: float) -> Snapshot:
-    """Collect one status observation, e.g. sample(supervisor, clock()).
+def collect(
+    supervisor: Supervisor, now: float, *, probes: DescriptorProbes = system_probes
+) -> Snapshot:
+    """Collect one status observation, e.g. collect(supervisor, clock()).
 
     All elapsed times use the supplied monotonic instant. Host probes can
     finish later and do not provide an atomic view of the machine.
@@ -90,44 +93,46 @@ def sample(supervisor: Supervisor, now: float) -> Snapshot:
     drain_action = drain_status.recovery_action(
         server.drain, is_pending=lambda: recovery.outlook.pending
     )
-    return Snapshot(
-        pool=Pool(counts=counts, device=str(supervisor.settings.device)),
-        cache=Cache(
-            mode=supervisor.settings.cache_mode,
-            enabled=admission.cached,
-            strays=tuple(_stray_kache_processes(supervisor)),
-            stray_source=(
-                (
-                    "last_guard_poll"
-                    if supervisor.groups.guard.observed
-                    else "unavailable"
-                )
-                if kache_guard.guarded(supervisor.groups)
-                else None
+    return sample(
+        Inputs(
+            pool=Pool(counts=counts, device=str(supervisor.settings.device)),
+            cache=Cache(
+                mode=supervisor.settings.cache_mode,
+                enabled=admission.cached,
+                strays=tuple(_stray_kache_processes(supervisor)),
+                stray_source=(
+                    (
+                        "last_guard_poll"
+                        if supervisor.groups.guard.observed
+                        else "unavailable"
+                    )
+                    if kache_guard.guarded(supervisor.groups)
+                    else None
+                ),
+                fault=server.drain_fault,
+                kind=server.drain_fault_kind,
+                attempts=server.drain_attempts,
+                action=drain_action or supervisor.loop.recovery_action,
+                fallback=drain_status.recovery_action_is_fallback(
+                    server.drain, is_pending=lambda: recovery.outlook.pending
+                ),
             ),
-            fault=server.drain_fault,
-            kind=server.drain_fault_kind,
-            attempts=server.drain_attempts,
-            action=drain_action or supervisor.loop.recovery_action,
-            fallback=drain_status.recovery_action_is_fallback(
-                server.drain, is_pending=lambda: recovery.outlook.pending
+            recovery=recovery,
+            lifecycle=Lifecycle(
+                healthy=admission.healthy,
+                closing=admission.closing,
+                restarting=admission.winding_down,
+                stop_stage=_stop_stage(supervisor, now),
+                health_reason=supervisor.health_reason,
             ),
-        ),
-        recovery=recovery,
-        lifecycle=Lifecycle(
-            healthy=admission.healthy,
-            closing=admission.closing,
-            restarting=admission.winding_down,
-            stop_stage=_stop_stage(supervisor, now),
-            health_reason=supervisor.health_reason,
-        ),
-        queued=_waiting(supervisor.requests.pending, admission.queue),
-        groups=tuple(_compilers(supervisor)),
-        diagnostics=Diagnostics(
-            descriptors=_descriptor_metrics(supervisor),
+            queued=_waiting(supervisor.requests.pending, admission.queue),
+            groups=tuple(_compilers(supervisor)),
+            descriptor_budget=supervisor.requests.descriptors,
+            retained=supervisor.requests.retained,
             outcomes=supervisor.outcomes.describe(),
             retention=supervisor.outcomes.retention(),
         ),
+        probes=probes,
     )
 
 
@@ -189,34 +194,6 @@ def _stray_kache_processes(supervisor: Supervisor) -> list[int]:
     if not kache_guard.guarded(groups):
         return []
     return list(groups.guard.pids[:512])
-
-
-def _descriptor_metrics(supervisor: Supervisor) -> dict[str, int | None]:
-    """Sample process headroom without making failed enumeration fatal.
-
-    Returns
-    -------
-    dict[str, int | None]
-        Fixed gauges; failed enumeration leaves usage unknown with its errno.
-    """
-    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    try:
-        count = len(descriptors.open_descriptors_except(()))
-    except OSError as error:
-        count, sampling_errno = None, error.errno
-    else:
-        sampling_errno = None
-    return supervisor.requests.descriptors.describe(
-        supervisor.requests.retained,
-        sample={
-            "soft": soft,
-            "hard": hard,
-            "open": count,
-            "soft_limit": soft,
-            "hard_limit": hard,
-            "sampling_errno": sampling_errno,
-        },
-    )
 
 
 def _waiting(

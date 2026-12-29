@@ -18,8 +18,8 @@ from buildlimits import (
     cache_recovery,
     recovery_command,
     recovery_outlook,
+    recovery_projection,
     recovery_reporting,
-    status_snapshot,
 )
 from buildlimits import recovery_policy as policy
 from buildlimits.recovery_starvation import StarvationReading
@@ -114,7 +114,7 @@ def test_outlook_status_and_pending_queries_do_not_write(
 
     view = recovery_outlook.project(state, reading)
     snapshot = recovery_outlook.RecoverySnapshot(reading.now, state, view)
-    status = status_snapshot.recovery_document(snapshot)
+    status = recovery_projection.recovery_document(snapshot)
 
     assert machine.view.outlook(reading.now) == view, (
         "driver delegates to the same view"

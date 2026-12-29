@@ -1136,8 +1136,22 @@ and the connection always closes.
 
 ## 9. Status, recovery and metrics interfaces
 
-The supervisor takes one monotonic reading for `status.sample` per request. The
-resulting `status_snapshot.Snapshot` holds admission counts, the pool
+The composition edge `status.collect` is the only sampler caller that receives
+the supervisor. It captures purpose-shaped `status_sampling.Inputs`, then calls
+`status.sample` with `DescriptorProbes`. The two probes supply descriptor
+limits and open descriptors. Tests can supply fixed readings or enumeration
+errors. The sampler shares those readings with the request descriptor budget.
+It never reads the pool or refreshes cached guard observations.
+
+Snapshot construction captures readiness through `status_readiness.classify`.
+The JSON projection reads that result without invoking admission
+classification. Dataclass replacement creates a new snapshot and classifies its
+new facts. `recovery_projection` owns the shared recovery mapping for status
+and operator commands. These helpers serve this observation boundary and are
+not policy inputs or general supervisor access ports.
+
+The supervisor takes one monotonic reading for `status.collect` per request.
+The resulting `status_snapshot.Snapshot` holds admission counts, the pool
 configuration, cache health, waiting requests and groups in ledger order.
 Recovery contributes its immutable state and typed outlook for that instant,
 using the same frozen admission-count sample as the projection. The status
@@ -1148,15 +1162,15 @@ authoritative and never consume the rendered document.
 `recovery_policy.State`, its typed `Outlook` and the transaction's adapter-owned
 `diagnostic_text`. The policy state carries a fault category, while the
 diagnostic field retains the raw observation. Keep the snapshot free of JSON
-keys and presentation rounding. `status_snapshot.recovery_document` owns that
-mapping and is used by `recovery_command.describe`, so the status and operator
-reply keep the same recovery fields. Both cap the raw diagnostic text at 400
-characters and leave it unescaped in structured output. The `status_render` and
-`recover_cli` human output boundaries escape control characters and non-ASCII
-text once for their single-line reports. `RecoveryView.describe` returns the
-typed `RecoverySnapshot` to the command adapter.
-`RecoveryView.outlook(now, counts=...)` accepts the already sampled admission
-counts so eligibility and status use the same observation.
+keys and presentation rounding. `recovery_projection.recovery_document` owns
+that mapping and is used by `recovery_command.describe`, so the status and
+operator reply keep the same recovery fields. Both cap the raw diagnostic text
+at 400 characters and leave it unescaped in structured output. The
+`status_render` and `recover_cli` human output boundaries escape control
+characters and non-ASCII text once for their single-line reports.
+`RecoveryView.describe` returns the typed `RecoverySnapshot` to the command
+adapter. `RecoveryView.outlook(now, counts=...)` accepts the already sampled
+admission counts so eligibility and status use the same observation.
 
 `status_snapshot.Pool.backend` is an explicitly supplied value. Its default is
 `None`, which omits `pool_backend`, `pool_scope` and `capacity_source`. A
@@ -1191,7 +1205,7 @@ and descriptor usage stay null, and failed descriptor enumeration retains its
 error number. Disabled outcome sections stay absent. Projection allocates fresh
 JSON containers so a consumer cannot edit the next report.
 
-`status.describe` calls `status.sample` and `status_snapshot.project` to build
+`status.describe` calls `status.collect` and `status_snapshot.project` to build
 the status document from the supervisor's own state: capacity, held tokens, the
 queue, groups, health, whether the supervisor is `restarting` (closing for a
 graceful stop), the last `drain_fault` and its `drain_fault_kind` (`live_work`,
@@ -1337,7 +1351,7 @@ without recording it, so describing the machine between ticks moves nothing.
 `recovery_command.describe` adds `automatic`, `opens_in` and `pending` from
 `recovery_outlook.outlook`, and `status_render` prints the idle line from
 `opens_in`, honouring an explicit `null`, and falls back to `cooling_for` only
-for a document without the key. `status.sample` calls
+for a document without the key. `status.collect` calls
 `drain_status.recovery_action` and `drain_status.recovery_action_is_fallback`
 with the watch's `DrainState` and predicates over the captured
 `recovery.outlook.pending` value. Both helpers therefore use the same recovery

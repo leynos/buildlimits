@@ -1510,9 +1510,10 @@ members = [
     "buildlimits/outcome_stats.py::StatsReading",
     "buildlimits/recovery_starvation.py::StarvationReading",
     "buildlimits/drain_ports.py::DrainCommandPorts",
+    "buildlimits/status_sampling.py::Inputs",
     "buildlimits/predict/sufficiency.py::EvidenceCounts",
 ]
-reason = "These frozen records carry measurements or collaborators from separate domains and lifecycle boundaries: a bootstrap interval, one sccache statistics reading, one starvation observation, the drain command's narrow port bundle, and one predictor's evidence counts. Their similar field lists do not imply a shared value type or reusable parser, and each names the fields its own consumers read."
+reason = "These frozen records carry measurements or collaborators from separate domains and lifecycle boundaries: a bootstrap interval, one sccache statistics reading, one starvation observation, the drain command's narrow port bundle, captured status inputs, and one predictor's evidence counts. Their similar field lists do not imply a shared value type or reusable parser, and each names the fields its own consumers read."
 
 [[tool.duplication_gate.allow]]
 members = [

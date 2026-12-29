@@ -9,7 +9,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 from status_snapshot_helpers import idle_snapshot
 
-from buildlimits import status_render, status_snapshot
+from buildlimits import recovery_projection, status_render, status_snapshot
 from buildlimits.admission_state import Counts
 from buildlimits.priority_policy import PriorityClass
 from buildlimits.recovery_outlook import Outlook, RecoverySnapshot
@@ -341,7 +341,7 @@ def test_fractional_visible_root_wait_uses_the_captured_instant() -> None:
         State(roots_since=9.0004),
         Outlook(automatic=True, opens_in=None, pending=True),
     )
-    document = status_snapshot.recovery_document(snapshot)
+    document = recovery_projection.recovery_document(snapshot)
     assert document["roots_waited"] == pytest.approx(1.125), (
         "round root wait to milliseconds"
     )
