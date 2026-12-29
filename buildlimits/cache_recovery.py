@@ -28,7 +28,6 @@ from buildlimits.cache_backend import (
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
-from buildlimits.recovery_guidance import report_deadline_stop, report_failure
 from buildlimits.recovery_policy import RECOVERY_FAILURE_LIMIT as RECOVERY_FAILURE_LIMIT
 from buildlimits.recovery_policy import RECOVERY_MAX_RETRY_SECONDS
 from buildlimits.recovery_policy import RECOVERY_RETRY_SECONDS as RECOVERY_RETRY_SECONDS
@@ -38,6 +37,7 @@ from buildlimits.recovery_reclaim import (
     reclaim_after_accounting,
     restart_fault,
 )
+from buildlimits.recovery_reporting import report_deadline_stop, report_failure
 from buildlimits.recovery_stop import request_stop as stop_cache
 from buildlimits.recovery_view import RecoveryView
 from buildlimits.systemd import SystemdError

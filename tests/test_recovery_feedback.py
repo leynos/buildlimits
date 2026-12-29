@@ -162,10 +162,10 @@ def test_watch_reads_live_snapshots_without_calling_the_driver(
 
 
 @pytest.mark.parametrize("feedback", [policy.Failed, policy.Pending])
-def test_status_escapes_recovery_feedback_once(
+def test_recovery_projection_preserves_original_feedback(
     tmp_path: Path, feedback: type[policy.Failed] | type[policy.Pending]
 ) -> None:
-    """Control characters cannot split or recolour a status line."""
+    """The transaction and internal projection preserve the original feedback."""
     machine = scripted_machine(tmp_path, [gauges()]).machine
     assert machine.view.describe(0.0)["last_fault"] is None, "no fault yet"
     reason = "cache\n\x1b[31mfailed \u2603"

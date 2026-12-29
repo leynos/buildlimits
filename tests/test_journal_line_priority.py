@@ -15,7 +15,7 @@ from groups_helpers import refuse_fork
 from listener_helpers import watched_listener
 from request_helpers import launch_pending
 
-from buildlimits import journal, launch, recovery_guidance, recovery_reclaim
+from buildlimits import journal, launch, recovery_reclaim, recovery_reporting
 from buildlimits.cache_backend import LiveCacheWorkError
 from buildlimits.config import SupervisorConfig
 from buildlimits.descriptor_budget import DescriptorBudget
@@ -121,12 +121,12 @@ type Scenario = cabc.Callable[[Path, pytest.MonkeyPatch], None]
 
 def _exhaustion(_tmp: Path, _patch: pytest.MonkeyPatch) -> None:
     """Report a recovery step that ran out of retries."""
-    recovery_guidance.report_exhaustion("stopping", Metrics())
+    recovery_reporting.report_exhaustion("stopping", Metrics())
 
 
 def _deadline_stop(_tmp: Path, _patch: pytest.MonkeyPatch) -> None:
     """Report a cache stop taken on the roots deadline."""
-    recovery_guidance.report_deadline_stop(30.0, "stopping", Metrics())
+    recovery_reporting.report_deadline_stop(30.0, "stopping", Metrics())
 
 
 def _opened_recovery(tmp: Path, _patch: pytest.MonkeyPatch) -> None:

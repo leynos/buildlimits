@@ -11,7 +11,12 @@ import typing as typ
 if typ.TYPE_CHECKING:
     import pytest
 
-from buildlimits import recovery_guidance, recovery_outlook, status_render
+from buildlimits import (
+    recovery_guidance,
+    recovery_outlook,
+    recovery_reporting,
+    status_render,
+)
 from buildlimits.admission_state import Counts
 from buildlimits.recovery_policy import State
 from buildlimits.recovery_starvation import (
@@ -40,7 +45,7 @@ def test_stale_warning_decision_is_pure_and_returns_announcement_state(
     """The caller owns logging and retains the returned per-run state."""
     journal_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
     monkeypatch.setattr(
-        recovery_guidance,
+        recovery_reporting,
         "log",
         lambda *args, **kwargs: journal_calls.append((args, kwargs)),
     )
