@@ -26,7 +26,7 @@ from cache_recovery_helpers import (
     manager_for,
 )
 
-from buildlimits import cache_recovery
+from buildlimits import cache_recovery, recovery_command
 from buildlimits import sccache as sccache_module
 from buildlimits.cache_recovery import Transaction
 from buildlimits.recovery_starvation import DrainEvidence
@@ -215,7 +215,7 @@ def tick_phase(cache: ScriptedCache, now: float) -> object:
         The phase the transaction document reports after the tick.
     """
     cache.machine.tick(now)
-    return cache.machine.view.describe(now)["phase"]
+    return recovery_command.describe(cache.machine.view, now)["phase"]
 
 
 def settle_transaction(
@@ -261,7 +261,7 @@ def settle_transaction(
     now = start
     for _ in range(ticks):
         now += MACHINE_STEP_SECONDS
-        if machine.view.describe(now)["phase"] == "accounting":
+        if recovery_command.describe(machine.view, now)["phase"] == "accounting":
             state.snapshot[0] = gauges()
             state.active = False
         machine.tick(now)

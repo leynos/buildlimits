@@ -92,6 +92,7 @@ class RecoveryInputs:
         Reads the admission gauges; this machine never advances them.
     observe_drain : Callable[[], DrainEvidence]
         Captures the probe classification and zero-root proof together.
+        This observation alone never authorizes token release.
     cache_mode : str
         Only ``sccache`` owns the barrier and server.
     """

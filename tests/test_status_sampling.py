@@ -1,5 +1,6 @@
 """Bounded guard observations and shared authoritative recovery counts."""
 
+import json
 import typing as typ
 from pathlib import Path
 from unittest import mock
@@ -7,7 +8,7 @@ from unittest import mock
 import pytest
 from graceful_stop_helpers import build_running
 
-from buildlimits import kache_guard, status, status_snapshot
+from buildlimits import kache_guard, status, status_cli, status_snapshot
 from buildlimits.config import SupervisorConfig
 from buildlimits.recovery_view import RecoveryView
 
@@ -19,18 +20,20 @@ if typ.TYPE_CHECKING:
 @pytest.mark.parametrize(
     "case",
     [
-        ("kache", False, "unavailable"),
-        ("kache", True, "last_guard_poll"),
-        ("direct", True, None),
+        ("kache", False, "unavailable", 0),
+        ("kache", True, "last_guard_poll", 0),
+        ("kache", True, "last_guard_poll", 1000),
+        ("direct", True, None, 1000),
     ],
 )
 def test_guard_status_uses_a_bounded_cached_reading(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    case: tuple[typ.Literal["kache", "direct"], bool, str | None],
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[typ.Literal["kache", "direct"], bool, str | None, int],
 ) -> None:
     """Sampling reads only cached guard evidence and bounds the reported PIDs."""
-    mode, polled, source = case
+    mode, polled, source, pid_count = case
     supervisor, groups = build_running(
         tmp_path, lambda: 10.0, settings=SupervisorConfig(cache_mode=mode)
     )
@@ -41,19 +44,41 @@ def test_guard_status_uses_a_bounded_cached_reading(
 
     try:
         if polled:
-            monkeypatch.setattr(kache_guard, "find", lambda *_args: tuple(range(1000)))
+            monkeypatch.setattr(
+                kache_guard, "find", lambda *_args: tuple(range(pid_count))
+            )
             groups.guard.observe(tmp_path, ())
         monkeypatch.setattr(kache_guard, "find", reject_scan)
         monkeypatch.setattr(kache_guard.Strays, "observe", reject_scan)
         monkeypatch.setattr(kache_guard.Strays, "refresh", reject_scan)
         snapshot = status.sample(supervisor, 10.0)
         document = status_snapshot.project(snapshot)
+        assert status_cli.main(["--json"], lambda: document, units=None) == 0, (
+            "cached guard uncertainty leaves supervisor health unchanged"
+        )
+        assert json.loads(capsys.readouterr().out) == document, (
+            "the command preserves provenance and the bounded PID list"
+        )
+        assert status_cli.main([], lambda: document, units=None) == 0, (
+            "the human command retains the same health outcome"
+        )
+        human = capsys.readouterr().out
+        if source is not None:
+            expected_notice = (
+                "kache guard observation unavailable"
+                if source == "unavailable"
+                else "incomplete and potentially stale"
+            )
+            assert expected_notice in human, "the operator sees observation limits"
+        else:
+            assert "kache guard observation" not in human, "direct mode has no guard"
+
     finally:
         supervisor.selector.close()
 
     reject_scan.assert_not_called()
     assert snapshot.cache.stray_source == source, "identify the guard poll state"
-    expected = list(range(512)) if source == "last_guard_poll" else []
+    expected = list(range(min(pid_count, 512))) if source == "last_guard_poll" else []
     assert document["stray_kache_processes"] == expected, "bound only guarded readings"
     if source is None:
         assert not any(

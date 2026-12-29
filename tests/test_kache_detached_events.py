@@ -33,7 +33,7 @@ from cache_recovery_helpers import (
 )
 from request_helpers import crate_pending
 
-from buildlimits import effect_dispatch, status, status_render
+from buildlimits import effect_dispatch, recovery_command, status, status_render
 from buildlimits.admission import Admission
 from buildlimits.cache_recovery import CacheRecovery, RecoveryInputs, Transaction
 from buildlimits.config import SupervisorConfig
@@ -287,7 +287,9 @@ def test_a_starved_kache_pool_never_opens_a_recovery(
     for step in range(3):
         machine.tick(MACHINE_STEP_SECONDS * step)
 
-    assert machine.view.describe(0.0)["phase"] == "idle", "no transaction ever opened"
+    assert recovery_command.describe(machine.view, 0.0)["phase"] == "idle", (
+        "no transaction ever opened"
+    )
     assert not (tmp_path / "kache" / "cache-recovery").exists(), (
         "the barrier belongs to a service this mode does not own"
     )
@@ -303,7 +305,7 @@ def test_a_starved_kache_pool_never_opens_a_recovery(
     control_state = CacheState()
     control = _machine(tmp_path / "control", "sccache", Metrics(), control_state)
     control.tick(0.0)
-    assert control.view.describe(0.0)["phase"] == "quiescing", (
+    assert recovery_command.describe(control.view, 0.0)["phase"] == "quiescing", (
         "the reading is trigger-worthy, so the kache assertion is not vacuous"
     )
 

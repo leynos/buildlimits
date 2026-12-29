@@ -8,7 +8,7 @@ then delegates projection to recovery_outlook.
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import recovery_outlook, status_snapshot
+from buildlimits import recovery_outlook
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -40,17 +40,15 @@ class RecoveryView:
         )
         return recovery_outlook.project(self.transaction.state, reading)
 
-    def describe(self, now: float) -> dict[str, object]:
+    def describe(self, now: float) -> recovery_outlook.RecoverySnapshot:
         """Build status from the same state and reading.
 
         Returns
         -------
-        dict[str, object]
-            Recovery status fields with raw fault text.
+        recovery_outlook.RecoverySnapshot
+            Transaction state and outlook with raw fault text.
         """
         state = self.transaction.state
         reading = self.inputs.reading(self.transaction, now, self.elapsed(now))
         view = recovery_outlook.project(state, reading)
-        return status_snapshot.recovery_document(
-            recovery_outlook.RecoverySnapshot(now, state, view)
-        )
+        return recovery_outlook.RecoverySnapshot(now, state, view)
