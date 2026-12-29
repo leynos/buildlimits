@@ -8,7 +8,11 @@ import pytest
 from test_adapter_metrics import _connected_adapter
 
 from buildlimits import adapter
-from buildlimits.adapter_observation import AdmissionProgress, ProgressPresenter
+from buildlimits.adapter_observation import (
+    AdmissionProgress,
+    ProgressPresenter,
+    RendererExecution,
+)
 from buildlimits.heartbeat_writer import MAX_PENDING_NOTICES, Delivery, ProgressWriter
 from buildlimits.metrics import Metrics
 from buildlimits.progress_loss import LossCause
@@ -89,10 +93,9 @@ def _run_framed_exchange(
                 adapter.Invocation(
                     ["rustc"],
                     cacheable=False,
-                    renderer=render,
-                    writer=writer,
                     env={"BUILD_LIMITS_HEARTBEAT_SECS": "0.01"},
                 ),
+                presentation=adapter.Presentation(renderer=render, writer=writer),
                 metrics=metrics,
             )
         finally:
@@ -121,7 +124,11 @@ def test_retry_notice_renderer_failure_preserves_next_observation(stage: str) ->
     render = _failing_renderer(stage, seen)
 
     progress = AdmissionProgress(
-        "probe", 1, presenter=ProgressPresenter(renderer=render)
+        "probe",
+        1,
+        presenter=ProgressPresenter(
+            renderer=render, execution=RendererExecution.WORKER
+        ),
     )
     progress.report_queue(typ.cast("typ.Literal['busy', 'restarting']", stage))
     progress.report_admission(None)

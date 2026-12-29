@@ -273,6 +273,7 @@ def standalone_pulse() -> str:
     # Captured with agent-helper-scripts notdeadyet (issue 347), revision
     # 95fc0d22fd183fd6ab0594bccc6d33498fd0c3c9, using COMPILER and 0.1 s.
     return (
+        # The captured timestamp is illustrative and is never compared.
         (Path(__file__).parent / "fixtures" / "standalone-pulse.txt")
         .read_text()
         .strip()

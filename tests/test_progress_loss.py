@@ -60,7 +60,8 @@ def test_loss_summary_is_immutable_and_uses_declaration_order_for_ties() -> None
 def _run_adapter_with_writer(writer: ProgressWriter, metric_sink: RecordingSink) -> int:
     """Use the production adapter path with an injected progress writer."""
     return adapter.run(
-        adapter.Invocation(["rustc"], cacheable=True, writer=writer),
+        adapter.Invocation(["rustc"], cacheable=True),
+        presentation=adapter.Presentation(writer=writer),
         metrics=Metrics(metric_sink, source="adapter"),
     )
 
@@ -182,7 +183,8 @@ def test_adapter_finished_reports_pulse_busy_loss(
         _calls,
     ):
         result = adapter.run(
-            adapter.Invocation(["rustc"], cacheable=True, writer=writer),
+            adapter.Invocation(["rustc"], cacheable=True),
+            presentation=adapter.Presentation(writer=writer),
             retry=retry,
             metrics=Metrics(metric_sink, source="adapter"),
         )

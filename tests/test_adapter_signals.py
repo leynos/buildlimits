@@ -1,4 +1,8 @@
-"""Invocation-local signal handlers restore the caller's dispositions."""
+"""Exercise adapter_signals within one compiler invocation.
+
+The lifecycle observer supplies summary callbacks while these handlers restore
+caller dispositions and reproduce fatal signals without invoking presentation.
+"""
 
 import contextlib
 import signal
@@ -191,9 +195,10 @@ def render(event):
     return "non-silent " + event.stage
 
 writer = ProgressWriter(sys.stderr, thread_starter=interrupt)
-invocation = adapter.Invocation(["rustc"], cacheable=False, writer=writer, renderer=render)
+invocation = adapter.Invocation(["rustc"], cacheable=False)
+presentation = adapter.Presentation(writer=writer, renderer=render)
 with patch.object(adapter, "connect", side_effect=lambda *_: writer.report("first")):
-    adapter.run(invocation)
+    adapter.run(invocation, presentation=presentation)
 """
     result = subprocess.run(
         [sys.executable, "-c", program], capture_output=True, check=False, timeout=5

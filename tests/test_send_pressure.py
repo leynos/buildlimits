@@ -111,7 +111,8 @@ def test_first_send_pressure_retries_without_transferring_or_duplicating_request
         script_adapter(monkeypatch, connections, capture)
         assert (
             adapter.run(
-                adapter.Invocation(["rustc"], cacheable=False, writer=progress_writer),
+                adapter.Invocation(["rustc"], cacheable=False),
+                presentation=adapter.Presentation(writer=progress_writer),
                 retry=immediate_retry(),
             )
             == 31

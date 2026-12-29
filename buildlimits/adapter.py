@@ -3,10 +3,8 @@
 run requests admission, retries recoverable refusals, observes progress and
 finalizes metrics before reproducing the compiler result. rustc_main receives
 the RUSTC_WRAPPER arguments and permits proven toolchain queries to bypass
-admission. rustdoc_main resolves rustdoc and submits its invocation.
-Both entry points preserve inherited streams. Nested compiler invocations in
-an admitted scope retain that scope instead of acquiring a second token.
-
+admission. rustdoc_main resolves and submits its rustdoc invocation.
+Both entry points preserve streams. Nested tools retain their admitted scope.
 adapter_connection owns connection deadlines; adapter_invocation holds inputs
 and attempt state; adapter_retry owns bounded retry policy. adapter_observation
 creates progress events and adapter_progress formats them. adapter_signals
@@ -42,7 +40,8 @@ from buildlimits.adapter_lifecycle import observe_progress
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.adapter_observation import (
     AdmissionProgress,
-    ProgressPresenter,
+    Presentation,
+    make_presenter,
     report_transition,
 )
 from buildlimits.adapter_pacing import retry_pacing
@@ -92,6 +91,7 @@ def run(
     *,
     retry: RetryWait = SYSTEM_RETRY_WAIT,
     metrics: MetricsPort | None = None,
+    presentation: Presentation | None = None,
 ) -> int:
     """Run one compiler invocation under admission.
 
@@ -99,17 +99,14 @@ def run(
     -------
     int
         The compiler status, reproducing signals by killing this process.
-
     """
+    output = presentation if presentation is not None else Presentation()
     env = invocation.env
     heartbeat = AdmissionProgress(
         crate_label(invocation.argv),
         heartbeat_seconds(env),
         clock=retry.clock.now,
-        presenter=ProgressPresenter(
-            invocation.writer,
-            renderer=invocation.renderer,
-        ),
+        presenter=make_presenter(output),
     )
     unavailable = positive_seconds(
         env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
@@ -135,9 +132,9 @@ def run(
             exit_ = _retry_request(request, pacing, attempt, retry)
             observe("finished")
     except _FAILURES as error:
-        if invocation.on_failure is None:
+        if output.on_failure is None:
             raise
-        return invocation.on_failure(error)
+        return output.on_failure(error)
     finally:
         summary.finish()
     return _reproduce(exit_)
@@ -357,7 +354,10 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
             # (ADR 014 D2); only the adapter can ask the proxy in the
             # caller's own directory and environment.
             env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
-        return run(Invocation(argv, cacheable, env, writer, on_failure=report_failure))
+        return run(
+            Invocation(argv, cacheable, env),
+            presentation=Presentation(writer=writer, on_failure=report_failure),
+        )
     except _FAILURES as error:
         return report_failure(error)
 

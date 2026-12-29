@@ -51,12 +51,9 @@ def test_queued_presentation_precedes_admitted_phase_reset(
         )
         result = adapter.run(
             adapter.Invocation(
-                ["rustc"],
-                cacheable=False,
-                renderer=seen.append,
-                writer=writer,
-                env={"BUILD_LIMITS_HEARTBEAT_SECS": "100"},
+                ["rustc"], cacheable=False, env={"BUILD_LIMITS_HEARTBEAT_SECS": "100"}
             ),
+            presentation=adapter.Presentation(renderer=seen.append, writer=writer),
             retry=RetryWait(clock=Clock(now=clock)),
         )
     assert writer.wait(5), "observation callbacks completed"

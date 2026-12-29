@@ -87,11 +87,8 @@ def test_run_returns_the_exit_code_after_queued_and_admitted(
     )
     supervisor_end.sendall(encode_reply(Finished(exit=Exit(code=17))))
     exit_code = adapter.run(
-        adapter.Invocation(
-            ["rustc", "--crate-name", "demo", "x.rs"],
-            cacheable=True,
-            writer=progress_writer,
-        ),
+        adapter.Invocation(["rustc", "--crate-name", "demo", "x.rs"], cacheable=True),
+        presentation=adapter.Presentation(writer=progress_writer),
         metrics=Metrics(metric_sink, source="adapter"),
         retry=RetryWait(clock=Clock(now=lambda: 1.0)),
     )

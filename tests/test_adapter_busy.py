@@ -46,10 +46,9 @@ def test_busy_retries_recapture_requests_and_preserve_final_status(
         assert (
             adapter.run(
                 adapter.Invocation(
-                    ["rustc", "--crate-name", "pressure"],
-                    cacheable=False,
-                    writer=progress_writer,
+                    ["rustc", "--crate-name", "pressure"], cacheable=False
                 ),
+                presentation=adapter.Presentation(writer=progress_writer),
                 retry=retry,
             )
             == 17

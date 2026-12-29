@@ -46,12 +46,9 @@ def test_immediate_refusals_keep_waiting_pulses(
         try:
             with pytest.raises(adapter.AdapterError):
                 adapter.run(
-                    adapter.Invocation(
-                        ["rustc"],
-                        cacheable=False,
-                        env=env,
-                        writer=progress_writer,
-                        renderer=progress_events.render,
+                    adapter.Invocation(["rustc"], cacheable=False, env=env),
+                    presentation=adapter.Presentation(
+                        writer=progress_writer, renderer=progress_events.render
                     ),
                     retry=retry,
                 )

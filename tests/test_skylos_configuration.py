@@ -1,4 +1,8 @@
-"""Keep narrow Skylos allowances tied to real collaborator dispatch."""
+"""Check Skylos allowances against production collaborator boundaries.
+
+Configuration entries describe dynamic callback dispatch in the adapter and
+its wiring modules so dead-code checks retain those invocation entry points.
+"""
 
 import ast
 import tomllib

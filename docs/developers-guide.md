@@ -3065,7 +3065,7 @@ presentation. `report_transition` presents the event returned by
 pulse after each reply read, including a ready reply. Only a due pulse advances
 the deadline in `take_due_event`.
 
-`Invocation.renderer=None` selects bounded built-in formatting on the caller
+`Presentation.renderer=None` selects bounded built-in formatting on the caller
 thread. Every explicitly supplied callable runs on the output worker, including
 an explicitly passed built-in renderer. Callbacks still observe events when the
 writer has no stream. A completed callback returning a line records
@@ -3096,7 +3096,7 @@ writer. The adapter checks for due pulses around reply reads and supplies the
 callback when connecting.
 
 The built-in presenter suppresses repeated notices before calling
-`adapter_progress.render`. A supplied `Invocation.renderer` instead receives
+`adapter_progress.render`. A supplied `Presentation.renderer` instead receives
 accepted observations on the output worker before repeated output is
 suppressed. Tests pass `progress_events.render` to record even silent stages
 without changing another invocation. The adapter supplies `Invocation.writer`
@@ -3115,7 +3115,7 @@ submissions return `Delivery.DROPPED`. Worker startup and stream failures do
 not interrupt the compiler. `TerminalDiagnostic` shares a 50 ms budget between
 pending traffic and the last diagnostic. Shutdown may discard a pending notice.
 
-The CLI sets `Invocation.on_failure` so `adapter.run` offers a terminal error
+The CLI sets `Presentation.on_failure` so `adapter.run` offers a terminal error
 before finalizing the admission summary. A terminal line that cannot be offered
 within the budget increments `BUILD_LIMITS_PROGRESS_DROPPED` with cause
 `diagnostic_budget`. Completed formatter exceptions instead use
@@ -3139,7 +3139,7 @@ handling reads this pair without taking a lock. Only positive totals include
 `progress_loss_cause` in `adapter_finished`. The first maximum in `LossCause`
 order wins ties. The fixed categories are `no_stream`, `pulse_busy`,
 `notice_queue_full`, `offer_failure`, `thread_start_failure`, `write_exception`,
-`short_write` and `diagnostic_budget`, `render_exception`. Tests inject a
+`short_write`, `diagnostic_budget` and `render_exception`. Tests inject a
 thread starter into one writer to exercise a failed launch without changing
 thread creation elsewhere.
 
@@ -3181,3 +3181,13 @@ meaningful.
 membership without queue events. Admission clears the position through that
 boundary. `AdapterMetrics.interrupted_by_signal` records interruption without
 rendering or waiting for the diagnostic worker.
+
+Compiler requests use `Invocation(argv, cacheable, env)`. The keyword
+`presentation=Presentation(writer=..., renderer=..., on_failure=...)` on
+`adapter.run` supplies invocation diagnostics independently. Composition selects
+`RendererExecution.CALLER` for bounded built-in formatting and
+`RendererExecution.WORKER` for caller callbacks. Distinct refusal events stay
+eligible for bounded worker observation even after their human-readable notice
+has been accepted. Repeated observations can consume a queue slot or be lost
+under backpressure. Suppressing them before submission would hide retries from
+observers. Human-readable refusal lines are deduplicated on acceptance.

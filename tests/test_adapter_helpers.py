@@ -94,7 +94,7 @@ def test_a_callers_own_cache_layer_is_removed(
 
 
 @pytest.mark.parametrize("stage", ["busy", "restarting"])
-def test_refusal_forgets_the_old_queue_position(stage) -> None:
+def test_refusal_observation_preserves_stored_queue_until_transition(stage) -> None:
     """Observation is pure until its caller explicitly leaves the old queue."""
     now = 5.0
     schedule = Heartbeat("demo", 1.0, clock=lambda: now)

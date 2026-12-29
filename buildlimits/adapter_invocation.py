@@ -17,7 +17,7 @@ from buildlimits.protocol import Refused
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits import adapter_metrics, adapter_progress, heartbeat_writer, tracing
+    from buildlimits import adapter_metrics, tracing
 
 
 DEFAULT_COMPILERS_SLICE = "buildlimits-compilers.slice"
@@ -91,29 +91,12 @@ class Invocation:
     env : Mapping[str, str]
         The environment to send and to read the adapter settings from; a
         snapshot of this process's own unless the caller computed another.
-    writer : ProgressWriter | None
-        One sink shared by progress and any terminal error.
-    on_failure : Callable | None
-        Convert admission errors to CLI diagnostics before summary emission.
-    renderer : Callable | None
-        Convert observations into optional diagnostic lines for this invocation.
-        Callback failures are ignored and callbacks run on the bounded output
-        worker so diagnostics cannot abort or hold the compiler.
     """
 
     argv: cabc.Sequence[str]
     cacheable: bool
     env: cabc.Mapping[str, str] = dataclasses.field(
         default_factory=lambda: dict(os.environ)
-    )
-    writer: heartbeat_writer.ProgressWriter | None = dataclasses.field(
-        default=None, compare=False, repr=False
-    )
-    renderer: cabc.Callable[[adapter_progress.ProgressEvent], str | None] | None = (
-        dataclasses.field(default=None, compare=False, repr=False)
-    )
-    on_failure: cabc.Callable[[Exception], int] | None = dataclasses.field(
-        default=None, compare=False, repr=False, kw_only=True
     )
 
 

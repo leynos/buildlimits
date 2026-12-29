@@ -112,11 +112,9 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
 
         monkeypatch.setattr(adapter, "_next_reply", receive)
         status = adapter.run(
-            adapter.Invocation(
-                ["rustc"],
-                cacheable=True,
-                writer=progress_writer,
-                renderer=progress_events.render,
+            adapter.Invocation(["rustc"], cacheable=True),
+            presentation=adapter.Presentation(
+                writer=progress_writer, renderer=progress_events.render
             ),
             retry=retry,
         )

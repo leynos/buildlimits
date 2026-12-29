@@ -203,9 +203,6 @@ def test_restart_span_ends_at_admitted_before_finished_reply(
             def deliver_finished_after_observing_admission() -> None:
                 """Hold the result until the retry span is already exported."""
                 records.append(journal_fields(receiver.recv(MAX_DATAGRAM_BYTES)))
-                assert records[0]["BUILD_LIMITS_TRACE_OUTCOME"] == "admitted", (
-                    "the retry span has ended before the result is sent"
-                )
                 supervisor.sendall(encode_reply(Finished(DONE)))
 
             observer = Thread(target=deliver_finished_after_observing_admission)
@@ -222,6 +219,9 @@ def test_restart_span_ends_at_admitted_before_finished_reply(
                 observer.join(5)
                 sink.close()
             assert not observer.is_alive(), "journal observer completed"
+            assert records[0]["BUILD_LIMITS_TRACE_OUTCOME"] == "admitted", (
+                "the retry span has ended before the result is sent"
+            )
     _assert_admitted_span(records)
 
 

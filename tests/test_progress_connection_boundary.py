@@ -165,12 +165,12 @@ def test_adapter_connection_wait_hides_previous_queue_position(
                 adapter.Invocation(
                     ["rustc"],
                     cacheable=False,
-                    writer=progress_writer,
                     env={
                         "BUILD_LIMITS_HEARTBEAT_SECS": "1",
                         "BUILD_LIMITS_UNAVAILABLE_SECS": "3",
                     },
                 ),
+                presentation=adapter.Presentation(writer=progress_writer),
                 retry=RetryWait(
                     clock=Clock(now=lambda: clock.time, sleep=synchronized_sleep)
                 ),

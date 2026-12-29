@@ -5,6 +5,8 @@ the logical invocation. The adapter passes its writer here and supplies the
 same clock to the scheduler and the retry loop.
 """
 
+import dataclasses
+import enum
 import functools
 import time
 import typing as typ
@@ -23,6 +25,26 @@ if typ.TYPE_CHECKING:
 _DEDUPLICATED_NOTICE_STAGES = frozenset({"busy", "restarting"})
 
 
+class RendererExecution(enum.Enum):
+    """Where presentation code may execute without owning admission."""
+
+    CALLER = enum.auto()
+    WORKER = enum.auto()
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Presentation:
+    """Optional invocation diagnostics, independent of compiler inputs.
+
+    For example, run(Invocation(["rustc"], True), presentation=Presentation())
+    uses the built-in formatter with no output stream.
+    """
+
+    writer: ProgressWriter | None = None
+    renderer: cabc.Callable[[ProgressEvent], str | None] | None = None
+    on_failure: cabc.Callable[[Exception], int] | None = None
+
+
 class ProgressPresenter:
     """Render observations and deduplicate accepted refusal notices.
 
@@ -37,19 +59,19 @@ class ProgressPresenter:
         self,
         writer: ProgressWriter | None = None,
         renderer: cabc.Callable[[ProgressEvent], str | None] | None = None,
+        *,
+        execution: RendererExecution = RendererExecution.CALLER,
     ) -> None:
         """Use bounded built-in formatting unless a callback is supplied.
 
-        For example, ProgressPresenter(renderer=custom) runs custom on the
-        output worker, so callback failures cannot interrupt admission.
-        None selects bounded built-in formatting on the caller thread. Every
-        explicitly supplied callable runs on the worker, including an explicit
-        render function. Callbacks run even without a stream so an observer
-        can return None silently or return a line counted as NO_STREAM.
+        For example, ProgressPresenter(renderer=custom, execution=WORKER)
+        isolates custom formatting on the bounded worker. The composition edge
+        chooses execution explicitly. Worker callbacks run without a stream:
+        None is silent and a returned line records NO_STREAM.
         """
         self.writer = writer if writer is not None else ProgressWriter(None)
         self.renderer = render if renderer is None else renderer
-        self.render_on_worker = renderer is not None
+        self.execution = execution
         self.announced: set[Stage] = set()
 
     def present(self, event: ProgressEvent, *, notice: bool = False) -> None:
@@ -57,7 +79,7 @@ class ProgressPresenter:
         repeated = (
             event.stage in _DEDUPLICATED_NOTICE_STAGES and event.stage in self.announced
         )
-        if not self.render_on_worker:
+        if self.execution is RendererExecution.CALLER:
             if repeated:
                 return
             result = self.writer.report(self.renderer(event), notice=notice)
@@ -132,3 +154,21 @@ def report_transition(
 ) -> None:
     """Present a transition without updating scheduling state."""
     beat.presenter.present(beat.schedule.observe(stage, detail), notice=True)
+
+
+def make_presenter(presentation: Presentation) -> ProgressPresenter:
+    """Bind explicit execution at composition, e.g. custom runs on WORKER.
+
+    Returns
+    -------
+    ProgressPresenter
+        Presentation with the caller's writer and isolated custom callbacks.
+    """
+    execution = (
+        RendererExecution.CALLER
+        if presentation.renderer is None
+        else RendererExecution.WORKER
+    )
+    return ProgressPresenter(
+        presentation.writer, presentation.renderer, execution=execution
+    )

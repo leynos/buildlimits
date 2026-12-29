@@ -143,8 +143,11 @@ def test_unexempt_invocations_use_normal_admission(
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: False)
     captured: list[adapter.Invocation] = []
 
-    def record(invocation: adapter.Invocation) -> int:
+    def record(
+        invocation: adapter.Invocation, *, presentation: adapter.Presentation
+    ) -> int:
         """Capture the request rather than opening a supervisor connection."""
+        assert presentation.on_failure is not None, "the CLI supplies failure reporting"
         captured.append(invocation)
         return 17
 
