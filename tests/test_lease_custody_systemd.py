@@ -161,7 +161,13 @@ def test_real_custodian_blocks_cleanup_until_scope_drain(
             "from pathlib import Path\n"
             "import time\n"
             "import os\n"
-            "Path('writing').write_text(str(os.getpid()))\n"
+            "import signal\n"
+            # Disconnect requests termination. Keep the scope populated during
+            # the grace period so the probe actually observes custody.
+            f"if {loss == 'adapter'}:\n"
+            "    signal.signal(signal.SIGTERM, lambda *_: Path('cancelled').touch())\n"
+            "Path('writer.pid').write_text(str(os.getpid()))\n"
+            "Path('writer.pid').rename('writing')\n"
             "for _ in range(600):\n"
             "    if Path('done').exists(): break\n"
             "    time.sleep(0.1)\n"
@@ -190,9 +196,13 @@ def test_real_custodian_blocks_cleanup_until_scope_drain(
                     harness.kill_supervisor()
                 _assert_protected(tmp_path)
                 if loss == "adapter":
+                    writer = int((tmp_path / "writing").read_text())
+                    os.kill(writer, 0)
                     process.kill()
                     process.wait(timeout=30)
-                    writer = int((tmp_path / "writing").read_text())
+                    assert wait_for((tmp_path / "cancelled").exists), (
+                        "adapter loss must signal the live writer"
+                    )
                     os.kill(writer, 0)
                     _assert_protected(tmp_path)
             finally:
