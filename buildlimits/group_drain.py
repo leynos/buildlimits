@@ -32,7 +32,7 @@ def advance(
     draining: cabc.Container[str],
     now: float,
 ) -> list[str]:
-    """Escalate at the deadline and report only verified empty drains.
+    """Signal escalation and report verified emptiness in the same tick.
 
     For example, an empty observation for a running leader is never requested.
     A failed escalation leaves its deadline armed for the next tick.

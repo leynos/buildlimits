@@ -1,6 +1,6 @@
 """Place admitted groups through explicit request, admission and observation ports.
 
-supervisor_wiring binds these callbacks. Tracing is recorded separately around
+group_wiring binds these callbacks. Tracing is recorded separately around
 this workflow, while the placement receipt remains owned until release.
 """
 
