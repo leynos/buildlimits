@@ -29,6 +29,9 @@ class LocalPool:
     ) -> None:
         """Create an empty ledger, for example LocalPool(2) for two groups.
 
+        Creating the wake pipe propagates ``OSError`` if the operating system
+        cannot allocate its descriptors.
+
         Raises
         ------
         ValueError

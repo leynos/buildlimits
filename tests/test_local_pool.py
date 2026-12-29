@@ -10,6 +10,7 @@ import pytest
 from descriptor_helpers import open_fds, still_open
 from hypothesis import given
 from hypothesis import strategies as st
+from pool_helpers import collect_grant
 
 from buildlimits import config
 from buildlimits.admission import Admission, CachePermission
@@ -91,7 +92,7 @@ def test_pending_grant_survives_cancellation(backend: str, tmp_path: Path) -> No
         admission = Admission()
         admission.submit(1)
         pool.request()
-        first = _grant(pool)
+        first = collect_grant(pool)
         admission.token_arrived(first, cache_permitted=CachePermission.PERMITTED)
         admission.submit(2)
         pool.request()
@@ -103,21 +104,13 @@ def test_pending_grant_survives_cancellation(backend: str, tmp_path: Path) -> No
             "the first grant is conserved"
         )
         pool.give_back(first)
-        late = _grant(pool)
+        late = collect_grant(pool)
         assert admission.token_arrived(
             late, cache_permitted=CachePermission.PERMITTED
         ) == [ReturnToken(late)], "late delivery returns exactly once"
         pool.give_back(late)
         assert pool.budget_is_valid(), "pool identity is stable"
     pool.close()
-
-
-def _grant(pool: PoolPort) -> bytes:
-    """Wait for a grant on either backend, failing on a read fault."""
-    assert select.select([pool.wake_fd], [], [], 5)[0], "the selector wakes on delivery"
-    (event,) = pool.collect_grants()
-    assert isinstance(event, Token), "delivery succeeded"
-    return event.value
 
 
 def test_permission_observation_is_required() -> None:
@@ -130,7 +123,7 @@ def test_local_identity_is_injected() -> None:
     """The adapter returns the identity supplied by its configured source."""
     with contextlib.closing(LocalPool(1, grant_identity=lambda: b"chosen")) as pool:
         pool.request()
-        grant = _grant(pool)
+        grant = collect_grant(pool)
         assert grant.endswith(b"chosen"), "identity comes from the source"
         pool.give_back(grant)
 
@@ -180,7 +173,7 @@ def test_close_rejects_a_grant_held_before_close() -> None:
     """A returned grant cannot release local capacity after pool shutdown."""
     with contextlib.closing(LocalPool(1)) as pool:
         pool.request()
-        held = _grant(pool)
+        held = collect_grant(pool)
         pool.close()
 
         with pytest.raises(OSError, match="unknown"):
@@ -198,12 +191,12 @@ def test_duplicate_identity_cannot_hide_a_held_grant() -> None:
     identities = iter([b"a", b"a", b"b"])
     with contextlib.closing(LocalPool(2, grant_identity=identities.__next__)) as pool:
         pool.request()
-        original = _grant(pool)
+        original = collect_grant(pool)
         pool.request()
         (failure,) = pool.collect_grants()
         assert isinstance(failure, PoolFailure), "a duplicate must not launch"
         pool.request()
-        later = _grant(pool)
+        later = collect_grant(pool)
         assert later != original, "the fresh identity can still be issued"
         pool.request()
         assert not pool.collect_grants(), "two grants exhaust the budget"
@@ -215,10 +208,10 @@ def test_stale_return_cannot_release_a_replayed_identity() -> None:
     """A recycled identity still refers to a different delivery generation."""
     with contextlib.closing(LocalPool(1, grant_identity=lambda: b"same")) as pool:
         pool.request()
-        stale = _grant(pool)
+        stale = collect_grant(pool)
         pool.give_back(stale)
         pool.request()
-        current = _grant(pool)
+        current = collect_grant(pool)
         with pytest.raises(OSError, match="unknown"):
             pool.give_back(stale)
         pool.request()
@@ -232,7 +225,7 @@ def test_duplicate_demand_and_capacity_preserve_the_wake() -> None:
         pool.request()
         with pytest.raises(OSError, match="duplicate demand"):
             pool.request()
-        held = _grant(pool)
+        held = collect_grant(pool)
         pool.request()
         assert not select.select([pool.wake_fd], [], [], 0)[0], (
             "a full budget does not signal a grant that cannot fit"
@@ -247,7 +240,7 @@ def test_duplicate_demand_and_capacity_preserve_the_wake() -> None:
         assert select.select([pool.wake_fd], [], [], 0)[0], (
             "returning capacity wakes the pending request"
         )
-        available = _grant(pool)
+        available = collect_grant(pool)
         pool.give_back(available)
 
 
@@ -255,7 +248,7 @@ def test_stale_wake_is_preserved_at_capacity() -> None:
     """A readable pipe cannot grant extra capacity or lose a pending wake."""
     with contextlib.closing(LocalPool(1)) as pool:
         pool.request()
-        held = _grant(pool)
+        held = collect_grant(pool)
         pool.request()
         # Inject a stale notification through the public pipe on Linux.
         Path(f"/proc/self/fd/{pool.wake_fd}").write_bytes(b"!")
@@ -263,4 +256,4 @@ def test_stale_wake_is_preserved_at_capacity() -> None:
         assert not pool.collect_grants(), "the held grant exhausts capacity"
         assert os.read(pool.wake_fd, 1) == b"!", "the stale wake remains unread"
         pool.give_back(held)
-        pool.give_back(_grant(pool))
+        pool.give_back(collect_grant(pool))
