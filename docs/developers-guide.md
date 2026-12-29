@@ -2233,7 +2233,7 @@ qualification. Hosted runners may reap orphaned processes, which invalidates
 the scenario that kills the launcher and observes its survivor. Use the
 reproducible checkout and launcher commands below on a disposable account whose
 manager permits that lifetime. The integration test pins rust-cleanup to
-`2f79951ecaab43e667e46de42c001c2f0f115af3`. It checks the checkout revision,
+`44adc54347f4fce8c8371053eacd842fc3385a96`. It checks the checkout revision,
 working tree, launcher interpreter, editable source metadata and console entry
 point before running real scopes.
 
@@ -2244,7 +2244,7 @@ acceptance test from the Buildlimits checkout.
 RUST_CLEANUP_CHECKOUT="$HOME/src/rust-cleanup"
 git clone git@github.com:leynos/rust-cleanup.git "$RUST_CLEANUP_CHECKOUT"
 git -C "$RUST_CLEANUP_CHECKOUT" checkout --detach \
-  2f79951ecaab43e667e46de42c001c2f0f115af3
+  44adc54347f4fce8c8371053eacd842fc3385a96
 make -C "$RUST_CLEANUP_CHECKOUT" build
 BUILD_LIMITS_LEASE_LAUNCHER="$RUST_CLEANUP_CHECKOUT/.venv/bin/rust-cleanup-lease" \
   make test-systemd-user
