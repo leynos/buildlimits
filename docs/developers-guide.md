@@ -1095,8 +1095,10 @@ authoritative and never consume the rendered document.
 `recovery_policy.State` and its typed `Outlook`. Keep it free of JSON keys and
 presentation rounding. `status_snapshot.recovery_document` owns that mapping
 and is also used by `RecoveryView.describe`, so the status and operator reply
-keep the same recovery fields. The sampler converts retained group labels and
-directories to `str | None` before constructing `Compiler` read models.
+keep the same recovery fields. Both preserve the original fault text. Only
+`status_render` escapes control characters for the single-line human report.
+The sampler converts retained group labels and directories to `str | None`
+before constructing `Compiler` read models.
 
 The event loop samples the ledger in one turn. Descriptor enumeration and
 optional outcome diagnostics can finish later. These observations do not
