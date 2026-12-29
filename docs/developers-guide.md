@@ -798,11 +798,13 @@ the failed placement can emit `Shutdown`: `SIGINT` refuses queued requests as
 ## 7. Launching a compiler
 
 `Groups.place` returns `Running | PlacementFailure`. `Running` carries the
-placed group. `PlacementFailure` carries a bounded `message` and a fixed a
-domain `refusal`, defaulting to `ScopeRefusal.FAILED`. A refusal has already
-abandoned any held child and released its launch resources. The caller passes
-the refusal to `supervisor_shutdown.fail_placement`, which consumes it while
-preserving the category for metrics and applying shutdown state.
+placed group. `PlacementFailure` carries a bounded `message` and a domain
+`refusal`, defaulting to `ScopeRefusal.FAILED`. By the time placement fails,
+the launcher has abandoned any held child and released its launch resources.
+The caller passes the supervisor, entry and group ID to
+`supervisor_shutdown.fail_placement` to apply the shutdown state. Separately,
+the caller maps `placed.refusal` to the metrics category, using the custody
+refusal value for custody failures and `scope_placement` otherwise.
 
 `Groups.place` builds a `launch.LaunchSpec` and calls `launch.spawn_held`,
 which forks a child that waits on a barrier pipe. The supervisor starts a
@@ -2227,7 +2229,7 @@ qualification. Hosted runners may reap orphaned processes, which invalidates
 the scenario that kills the launcher and observes its survivor. Use the
 reproducible checkout and launcher commands below on a disposable account whose
 manager permits that lifetime. The integration test pins rust-cleanup to
-`d4c41093a790c77d9c466806c25ba1cf6d787570`. It checks the checkout revision,
+`e5d13cfe7962ee05c85474170e31cd42d84e3887`. It checks the checkout revision,
 working tree, launcher interpreter, editable source metadata and console entry
 point before running real scopes.
 
@@ -2238,7 +2240,7 @@ acceptance test from the Buildlimits checkout.
 RUST_CLEANUP_CHECKOUT="$HOME/src/rust-cleanup"
 git clone git@github.com:leynos/rust-cleanup.git "$RUST_CLEANUP_CHECKOUT"
 git -C "$RUST_CLEANUP_CHECKOUT" checkout --detach \
-  d4c41093a790c77d9c466806c25ba1cf6d787570
+  e5d13cfe7962ee05c85474170e31cd42d84e3887
 make -C "$RUST_CLEANUP_CHECKOUT" build
 BUILD_LIMITS_LEASE_LAUNCHER="$RUST_CLEANUP_CHECKOUT/.venv/bin/rust-cleanup-lease" \
   make test-systemd-user
