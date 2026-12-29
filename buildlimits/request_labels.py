@@ -62,8 +62,8 @@ class LabelSource(typ.Protocol):
         """Prepare source-specific filesystem state before the first request.
 
         The shim source creates its marker directory and deletes markers left
-        by an earlier run. The kache source anchors its event tail when the
-        source is constructed; its ``start`` method has no work. The
+        by an earlier run. The kache source anchors its event tail only in
+        ``start``. The
         composition root calls this method before composing any request.
         """
         ...

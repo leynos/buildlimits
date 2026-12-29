@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 from kache_event_fixtures import _append, _append_and_read, _event_line, _started_tail
 
-from buildlimits.kache_events import EventTail, parse_event
+from buildlimits.kache_event_parser import parse_event
+from buildlimits.kache_events import EventTail, TailLimits
 from buildlimits.kache_file import OSFileReader
 
 if typ.TYPE_CHECKING:
@@ -111,7 +112,7 @@ def test_the_tail_reads_a_log_created_after_it_started_from_the_top(
     """Kache creates the log lazily, so the first event must not be skipped."""
     log = tmp_path / "events.jsonl"
     tail = _started_tail(log)
-    tail.read_new()
+    tail.refresh_events()
     assert not tail.events, "no file, no events"
     _append_and_read(
         tail, log, _event_line(result="miss"), _event_line(result="local_hit")
@@ -127,7 +128,7 @@ def test_the_tail_never_rereads_what_it_has_consumed(tmp_path: Path) -> None:
     tail = _started_tail(log)
     _append_and_read(tail, log, _event_line(result="miss"))
     first_offset = tail.offset
-    tail.read_new()
+    tail.refresh_events()
     _append_and_read(tail, log, _event_line(result="local_hit"))
     assert _names(tail.events) == ["miss", "local_hit"], (
         "A second refresh adds only the new lines (check 1)"
@@ -174,7 +175,7 @@ def test_a_truncated_log_is_read_again_from_the_top(tmp_path: Path) -> None:
     tail = _started_tail(log)
     _append_and_read(tail, log, _event_line(result="miss"), _event_line(result="miss"))
     log.write_text(_event_line(result="local_hit"), encoding="utf-8")
-    tail.read_new()
+    tail.refresh_events()
     assert _names(tail.events)[-1] == "local_hit", (
         "A log that shrank was replaced, so the offset no longer means anything (check 1)"
     )
@@ -203,7 +204,7 @@ def test_a_rotated_log_is_followed_by_inode(tmp_path: Path) -> None:
 def test_the_read_per_refresh_is_bounded(tmp_path: Path) -> None:
     """A flood is consumed over several refreshes, and the tail says it lags."""
     log = tmp_path / "events.jsonl"
-    tail = EventTail(log, max_read=512)
+    tail = EventTail(log, reader=OSFileReader(), limits=TailLimits(max_read=512))
     tail.start()
     _append_and_read(tail, log, *[_event_line(result="local_hit")] * 40)
     assert not tail.is_caught_up, "more remains than one bounded read"
@@ -211,7 +212,7 @@ def test_the_read_per_refresh_is_bounded(tmp_path: Path) -> None:
         "A flood is consumed over several refreshes, and the tail says it lags (check 1)"
     )
     for _ in range(100):
-        tail.read_new()
+        tail.refresh_events()
         if tail.is_caught_up:
             break
     assert tail.is_caught_up, (
@@ -225,12 +226,12 @@ def test_the_read_per_refresh_is_bounded(tmp_path: Path) -> None:
 def test_the_buffer_is_bounded_and_counts_what_it_drops(tmp_path: Path) -> None:
     """Unclaimed events cannot grow without limit."""
     log = tmp_path / "events.jsonl"
-    tail = EventTail(log, max_events=3)
+    tail = EventTail(log, reader=OSFileReader(), limits=TailLimits(max_events=3))
     tail.start()
     _append(
         log, *[_event_line(result="local_hit", crate_name=f"c{i}") for i in range(5)]
     )
-    tail.read_new(seen_at=12.0)
+    tail.refresh_events(seen_at=12.0)
     assert tail.last_gap == pytest.approx(12), "overflow invalidates concurrent joins"
     assert [event.crate_name for event in tail.events] == ["c2", "c3", "c4"], (
         "Unclaimed events cannot grow without limit (check 1)"
@@ -243,8 +244,7 @@ def test_the_buffer_is_bounded_and_counts_what_it_drops(tmp_path: Path) -> None:
 def test_an_overlong_line_is_dropped_whole(tmp_path: Path) -> None:
     """A line past the cap is garbage, and does not poison the lines after it."""
     log = tmp_path / "events.jsonl"
-    tail = EventTail(log, max_line=200)
-    tail.start()
+    tail = _started_tail(log, TailLimits(max_line=200))
     _append_and_read(tail, log, "x" * 5000 + "\n", _event_line(result="miss"))
     assert _names(tail.events) == ["miss"], (
         "A line past the cap is garbage, and does not poison the lines after it (check 1)"
@@ -279,7 +279,7 @@ def test_an_unreadable_log_is_counted_and_yields_nothing(tmp_path: Path) -> None
     log = tmp_path / "events.jsonl"
     tail = _started_tail(log)
     log.mkdir()
-    tail.read_new(seen_at=12.0)
+    tail.refresh_events(seen_at=12.0)
     assert not tail.is_caught_up, "the previous cursor proves nothing"
     assert tail.last_gap == pytest.approx(12), "read errors invalidate concurrent joins"
     assert not tail.events, (

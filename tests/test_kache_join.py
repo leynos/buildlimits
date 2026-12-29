@@ -7,6 +7,7 @@ import typing as typ
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from kache_join_fixtures import _event
 
 from buildlimits.kache_assignment import has_one_to_one_assignment
 from buildlimits.kache_join import (
@@ -26,18 +27,6 @@ def _request(
 ) -> AdmittedRequest:
     """Build one admitted request that has ended."""
     return AdmittedRequest(group, "fixture", out, start, end)
-
-
-def _event(
-    result: str = "local_hit",
-    *,
-    at: float = 105.0,
-    name: str = "fixture",
-    out: str | None = None,
-) -> KacheEvent:
-    """Build one kache event, with output paths only for a miss."""
-    paths = () if out is None else (f"{out}/libfixture.rlib", f"{out}/fixture.d")
-    return KacheEvent(name, result, at, paths, "k")
 
 
 def _verdict(
@@ -281,12 +270,16 @@ _outs = st.sampled_from([None, "/o1", "/o2", "/elsewhere"])
 @st.composite
 def _events(draw: st.DrawFn) -> KacheEvent:
     """Draw one arbitrary event, foreign or not."""
+    out = draw(_outs)
+    paths = () if out is None else (f"{out}/libfixture.rlib",)
+    directories = () if out is None else (out,)
     return KacheEvent(
         draw(_names),
         draw(_results),
         draw(_times),
-        tuple(f"{out}/libfixture.rlib" for out in [draw(_outs)] if out is not None),
+        paths,
         draw(st.sampled_from(["k", "j"])),
+        directories,
     )
 
 

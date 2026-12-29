@@ -154,7 +154,7 @@ def test_an_unread_backlog_withholds_a_hit_until_a_later_request(
     )
 
     for _ in range(10):
-        world.labels._tail.read_new(seen_at=world.now)
+        world.labels._tail.refresh_events(seen_at=world.now)
         if world.labels._tail.is_caught_up:
             break
     assert world.labels._tail.is_caught_up, "the remaining log was read"

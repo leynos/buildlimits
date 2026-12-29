@@ -6,8 +6,8 @@ the shim-based ``RequestLabels`` and ``NO_LABELS`` from
 :mod:`buildlimits.request_labels`, or the kache event-log source from
 :mod:`buildlimits.kache_labels`. Sccache uses the shim; kache uses its event
 log when ``kache_cache_dir`` is set; all other configurations keep the counter
-window. Constructing the kache source anchors its event tail at the current
-end of ``events.jsonl``; later reads happen when a group ends.
+window. The composition root calls start to anchor the current end of
+``events.jsonl`` before admission; later refreshes happen when a group ends.
 """
 
 import typing as typ

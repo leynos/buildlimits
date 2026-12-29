@@ -19,7 +19,13 @@ from pathlib import Path
 
 from buildlimits.kache_events import EventTail
 from buildlimits.kache_fallbacks import FallbackPolicy
-from buildlimits.kache_join import AdmittedRequest, resolve, unavailable_evidence
+from buildlimits.kache_file import OSFileReader
+from buildlimits.kache_join import (
+    AdmittedRequest,
+    Resolution,
+    resolve,
+    unavailable_evidence,
+)
 from buildlimits.kache_request_ledger import RememberedRequest, RequestLedger
 from buildlimits.outcome_request_label import KacheEvidence
 from buildlimits.request_collector import exit_evidence
@@ -59,6 +65,8 @@ def _option(argv: cabc.Sequence[str], name: str) -> str | None:
 class KacheLabels:
     """Per-request evidence for kache groups, joined from its event log."""
 
+    start: cabc.Callable[[], None]
+
     def __init__(
         self,
         events_path: Path,
@@ -71,8 +79,11 @@ class KacheLabels:
 
         Call start before admitting requests to anchor existing history.
         """
-        self._tail = EventTail(events_path)
-        self._reader = reader
+        self._tail = EventTail(
+            events_path, reader=reader if reader is not None else OSFileReader()
+        )
+        # LabelSource.start is the owned tail's anchoring command.
+        self.start = self._tail.start
         self._clock = clock
         self._slack = slack
         self._ledger = RequestLedger(slack)
@@ -90,10 +101,6 @@ class KacheLabels:
     def is_windowed(self) -> bool:
         """Kache's event log labels requests without counter-window readings."""
         return False
-
-    def start(self) -> None:
-        """Anchor the log before any group is admitted."""
-        self._tail.start(self._reader)
 
     def compose_and_reserve(
         self,
@@ -162,15 +169,43 @@ class KacheLabels:
         now = self._clock()
         item.is_collected = True
         item.request = dc.replace(item.request, ended=now)
-        read_result = self._tail.read_new(seen_at=now)
+        read_result = self._tail.refresh_events(seen_at=now)
+        resolution = self._join(item, has_read_error=read_result.has_read_error)
+        return self._apply(item, resolution, exit_, now)
+
+    def _join(self, item: RememberedRequest, *, has_read_error: bool) -> Resolution:
+        """Compute a verdict without changing requests, events or counters.
+
+        Returns
+        -------
+        Resolution
+            The pure join result and its proposed claims.
+        """
         peers = tuple(
-            other.request for key, other in self._requests.items() if key != group_id
+            other.request
+            for key, other in self._requests.items()
+            if key != item.request.group_id
         )
-        resolution = (
+        return (
             resolve(item.request, peers, self._tail.events, self._slack)
-            if not read_result.has_read_error and self._can_resolve(item)
+            if not has_read_error and self._can_resolve(item)
             else unavailable_evidence()
         )
+
+    def _apply(
+        self,
+        item: RememberedRequest,
+        resolution: Resolution,
+        exit_: Exit | None,
+        now: float,
+    ) -> KacheEvidence:
+        """Apply claims and retention effects after the join decision.
+
+        Returns
+        -------
+        KacheEvidence
+            Exit evidence together with the resolved cache verdict.
+        """
         self._tail.claim(resolution.claimed)
         item.request = dc.replace(item.request, is_awaiting=resolution.is_awaiting)
         self._tail.prune_before(self._ledger.expire(now))

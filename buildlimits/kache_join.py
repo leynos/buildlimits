@@ -46,6 +46,8 @@ class KacheEvent:
         The files a miss rebuilt. A hit carries none.
     cache_key : str | None
         kache's key, kept as a diagnostic and never as an identity.
+    out_directories : tuple[str, ...]
+        Normalized parent directories translated by the filesystem adapter.
     """
 
     crate_name: str
@@ -53,6 +55,7 @@ class KacheEvent:
     at: float
     out_paths: tuple[str, ...]
     cache_key: str | None
+    out_directories: tuple[str, ...] = ()
 
 
 @dc.dataclass(frozen=True, slots=True)

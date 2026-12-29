@@ -47,8 +47,16 @@ def kache_section(reading_records: cabc.Sequence[Record]) -> dict[str, object]:
         name in record.fields for record in reading_records for name in _FIELDS.values()
     ):
         return {}
-    totals = {
-        key: sum(int(record.fields.get(name, "0")) for record in reading_records)
-        for key, name in _FIELDS.items()
-    }
+    totals: dict[str, int] = dict.fromkeys(_FIELDS, 0)
+    invalid_fields = 0
+    for record in reading_records:
+        for key, name in _FIELDS.items():
+            try:
+                value = int(record.fields.get(name, "0"))
+            except ValueError:
+                invalid_fields += 1
+                continue
+            totals[key] += value
+    if invalid_fields:
+        totals["invalid_fields"] = invalid_fields
     return {"kache_evidence": totals}

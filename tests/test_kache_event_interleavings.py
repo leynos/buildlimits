@@ -7,7 +7,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 from kache_event_fixtures import _append, _event_line
 
-from buildlimits.kache_events import EventTail
+from buildlimits.kache_events import EventTail, TailLimits
+from buildlimits.kache_file import OSFileReader
 
 
 class _GeneratedTail:
@@ -20,7 +21,11 @@ class _GeneratedTail:
         self.max_read = 256
         self.max_events = 3
         self.tail = EventTail(
-            self.log, max_read=self.max_read, max_events=self.max_events, max_line=128
+            self.log,
+            reader=OSFileReader(),
+            limits=TailLimits(
+                max_read=self.max_read, max_events=self.max_events, max_line=128
+            ),
         )
         self.tail.start()
         self.claimed = 0
@@ -31,7 +36,7 @@ class _GeneratedTail:
         """Refresh once and check byte and buffer bounds."""
         before = self.tail.offset
         previous_resyncs = self.tail.counts["resyncs"]
-        self.tail.read_new(seen_at=float(self.next_key))
+        self.tail.refresh_events(seen_at=float(self.next_key))
         if self.tail.counts["resyncs"] != previous_resyncs:
             assert self.tail.offset <= self.max_read, "a resync reads one byte batch"
         else:

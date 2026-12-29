@@ -9,19 +9,18 @@ waits for its newline, a malformed or overlong line is counted and skipped, and
 a read error leaves the buffer as it was.
 """
 
-import collections
 import dataclasses as dc
-import stat
 import typing as typ
 
-from buildlimits.kache_event_parser import parse_event
-from buildlimits.kache_file import FileReader, OSFileReader
+from buildlimits.kache_event_buffer import EventBuffer
+from buildlimits.kache_tail_counts import TailCounts
+from buildlimits.kache_tail_cursor import TailCursor
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     import os
     from pathlib import Path
 
+    from buildlimits.kache_file import FileReader
     from buildlimits.kache_join import KacheEvent
 
 MAX_READ_BYTES = 1 << 20
@@ -33,15 +32,6 @@ MAX_LINE_BYTES = 1 << 16
 MAX_EVENTS = 4096
 """The most unclaimed events kept; the oldest is dropped past it."""
 
-_COUNTS = (
-    "events",
-    "malformed",
-    "resyncs",
-    "overflow",
-    "unclaimed",
-    "read_errors",
-)
-
 
 @dc.dataclass(frozen=True, slots=True)
 class RefreshResult:
@@ -51,6 +41,15 @@ class RefreshResult:
     has_read_error: bool
 
 
+@dc.dataclass(frozen=True, slots=True)
+class TailLimits:
+    """Bounds for one refresh, one line and retained event evidence."""
+
+    max_read: int = MAX_READ_BYTES
+    max_events: int = MAX_EVENTS
+    max_line: int = MAX_LINE_BYTES
+
+
 class EventTail:
     """An incremental reader of one kache event log."""
 
@@ -58,50 +57,44 @@ class EventTail:
         self,
         path: Path,
         *,
-        max_read: int = MAX_READ_BYTES,
-        max_events: int = MAX_EVENTS,
-        max_line: int = MAX_LINE_BYTES,
+        reader: FileReader,
+        limits: TailLimits = TailLimits(),
     ) -> None:
-        """Start at the end of an existing log, or at the top of a future one."""
-        self._path = path
-        self._reader: FileReader = OSFileReader()
+        """Prepare a bounded tail without anchoring or reading the log."""
         self._is_skipping_line = False
-        self._max_read = max_read
-        self._max_line = max_line
-        self._buffer: collections.deque[KacheEvent] = collections.deque(
-            maxlen=max_events
-        )
-        self.counts: dict[str, int] = dict.fromkeys(_COUNTS, 0)
-        self.offset = 0
-        self._identity: tuple[int, int] | None = None
+        self._max_line = limits.max_line
+        self._counter_record = TailCounts()
+        self.counts = self._counter_record.values
+        self._cursor = TailCursor(path, reader, self.counts)
+        self._cursor.max_read = limits.max_read
+        self._buffer = EventBuffer(limits.max_events, limits.max_line, self.counts)
+        # Expose the buffer's commands directly, preserving its ownership.
+        self.claim = self._buffer.claim
+        self.prune_before = self._buffer.prune_before
         self._initial_boundary_unknown = False
         self.is_caught_up = True
         self.last_gap = float("-inf")
 
-    def start(self, reader: FileReader | None = None) -> None:
+    def start(self) -> None:
         """Anchor the existing log before requests are admitted.
 
-        An injected reader replaces the filesystem boundary for this tail.
+        Call this once before admitting requests.
         """
-        if reader is not None:
-            self._reader = reader
         try:
-            status = self._reader.stat(self._path)
+            self._cursor.anchor()
         except FileNotFoundError:
             return
         except OSError:
             self.counts["read_errors"] += 1
             self._initial_boundary_unknown = True
             return
-        self._identity = (status.st_dev, status.st_ino)
-        self.offset = status.st_size
 
     @property
     def events(self) -> tuple[KacheEvent, ...]:
         """The unclaimed events, oldest first."""
-        return tuple(self._buffer)
+        return tuple(self._buffer.events)
 
-    def read_new(self, *, seen_at: float = 0.0) -> RefreshResult:
+    def refresh_events(self, *, seen_at: float = 0.0) -> RefreshResult:
         """Advance the log and mutate evidence counters within fixed bounds.
 
         Returns
@@ -129,7 +122,7 @@ class EventTail:
     def _refresh(self, seen_at: float) -> None:
         """Advance the cursor only through whole lines."""
         try:
-            snapshot = self._read_snapshot()
+            snapshot = self._cursor.read_snapshot()
         except FileNotFoundError:
             return
         except OSError:
@@ -139,66 +132,38 @@ class EventTail:
             self.counts["read_errors"] += 1
             return
         status, path_status, chunk = snapshot
-        # Bind the bytes to the opened inode and reject a shrink during the read.
-        identity_changed = (path_status.st_dev, path_status.st_ino) != (
-            status.st_dev,
-            status.st_ino,
-        )
-        size_shrank = path_status.st_size < status.st_size
-        cursor_was_invalidated = (
-            identity_changed or size_shrank or path_status.st_size < self.offset
-        )
-        if cursor_was_invalidated:
-            self._follow(path_status, force_resync=size_shrank)
+        self._cursor.follow(status)
+        if self.offset == 0:
+            self._is_skipping_line = False
+        if self._snapshot_was_invalidated(status, path_status):
+            self._cursor.follow(
+                path_status, force_resync=path_status.st_size < status.st_size
+            )
+            if self.offset == 0:
+                self._is_skipping_line = False
             return
         has_partial_line = self._consume(chunk, seen_at)
         self.is_caught_up = self.offset >= path_status.st_size and not has_partial_line
 
-    def _read_snapshot(
-        self,
-    ) -> tuple[os.stat_result, os.stat_result, bytes] | None:
-        """Read one bounded snapshot from a regular event log.
-
-        Returns
-        -------
-        tuple[os.stat_result, os.stat_result, bytes] | None
-            The opened-file status, path status after the read, and bounded bytes.
-            A non-regular path returns ``None`` without reading it.
-        """
-        # A stray FIFO at the log path must not stall the supervisor.
-        with self._reader.open(self._path) as descriptor:
-            status = self._reader.fstat(descriptor)
-            if not stat.S_ISREG(status.st_mode):
-                return None
-            self._follow(status)
-            self._reader.seek(descriptor, self.offset)
-            chunk = self._reader.read(descriptor, self._max_read)
-            path_status = self._reader.stat(self._path)
-            return status, path_status, chunk
-
-    def _follow(self, status: os.stat_result, *, force_resync: bool = False) -> None:
-        """Rewind when identity changes or an observed truncation invalidates it."""
-        if self._identity is None:
-            self.offset = 0
-        elif force_resync or self._is_replaced(status):
-            self.counts["resyncs"] += 1
-            self.offset = 0
-        if self.offset == 0:
-            self._is_skipping_line = False
-        self._identity = (status.st_dev, status.st_ino)
-
-    def _is_replaced(self, status: os.stat_result) -> bool:
-        """Say whether the file at the path is no longer the one being read.
+    def _snapshot_was_invalidated(
+        self, opened: os.stat_result, current: os.stat_result
+    ) -> bool:
+        """Check that bytes still belong to the opened inode and cursor.
 
         Returns
         -------
         bool
-            ``True`` for a new file identity or a file shorter than the offset.
+            Whether replacement or shrink invalidated this bounded snapshot.
         """
+        identity_changed = (current.st_dev, current.st_ino) != (
+            opened.st_dev,
+            opened.st_ino,
+        )
         return (
-            status.st_dev,
-            status.st_ino,
-        ) != self._identity or status.st_size < self.offset
+            identity_changed
+            or current.st_size < opened.st_size
+            or current.st_size < self.offset
+        )
 
     def _consume(self, chunk: bytes, seen_at: float) -> bool:
         """Split whole lines and report whether an incomplete tail was read.
@@ -220,31 +185,15 @@ class EventTail:
         self._is_skipping_line = False
         self.offset += end
         for raw in chunk[start:end].splitlines():
-            self._take(raw, seen_at)
+            self._buffer.append(raw, seen_at)
         return end < len(chunk)
 
-    def _take(self, raw: bytes, seen_at: float) -> None:
-        """Buffer one line as an event, or count it as malformed."""
-        if len(raw) > self._max_line:
-            self.counts["malformed"] += 1
-            return
-        event = parse_event(raw.decode("utf-8", "replace"), seen_at=seen_at)
-        if event is None:
-            self.counts["malformed"] += 1
-            return
-        if len(self._buffer) == self._buffer.maxlen:
-            self.counts["overflow"] += 1
-        self._buffer.append(event)
-        self.counts["events"] += 1
+    @property
+    def offset(self) -> int:
+        """The consumed position of the filesystem cursor."""
+        return self._cursor.offset
 
-    def claim(self, events: cabc.Iterable[KacheEvent]) -> None:
-        """Remove events a request has consumed."""
-        for event in events:
-            if event in self._buffer:
-                self._buffer.remove(event)
-
-    def prune_before(self, moment: float) -> None:
-        """Drop events older than ``moment``, counting each as unclaimed."""
-        while self._buffer and self._buffer[0].at < moment:
-            self._buffer.popleft()
-            self.counts["unclaimed"] += 1
+    @offset.setter
+    def offset(self, value: int) -> None:
+        """Apply consumed bytes to the filesystem cursor."""
+        self._cursor.offset = value

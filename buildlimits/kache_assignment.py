@@ -8,7 +8,6 @@ unbounded work (ADR 014 D9).
 
 import dataclasses as dc
 import typing as typ
-from pathlib import PurePosixPath
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -47,17 +46,6 @@ def _overlaps(first: AdmittedRequest, second: AdmittedRequest, slack: float) -> 
     )
 
 
-def _directory_of(path: str) -> str:
-    """Return the directory part of a rebuilt output path.
-
-    Returns
-    -------
-    str
-        The normalized parent directory.
-    """
-    return str(PurePosixPath(path).parent)
-
-
 def is_ours(request: AdmittedRequest, event: KacheEvent) -> bool:
     """Say whether a miss rebuilt files in this request's output directory.
 
@@ -66,9 +54,7 @@ def is_ours(request: AdmittedRequest, event: KacheEvent) -> bool:
     bool
         ``True`` for a matching path or a request with an unknown directory.
     """
-    return not request.out_dir or any(
-        _directory_of(path) == request.out_dir for path in event.out_paths
-    )
+    return not request.out_dir or request.out_dir in event.out_directories
 
 
 def _event_identity_matches(request: AdmittedRequest, event: KacheEvent) -> bool:
@@ -85,7 +71,9 @@ def _event_identity_matches(request: AdmittedRequest, event: KacheEvent) -> bool
         or event.crate_name == request.crate_name
     )
     directory_matches = (
-        event.result != _MISS_RESULT or not event.out_paths or is_ours(request, event)
+        event.result != _MISS_RESULT
+        or not event.out_directories
+        or is_ours(request, event)
     )
     return name_matches and directory_matches
 

@@ -3,6 +3,7 @@
 import datetime as dt
 import json
 import re
+from pathlib import PurePosixPath
 
 from buildlimits.kache_join import KacheEvent
 
@@ -98,4 +99,9 @@ def parse_event(line: str, *, seen_at: float = 0.0) -> KacheEvent | None:
         if isinstance(paths, list)
         else (),
         key if isinstance(key, str) else None,
+        tuple(
+            str(PurePosixPath(path).parent) for path in paths if isinstance(path, str)
+        )
+        if isinstance(paths, list)
+        else (),
     )

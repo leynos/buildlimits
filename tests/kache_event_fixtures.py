@@ -3,7 +3,8 @@
 import json
 import typing as typ
 
-from buildlimits.kache_events import EventTail
+from buildlimits.kache_events import EventTail, TailLimits
+from buildlimits.kache_file import OSFileReader
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -34,7 +35,7 @@ def _append(path: Path, *lines: str) -> None:
         handle.writelines(lines)
 
 
-def _started_tail(path: Path) -> EventTail:
+def _started_tail(path: Path, limits: TailLimits | None = None) -> EventTail:
     """Anchor a default tail before appending controlled event evidence.
 
     Returns
@@ -42,7 +43,9 @@ def _started_tail(path: Path) -> EventTail:
     EventTail
         A reader anchored at the current end of the fixture log.
     """
-    tail = EventTail(path)
+    tail = EventTail(
+        path, reader=OSFileReader(), limits=TailLimits() if limits is None else limits
+    )
     tail.start()
     return tail
 
@@ -50,4 +53,17 @@ def _started_tail(path: Path) -> EventTail:
 def _append_and_read(tail: EventTail, path: Path, *lines: str) -> None:
     """Append fixture records and refresh the tail through its public command."""
     _append(path, *lines)
-    tail.read_new()
+    tail.refresh_events()
+
+
+def _tail_with_lines(path: Path, *lines: str) -> EventTail:
+    """Create an anchored reader and refresh it with the supplied lines.
+
+    Returns
+    -------
+    EventTail
+        A tail whose counters and buffer reflect the supplied event evidence.
+    """
+    tail = _started_tail(path)
+    _append_and_read(tail, path, *lines)
+    return tail

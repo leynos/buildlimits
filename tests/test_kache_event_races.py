@@ -95,7 +95,7 @@ def test_a_same_file_truncation_before_open_rewinds_and_records_a_gap(
         log.write_bytes(_event_line(result="local_hit").encode())
 
     _before_read_open(monkeypatch, log, truncate)
-    tail.read_new(seen_at=12.0)
+    tail.refresh_events(seen_at=12.0)
 
     assert tail.counts["resyncs"] == 1, "the same inode shrank behind the cursor"
     assert tail.last_gap == pytest.approx(12.0), "the truncation invalidates the window"
@@ -125,14 +125,14 @@ def test_a_rotation_after_open_discards_the_stale_file_read(
 
     monkeypatch.setattr(os, "fstat", rotate_after_open)
 
-    tail.read_new(seen_at=13.0)
+    tail.refresh_events(seen_at=13.0)
 
     assert rotated, "rotation occurred while the old descriptor was open"
     assert tail.last_gap == pytest.approx(13.0), "the stale read creates a gap"
     assert not tail.events, "bytes from the replaced file were not consumed"
     assert not tail.is_caught_up, "the replacement has not been read yet"
 
-    tail.read_new(seen_at=14.0)
+    tail.refresh_events(seen_at=14.0)
 
     assert tail.is_caught_up, "the replacement file was read from its beginning"
     assert [event.result for event in tail.events] == ["miss", "local_hit"], (
@@ -166,7 +166,7 @@ def test_a_shrink_during_read_discards_bytes_even_with_room_left(
 
     monkeypatch.setattr(os, "fstat", shrink_after_snapshot)
 
-    tail.read_new(seen_at=15.0)
+    tail.refresh_events(seen_at=15.0)
 
     assert shrunk, "the file shrank after its initial size snapshot"
     assert not tail.events, "bytes from the shortened snapshot were discarded"
@@ -220,7 +220,7 @@ def test_a_non_regular_log_is_rejected_without_a_blocking_open(
     monkeypatch.setattr(os, "open", track_open)
     monkeypatch.setattr(os, "close", track_close)
 
-    tail.read_new(seen_at=16.0)
+    tail.refresh_events(seen_at=16.0)
 
     assert tail.counts["read_errors"] == 1, "the non-regular source is refused"
     assert tail.last_gap == pytest.approx(16.0), (
