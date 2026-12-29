@@ -71,6 +71,7 @@ __all__ = [
 class HarnessOptions:
     """Feature settings shared by the isolated systemd scenarios."""
 
+    pool_backend: str = "guildmaster"
     cache_recovery: str = "starved"
     cache_outcomes: str = "off"
     compiler_oom_score_adj: int | None = None
@@ -134,6 +135,7 @@ class Harness(
         self.kache_socket = self.runtime / "kache.sock"
         self.kache_store = self.runtime / "kache-store"
         self.nofile = nofile
+        self.pool_backend = options.pool_backend
         self.cache_recovery = options.cache_recovery
         self.cache_outcomes = options.cache_outcomes
         self.compiler_oom_score_adj = options.compiler_oom_score_adj

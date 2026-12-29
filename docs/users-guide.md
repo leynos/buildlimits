@@ -8,13 +8,12 @@ workflows live in the [developer's guide](developers-guide.md).
 
 ## What buildlimits does
 
-buildlimits limits how many Cargo compiler groups run at once across a whole
-machine — for every agent, repository and worktree — without changing any build
-command. A [guildmaster](https://codeberg.org/amonakov/guildmaster) token pool
-at `/dev/guild` holds the machine-wide budget. Each user runs one admission
-supervisor, which takes one token per compiler group and returns it only when
-every process of that group has exited. Compilations still go through sccache
-when it is available.
+Each supervisor limits participating Cargo builds across worktrees. By default
+a fresh installation shares its slots within that supervisor. Independent
+supervisors can share one machine-wide pool through Guildmaster. Each
+supervisor takes one token per compiler group and returns it only when every
+process of that group has exited. Compilations still go through sccache when it
+is available.
 
 Cargo reaches the supervisor through two small adapters that it already knows
 how to call: one stands in as `RUSTC_WRAPPER`, the other as `RUSTDOC`. Nested
@@ -55,8 +54,8 @@ _Table 1: Installed commands._
 - Linux with cgroup v2 and a systemd user manager reachable through `busctl`.
   Each admitted compiler group runs in its own transient scope under
   `buildlimits-compilers.slice`.
-- A guildmaster token pool at `/dev/guild`, readable and writable by the user's
-  `guild` group membership.
+- For shared admission only, a Guildmaster token pool at `/dev/guild`, readable
+  and writable by the user's `guild` group membership.
 - Python 3.14 or newer. Admission uses the standard library; the OpenTelemetry
   SDK is the runtime dependency for tracing.
 - Optionally, sccache, run as the managed `buildlimits-sccache.service` user
@@ -82,30 +81,112 @@ the maintenance procedures that need privileged access.
 
 ## Quick start
 
-With the pool present and the supervisor's user unit installed, point Cargo at
-the adapters in `~/.cargo/config.toml`:
+For a fresh, unmanaged Linux account, install the wheel with
+`uv tool install --python 3.14 /absolute/path/to/buildlimits.whl`, using the
+actual distribution filename. The wheel provides the commands. The following
+manual setup supplies the user units. It needs a running systemd user manager,
+cgroup v2 and a hard descriptor limit of at least 65,536. Check the manager
+limit with `systemctl --user show -p DefaultLimitNOFILE`.
 
+Use the default uv tool directory and check that
+`~/.local/bin/build-limits-supervisor` exists. Create
+`~/.config/buildlimits/supervisor.toml` with the two-slot local configuration in
+[Choosing a token pool](#choosing-a-token-pool). No Guildmaster service, group
+membership or device is needed. Leave existing managed units and configuration
+alone.
+
+In `~/.config/systemd/user/`, create `buildlimits.slice` and
+`buildlimits-compilers.slice`. Each needs only a `[Unit]` section with a
+`Description=` line naming the slice. In the same directory create
+`buildlimits-supervisor.service` with these contents.
+
+<!-- tested-example: buildlimits-local-service -->
+```ini
+[Unit]
+Description=Buildlimits compile admission
+Wants=buildlimits-compilers.slice
+After=buildlimits-compilers.slice
+
+[Service]
+Type=notify
+Slice=buildlimits.slice
+LimitNOFILE=65536:infinity
+ExecStart=%h/.local/bin/build-limits-supervisor --config %h/.config/buildlimits/supervisor.toml
+TimeoutStartSec=180
+TimeoutStopSec=infinity
+KillMode=mixed
+Restart=always
+RestartPreventExitStatus=2
+RestartSec=2
+UMask=0077
+
+[Install]
+WantedBy=default.target
+```
+
+Reload the manager, inspect the effective unit and start the supervisor.
+
+<!-- tested-example: buildlimits-local-activate -->
+```bash
+systemctl --user daemon-reload
+systemctl --user cat buildlimits-supervisor.service
+systemctl --user enable --now buildlimits-supervisor.service
+build-limits-status --json
+```
+
+Check for `healthy` set to true, `pool_backend` set to `local`, a null `device`
+and capacity 2. Only then point Cargo at the adapters in
+`~/.cargo/config.toml`, preserving any unrelated settings.
+
+<!-- tested-example: buildlimits-local-cargo -->
 ```toml
 [build]
 rustc-wrapper = "build-limits-rustc"
 rustdoc = "build-limits-rustdoc"
 ```
 
-Start the supervisor and confirm that it is healthy:
-
-```bash
-systemctl --user start buildlimits-supervisor.service
-build-limits-status
-```
-
-```plaintext
-capacity 2, held 0, healthy, caching through sccache
-```
-
 Any `cargo build`, `cargo test` or `cargo doc` now waits for a slot when the
 machine is busy, and runs as soon as one is free.
 
 ## Configuration
+
+### Choosing a token pool
+
+For two concurrent compiler groups on a standalone host, use this file.
+
+<!-- tested-example: buildlimits-local-pool -->
+```toml
+pool_backend = "local"
+slots = 2
+cache_mode = "direct"
+```
+
+With no file, local admission also applies. A file without `pool_backend` keeps
+the legacy Guildmaster behaviour, even if the file is empty. Set
+`pool_backend = "guildmaster"` explicitly for deployments sharing `/dev/guild`.
+Only this backend accepts `device`. An inaccessible device prevents start-up.
+The supervisor never falls back to a local budget if Guildmaster fails. After
+start-up, a replaced device and a failed identity check both stop new
+admissions. A failed check means the supervisor could not verify the device.
+Check the configured path and permissions before assuming it was replaced.
+Neither mode counts unwrapped compilers.
+
+Before upgrading, check the deployed configuration on every supervisor,
+including the templates in df12-ansible and dev-env-rocky. For installations
+without a file that rely on the shared device, create an empty file first.
+Drain all participating builds and detached cache work and stop all affected
+supervisors. Install the new version and set the backend explicitly before
+restarting. Old versions reject the new key. Check `build-limits-status --json`
+on each supervisor before resuming work. Repeat the drain and stop before
+changing capacity or backend. To roll back, restore the shared device, old
+configuration and old package together.
+
+Local status reports `pool_backend` as `local`, `pool_scope` as `supervisor`,
+`capacity_source` as `enforced` and `device` as null. Guildmaster reports
+`guildmaster`, `shared`, `configured` and the selected device respectively. Its
+`capacity` is the configured slot count. The device enforces its own budget and
+cannot report free slots. Readiness describes this supervisor alone and cannot
+guarantee that another supervisor has left a slot free.
 
 ### Supervisor settings
 
@@ -116,6 +197,7 @@ with exit status 2, and nothing is half-applied.
 
 | Key                                     | Default                                        | Meaning                                                                                                                                                                                                                                                                                               |
 | --------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pool_backend`                          | See migration above                            | Select `local` or `guildmaster`                                                                                                                                                                                                                                                                       |
 | `device`                                | `/dev/guild`                                   | The guildmaster token device                                                                                                                                                                                                                                                                          |
 | `slots`                                 | `2`                                            | The pool's configured capacity, reported by status                                                                                                                                                                                                                                                    |
 | `socket_path`                           | `$XDG_RUNTIME_DIR/buildlimits/supervisor.sock` | Where the supervisor listens                                                                                                                                                                                                                                                                          |
@@ -2298,33 +2380,34 @@ The native metric records carry the priority in journald's `PRIORITY` field.
 The tables below name each state and the priority it is written at. Every other
 state is written at info (6).
 
-| Event                   | State                                                                                                   | Priority | Meaning                                                                           |
-| ----------------------- | ------------------------------------------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------- |
-| `cache_recovery`        | `recovery_exhaustions` > 0                                                                              | err      | A recovery step ran out of retries; an operator must act.                         |
-| `cache_recovery`        | `recovery_failures` > 0                                                                                 | err      | A recovery transaction ended with an unresolved fault.                            |
-| `cache_recovery`        | `recovery_stale_openings` > 0                                                                           | warning  | A recovery opened because a `SERVER_DRAIN` token was held past its threshold.     |
-| `cache_recovery`        | `recovery_roots_deadline_stops` > 0                                                                     | warning  | The cache was stopped on the roots deadline instead of the proof.                 |
-| `cache_recovery`        | `recovery_attempts` > 0                                                                                 | warning  | A recovery step failed and will be retried.                                       |
-| `cache_recovery`        | `phase` = `quiescing`                                                                                   | warning  | A recovery transaction opened.                                                    |
-| `cache_recovery`        | `recovery_completions` > 0                                                                              | notice   | A recovery transaction completed.                                                 |
-| `drain_progress`        | `drain_state` = `failed`                                                                                | warning  | A drain fault opened.                                                             |
-| `drain_progress`        | `drain_state` = `recovered`                                                                             | notice   | A drain fault cleared.                                                            |
-| `server_drain_released` | always                                                                                                  | notice   | Tokens held for detached work were returned.                                      |
-| `health_changed`        | `health` = `unhealthy`                                                                                  | warning  | Admission is blocked by an unhealthy state.                                       |
-| `cache_reachability`    | `reachable` = `0`                                                                                       | warning  | The cache became unreachable and builds compile directly.                         |
-| `pool_failure`          | always                                                                                                  | warning  | The token pool failed to read, return or poll a token.                            |
-| `internal_error`        | always                                                                                                  | err      | The control loop failed and the supervisor is draining.                           |
-| `oom_rank_failure`      | `oom_rank_refusals` is 1 or a multiple of 100                                                           | warning  | A compile ran with its inherited `oom_score_adj` because the ranking was refused. |
-| `accept_pressure`       | `accept_state` = `paused`                                                                               | warning  | The listener paused for descriptor pressure.                                      |
-| `accept_pressure`       | `accept_state` = `resume_failed`                                                                        | err      | The listener could not be resumed.                                                |
-| `request_finished`      | `reason` = `launch_failed`                                                                              | err      | The supervisor could not place a compiler group in a scope.                       |
-| `cache_quiesce`         | `quiesce_outcome` = `refused`, `timed_out`                                                              | warning  | A live cache could not be stopped at start-up.                                    |
-| `outcome_store`         | `store_reason` = `corrupt`, `save_failed`, `seal_failed`, `unreadable`                                  | err      | The outcome store cannot be read or written.                                      |
-| `outcome_store`         | `store_reason` = `archive_backlog`, `clock_skew`, `salt_unavailable`, `version_mismatch`                | warning  | The outcome store is degraded but still writing.                                  |
-| `archive_run`           | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                      | warning  | The archive run did not complete.                                                 |
-| `archive_run`           | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable` | warning  | The archive run met a fault, even if the run itself completed.                    |
-| `retention_run`         | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                      | warning  | The retention run did not complete.                                               |
-| `retention_run`         | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable` | warning  | The retention run met a fault, even if the run itself completed.                  |
+| Event                   | State                                                                                                   | Priority | Meaning                                                                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `cache_recovery`        | `recovery_exhaustions` > 0                                                                              | err      | A recovery step ran out of retries; an operator must act.                                                                     |
+| `cache_recovery`        | `recovery_failures` > 0                                                                                 | err      | A recovery transaction ended with an unresolved fault.                                                                        |
+| `cache_recovery`        | `recovery_stale_openings` > 0                                                                           | warning  | A recovery opened because a `SERVER_DRAIN` token was held past its threshold.                                                 |
+| `cache_recovery`        | `recovery_roots_deadline_stops` > 0                                                                     | warning  | The cache was stopped on the roots deadline instead of the proof.                                                             |
+| `cache_recovery`        | `recovery_attempts` > 0                                                                                 | warning  | A recovery step failed and will be retried.                                                                                   |
+| `cache_recovery`        | `phase` = `quiescing`                                                                                   | warning  | A recovery transaction opened.                                                                                                |
+| `cache_recovery`        | `recovery_completions` > 0                                                                              | notice   | A recovery transaction completed.                                                                                             |
+| `drain_progress`        | `drain_state` = `failed`                                                                                | warning  | A drain fault opened.                                                                                                         |
+| `drain_progress`        | `drain_state` = `recovered`                                                                             | notice   | A drain fault cleared.                                                                                                        |
+| `server_drain_released` | always                                                                                                  | notice   | Tokens held for detached work were returned.                                                                                  |
+| `health_changed`        | `health` = `unhealthy`                                                                                  | warning  | Admission is blocked by an unhealthy state.                                                                                   |
+| `cache_reachability`    | `reachable` = `0`                                                                                       | warning  | The cache became unreachable and builds compile directly.                                                                     |
+| `pool_failure`          | always                                                                                                  | warning  | A pool read, return, poll or device check failed, or cache permission could not be observed (`operation="cache_permission"`). |
+| `observation_failure`   | always                                                                                                  | warning  | An observation raised an exception. Control effects continue.                                                                 |
+| `internal_error`        | always                                                                                                  | err      | The control loop failed and the supervisor is draining.                                                                       |
+| `oom_rank_failure`      | `oom_rank_refusals` is 1 or a multiple of 100                                                           | warning  | A compile ran with its inherited `oom_score_adj` because the ranking was refused.                                             |
+| `accept_pressure`       | `accept_state` = `paused`                                                                               | warning  | The listener paused for descriptor pressure.                                                                                  |
+| `accept_pressure`       | `accept_state` = `resume_failed`                                                                        | err      | The listener could not be resumed.                                                                                            |
+| `request_finished`      | `reason` = `launch_failed`                                                                              | err      | The supervisor could not place a compiler group in a scope.                                                                   |
+| `cache_quiesce`         | `quiesce_outcome` = `refused`, `timed_out`                                                              | warning  | A live cache could not be stopped at start-up.                                                                                |
+| `outcome_store`         | `store_reason` = `corrupt`, `save_failed`, `seal_failed`, `unreadable`                                  | err      | The outcome store cannot be read or written.                                                                                  |
+| `outcome_store`         | `store_reason` = `archive_backlog`, `clock_skew`, `salt_unavailable`, `version_mismatch`                | warning  | The outcome store is degraded but still writing.                                                                              |
+| `archive_run`           | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                      | warning  | The archive run did not complete.                                                                                             |
+| `archive_run`           | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable` | warning  | The archive run met a fault, even if the run itself completed.                                                                |
+| `retention_run`         | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                      | warning  | The retention run did not complete.                                                                                           |
+| `retention_run`         | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable` | warning  | The retention run met a fault, even if the run itself completed.                                                              |
 
 An `unsettled` archive run warns every time it happens, because one run cannot
 know whether the previous one was also unsettled; a repeat shows as repeated

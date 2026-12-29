@@ -12,6 +12,7 @@ import pytest
 
 from buildlimits.admission import (
     Admission,
+    CachePermission,
     Launch,
     NotifyQueued,
     RequestToken,
@@ -27,7 +28,9 @@ def _admitted(admission: Admission, tokens: int) -> list[int]:
     """Deliver tokens one at a time and return the requests they launched."""
     order: list[int] = []
     for index in range(tokens):
-        effects = admission.token_arrived(bytes([97 + index]))
+        effects = admission.token_arrived(
+            bytes([97 + index]), cache_permitted=CachePermission.PERMITTED
+        )
         order.extend(
             effect.request_id for effect in effects if isinstance(effect, Launch)
         )
@@ -121,7 +124,7 @@ def test_a_promotion_renumbers_only_what_it_skipped() -> None:
     admission = Admission(priority=Priority(max_bypass=2))
     _submit_all(admission, [(1, False), (2, False), (3, True)])
 
-    effects = admission.token_arrived(b"a")
+    effects = admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED)
 
     assert effects[0] == Launch(3, "g1", cached=False), "the preferred request launches"
     assert NotifyQueued(1, 0) in effects, "request 1 is still first in line"
@@ -135,7 +138,7 @@ def test_promotion_never_changes_composition_or_accounting(*, cached: bool) -> N
     admission = Admission(cached=cached, priority=Priority(max_bypass=2))
     _submit_all(admission, [(1, False), (2, True)])
 
-    effects = admission.token_arrived(b"a")
+    effects = admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED)
 
     assert effects[0] == Launch(2, "g1", cached=cached), (
         "composition is decided by the cache state, never by the priority"
@@ -150,7 +153,9 @@ def test_a_promoted_uncacheable_request_stays_uncached() -> None:
     admission.submit(1)
     admission.submit(2, cacheable=False, preferred=True)
 
-    assert admission.token_arrived(b"a")[0] == Launch(2, "g1", cached=False), (
+    assert admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED)[
+        0
+    ] == Launch(2, "g1", cached=False), (
         "an uncacheable request composes without the cache"
     )
 
@@ -158,4 +163,6 @@ def test_a_promoted_uncacheable_request_stays_uncached() -> None:
 def test_the_token_returns_when_nothing_waits_or_closing() -> None:
     """Priority does not change the pool-facing cases."""
     admission = Admission(priority=Priority(max_bypass=2))
-    assert admission.token_arrived(b"a") == [ReturnToken(b"a")], "no request, no group"
+    assert admission.token_arrived(b"a", cache_permitted=CachePermission.PERMITTED) == [
+        ReturnToken(b"a")
+    ], "no request, no group"

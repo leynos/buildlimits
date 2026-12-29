@@ -15,10 +15,10 @@ from pathlib import Path, PurePosixPath
 import pytest
 from pool_helpers import FakePool
 
-from buildlimits import startup
-from buildlimits import supervisor as supervisor_module
-from buildlimits.admission import Admission
+from buildlimits import pool_factory, startup
+from buildlimits.admission import Admission, CachePermission
 from buildlimits.config import SupervisorConfig
+from buildlimits.metrics import Metrics
 from buildlimits.pool import PoolFailure, Token
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 from buildlimits.supervisor_polling import HEALTH_POLL_SECONDS
@@ -28,7 +28,6 @@ from buildlimits.timing import Clock
 if typ.TYPE_CHECKING:
     from conftest import RecordingSink
 
-    from buildlimits.metrics import Metrics
     from buildlimits.pool import TokenPool
 
 OWN_CGROUP = PurePosixPath(
@@ -59,27 +58,30 @@ def _empty_runner(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
 # -- start() ------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("backend", ["local", "guildmaster"])
 def test_start_opens_the_pool_and_registers_the_listener(
+    backend: str,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    metrics,
     metric_sink,
 ) -> None:
     """Start-up opens a token pool, registers the listener, and refreshes caching."""
     monkeypatch.setattr(startup, "drain_slice", lambda *_args: 0)
     monkeypatch.setattr(Supervisor, "_watch_signals", lambda self: None)
-    opened: list[Path] = []
+    opened: list[Path | int] = []
     pipe_fds: list[int] = []
 
-    def _fake_pool(path: Path) -> FakePool:
+    def _fake_pool(path: Path | int) -> FakePool:
         """Record which device path was opened and hand back a fake pool."""
         opened.append(path)
         read_end, write_end = os.pipe2(os.O_CLOEXEC)
         pipe_fds.extend((read_end, write_end))
         return FakePool(wake_fd=read_end)
 
-    monkeypatch.setattr(supervisor_module, "TokenPool", _fake_pool)
+    monkeypatch.setattr(pool_factory, "TokenPool", _fake_pool)
+    monkeypatch.setattr(pool_factory, "LocalPool", _fake_pool)
     settings = SupervisorConfig(
+        pool_backend=backend,
         socket_path=tmp_path / "run" / "supervisor.sock",
         sccache_socket=tmp_path / "run" / "sccache.sock",
         cache_mode="sccache",
@@ -88,14 +90,16 @@ def test_start_opens_the_pool_and_registers_the_listener(
         settings,
         UserManager(_empty_runner),
         clock=lambda: 0.0,
-        telemetry=SupervisorTelemetry(metrics=metrics),
+        telemetry=SupervisorTelemetry(metrics=Metrics(sink=metric_sink)),
     )
     try:
         instance.start(OWN_CGROUP)
         assert metric_sink.records[-1]["BUILD_LIMITS_EVENT"] == "supervisor_started", (
             "start after barrier"
         )
-        assert opened == [settings.device], "the configured device was opened"
+        assert opened == [settings.slots if backend == "local" else settings.device], (
+            "startup selects the configured backend and budget"
+        )
         assert isinstance(instance.pool, FakePool), "the fake pool was installed"
         assert instance.listener is not None, "the listener was created"
         registered = {key.fd for key in instance.selector.get_map().values()}
@@ -171,9 +175,11 @@ def test_pool_events_feeds_a_token_to_admission(
     """A token read from the pool is handed to admission's token_arrived."""
     fed: list[bytes] = []
 
-    def _record(self: Admission, token: bytes) -> list[object]:
+    def _record(
+        self: Admission, token: bytes, *, cache_permitted: CachePermission
+    ) -> list[object]:
         """Record the token handed to admission and report no effects."""
-        del self
+        del self, cache_permitted
         fed.append(token)
         return []
 
@@ -329,8 +335,50 @@ def test_tick_preserves_periodic_poll_order(
 
     monkeypatch.setattr(type(supervisor.server), "release_drained_tokens", _server_poll)
     monkeypatch.setattr(type(supervisor.server), "refresh_cache_mode", _cache_poll)
-    monkeypatch.setattr(FakePool, "is_same_device", _device_poll)
+    monkeypatch.setattr(FakePool, "budget_is_valid", _device_poll)
     supervisor.pool = typ.cast("TokenPool", FakePool(wake_fd=-1))
     supervisor.clock = _clock
     supervisor._tick()
     assert calls == ["clock", "server", "health", "cache"], "periodic poll order"
+
+
+def test_permission_failure_returns_grant(
+    monkeypatch: pytest.MonkeyPatch, supervisor: Supervisor
+) -> None:
+    """A failed observation cannot strand a delivered token."""
+
+    def unavailable(_watch: object) -> bool:
+        """Simulate an unavailable clock."""
+        raise OSError
+
+    monkeypatch.setattr(type(supervisor.server), "cache_allowed", unavailable)
+    pool = FakePool(wake_fd=-1, scripted=[Token(b"grant")], outstanding=1)
+    supervisor.pool = typ.cast("TokenPool", pool)
+    supervisor._pool_events()
+    assert not supervisor.admission.healthy, "permission faults close admission"
+    assert pool.returned == [b"grant"], "the delivered grant returns exactly once"
+
+
+@pytest.mark.parametrize("error_type", [OSError, ValueError])
+def test_persistent_observation_failure_returns_grant(
+    monkeypatch: pytest.MonkeyPatch,
+    supervisor: Supervisor,
+    error_type: type[Exception],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The shared clock can fail throughout health handling without losing a grant."""
+
+    def unavailable() -> float:
+        """Keep the observation source unavailable during the whole transition."""
+        raise error_type("clock unavailable")
+
+    supervisor.clock = unavailable
+    monkeypatch.setattr(supervisor.server, "clock", unavailable)
+    pool = FakePool(wake_fd=-1, scripted=[Token(b"grant")], outstanding=1)
+    supervisor.pool = typ.cast("TokenPool", pool)
+    supervisor._pool_events()
+    assert not supervisor.admission.healthy, "persistent clock faults close admission"
+    assert pool.returned == [b"grant"], "the unlaunched grant is returned once"
+    assert f"before_effects ({error_type.__name__})" in capsys.readouterr().err, (
+        "telemetry faults identify the operation and class"
+    )

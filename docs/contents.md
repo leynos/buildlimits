@@ -22,6 +22,7 @@
 - [Migrating to periodic gauge snapshots](migrating-to-gauge-snapshots.md)
   gives the reader-before-writer upgrade order, the mixed-window reading rules
   and the rollback sequence for the new `gauges` event.
+- [Migrating to 0.3.0](migrating-to-0.3.0.md) covers local and shared budgets.
 - [Migrating to 0.2.0](migrating-to-0.2.0.md) signposts the FizzBee model
   check, its prerequisites, the `make fizzbee`, `make model-fidelity` and
   `make model-check` targets, the `python -m modelcheck` command, the optional
@@ -98,6 +99,8 @@
   records why the adapters mark rust-cleanup lease descriptors close-on-exec,
   why they keep their own copies, and why they then remove
   `RUST_CLEANUP_LEASE_FDS`.
+- [ADR 021](adrs/adr-0021-token-pools.md) records token ownership, pool scope
+  and compatibility for existing Guildmaster installations.
 
 ## Conventions
 

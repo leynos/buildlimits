@@ -6,6 +6,7 @@ from pytest_bdd import given, scenarios, then, when
 from buildlimits import server_release
 from buildlimits.admission import (
     Admission,
+    CachePermission,
     Effect,
     Launch,
     NotifyFinished,
@@ -62,7 +63,11 @@ def _two(world: World) -> None:
 def _token(world: World) -> None:
     """Supply one token from the pool."""
     world.next_token += 1
-    world.effects.extend(world.admission.token_arrived(bytes([64 + world.next_token])))
+    world.effects.extend(
+        world.admission.token_arrived(
+            bytes([64 + world.next_token]), cache_permitted=CachePermission.PERMITTED
+        )
+    )
 
 
 @when("the second build is cancelled")

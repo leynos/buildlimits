@@ -11,9 +11,8 @@ import pytest
 from descriptor_helpers import isolated, open_fds
 from request_helpers import compile_request
 
-from buildlimits import requesters
+from buildlimits import protocol, requesters
 from buildlimits.descriptors import close_all
-from buildlimits.protocol import Exit, encode_request, send_frame
 from buildlimits.requesters import Pending, Requests
 
 if typ.TYPE_CHECKING:
@@ -35,7 +34,9 @@ def _send_compile(listener: socket.socket) -> socket.socket:
     client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         client.connect(listener.getsockname())
-        send_frame(client, encode_request(compile_request((8,))), [client.fileno()])
+        protocol.send_frame(
+            client, protocol.encode_request(compile_request((8,))), [client.fileno()]
+        )
     except BaseException:
         client.close()
         raise
@@ -90,7 +91,7 @@ def _rejection_logging_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         with client:
             client.connect(listener.getsockname())
-            send_frame(client, b"\x00\x00\x00\x01{", [client.fileno()])
+            protocol.send_frame(client, b"\x00\x00\x00\x01{", [client.fileno()])
             requests = Requests(selector, clock=lambda: 0.0)
             baseline = open_fds()
 
@@ -126,8 +127,17 @@ def _completion_logging_failure(monkeypatch: pytest.MonkeyPatch) -> None:
 
         monkeypatch.setattr(requesters, "finished_line", fail)
         try:
-            with pytest.raises(BrokenPipeError, match="injected"):
-                requests.finish(entry.request_id, Exit(code=0))
+            requests.finish(entry.request_id, protocol.Exit(code=0))
+            assert "finished_line" in requests.observation_failures, (
+                "completion records the refused journal write"
+            )
+            frame = protocol.recv_frame(client)
+            assert frame is not None, "completion sends a terminal frame"
+            body, rights = frame
+            assert protocol.decode_reply(body) == protocol.Finished(
+                protocol.Exit(code=0)
+            ), "diagnostic failure preserves the compiler's terminal reply"
+            assert not rights, "the terminal reply transfers no descriptors"
             assert not requests.pending and not selector.get_map(), (
                 "completion forgets requester ownership despite diagnostic failure"
             )

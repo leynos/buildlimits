@@ -1,4 +1,8 @@
-"""Read-only token observations for the real-manager test harness."""
+"""Observe token availability in the real-manager acceptance harness.
+
+TokenObservationMixin reports the isolated local ledger or reads an already
+owned shared FIFO. It never acquires or returns admission tokens.
+"""
 
 import array
 import fcntl
@@ -10,6 +14,12 @@ class TokenHarness(typ.Protocol):
     """Harness fields needed to inspect the already-open token FIFO."""
 
     _holder: int | None
+    pool_backend: str
+    slots: int
+
+    def status(self) -> dict[str, typ.Any]:
+        """Read the isolated supervisor ledger."""
+        ...
 
 
 class TokenObservationMixin:
@@ -23,6 +33,8 @@ class TokenObservationMixin:
         int
             Bytes waiting in the FIFO. A held token is absent from this count.
         """
+        if self.pool_backend == "local":
+            return self.slots - int(self.status()["held"])
         if self._holder is None:
             return 0
         pending = array.array("i", [0])

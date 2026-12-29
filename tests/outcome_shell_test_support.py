@@ -5,7 +5,7 @@ import datetime as dt
 import typing as typ
 from types import SimpleNamespace
 
-from buildlimits.admission import Admission, Launch
+from buildlimits.admission import Admission, CachePermission, Launch
 from buildlimits.metrics import Metrics
 from buildlimits.outcome_archive_history import ActiveHistory
 from buildlimits.outcome_attribution import Generation
@@ -266,14 +266,8 @@ def admitted_launch(
     if not admission.submit(request_id, cacheable=cacheable):
         msg = "the supervisor must accept the queued request"
         raise AssertionError(msg)
-    launch = next(
-        (
-            effect
-            for effect in admission.token_arrived(b"+")
-            if isinstance(effect, Launch)
-        ),
-        None,
-    )
+    effects = admission.token_arrived(b"+", cache_permitted=CachePermission.PERMITTED)
+    launch = next((effect for effect in effects if isinstance(effect, Launch)), None)
     if launch is None:
         msg = "the held token must admit the queued request"
         raise AssertionError(msg)

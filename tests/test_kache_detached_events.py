@@ -34,7 +34,7 @@ from cache_recovery_helpers import (
 from request_helpers import crate_pending
 
 from buildlimits import effect_dispatch, status, status_render
-from buildlimits.admission import Admission
+from buildlimits.admission import Admission, CachePermission
 from buildlimits.cache_recovery import CacheRecovery
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Exit, Launch, ReturnToken
@@ -251,7 +251,11 @@ def test_an_emptied_kache_group_emits_no_server_drain_release(
 
     admission.submit(1, cacheable=True)
     [launch] = [
-        effect for effect in admission.token_arrived(b"+") if isinstance(effect, Launch)
+        effect
+        for effect in admission.token_arrived(
+            b"+", cache_permitted=CachePermission.PERMITTED
+        )
+        if isinstance(effect, Launch)
     ]
     admission.leader_exited(launch.group_id, Exit(signal=15))
     returned = [

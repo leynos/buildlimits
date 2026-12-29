@@ -1,6 +1,7 @@
 """A failed admission acknowledgement must leave the compiler unreleased."""
 
 import errno
+import socket
 import typing as typ
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from pool_helpers import attach_pool
 from request_helpers import compile_request, recorded_request
 
 from buildlimits import launch
+from buildlimits.admission import CachePermission
 from buildlimits.config import SupervisorConfig
 from buildlimits.groups import Groups, Running
 from buildlimits.supervisor import Supervisor
@@ -46,8 +48,6 @@ def test_admission_reply_failure_abandons_before_release(
     early_failure: bool,
 ) -> None:
     """Disconnected acknowledgement returns exactly one token without executing."""
-    import socket
-
     baseline = open_fds()
     supervisor = Supervisor(SupervisorConfig(cache_mode="direct"))
     pool = attach_pool(supervisor)
@@ -74,7 +74,10 @@ def test_admission_reply_failure_abandons_before_release(
                 return running
 
             monkeypatch.setattr(Groups, "place", place)
-            supervisor._apply(supervisor.admission.token_arrived(b"a"))
+            effects = supervisor.admission.token_arrived(
+                b"a", cache_permitted=CachePermission.PERMITTED
+            )
+            supervisor._apply(effects)
             assert not child.released, (
                 "an acknowledgement failure cannot run the compiler"
             )

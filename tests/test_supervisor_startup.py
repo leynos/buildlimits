@@ -7,13 +7,13 @@ import socket
 import subprocess
 import typing as typ
 from pathlib import PurePosixPath
+from unittest import mock
 
 import pytest
 from descriptor_helpers import still_open
 from pool_helpers import FakePool
 
-from buildlimits import cgroups, startup
-from buildlimits import supervisor as supervisor_module
+from buildlimits import cgroups, pool_factory, startup
 from buildlimits.config import SupervisorConfig
 from buildlimits.kache import Kache
 from buildlimits.protocol import (
@@ -36,6 +36,57 @@ if typ.TYPE_CHECKING:
 OWN_CGROUP = PurePosixPath(
     "/user.slice/user-1000.slice/user@1000.service/app.slice/s.service"
 )
+
+
+def test_guildmaster_open_pool_propagates_construction_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The selected shared backend cannot silently become a local budget."""
+    failure = OSError("guildmaster device could not be opened")
+    token_pool = mock.Mock(side_effect=failure)
+    local_pool = mock.Mock()
+    monkeypatch.setattr(pool_factory, "TokenPool", token_pool)
+    monkeypatch.setattr(pool_factory, "LocalPool", local_pool)
+    settings = SupervisorConfig(pool_backend="guildmaster", device=tmp_path / "guild")
+
+    with pytest.raises(OSError, match="guildmaster device could not be opened"):
+        pool_factory.open_pool(settings)
+
+    token_pool.assert_called_once_with(settings.device)
+    local_pool.assert_not_called()
+
+
+def test_guildmaster_start_fails_closed_when_device_cannot_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing shared device leaves the real supervisor unopened."""
+    monkeypatch.setattr(startup, "drain_slice", lambda *_args: 0)
+    monkeypatch.setattr(cgroups, "directory", lambda _path: tmp_path / "compilers")
+    monkeypatch.setattr(Kache, "is_reachable", lambda _self: False)
+    local_pool = mock.Mock(wraps=pool_factory.LocalPool)
+    monkeypatch.setattr(pool_factory, "LocalPool", local_pool)
+    jobs: list[list[str]] = []
+    settings = SupervisorConfig(
+        pool_backend="guildmaster",
+        device=tmp_path / "missing-guild",
+        cache_mode="direct",
+        socket_path=tmp_path / "guild.sock",
+    )
+    supervisor = Supervisor(
+        settings,
+        UserManager(lambda argv: _manager(argv, jobs)),
+        clock=lambda: 0.0,
+    )
+
+    try:
+        with pytest.raises(FileNotFoundError):
+            supervisor.start(OWN_CGROUP)
+
+        assert supervisor.pool is None, "no pool is installed after the open fails"
+        assert supervisor.listener is None, "no listener opens after the pool fails"
+        local_pool.assert_not_called()
+    finally:
+        supervisor.close()
 
 
 def _refusing_runner(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -120,8 +171,9 @@ def _started(mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Sta
         pipes.extend((read_end, write_end))
         return FakePool(wake_fd=read_end)
 
-    monkeypatch.setattr(supervisor_module, "TokenPool", fake_pool)
+    monkeypatch.setattr(pool_factory, "TokenPool", fake_pool)
     settings = SupervisorConfig(
+        pool_backend="guildmaster",
         cache_mode=mode,
         # Keep the socket shallow: xdist's per-worker temporary directories
         # leave little of the 108-byte ``AF_UNIX`` path budget.
@@ -227,7 +279,7 @@ def test_the_refusal_of_a_recovery_request_names_the_mode(
 
 
 def test_closing_a_started_supervisor_releases_every_descriptor_it_owns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Close returns the selector, listener, signal pipe and pool, and is repeatable.
 
@@ -238,6 +290,9 @@ def test_closing_a_started_supervisor_releases_every_descriptor_it_owns(
     started = _started("sccache", tmp_path, monkeypatch)
     supervisor = started.supervisor
     try:
+        assert (
+            f"guildmaster ({supervisor.settings.device})" in capsys.readouterr().err
+        ), "the startup diagnostic identifies the shared device"
         listener = supervisor.listener
         pool = typ.cast("FakePool", supervisor.pool)
         assert listener is not None, "start-up opened the requester listener"

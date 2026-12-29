@@ -18,7 +18,7 @@ import signal
 import typing as typ
 from pathlib import Path
 
-from buildlimits import cgroups, config, startup
+from buildlimits import cgroups, config, pool_factory, startup
 from buildlimits.cache_backend import CacheError, StartupAccountingError
 from buildlimits.journal import log
 from buildlimits.journal_native import JournalSink
@@ -56,7 +56,14 @@ def main(argv: cabc.Sequence[str] | None = None) -> int:
     )
     options = parser.parse_args(argv)
     try:
-        settings = config.load(options.config, header_floor=header_floor_bytes())
+        settings, source = config.load_with_source(
+            options.config, header_floor=header_floor_bytes()
+        )
+        if source is None:
+            log(
+                "no pool configuration: local capacity is per supervisor; "
+                "set pool_backend to guildmaster for a shared budget"
+            )
         lock = startup.acquire_lock(settings.lock_path)
     except (config.ConfigError, startup.StartupError) as error:
         log(str(error))
@@ -123,7 +130,7 @@ def _serve(supervisor: Supervisor, own: PurePosixPath) -> int:
         The supervisor result, or its existing categorized startup failure.
     """
     try:
-        supervisor.start(own)
+        supervisor.start(own, open_pool=pool_factory.open_pool)
     except StartupAccountingError as error:
         log(f"start-up requires operator action: {error}")
         return 2

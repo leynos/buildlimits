@@ -6,7 +6,6 @@ Sockets live under ``$XDG_RUNTIME_DIR`` to fit the Unix path limit.
 """
 
 import dataclasses as dc
-import os
 import tomllib
 import typing as typ
 from pathlib import Path
@@ -24,6 +23,8 @@ from buildlimits.outcome_retention import (
     DEFAULT_MAX_AGE_DAYS,
     LEGACY_MAX_BYTES,
 )
+from buildlimits.runtime_paths import runtime_dir as runtime_dir
+from buildlimits.runtime_paths import supervisor_socket as supervisor_socket
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -38,52 +39,13 @@ CACHE_RECOVERY_POLICIES = ("manual", "starved")
 CACHE_OUTCOMES = ("off", "record")
 _CACHE_MODE_ERROR = f"cache_mode must be one of {', '.join(CACHE_MODES)}"
 
-# An admitted kache group must run against a daemon the supervisor has already
-# seen answering. kache resolves a default socket from the environment, and the
-# supervisor's environment is not the requesting build's: a probe that names no
-# socket can verify one daemon while the group's own lookup selects another and
-# starts a second one inside the group's scope. Requiring the socket to be
-# written down makes the probed daemon the one every group runs against.
+# Environment-based resolution could start a second daemon inside the build
+# scope. Pin the socket so every group uses the daemon the supervisor probed.
 _KACHE_SOCKET_ERROR = "kache_socket must be set when cache_mode is 'kache'"
 
 
 class ConfigError(Exception):
     """The supervisor configuration is invalid."""
-
-
-def runtime_dir(env: cabc.Mapping[str, str] = os.environ) -> Path:
-    """Locate the per-user runtime directory for the supervisor's sockets.
-
-    Parameters
-    ----------
-    env : Mapping[str, str]
-        The environment to consult.
-
-    Returns
-    -------
-    Path
-        ``$XDG_RUNTIME_DIR/buildlimits``, or ``/run/user/<uid>/buildlimits``
-        when the variable is unset, as it can be in agent subprocesses.
-    """
-    base = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    return Path(base) / "buildlimits"
-
-
-def supervisor_socket(env: cabc.Mapping[str, str] = os.environ) -> Path:
-    """Locate the supervisor's socket.
-
-    Parameters
-    ----------
-    env : Mapping[str, str]
-        The environment to consult.
-
-    Returns
-    -------
-    Path
-        ``BUILD_LIMITS_SOCKET`` when set, otherwise the default path.
-    """
-    override = env.get("BUILD_LIMITS_SOCKET")
-    return Path(override) if override else runtime_dir(env) / "supervisor.sock"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -92,6 +54,8 @@ class SupervisorConfig:
 
     Attributes
     ----------
+    pool_backend : str
+        Local per-supervisor budget or shared Guildmaster device.
     device : Path
         The token device.
     slots : int
@@ -195,14 +159,13 @@ class SupervisorConfig:
         default_factory=lambda: runtime_dir() / "cache-recovery"
     )
     kache_executable: str = "kache"
-    # None is valid only outside kache mode, where the key is inert. Kache mode
-    # requires a socket, because an admitted group must never reach a daemon
-    # that kache resolved for itself; see ``_KACHE_SOCKET_ERROR``.
+    # Required only in kache mode. See _KACHE_SOCKET_ERROR.
     kache_socket: Path | None = None
     # None means "kache's own store"; health cannot check it, so a host that
     # moves the store between filesystems must name it here.
     kache_cache_dir: Path | None = None
     compiler_oom_score_adj: int = oom_rank.DEFAULT_SCORE
+    pool_backend: str = "local"
 
 
 def load(path: Path | None, *, header_floor: int | None = None) -> SupervisorConfig:
@@ -219,35 +182,64 @@ def load(path: Path | None, *, header_floor: int | None = None) -> SupervisorCon
     Returns
     -------
     SupervisorConfig
-        The validated configuration.
-
-    Raises
-    ------
-    ConfigError
-        If the file is malformed or a value is out of range.
+        The validated configuration. Invalid files raise ``ConfigError``.
 
     Examples
     --------
     >>> load(None).cache_mode
     'sccache'
     """
-    if path is None or not path.exists():
-        return validate(SupervisorConfig(), header_floor=header_floor)
-    try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as error:
-        msg = f"cannot read {path}: {error}"
-        raise ConfigError(msg) from error
-    return validate(from_mapping(raw), header_floor=header_floor)
+    return load_with_source(path, header_floor=header_floor)[0]
+
+
+def load_with_source(
+    path: Path | None, *, header_floor: int | None = None
+) -> tuple[SupervisorConfig, Path | None]:
+    """Load settings and identify the file actually used for this launch.
+
+    Parameters
+    ----------
+    path : Path | None
+        Optional supervisor TOML file.
+    header_floor : int | None
+        Minimum replacement header required by the encoder.
+
+    Returns
+    -------
+    tuple[SupervisorConfig, Path | None]
+        Validated settings and the source path, or ``None`` for defaults.
+
+    Raises
+    ------
+    ConfigError
+        If reading, parsing or validation fails.
+
+    Examples
+    --------
+    >>> load_with_source(None)[1] is None
+    True
+    """
+    if path is not None:
+        try:
+            raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pass
+        except (OSError, tomllib.TOMLDecodeError) as error:
+            msg = f"cannot read {path}: {error}"
+            raise ConfigError(msg) from error
+        else:
+            return validate(from_mapping(raw), header_floor=header_floor), path
+    return validate(SupervisorConfig(), header_floor=header_floor), None
 
 
 def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:
     """Build a configuration from parsed TOML.
 
-    Parameters
-    ----------
-    raw : Mapping[str, object]
-        The parsed document.
+    This boundary checks explicit keys, types and mutually exclusive fields.
+    It applies the legacy-file backend default before constructing settings.
+    ``validate`` then checks ranges on the resulting settings, regardless of
+    whether their source was TOML, CLI options or direct construction.
+    Fileless ``load(None)`` instead preserves the local dataclass default.
 
     Returns
     -------
@@ -260,6 +252,11 @@ def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:
         If a key is unknown or has the wrong type.
     """
     values = _typed_settings(raw)
+    # Legacy TOML installations share their budget across supervisors.
+    values.setdefault("pool_backend", "guildmaster")
+    if values["pool_backend"] == "local" and "device" in values:
+        msg = "device requires pool_backend guildmaster"
+        raise ConfigError(msg)
     mode_error = config_mode_keys.foreign_key_error(values)
     if mode_error is not None:
         raise ConfigError(mode_error)
@@ -273,12 +270,12 @@ def _typed_settings(raw: cabc.Mapping[str, object]) -> dict[str, object]:
     Returns
     -------
     dict[str, object]
-        Only supplied fields, so mode checks can distinguish omitted defaults.
+        Converted explicit settings.
 
     Raises
     ------
     ConfigError
-        If a key is unknown or has the wrong type.
+        A key is unknown or has the wrong type.
 
     Examples
     --------
@@ -303,13 +300,6 @@ def validate(
     config: SupervisorConfig, *, header_floor: int | None = None
 ) -> SupervisorConfig:
     """Check value ranges.
-
-    Parameters
-    ----------
-    config : SupervisorConfig
-        The configuration to check.
-    header_floor : int | None
-        The encoder's smallest replacement header, or None to omit its rule.
 
     Returns
     -------
@@ -351,6 +341,10 @@ def _range_rules(
         The ordered rules and the message each reports when it fails.
     """
     return (
+        (
+            lambda config: config.pool_backend in {"local", "guildmaster"},
+            "invalid pool_backend",
+        ),
         (lambda config: config.slots >= 1, "slots must be a positive integer"),
         (lambda config: config.cache_mode in CACHE_MODES, _CACHE_MODE_ERROR),
         (

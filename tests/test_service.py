@@ -51,8 +51,11 @@ class _FakeSupervisor:
         self.start_error: BaseException | None = None
         self.serve_status = 0
 
-    def start(self, own_cgroup: PurePosixPath) -> None:
+    def start(self, own_cgroup: PurePosixPath, *, open_pool: object) -> None:
         """Record the start-up call, raising the configured error if any."""
+        assert open_pool is service.pool_factory.open_pool, (
+            "service selects the pool factory"
+        )
         self.start_calls.append(own_cgroup)
         if self.start_error is not None:
             raise self.start_error
@@ -309,3 +312,45 @@ def test_admitted_line_describes_the_admission_without_arguments(
     )
     assert "--crate-name" not in line, "compiler arguments must not be logged"
     assert "/home/build" not in line, "the requester's directory must not be logged"
+
+
+def test_fileless_upgrade_announces_budget(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An old fileless installation receives an explicit migration diagnostic."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(service, "_supervise", lambda _settings: 0)
+    status = service.main(["--config", str(tmp_path / "absent.toml")])
+    assert status == 0, "a standalone operator needs no device"
+    diagnostic = capsys.readouterr().err
+    assert "per supervisor" in diagnostic, diagnostic
+    assert "pool_backend to guildmaster" in diagnostic, diagnostic
+
+
+def test_fileless_notice_uses_the_loaded_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A file arriving during validation cannot hide the fileless notice."""
+    path = tmp_path / "late.toml"
+    original = service.config.validate
+
+    def validate(
+        settings: SupervisorConfig, *, header_floor: int | None
+    ) -> SupervisorConfig:
+        """Simulate an installer writing a file after configuration was read.
+
+        Returns
+        -------
+        SupervisorConfig
+            The validated settings for this invocation.
+        """
+        path.write_text('pool_backend = "guildmaster"')
+        return original(settings, header_floor=header_floor)
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(service.config, "validate", validate)
+    monkeypatch.setattr(service, "_supervise", lambda _settings: 0)
+    assert service.main(["--config", str(path)]) == 0, "the current launch is local"
+    assert "per supervisor" in capsys.readouterr().err, "announce the loaded budget"
