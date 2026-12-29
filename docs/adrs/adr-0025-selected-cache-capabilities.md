@@ -64,13 +64,15 @@ a control port prevents manual and automatic recovery from starting. A
 synthetic detached backend exercises the transaction in
 `tests/test_cache_capabilities.py`.
 
-The observer kind is supplied separately during composition. Observer read and
-refresh ports carry no wire field names and receive only path providers.
-`SupervisorPorts` groups the optional user manager and selected cache adapters
-for embedded construction. This grouping keeps independent telemetry and clock
-inputs explicit without adding another constructor parameter.
+The selected observer supplies its status prefix through the cache guard.
+Status rendering uses `guard.status_prefix` to select the wire fields. Read and
+refresh operations receive path providers. `SupervisorPorts` groups the
+optional user manager and selected cache adapters for embedded construction.
+This grouping keeps independent telemetry and clock inputs explicit without
+adding another constructor parameter.
 
-The existing `supervisor_outcome_setup._request_labels` cache-mode check
-remains an exception for sccache-specific outcome labels. It does not select
-detached control or authorize token returns. Generalizing those labels belongs
-with a future backend's outcome protocol.
+The selected backend also supplies a label factory. The supervisor passes its
+process identifier to `label_source` when constructing the outcome shell. The
+sccache factory binds the socket directory to `RequestLabels`. Backends without
+a labelling protocol use `no_labels`. Label selection neither controls detached
+work nor authorizes token returns.
