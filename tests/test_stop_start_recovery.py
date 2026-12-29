@@ -4,11 +4,11 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from request_helpers import crate_pending
 from test_supervisor_stop_report import DRAIN
 from test_supervisor_stop_report import world as world
 
 from buildlimits import stop_report_wiring
-from buildlimits.effects import NotifyQueued
 from buildlimits.replies import Queued
 
 if typ.TYPE_CHECKING:
@@ -43,6 +43,11 @@ def test_reporting_recovers_on_original_stop_schedule(
     )
     notify = mock.Mock()
     monkeypatch.setattr(supervisor.requests, "notify", notify)
+    # Immediate shutdown refuses waiters. Only a graceful drain retains them.
+    if not immediate:
+        supervisor.requests.pending[10] = crate_pending(10)
+        supervisor._apply(supervisor.admission.submit(10))
+        notify.reset_mock()
     for seconds, stage in ((DRAIN, "slow"), (5 * DRAIN, "blocked")):
         world.tick_at(17.0 + seconds)
         status = supervisor.status()
@@ -50,10 +55,11 @@ def test_reporting_recovers_on_original_stop_schedule(
         assert world.progress_records()[-1] == (stage, seconds), (
             "the recovered publication uses the original elapsed time"
         )
-        supervisor._apply([NotifyQueued(10, 0)])
-        assert notify.call_args == mock.call(10, Queued(0, stage)), (
-            "later queue updates carry the current stage"
-        )
+        if immediate:
+            notify.assert_not_called()
+        else:
+            notify.assert_called_once_with(10, Queued(0, stage))
+            notify.reset_mock()
     assert supervisor.stop_watch.started_at == pytest.approx(17.0), (
         "recovery cannot restart time"
     )
