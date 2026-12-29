@@ -1,6 +1,6 @@
 """Settlement diagnostics follow transitions, independently of token returns.
 
-It verifies settlement reporting from server_drain through drain_metrics,
+It verifies that server_drain reports through settlement_reporting,
 including interrupted waits, committed releases and independent sink failures.
 """
 
