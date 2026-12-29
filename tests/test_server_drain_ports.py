@@ -82,7 +82,7 @@ class FakeMetrics:
 
     events: list[tuple[str, dict[str, object]]] = dc.field(default_factory=list)
 
-    def emit(self, event: str, **fields: object) -> bool:
+    def emit(self, event: str, *, warn_on_loss: bool = True, **fields: object) -> bool:
         """Keep one event and report that it was accepted."""
         self.events.append((event, fields))
         return True

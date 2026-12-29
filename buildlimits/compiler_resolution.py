@@ -19,10 +19,13 @@ import typing as typ
 from pathlib import Path
 
 from buildlimits.compiler_shim import ShimError, is_rustup_proxy
+from buildlimits.resolution_failure import RESOLUTION_FAILURES as RESOLUTION_FAILURES
 from buildlimits.timing import SYSTEM_CLOCK, Clock
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from buildlimits.resolution_failure import ResolutionFailure
 
 COMPILER_VARIABLE = "BUILD_LIMITS_COMPILER"
 """The request-environment variable that carries the resolved compiler."""
@@ -37,25 +40,6 @@ RESOLUTION_TIMEOUT_SECONDS = 10.0
 
 type Runner = cabc.Callable[..., subprocess.CompletedProcess[str]]
 type ProxyLookupObserver = cabc.Callable[[int], None]
-
-type ResolutionFailure = typ.Literal[
-    "no_compiler",
-    "toolchain_argument",
-    "proxy_unanswered",
-    "proxy_answer_unusable",
-    "proxy_check_failed",
-]
-"""Why no concrete compiler could be named: nothing to run, an explicit
-``+toolchain``, a proxy that did not answer, an answer that is not a usable
-non-proxy compiler, or a compiler the file system could not be asked about."""
-
-RESOLUTION_FAILURES: frozenset[ResolutionFailure] = frozenset({
-    "no_compiler",
-    "toolchain_argument",
-    "proxy_unanswered",
-    "proxy_answer_unusable",
-    "proxy_check_failed",
-})
 
 
 @dc.dataclass(frozen=True, slots=True)

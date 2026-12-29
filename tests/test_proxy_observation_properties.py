@@ -17,7 +17,7 @@ from buildlimits import (
 from buildlimits.adapter_invocation import encode_compile_request
 from buildlimits.metrics_schema import MAX_COUNTER
 from buildlimits.protocol import decode_request, encode_request
-from buildlimits.proxy_notes import observe_proxy_fields
+from buildlimits.request_observation import observe_proxy_fields
 
 
 def _advance_recent_model(recent: list[str], identity: str, window: int) -> bool:

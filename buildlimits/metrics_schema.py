@@ -6,10 +6,12 @@ count or duration, or a boolean. :mod:`buildlimits.metrics` owns the boundary
 that reads this catalogue; keeping the tables separate means the accepted
 vocabulary can be reviewed as data, without the validation logic around it.
 
-Nothing here imports anything, so accepted token sets stay data-only. The
+The shared resolution_failure vocabulary is imported as data-only policy. The
 outcome domain's ``typ.Literal`` aliases mirror the cache-result, outcome,
 store, evaluation and gate tables below.
 """
+
+from buildlimits.resolution_failure import RESOLUTION_FAILURES as RESOLUTION_FAILURES
 
 MAX_COUNTER = 10**12
 EVENTS = frozenset({
@@ -156,13 +158,7 @@ GATE_REASONS = frozenset({
     "read_skipped",
     "backing_off",
 })
-RESOLUTION_FAILURES = frozenset({
-    "no_compiler",
-    "toolchain_argument",
-    "proxy_unanswered",
-    "proxy_answer_unusable",
-    "proxy_check_failed",
-})
+
 VOCABULARIES = {
     "resolution_failure": RESOLUTION_FAILURES,
     "outcome": OUTCOMES,

@@ -85,7 +85,7 @@ class EventForwarder:
         """Bind the underlying emitter."""
         self._port = port
 
-    def emit(self, event: str, **fields: object) -> bool:
+    def emit(self, event: str, *, warn_on_loss: bool = True, **fields: object) -> bool:
         """Forward one event unchanged.
 
         Parameters
@@ -101,7 +101,7 @@ class EventForwarder:
             Whether the underlying port took the record.
         """
         with contextlib.suppress(Exception):
-            return bool(self._port.emit(event, **fields))
+            return bool(self._port.emit(event, warn_on_loss=warn_on_loss, **fields))
         return False
 
 
@@ -192,7 +192,7 @@ class GaugePublisher:
         record = self._accumulator.record(snapshot, sampled_at)
         accepted = False
         with contextlib.suppress(Exception):
-            accepted = bool(self._port.emit("gauges", **record))
+            accepted = bool(self._port.emit("gauges", warn_on_loss=True, **record))
         self._accumulator.settle(snapshot, sampled_at, accepted=accepted)
         return Publication.WRITTEN if accepted else Publication.REFUSED
 

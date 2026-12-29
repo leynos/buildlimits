@@ -1,7 +1,7 @@
 """Typed domain proxy samples and retry identities have no wire policy."""
 
-from buildlimits.proxy_notes import observe_proxy_fields, retry_identity
 from buildlimits.proxy_observation import ProxyObservations, ProxySample
+from buildlimits.request_observation import observe_proxy_fields, retry_identity
 
 
 def test_domain_receives_typed_sample_and_identity() -> None:

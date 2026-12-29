@@ -7,6 +7,7 @@ import pytest
 from request_helpers import compile_request
 
 from buildlimits.metrics import Metrics
+from buildlimits.metrics_pressure import EventForwarder
 from buildlimits.metrics_schema import MAX_COUNTER
 from buildlimits.protocol import encode_request
 from buildlimits.proxy_observation import ProxyObservations
@@ -33,16 +34,18 @@ def test_request_observer_is_supplied_by_the_bundle() -> None:
         assert requests.proxy is collector, "use the caller's observation collector"
 
 
+@pytest.mark.parametrize("forwarded", [False, True])
 @pytest.mark.parametrize("event", ["proxy_lookup", "request_admitted"])
 @pytest.mark.parametrize("warn_on_loss", [False, True])
 def test_metric_warning_policy_is_independent_of_event(
-    event: str, *, warn_on_loss: bool
+    event: str, *, warn_on_loss: bool, forwarded: bool
 ) -> None:
     """Every catalogue event follows the same explicitly selected warning policy."""
     warning = mock.Mock()
     sink = mock.Mock(**{"emit.return_value": False})
     emitter = Metrics(sink, warn=warning)
-    assert not emitter.emit(event, warn_on_loss=warn_on_loss), (
+    port = EventForwarder(emitter) if forwarded else emitter
+    assert not port.emit(event, warn_on_loss=warn_on_loss), (
         "refused transport reports loss"
     )
     assert warning.call_count == int(warn_on_loss), (

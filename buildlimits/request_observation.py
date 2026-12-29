@@ -15,7 +15,12 @@ import functools
 import typing as typ
 
 from buildlimits.metrics_schema import MAX_COUNTER
-from buildlimits.proxy_notes import observe_proxy_fields
+from buildlimits.proxy_notes import (
+    PROXY_ID_VARIABLE,
+    decode_proxy_sample,
+    proxy_sample_fields,
+    retry_identity,
+)
 from buildlimits.proxy_observation import ProxyObservations
 
 if typ.TYPE_CHECKING:
@@ -68,3 +73,21 @@ def observe_proxy(
     fields = observe_proxy_fields(proxy, env)
     if fields is not None:
         metrics.emit("proxy_lookup", warn_on_loss=False, **fields)
+
+
+def observe_proxy_fields(
+    proxy: ProxyObservations, env: cabc.Mapping[str, str]
+) -> dict[str, object] | None:
+    """Count valid request notes and project accepted samples into metric fields.
+
+    Returns
+    -------
+    dict[str, object] | None
+        Fixed fields, or None for absent, invalid or in-window repeated notes.
+    """
+    note = decode_proxy_sample(env)
+    if note is None or not proxy.receive(
+        note, retry_identity(env.get(PROXY_ID_VARIABLE, ""))
+    ):
+        return None
+    return proxy_sample_fields(note)

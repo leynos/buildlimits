@@ -12,7 +12,7 @@ import dataclasses as dc
 import typing as typ
 
 if typ.TYPE_CHECKING:
-    from buildlimits.compiler_resolution import ResolutionFailure
+    from buildlimits.resolution_failure import ResolutionFailure
 
 RETRY_WINDOW = 4096
 

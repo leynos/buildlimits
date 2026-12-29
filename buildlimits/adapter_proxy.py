@@ -60,6 +60,8 @@ def new_proxy_identity() -> str:
 class ProxyLookupSettings:
     """The per-invocation clock and retry identity source for proxy notes."""
 
+    run: Runner = subprocess.run
+    warn: WarningCallback = report_identity_loss
     clock: Clock = SYSTEM_CLOCK
     proxy_identity_factory: cabc.Callable[[], str] = new_proxy_identity
 
@@ -131,6 +133,7 @@ def prepare_compile_environment(
     elapsed_ms: list[int] = []
     runtime = ResolutionRuntime(
         max_elapsed_ms=MAX_PROXY_MS,
+        run=settings.run,
         clock=settings.clock,
         on_proxy_lookup=elapsed_ms.append,
     )
@@ -139,6 +142,7 @@ def prepare_compile_environment(
         prepared,
         elapsed_ms[0] if elapsed_ms else None,
         settings.proxy_identity_factory,
+        warn=settings.warn,
     )
 
 
@@ -174,42 +178,3 @@ def prepare_resolved_environment(
         sent[COMPILER_VARIABLE] = found.path
         sent = toolchain_environment((found.path, *argv[1:]), sent, cwd)
     return sent
-
-
-def prepare_request_environment(
-    argv: cabc.Sequence[str],
-    env: cabc.Mapping[str, str],
-    cwd: str,
-    *,
-    run: Runner = subprocess.run,
-) -> dict[str, str]:
-    """Run the resolution and return the environment to send with the request.
-
-    Resolving may start the rustup proxy, which is why this is named for what it
-    does rather than as a query. The environment names the concrete compiler if
-    it moved. Any caller-supplied value is dropped first: only this function's
-    own answer may name the compiler the supervisor wraps.
-
-    Parameters
-    ----------
-    argv : Sequence[str]
-        The compiler invocation, compiler first.
-    env : Mapping[str, str]
-        The request's environment.
-    cwd : str
-        The request's working directory.
-    run : Runner
-        The process runner, replaceable in tests.
-
-    Returns
-    -------
-    dict[str, str]
-        A copy of ``env`` with ``BUILD_LIMITS_COMPILER`` set when the concrete
-        compiler differs from ``argv[0]``, and the loader path repaired for
-        that compiler as rustup would have repaired it, or with
-        ``BUILD_LIMITS_COMPILER_UNRESOLVED`` set to the closed reason when no
-        compiler could be named.
-    """
-    return prepare_resolved_environment(
-        ResolutionRuntime(max_elapsed_ms=MAX_PROXY_MS, run=run), argv, env, cwd
-    )

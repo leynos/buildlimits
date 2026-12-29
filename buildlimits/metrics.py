@@ -85,16 +85,14 @@ class NullSink:
 class MetricsPort(typ.Protocol):
     """Failure-isolated domain port for metric events."""
 
-    def emit(
-        self, event: str, *, warn_on_loss: object = True, **fields: object
-    ) -> bool:
+    def emit(self, event: str, *, warn_on_loss: bool = True, **fields: object) -> bool:
         """Record one event without affecting admission.
 
         Parameters
         ----------
         event : str
             A member of the event catalogue.
-        warn_on_loss : object
+        warn_on_loss : bool
             Only an explicit False suppresses the diagnostic on delivery failure.
         **fields : object
             Scalar measurements whose names fix their kinds.
@@ -164,16 +162,14 @@ class Metrics:
         self.dropped_fields = 0
         self._warned = False
 
-    def emit(
-        self, event: str, *, warn_on_loss: object = True, **fields: object
-    ) -> bool:
+    def emit(self, event: str, *, warn_on_loss: bool = True, **fields: object) -> bool:
         """Emit a bounded record, dropping invalid fields individually.
 
         Parameters
         ----------
         event : str
             A catalogue event; invalid events drop the whole record.
-        warn_on_loss : object
+        warn_on_loss : bool
             Only an explicit False suppresses the diagnostic on delivery failure.
         **fields : object
             Unprefixed measurements; unknown names never reach the sink.

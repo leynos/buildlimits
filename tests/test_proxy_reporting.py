@@ -26,8 +26,8 @@ from buildlimits.protocol import decode_request, encode_request
 from buildlimits.proxy_notes import (
     PROXY_ID_VARIABLE,
     PROXY_MS_VARIABLE,
-    observe_proxy_fields,
 )
+from buildlimits.request_observation import observe_proxy_fields
 
 if typ.TYPE_CHECKING:
     from buildlimits.groups import Groups

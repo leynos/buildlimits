@@ -230,33 +230,35 @@ def test_a_bare_name_is_looked_up_on_the_request_path(tmp_path: Path) -> None:
     assert found == resolved, "the concrete compiler on PATH"
 
 
-def test_prepare_request_environment_names_the_compiler_for_the_supervisor(
+def test_prepare_compile_environment_names_the_compiler_for_the_supervisor(
     tmp_path: Path,
 ) -> None:
     """The answer travels in the request environment, leaving argv untouched."""
     toolchain = _toolchain(tmp_path, "stable")
     proxy = _proxy(tmp_path)
 
-    env = adapter_proxy.prepare_request_environment(
+    env = adapter_proxy.prepare_compile_environment(
         (str(proxy), "-vV"),
         {"PATH": "/usr/bin"},
         str(tmp_path),
-        run=_Runner(stdout=f"{toolchain}\n"),
+        settings=adapter_proxy.ProxyLookupSettings(
+            run=_Runner(stdout=f"{toolchain}\n")
+        ),
     )
 
     assert env["BUILD_LIMITS_COMPILER"] == str(toolchain / "bin" / "rustc"), env
     assert env["PATH"] == "/usr/bin", "the rest of the environment is unchanged"
 
 
-def test_prepare_request_environment_drops_a_stale_caller_value(tmp_path: Path) -> None:
+def test_prepare_compile_environment_drops_a_stale_caller_value(tmp_path: Path) -> None:
     """A caller cannot name the compiler the supervisor will wrap."""
     proxy = _proxy(tmp_path)
 
-    env = adapter_proxy.prepare_request_environment(
+    env = adapter_proxy.prepare_compile_environment(
         (str(proxy), "-vV"),
         {"BUILD_LIMITS_COMPILER": "/evil/rustc"},
         str(tmp_path),
-        run=_Runner(returncode=1),
+        settings=adapter_proxy.ProxyLookupSettings(run=_Runner(returncode=1)),
     )
 
     assert "BUILD_LIMITS_COMPILER" not in env, "only the adapter's own answer is sent"
@@ -274,11 +276,13 @@ def test_resolving_a_proxy_keeps_rustups_loader_path_repair(tmp_path: Path) -> N
     (toolchain / "lib" / "librustc_driver-abc.so").write_bytes(b"")
     proxy = _proxy(tmp_path)
 
-    env = adapter_proxy.prepare_request_environment(
+    env = adapter_proxy.prepare_compile_environment(
         (str(proxy), "-vV"),
         {"PATH": "/usr/bin", "LD_LIBRARY_PATH": "/poisoned"},
         str(tmp_path),
-        run=_Runner(stdout=f"{toolchain}\n"),
+        settings=adapter_proxy.ProxyLookupSettings(
+            run=_Runner(stdout=f"{toolchain}\n")
+        ),
     )
 
     assert env["LD_LIBRARY_PATH"] == f"{toolchain / 'lib'}:/poisoned", env
@@ -331,11 +335,11 @@ def test_an_unresolved_request_tells_the_supervisor_why(
     """The closed reason travels with the request, so it can be counted."""
     proxy = _proxy(tmp_path)
 
-    env = adapter_proxy.prepare_request_environment(
+    env = adapter_proxy.prepare_compile_environment(
         (str(proxy), "-vV"),
         {"BUILD_LIMITS_COMPILER_UNRESOLVED": "caller's own note"},
         str(tmp_path),
-        run=runner,
+        settings=adapter_proxy.ProxyLookupSettings(run=runner),
     )
 
     assert env["BUILD_LIMITS_COMPILER_UNRESOLVED"] == reason, env
@@ -347,22 +351,14 @@ def test_a_resolved_request_carries_no_reason(tmp_path: Path) -> None:
     toolchain = _toolchain(tmp_path, "stable")
     compiler = str(toolchain / "bin" / "rustc")
 
-    env = adapter_proxy.prepare_request_environment(
+    env = adapter_proxy.prepare_compile_environment(
         (compiler, "-vV"),
         {"BUILD_LIMITS_COMPILER_UNRESOLVED": "proxy_unanswered"},
         str(tmp_path),
-        run=_Runner(),
+        settings=adapter_proxy.ProxyLookupSettings(run=_Runner()),
     )
 
     assert "BUILD_LIMITS_COMPILER_UNRESOLVED" not in env, env
-
-
-def test_the_failures_a_request_may_send_are_exactly_the_closed_reasons() -> None:
-    """The supervisor accepts a reason only if the resolver can produce it."""
-    resolution = _resolution()
-    declared = frozenset(typ.get_args(resolution.ResolutionFailure.__value__))
-
-    assert declared == resolution.RESOLUTION_FAILURES, "the set and the type agree"
 
 
 @given(

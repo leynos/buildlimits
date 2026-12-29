@@ -375,7 +375,7 @@ class Requests:
     def _emit(self, **fields: object) -> None:
         """Isolate only transport failures so metrics cannot change admission."""
         with contextlib.suppress(Exception):
-            self.metrics.emit("request_finished", **fields)
+            self.metrics.emit("request_finished", warn_on_loss=True, **fields)
 
     def forget(self, request_id: int) -> None:
         """Release everything held for a request.

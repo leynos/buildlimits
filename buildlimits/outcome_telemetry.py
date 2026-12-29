@@ -128,7 +128,7 @@ class OutcomeTelemetry:
             return
         if not force and now < self._next_summary_at:
             return
-        self._metrics.emit("outcome_reading", **counts)
+        self._metrics.emit("outcome_reading", warn_on_loss=True, **counts)
         self._pending = dict.fromkeys(_READING_COUNTERS, 0)
         self._next_summary_at = now + READING_SUMMARY_SECONDS
 
@@ -174,7 +174,7 @@ class OutcomeTelemetry:
         if label == self._last_label:
             return
         self._last_label = label
-        self._metrics.emit("outcome_reading", **{field: reason})
+        self._metrics.emit("outcome_reading", warn_on_loss=True, **{field: reason})
 
     def _start_query(self, _transition: QueryStarted) -> None:
         """Open the one span that represents a live statistics query."""

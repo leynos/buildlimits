@@ -238,6 +238,7 @@ def _apply_decision(
     if released:
         ports.metrics.emit(
             "server_drain_released",
+            warn_on_loss=True,
             **gauge_fields(ports.ledger.counts()),
             released=released,
         )

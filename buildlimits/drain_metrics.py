@@ -194,6 +194,7 @@ def record_load_state(
         state.load_unknown = unknown
         metrics.emit(
             "cache_load_unknown",
+            warn_on_loss=True,
             **gauge_fields(counts()),
             load_unknown=unknown,
         )

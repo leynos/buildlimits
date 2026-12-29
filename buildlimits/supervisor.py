@@ -360,7 +360,9 @@ class Supervisor:
 
     def _metric(self, event: str, **fields: object) -> None:
         """Attach the current gauge snapshot to one dispatch observation."""
-        self.metrics.emit(event, **gauge_fields(self.admission.counts()), **fields)
+        self.metrics.emit(
+            event, warn_on_loss=True, **gauge_fields(self.admission.counts()), **fields
+        )
 
     def status(self) -> dict[str, object]:
         """Describe the supervisor's current state.
