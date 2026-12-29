@@ -8,6 +8,7 @@ import dataclasses as dc
 import datetime as dt
 import json
 import typing as typ
+from pathlib import Path
 
 from request_helpers import launch_pending
 
@@ -16,8 +17,6 @@ from buildlimits.kache_labels import KacheLabels
 from buildlimits.outcome_request_label import KacheEvidence
 
 if typ.TYPE_CHECKING:
-    from pathlib import Path
-
     from buildlimits.pending_request import Pending
 
 
@@ -95,7 +94,7 @@ class KacheLabelWorld:
             "result": result,
         }
         if out is not None:
-            event["rebuilt_paths"] = [f"{out}/lib{name}.rlib"]
+            event["rebuilt_paths"] = [str(Path(out) / f"lib{name}.rlib")]
         with self.log.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(event) + "\n")
 

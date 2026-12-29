@@ -5,10 +5,9 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from kache_event_fixtures import _append, _event_line
+from kache_event_fixtures import _append, _event_line, _started_tail
 from kache_label_fixtures import format_event_time, make_entry
 
-from buildlimits.kache_events import EventTail
 from buildlimits.kache_labels import KacheLabels
 
 if typ.TYPE_CHECKING:
@@ -59,6 +58,7 @@ def test_a_rotation_before_open_rewinds_and_withholds_affected_labels(
     later = _event_line(ts=format_event_time(now + 0.5), cache_key=None).encode()
     log.write_bytes(b"x" * len(first))
     labels = KacheLabels(log, clock=lambda: now, slack=1.0)
+    labels.start()
     entry = make_entry("g1", "/out/1", "fixture", "/work")
     labels.compose_and_reserve(
         entry.request.argv, entry.request.env, entry.group_id, entry.request.cwd
@@ -88,7 +88,7 @@ def test_a_same_file_truncation_before_open_rewinds_and_records_a_gap(
     """The size of the opened file, not an earlier size, governs its offset."""
     log = tmp_path / "events.jsonl"
     _append(log, _event_line(result="miss"), _event_line(result="miss"))
-    tail = EventTail(log)
+    tail = _started_tail(log)
 
     def truncate() -> None:
         """Shrink the original inode in place."""
@@ -110,7 +110,7 @@ def test_a_rotation_after_open_discards_the_stale_file_read(
     """A path replaced after open cannot certify the descriptor's old bytes."""
     log = tmp_path / "events.jsonl"
     _append(log, _event_line(result="miss"))
-    tail = EventTail(log)
+    tail = _started_tail(log)
     _append(log, _event_line(result="local_hit"))
     original_fstat = os.fstat
     rotated = False
@@ -149,7 +149,7 @@ def test_a_shrink_during_read_discards_bytes_even_with_room_left(
     first = _event_line(result="local_hit")
     second = _event_line(result="miss")
     log.write_bytes(prefix)
-    tail = EventTail(log)
+    tail = _started_tail(log)
     _append(log, first, second)
     original_fstat = os.fstat
     shrunk = False
@@ -184,7 +184,7 @@ def test_a_non_regular_log_is_rejected_without_a_blocking_open(
         os.mkfifo(log)
     else:
         log.mkdir()
-    tail = EventTail(log)
+    tail = _started_tail(log)
     original_os_open = os.open
     original_close = os.close
     opened: list[int] = []

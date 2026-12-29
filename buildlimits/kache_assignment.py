@@ -8,6 +8,7 @@ unbounded work (ADR 014 D9).
 
 import dataclasses as dc
 import typing as typ
+from pathlib import PurePosixPath
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -52,9 +53,9 @@ def _directory_of(path: str) -> str:
     Returns
     -------
     str
-        Everything before the last slash.
+        The normalized parent directory.
     """
-    return path.rpartition("/")[0]
+    return str(PurePosixPath(path).parent)
 
 
 def is_ours(request: AdmittedRequest, event: KacheEvent) -> bool:

@@ -2429,9 +2429,10 @@ members = [
     "buildlimits/cache_backend.py::CacheBackend",
     "buildlimits/cache_backend.py::DetachedCacheBackend",
     "buildlimits/outcome_ports.py::OutcomeStorePort",
+    "buildlimits/kache_file.py::FileReader",
     "buildlimits/request_labels.py::LabelSource",
 ]
-reason = "Four independent ports whose method shapes coincide: CacheBackend serves composition of an admitted group, DetachedCacheBackend adds the managed cache's lifecycle, LabelSource gathers per-request evidence, and OutcomeStorePort serves the asynchronous outcome writer. Each names its own operations, and merging them would couple admission-side ports to a diagnostic store."
+reason = "Five independent ports whose method shapes coincide: CacheBackend serves composition of an admitted group, DetachedCacheBackend adds the managed cache's lifecycle, LabelSource gathers per-request evidence, OutcomeStorePort serves the asynchronous outcome writer, and FileReader owns nonblocking filesystem reads for event evidence. Each names its own operations, and merging them would couple admission-side ports to a diagnostic store."
 
 [[tool.duplication_gate.allow]]
 members = [

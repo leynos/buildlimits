@@ -18,7 +18,9 @@ import typing as typ
 from pathlib import Path
 
 from buildlimits.kache_events import EventTail
+from buildlimits.kache_fallbacks import FallbackPolicy
 from buildlimits.kache_join import AdmittedRequest, resolve, unavailable_evidence
+from buildlimits.kache_request_ledger import RememberedRequest, RequestLedger
 from buildlimits.outcome_request_label import KacheEvidence
 from buildlimits.request_collector import exit_evidence
 from buildlimits.request_composer import ComposedLaunch, EventLabelled, Unlabelled
@@ -27,6 +29,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.effects import Exit
+    from buildlimits.kache_file import FileReader
 
 
 EVENTS_FILE = "events.jsonl"
@@ -34,14 +37,6 @@ EVENTS_FILE = "events.jsonl"
 
 SLACK_SECONDS = 1.0
 """How far either side of a request's life an event may fall."""
-
-HORIZON_SECONDS = 30.0
-"""How long an ended request stays a possible peer of a later one."""
-
-MAX_REMEMBERED = 1024
-"""Soft cap; live requests can keep the remembered count above this value."""
-
-_RUNTIME_VARIABLE = "KACHE_RUNTIME_DIR"
 
 
 def _option(argv: cabc.Sequence[str], name: str) -> str | None:
@@ -61,15 +56,6 @@ def _option(argv: cabc.Sequence[str], name: str) -> str | None:
     return found
 
 
-@dc.dataclass(slots=True)
-class _Remembered:
-    """One admitted request and whether its evidence was collected."""
-
-    request: AdmittedRequest
-    can_join: bool = True
-    is_collected: bool = False
-
-
 class KacheLabels:
     """Per-request evidence for kache groups, joined from its event log."""
 
@@ -77,16 +63,22 @@ class KacheLabels:
         self,
         events_path: Path,
         *,
+        reader: FileReader | None = None,
         clock: cabc.Callable[[], float] = time.time,
         slack: float = SLACK_SECONDS,
     ) -> None:
-        """Start tailing ``events_path`` from the end of any existing log."""
+        """Prepare the label source without reading the event log.
+
+        Call start before admitting requests to anchor existing history.
+        """
         self._tail = EventTail(events_path)
+        self._reader = reader
         self._clock = clock
         self._slack = slack
-        self._requests: dict[str, _Remembered] = {}
-        self._lost_until = float("-inf")
-        self._fallback_counts: dict[str, int] = {}
+        self._ledger = RequestLedger(slack)
+        self._requests = self._ledger.requests
+        self._policy = FallbackPolicy()
+        self._fallback_counts = self._policy.counts
         self.fallbacks: cabc.Mapping[str, int] = types.MappingProxyType(
             self._fallback_counts
         )
@@ -100,7 +92,8 @@ class KacheLabels:
         return False
 
     def start(self) -> None:
-        """Do nothing; ``EventTail`` anchored the log during construction."""
+        """Anchor the log before any group is admitted."""
+        self._tail.start(self._reader)
 
     def compose_and_reserve(
         self,
@@ -126,38 +119,20 @@ class KacheLabels:
         out_dir = _option(argv, "--out-dir")
         absolute = str(Path(cwd) / out_dir) if out_dir else ""
         request = AdmittedRequest(group_id, name, absolute, self._clock(), None)
-        item = _Remembered(request)
-        if _RUNTIME_VARIABLE in env:
+        item = RememberedRequest(request)
+        if self._policy.runtime_overridden(env):
             self._fallback(item, "events_unavailable")
         elif not name or not out_dir:
             self._fallback(item, "request_unparsed")
-        self._remember(item)
+        self._ledger.remember(item)
         return EventLabelled(unchanged.argv, unchanged.env)
 
-    def _fallback(self, item: _Remembered, reason: str) -> None:
+    def _fallback(self, item: RememberedRequest, reason: str) -> None:
         """Keep a possible writer even when its own evidence is unusable."""
-        self._fallback_counts[reason] = self._fallback_counts.get(reason, 0) + 1
+        self._policy.record(reason)
         item.can_join = False
 
-    def _remember(self, entry: _Remembered) -> None:
-        """Withhold windows that could include an evicted writer's events."""
-        self._requests[entry.request.group_id] = entry
-        while len(self._requests) > MAX_REMEMBERED:
-            oldest = next(
-                (
-                    group
-                    for group, item in self._requests.items()
-                    if item.request.ended is not None
-                ),
-                None,
-            )
-            if oldest is None:
-                break
-            ended = self._requests.pop(oldest).request.ended
-            if ended is not None:
-                self._lost_until = max(self._lost_until, ended + self._slack)
-
-    def _can_resolve(self, item: _Remembered) -> bool:
+    def _can_resolve(self, item: RememberedRequest) -> bool:
         """Check that the request has complete writer and event histories.
 
         Returns
@@ -169,11 +144,11 @@ class KacheLabels:
         return all((
             item.can_join,
             self._tail.is_caught_up,
-            floor > max(self._tail.last_gap, self._lost_until),
+            floor > max(self._tail.last_gap, self._ledger.lost_until),
         ))
 
     def take(self, group_id: str, exit_: Exit | None) -> KacheEvidence | None:
-        """Join one ended group to the log, once.
+        """Read new events, collect one group and mutate retention state once.
 
         Returns
         -------
@@ -187,35 +162,20 @@ class KacheLabels:
         now = self._clock()
         item.is_collected = True
         item.request = dc.replace(item.request, ended=now)
-        self._tail.read_new(seen_at=now)
+        read_result = self._tail.read_new(seen_at=now)
         peers = tuple(
             other.request for key, other in self._requests.items() if key != group_id
         )
         resolution = (
             resolve(item.request, peers, self._tail.events, self._slack)
-            if self._can_resolve(item)
+            if not read_result.has_read_error and self._can_resolve(item)
             else unavailable_evidence()
         )
         self._tail.claim(resolution.claimed)
         item.request = dc.replace(item.request, is_awaiting=resolution.is_awaiting)
-        self._expire(now)
+        self._tail.prune_before(self._ledger.expire(now))
         return KacheEvidence(exit_evidence(exit_), resolution.verdict)
 
     def discard(self, group_id: str) -> None:
         """Forget a group that never ran."""
         self._requests.pop(group_id, None)
-
-    def _expire(self, now: float) -> None:
-        """Drop ended requests and events no live request can still use."""
-        live = [
-            item.request.started
-            for item in self._requests.values()
-            if item.request.ended is None
-        ]
-        floor = min(live, default=now) - self._slack
-        cutoff = min(floor, now - HORIZON_SECONDS)
-        for group, item in tuple(self._requests.items()):
-            ended = item.request.ended
-            if ended is not None and ended + self._slack < cutoff:
-                del self._requests[group]
-        self._tail.prune_before(cutoff)

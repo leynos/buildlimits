@@ -405,9 +405,11 @@ command is left exactly as the build sent it.
 - A request is labelled only when the log and the requests the supervisor
   admitted agree one to one. A `miss` names the directory it rebuilt, so it is
   matched only if exactly one candidate uses that directory. A `hit` names
-  nothing, so it is labelled only for a request with no concurrent peer of the
-  same crate and exactly one event. An event with no crate name can belong to
-  any overlapping request, including requests with different crate names.
+  nothing, so it is labelled only for a request with no peer in its widened
+  time window and exactly one event. Both request boundaries widen by one
+  second, so sequential requests with gaps of up to two seconds can be peers.
+  An event with no crate name can belong to any overlapping request, including
+  requests with different crate names.
 - Otherwise the row is `unattributed` with one of three reasons:
   `kache_evidence_missing` (no candidate event, including an empty window with
   concurrent peers, an incomplete log or an unknown initial log boundary),

@@ -187,7 +187,9 @@ def record_events(argv: list[str], env: cabc.Mapping[str, str], result: str) -> 
     event: dict[str, typ.Any] = {
         "ts": dt.datetime.now(dt.UTC).isoformat(),
         "crate_name": name,
-        "result": "local_hit" if result.endswith("hit") else result,
+        "result": "local_hit"
+        if (result.endswith("hit") or result == "hit_twice")
+        else result,
     }
     if result == "miss":
         event["rebuilt_paths"] = [f"{out}/lib{name}.rlib"]

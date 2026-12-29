@@ -15,7 +15,8 @@ from kache_label_fixtures import (
 )
 from request_helpers import launch_pending
 
-from buildlimits.kache_labels import HORIZON_SECONDS
+from buildlimits.kache_file import OSFileReader
+from buildlimits.kache_request_ledger import HORIZON_SECONDS
 
 if typ.TYPE_CHECKING:
     from buildlimits.request_composer import ComposedLaunch
@@ -95,7 +96,7 @@ def test_a_partial_append_after_the_size_snapshot_withholds_the_label(
     stamp = format_event_time(world.now)
     event = json.dumps({"ts": stamp, "crate_name": "fixture", "result": "local_hit"})
     original_open = Path.open
-    original_fstat = os.fstat
+    original_fstat = OSFileReader.fstat
     appended = False
 
     def append_after_snapshot(descriptor: int) -> os.stat_result:
@@ -108,7 +109,7 @@ def test_a_partial_append_after_the_size_snapshot_withholds_the_label(
                 handle.write(f'{event}\n{{"ts":'.encode())
         return status
 
-    monkeypatch.setattr(os, "fstat", append_after_snapshot)
+    monkeypatch.setattr(OSFileReader, "fstat", staticmethod(append_after_snapshot))
 
     assert world.end("g1") == "kache_evidence_missing", (
         "the read found an unfinished competing line"
@@ -168,7 +169,7 @@ def test_evicted_awaiting_request_withholds_an_overlapping_event(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The request bound cannot turn an evicted peer's late event into a hit."""
-    monkeypatch.setattr("buildlimits.kache_labels.MAX_REMEMBERED", 1)
+    monkeypatch.setattr("buildlimits.kache_request_ledger.MAX_REMEMBERED", 1)
     world = KacheLabelWorld(tmp_path)
     world.admit("old", "/out/old")
     world.now += 0.5

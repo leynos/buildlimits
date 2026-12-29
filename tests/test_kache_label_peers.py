@@ -213,7 +213,7 @@ def test_a_long_request_cannot_inherit_a_short_peers_hit(
 ) -> None:
     """An evicted owner must not leave a usable anonymous hit behind."""
     if bound == "count":
-        monkeypatch.setattr("buildlimits.kache_labels.MAX_REMEMBERED", 2)
+        monkeypatch.setattr("buildlimits.kache_request_ledger.MAX_REMEMBERED", 2)
     world = KacheLabelWorld(tmp_path)
     world.admit("short", "/a")
     world.admit("long", "/b")

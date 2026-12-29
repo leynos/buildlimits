@@ -55,6 +55,7 @@ class _Deployment:
         self.source = source
         self.root = root
         self.labels = KacheLabels(Path(environment["KACHE_CACHE_DIR"]) / "events.jsonl")
+        self.labels.start()
         supervisor.groups.labels = self.labels
 
     def spec(self, group: str, name: str) -> LaunchSpec:

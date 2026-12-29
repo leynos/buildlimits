@@ -450,7 +450,6 @@ shown by status, so a foreign writer or a broken log is visible.
   matters.
 - The best-effort limits of the kache join (a hit carries no request identity)
   are tracked in [issue #122](https://github.com/leynos/buildlimits/issues/122).
-- kache mode still starts the counter-window recorder, which reads sccache's
-  statistics. A request kache labels never uses it, but a kache-only host reads
-  a statistics source it does not run. A later change should skip that reading
-  when every cached request is labelled.
+- In kache mode, `is_windowed` is false. The recorder does not sample sccache
+  counter windows for kache requests. Kache labels come from the event log
+  described in D9.

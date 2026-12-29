@@ -5,9 +5,10 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from kache_event_fixtures import _append, _event_line
+from kache_event_fixtures import _append, _append_and_read, _event_line, _started_tail
 
 from buildlimits.kache_events import EventTail, parse_event
+from buildlimits.kache_file import OSFileReader
 
 if typ.TYPE_CHECKING:
     from buildlimits.kache_join import KacheEvent
@@ -80,7 +81,7 @@ def test_an_event_tail_counts_an_anchor_permission_error(
 ) -> None:
     """An inaccessible initial log is visible in the evidence counters."""
     log = tmp_path / "events.jsonl"
-    original_stat = Path.stat
+    original_stat = OSFileReader.stat
 
     def deny_log_stat(path: Path) -> os.stat_result:
         """Deny only the initial stat of the event log."""
@@ -88,9 +89,9 @@ def test_an_event_tail_counts_an_anchor_permission_error(
             raise PermissionError("fixture denial")
         return original_stat(path)
 
-    monkeypatch.setattr(Path, "stat", deny_log_stat)
+    monkeypatch.setattr(OSFileReader, "stat", staticmethod(deny_log_stat))
 
-    tail = EventTail(log)
+    tail = _started_tail(log)
 
     assert tail.counts["read_errors"] == 1, "the anchor failure is counted once"
 
@@ -99,9 +100,8 @@ def test_the_tail_starts_at_the_end_of_an_existing_log(tmp_path: Path) -> None:
     """History from before the supervisor started is nobody's evidence."""
     log = tmp_path / "events.jsonl"
     _append(log, _event_line(result="miss"))
-    tail = EventTail(log)
-    _append(log, _event_line(result="local_hit"))
-    tail.read_new()
+    tail = _started_tail(log)
+    _append_and_read(tail, log, _event_line(result="local_hit"))
     assert _names(tail.events) == ["local_hit"], "only what arrived afterwards"
 
 
@@ -110,11 +110,12 @@ def test_the_tail_reads_a_log_created_after_it_started_from_the_top(
 ) -> None:
     """Kache creates the log lazily, so the first event must not be skipped."""
     log = tmp_path / "events.jsonl"
-    tail = EventTail(log)
+    tail = _started_tail(log)
     tail.read_new()
     assert not tail.events, "no file, no events"
-    _append(log, _event_line(result="miss"), _event_line(result="local_hit"))
-    tail.read_new()
+    _append_and_read(
+        tail, log, _event_line(result="miss"), _event_line(result="local_hit")
+    )
     assert _names(tail.events) == ["miss", "local_hit"], (
         "Kache creates the log lazily, so the first event must not be skipped"
     )
@@ -123,13 +124,11 @@ def test_the_tail_reads_a_log_created_after_it_started_from_the_top(
 def test_the_tail_never_rereads_what_it_has_consumed(tmp_path: Path) -> None:
     """A second refresh adds only the new lines."""
     log = tmp_path / "events.jsonl"
-    tail = EventTail(log)
-    _append(log, _event_line(result="miss"))
-    tail.read_new()
+    tail = _started_tail(log)
+    _append_and_read(tail, log, _event_line(result="miss"))
     first_offset = tail.offset
     tail.read_new()
-    _append(log, _event_line(result="local_hit"))
-    tail.read_new()
+    _append_and_read(tail, log, _event_line(result="local_hit"))
     assert _names(tail.events) == ["miss", "local_hit"], (
         "A second refresh adds only the new lines (check 1)"
     )
@@ -141,15 +140,13 @@ def test_the_tail_never_rereads_what_it_has_consumed(tmp_path: Path) -> None:
 def test_a_partial_last_line_waits_for_its_newline(tmp_path: Path) -> None:
     """A write kache has not finished is not an event yet, and is not lost."""
     log = tmp_path / "events.jsonl"
-    tail = EventTail(log)
+    tail = _started_tail(log)
     whole = _event_line(result="local_hit")
-    _append(log, whole[:20])
-    tail.read_new()
+    _append_and_read(tail, log, whole[:20])
     assert not tail.events, (
         "A write kache has not finished is not an event yet, and is not lost (check 1)"
     )
-    _append(log, whole[20:])
-    tail.read_new()
+    _append_and_read(tail, log, whole[20:])
     assert _names(tail.events) == ["local_hit"], (
         "A write kache has not finished is not an event yet, and is not lost (check 2)"
     )
@@ -161,9 +158,8 @@ def test_a_partial_last_line_waits_for_its_newline(tmp_path: Path) -> None:
 def test_malformed_lines_are_counted_and_skipped(tmp_path: Path) -> None:
     """Garbage between events costs the garbage only."""
     log = tmp_path / "events.jsonl"
-    tail = EventTail(log)
-    _append(log, "garbage\n", _event_line(result="miss"), "{}\n")
-    tail.read_new()
+    tail = _started_tail(log)
+    _append_and_read(tail, log, "garbage\n", _event_line(result="miss"), "{}\n")
     assert _names(tail.events) == ["miss"], (
         "Garbage between events costs the garbage only (check 1)"
     )
@@ -175,9 +171,8 @@ def test_malformed_lines_are_counted_and_skipped(tmp_path: Path) -> None:
 def test_a_truncated_log_is_read_again_from_the_top(tmp_path: Path) -> None:
     """A log that shrank was replaced, so the offset no longer means anything."""
     log = tmp_path / "events.jsonl"
-    tail = EventTail(log)
-    _append(log, _event_line(result="miss"), _event_line(result="miss"))
-    tail.read_new()
+    tail = _started_tail(log)
+    _append_and_read(tail, log, _event_line(result="miss"), _event_line(result="miss"))
     log.write_text(_event_line(result="local_hit"), encoding="utf-8")
     tail.read_new()
     assert _names(tail.events)[-1] == "local_hit", (
@@ -191,12 +186,12 @@ def test_a_truncated_log_is_read_again_from_the_top(tmp_path: Path) -> None:
 def test_a_rotated_log_is_followed_by_inode(tmp_path: Path) -> None:
     """A new file at the old path is a new log, however large it has grown."""
     log = tmp_path / "events.jsonl"
-    tail = EventTail(log)
-    _append(log, _event_line(result="miss"))
-    tail.read_new()
+    tail = _started_tail(log)
+    _append_and_read(tail, log, _event_line(result="miss"))
     log.replace(tmp_path / "events.jsonl.1")
-    _append(log, _event_line(result="local_hit"), _event_line(result="local_hit"))
-    tail.read_new()
+    _append_and_read(
+        tail, log, _event_line(result="local_hit"), _event_line(result="local_hit")
+    )
     assert _names(tail.events) == ["miss", "local_hit", "local_hit"], (
         "A new file at the old path is a new log, however large it has grown (check 1)"
     )
@@ -209,8 +204,8 @@ def test_the_read_per_refresh_is_bounded(tmp_path: Path) -> None:
     """A flood is consumed over several refreshes, and the tail says it lags."""
     log = tmp_path / "events.jsonl"
     tail = EventTail(log, max_read=512)
-    _append(log, *[_event_line(result="local_hit")] * 40)
-    tail.read_new()
+    tail.start()
+    _append_and_read(tail, log, *[_event_line(result="local_hit")] * 40)
     assert not tail.is_caught_up, "more remains than one bounded read"
     assert len(tail.events) < 40, (
         "A flood is consumed over several refreshes, and the tail says it lags (check 1)"
@@ -231,6 +226,7 @@ def test_the_buffer_is_bounded_and_counts_what_it_drops(tmp_path: Path) -> None:
     """Unclaimed events cannot grow without limit."""
     log = tmp_path / "events.jsonl"
     tail = EventTail(log, max_events=3)
+    tail.start()
     _append(
         log, *[_event_line(result="local_hit", crate_name=f"c{i}") for i in range(5)]
     )
@@ -248,8 +244,8 @@ def test_an_overlong_line_is_dropped_whole(tmp_path: Path) -> None:
     """A line past the cap is garbage, and does not poison the lines after it."""
     log = tmp_path / "events.jsonl"
     tail = EventTail(log, max_line=200)
-    _append(log, "x" * 5000 + "\n", _event_line(result="miss"))
-    tail.read_new()
+    tail.start()
+    _append_and_read(tail, log, "x" * 5000 + "\n", _event_line(result="miss"))
     assert _names(tail.events) == ["miss"], (
         "A line past the cap is garbage, and does not poison the lines after it (check 1)"
     )
@@ -261,14 +257,14 @@ def test_an_overlong_line_is_dropped_whole(tmp_path: Path) -> None:
 def test_claiming_and_pruning_account_for_every_event(tmp_path: Path) -> None:
     """Claimed events leave quietly; unclaimed ones are counted as they expire."""
     log = tmp_path / "events.jsonl"
-    tail = EventTail(log)
-    _append(
+    tail = _started_tail(log)
+    _append_and_read(
+        tail,
         log,
         _event_line(ts="2026-12-11T12:00:01Z"),
         _event_line(ts="2026-12-11T12:00:02Z"),
         _event_line(ts="2026-12-11T12:00:30Z"),
     )
-    tail.read_new()
     first, _second, third = tail.events
     tail.claim((first,))
     tail.prune_before(first.at + 10)
@@ -281,7 +277,7 @@ def test_claiming_and_pruning_account_for_every_event(tmp_path: Path) -> None:
 def test_an_unreadable_log_is_counted_and_yields_nothing(tmp_path: Path) -> None:
     """A read error leaves no events, never a guessed one."""
     log = tmp_path / "events.jsonl"
-    tail = EventTail(log)
+    tail = _started_tail(log)
     log.mkdir()
     tail.read_new(seen_at=12.0)
     assert not tail.is_caught_up, "the previous cursor proves nothing"

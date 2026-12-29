@@ -22,6 +22,7 @@ class _GeneratedTail:
         self.tail = EventTail(
             self.log, max_read=self.max_read, max_events=self.max_events, max_line=128
         )
+        self.tail.start()
         self.claimed = 0
         self.next_key = 0
         self.pending = b""

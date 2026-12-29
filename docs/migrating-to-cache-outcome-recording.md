@@ -46,10 +46,11 @@ the same statement as the row's provenance, the completion moment and
 correlation pair (version 5), the generation digest that proves a repeated
 attempt's rows came from one reading (version 6), and a digest over the row
 evidence the event does not map (version 7). Version 1 to 6 stores and 1 to 6
-snapshots remain readable, and their rows report the newer evidence as
-`unrecorded` or absent, so a history written before the markers existed
-contributes no proven labels, admission times, generation counts or
-correlations to the prediction benchmark.
+snapshots remain readable. Each older version lacks only the fields introduced
+after that version. Version 5 still retains its request correlation pair, and
+version 6 retains its generation digest and request attribution. Fields
+introduced later are reported as `unrecorded` or absent and do not contribute
+those newer guarantees to the prediction benchmark.
 
 For kache, set `kache_cache_dir` to the store that owns `events.jsonl` and leave
 `KACHE_RUNTIME_DIR` unset. A redirected log cannot supply evidence, so a

@@ -10,18 +10,19 @@ a read error leaves the buffer as it was.
 """
 
 import collections
-import datetime as dt
-import json
-import os
-import re
+import dataclasses as dc
 import stat
 import typing as typ
 
-from buildlimits.kache_join import KacheEvent
+from buildlimits.kache_event_parser import parse_event
+from buildlimits.kache_file import FileReader, OSFileReader
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import os
     from pathlib import Path
+
+    from buildlimits.kache_join import KacheEvent
 
 MAX_READ_BYTES = 1 << 20
 """The most one refresh reads, so a flood cannot stall a request's end."""
@@ -31,11 +32,6 @@ MAX_LINE_BYTES = 1 << 16
 
 MAX_EVENTS = 4096
 """The most unclaimed events kept; the oldest is dropped past it."""
-
-_UNMAPPED = "unmapped"
-"""The result given when an event lacks a usable crate, result or time."""
-
-_FRACTION = re.compile(r"(\.\d{6})\d+")
 
 _COUNTS = (
     "events",
@@ -47,95 +43,12 @@ _COUNTS = (
 )
 
 
-def _epoch(text: object) -> float | None:
-    """Read an RFC 3339 time, discarding nanoseconds Python cannot hold.
+@dc.dataclass(frozen=True, slots=True)
+class RefreshResult:
+    """The visible outcome of a mutating tail refresh."""
 
-    Returns
-    -------
-    float | None
-        Seconds since the epoch, or ``None`` when the text is not a time.
-    """
-    if not isinstance(text, str):
-        return None
-    try:
-        return dt.datetime.fromisoformat(_FRACTION.sub(r"\1", text)).timestamp()
-    except ValueError:
-        return None
-
-
-def _unmapped_without_name(
-    document: dict[str, object], *, seen_at: float
-) -> KacheEvent | None:
-    """Keep an unnamed event-shaped record as unmapped evidence.
-
-    Returns
-    -------
-    KacheEvent | None
-        The unmapped event when the object has a result or timestamp, or
-        ``None`` when it is not event-shaped.
-
-    Examples
-    --------
-    >>> _unmapped_without_name({"result": "hit"}, seen_at=2.0).result
-    'unmapped'
-    >>> _unmapped_without_name({}, seen_at=2.0) is None
-    True
-    """
-    if "ts" not in document and "result" not in document:
-        return None
-    moment = _epoch(document.get("ts"))
-    return KacheEvent("", _UNMAPPED, seen_at if moment is None else moment, (), None)
-
-
-def parse_event(line: str, *, seen_at: float = 0.0) -> KacheEvent | None:
-    """Read one event-shaped JSON object, or ``None`` for a non-event line.
-
-    An event without a crate name, or one that lacks a readable result or time,
-    is kept with the result ``unmapped``. The join can then withhold a result
-    without silently treating an observed event as if no event had arrived.
-
-    Parameters
-    ----------
-    line : str
-        One line of the log.
-    seen_at : float
-        The time to use when the event carries none.
-
-    Returns
-    -------
-    KacheEvent | None
-        The event, or ``None`` for an unjoinable line.
-
-    Examples
-    --------
-    >>> line = '{"crate_name": "c", "result": "miss", "ts": "2026-01-01T00:00:00Z"}'
-    >>> parse_event(line).result
-    'miss'
-    >>> parse_event("not json") is None
-    True
-    """
-    try:
-        document = json.loads(line)
-    except ValueError:
-        return None
-    if not isinstance(document, dict):
-        return None
-    name = document.get("crate_name")
-    if not isinstance(name, str) or not name:
-        return _unmapped_without_name(document, seen_at=seen_at)
-    result = document.get("result")
-    moment = _epoch(document.get("ts"))
-    paths = document.get("rebuilt_paths")
-    key = document.get("cache_key")
-    return KacheEvent(
-        name,
-        result if isinstance(result, str) and moment is not None else _UNMAPPED,
-        seen_at if moment is None else moment,
-        tuple(p for p in paths if isinstance(p, str))
-        if isinstance(paths, list)
-        else (),
-        key if isinstance(key, str) else None,
-    )
+    is_caught_up: bool
+    has_read_error: bool
 
 
 class EventTail:
@@ -151,6 +64,8 @@ class EventTail:
     ) -> None:
         """Start at the end of an existing log, or at the top of a future one."""
         self._path = path
+        self._reader: FileReader = OSFileReader()
+        self._is_skipping_line = False
         self._max_read = max_read
         self._max_line = max_line
         self._buffer: collections.deque[KacheEvent] = collections.deque(
@@ -162,8 +77,16 @@ class EventTail:
         self._initial_boundary_unknown = False
         self.is_caught_up = True
         self.last_gap = float("-inf")
+
+    def start(self, reader: FileReader | None = None) -> None:
+        """Anchor the existing log before requests are admitted.
+
+        An injected reader replaces the filesystem boundary for this tail.
+        """
+        if reader is not None:
+            self._reader = reader
         try:
-            status = path.stat()
+            status = self._reader.stat(self._path)
         except FileNotFoundError:
             return
         except OSError:
@@ -178,8 +101,14 @@ class EventTail:
         """The unclaimed events, oldest first."""
         return tuple(self._buffer)
 
-    def read_new(self, *, seen_at: float = 0.0) -> None:
-        """Read what has been appended since the last refresh, within bounds."""
+    def read_new(self, *, seen_at: float = 0.0) -> RefreshResult:
+        """Advance the log and mutate evidence counters within fixed bounds.
+
+        Returns
+        -------
+        RefreshResult
+            Caught-up state and whether this command encountered a read failure.
+        """
         previous = self.counts.copy()
         self.is_caught_up = False
         self._refresh(seen_at)
@@ -192,6 +121,10 @@ class EventTail:
         if self._initial_boundary_unknown and self.is_caught_up:
             self.last_gap = seen_at
             self._initial_boundary_unknown = False
+
+        return RefreshResult(
+            self.is_caught_up, self.counts["read_errors"] != previous["read_errors"]
+        )
 
     def _refresh(self, seen_at: float) -> None:
         """Advance the cursor only through whole lines."""
@@ -233,18 +166,15 @@ class EventTail:
             A non-regular path returns ``None`` without reading it.
         """
         # A stray FIFO at the log path must not stall the supervisor.
-        descriptor = os.open(self._path, os.O_RDONLY | os.O_NONBLOCK)
-        try:
-            status = os.fstat(descriptor)
+        with self._reader.open(self._path) as descriptor:
+            status = self._reader.fstat(descriptor)
             if not stat.S_ISREG(status.st_mode):
                 return None
             self._follow(status)
-            os.lseek(descriptor, self.offset, os.SEEK_SET)
-            chunk = os.read(descriptor, self._max_read)
-            path_status = self._path.stat()
+            self._reader.seek(descriptor, self.offset)
+            chunk = self._reader.read(descriptor, self._max_read)
+            path_status = self._reader.stat(self._path)
             return status, path_status, chunk
-        finally:
-            os.close(descriptor)
 
     def _follow(self, status: os.stat_result, *, force_resync: bool = False) -> None:
         """Rewind when identity changes or an observed truncation invalidates it."""
@@ -253,6 +183,8 @@ class EventTail:
         elif force_resync or self._is_replaced(status):
             self.counts["resyncs"] += 1
             self.offset = 0
+        if self.offset == 0:
+            self._is_skipping_line = False
         self._identity = (status.st_dev, status.st_ino)
 
     def _is_replaced(self, status: os.stat_result) -> bool:
@@ -278,15 +210,16 @@ class EventTail:
         """
         end = chunk.rfind(b"\n") + 1
         if end == 0:
-            # No newline in a whole bounded read: past the cap it is garbage,
-            # below it the writer simply has not finished the line.
-            if len(chunk) >= self._max_line:
+            if not self._is_skipping_line and len(chunk) > self._max_line:
                 self.counts["malformed"] += 1
+                self._is_skipping_line = True
+            if self._is_skipping_line:
                 self.offset += len(chunk)
-                return False
             return bool(chunk)
+        start = chunk.find(b"\n") + 1 if self._is_skipping_line else 0
+        self._is_skipping_line = False
         self.offset += end
-        for raw in chunk[:end].splitlines():
+        for raw in chunk[start:end].splitlines():
             self._take(raw, seen_at)
         return end < len(chunk)
 
