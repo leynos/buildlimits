@@ -301,3 +301,34 @@ def _settle_event(
             f"elapsed_seconds={elapsed:.3f} settling={current} reason={reason}",
             priority=Priority.INFO,
         )
+
+
+def deliver(action: cabc.Callable[[], object]) -> bool:
+    """Isolate a diagnostic sink, returning False if it rejects delivery.
+
+    For example, a closed journal returns False without changing admission.
+    Formatting and policy evaluation must precede this boundary.
+
+    Returns
+    -------
+    bool
+        Whether the sink completed delivery.
+    """
+    try:
+        result = action()
+    except Exception:  # ruff: ignore[catch-exception-or-base-exception] - injected sinks cannot lose pending token effects.
+        return False
+    return result is not False
+
+
+def record_release(
+    ports: drain_ports.DrainCommandPorts,
+    fields: dict[str, int | float | str | bool],
+    line: str,
+) -> None:
+    """Deliver prepared release observations through independent sink boundaries.
+
+    For example, a rejected metric still permits the journal delivery.
+    """
+    deliver(lambda: ports.metrics.emit("server_drain_released", **fields))
+    deliver(lambda: ports.journal.write(line, priority=Priority.NOTICE))

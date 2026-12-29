@@ -24,12 +24,11 @@ presentation, retry and state would put one state machine in three modules
 with no caller boundary between them.
 """
 
-import contextlib
 import dataclasses as dc
 import typing as typ
 
 from buildlimits import drain_guidance, drain_metrics, server_release
-from buildlimits.admission import Group, GroupState, ReturnToken
+from buildlimits.admission import Group, GroupState
 from buildlimits.cache_backend import CacheError, DrainObservation
 from buildlimits.drain_faults import record_fault
 from buildlimits.drain_guidance import FAULT_PREFIXES, FaultKind
@@ -245,6 +244,46 @@ def release_drained_tokens(
     return _apply_decision(state, decision, ports)
 
 
+def _prepare_release(
+    decision: DrainDecision, ports: DrainCommandPorts, elapsed: float
+) -> tuple[tuple[Group, ...], str | None, dict[str, int | float | str | bool]]:
+    """Prepare wording and gauges before relinquishing current group identities.
+
+    Returns
+    -------
+    tuple
+        Validated groups, optional journal line and projected release fields.
+    """
+    candidates = tuple(
+        group
+        for group in decision.releases
+        if ports.ledger.groups.get(group.group_id) is group
+        and group.state is GroupState.SERVER_DRAIN
+    )
+    released = len(candidates)
+    line = (
+        drain_guidance.release_line(
+            decision.reading,
+            owners=decision.owners,
+            released=released,
+            cache_name=ports.cache_name,
+        )
+        if released
+        else None
+    )
+    counts = ports.ledger.counts()
+    fields: dict[str, int | float | str | bool] = dict(gauge_fields(counts))
+    fields.update(
+        held=counts.held - released,
+        server_drain=counts.server_drain - released,
+        released=released,
+        settle_seconds=elapsed,
+        settling=len(decision.settling),
+        settle_reason=decision.release_reason,
+    )
+    return candidates, line, fields
+
+
 def _apply_decision(
     state: DrainState,
     decision: DrainDecision,
@@ -259,15 +298,6 @@ def _apply_decision(
     as the last reading set it: a settling token is held for a covered tree,
     not for visible live work, and clearing a standing fault for a few seconds
     would break the continuous live-work run the starvation trigger measures.
-
-    Parameters
-    ----------
-    state : DrainState
-        The probe's mutable bookkeeping, updated in place.
-    decision : DrainDecision
-        The reading and the groups it selects.
-    ports : DrainCommandPorts
-        The narrow collaborators the command may use.
 
     Returns
     -------
@@ -285,12 +315,9 @@ def _apply_decision(
         ports, state.settling_since, now=decision.observed_at, decision=decision
     )
     state.settling_since = decision.settling
-    effects = ports.ledger.release_drained(decision.releases)
-    released = sum(isinstance(effect, ReturnToken) for effect in effects)
+    candidates, line, fields = _prepare_release(decision, ports, elapsed)
+    released = len(candidates)
     if released:
-        _report_release(decision, released, ports, elapsed=elapsed)
-        # Whatever stays held starts a fresh stale proof rather than
-        # inheriting the age of a group this reading released.
         ports.drain_age.reset()
     if decision.remaining:
         _record_retention(
@@ -305,6 +332,9 @@ def _apply_decision(
         state.fault_roots = None
     else:
         _clear_drain_fault(state)
+    effects = ports.ledger.release_drained(candidates)
+    if line is not None:
+        drain_metrics.record_release(ports, fields, line)
     return effects
 
 
@@ -347,37 +377,11 @@ def _record_retention(
         # Routine on a busy host: a cancelled build leaves a compiler tree for
         # seconds. Past the stale limit the recovery machine warns, either by
         # opening for it or, when none can open, with its own once-only line.
-        with contextlib.suppress(Exception):
-            journal.write(
+        drain_metrics.deliver(
+            lambda: journal.write(
                 f"{FAULT_PREFIXES['live_work']}{fault}", priority=Priority.INFO
             )
-
-
-def _report_release(
-    decision: DrainDecision,
-    released: int,
-    ports: DrainCommandPorts,
-    *,
-    elapsed: float,
-) -> None:
-    """Keep both observations independent of the pending token returns."""
-    with contextlib.suppress(Exception):
-        ports.metrics.emit(
-            "server_drain_released",
-            **gauge_fields(ports.ledger.counts()),
-            released=released,
-            settle_seconds=elapsed,
-            settling=len(decision.settling),
-            settle_reason=decision.release_reason,
         )
-    with contextlib.suppress(Exception):
-        line = drain_guidance.release_line(
-            decision.reading,
-            owners=decision.owners,
-            released=released,
-            cache_name=ports.cache_name,
-        )
-        ports.journal.write(line, priority=Priority.NOTICE)
 
 
 def _clear_drain_fault(state: DrainState) -> None:

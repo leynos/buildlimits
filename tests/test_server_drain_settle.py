@@ -9,6 +9,8 @@ hand clock and a scripted server, one poll per simulated second.
 
 import typing as typ
 
+from hypothesis import given
+from hypothesis import strategies as st
 from test_server_watch import FakeServer, _watch
 
 from buildlimits import drain_status, server_release
@@ -152,6 +154,26 @@ def test_a_failed_reading_restarts_the_settle_period() -> None:
     settled_at = restart + server_release.RELEASE_SETTLE_SECONDS
     assert ReturnToken(b"a") in _poll(scene, at=settled_at, load=0), (
         "the new period ends in a release"
+    )
+
+
+@given(gaps=st.lists(st.integers(min_value=1, max_value=60), min_size=1, max_size=12))
+def test_failed_samples_break_every_settling_run(gaps: list[int]) -> None:
+    """Time without a readable sample cannot count towards a later release."""
+    scene = _killed_beside_a_runner()
+    now = 0.0
+    settle = server_release.RELEASE_SETTLE_SECONDS
+    for gap in gaps:
+        assert not _poll(scene, at=now, load=0), "each run needs a fresh baseline"
+        now += settle
+        assert not _poll(scene, at=now, load=SccacheError("unreadable")), (
+            "a fault at the release boundary invalidates the run"
+        )
+        now += gap
+
+    assert not _poll(scene, at=now, load=0), "the final gap earns no credit"
+    assert ReturnToken(b"a") in _poll(scene, at=now + settle, load=0), (
+        "a complete clean interval releases the token"
     )
 
 

@@ -36,7 +36,12 @@ class AdmissionReleasePort(typ.Protocol):
         ...
 
     def release_drained(self, groups: cabc.Sequence[Group]) -> list[Effect]:
-        """Release exactly the server-drain groups a decision selected."""
+        """Remove supplied current server-drain identities synchronously.
+
+        Return one token per removed group. The command validates identities
+        before preparing diagnostics, and no collaborator may change the
+        ledger between preparation and this call.
+        """
         ...
 
 
