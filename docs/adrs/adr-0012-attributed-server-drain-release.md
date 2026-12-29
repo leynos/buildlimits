@@ -382,8 +382,10 @@ only delay `build-limits-recover` and the automatic transaction without adding
 evidence.
 
 The command compares consecutive selection sets through
-`drain_metrics.record_settlement`. Each changed operation produces one info
-line and a `server_drain_settle` event through the existing journal and metrics
+`settlement_transitions.prepare_settlement`. The command prepares wording
+through `drain_guidance` and delivers the report through
+`settlement_reporting.record_settlement`. Each change produces one info line
+and a `server_drain_settle` event through the existing journal and metrics
 ports. The fixed increments `settle_started`, `settle_restarted` and
 `settle_released` count groups entering a wait, losing evidence or leaving a
 wait on release. Counting interrupted waits immediately avoids keeping group
