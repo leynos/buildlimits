@@ -1,8 +1,8 @@
 """Emit drain and settlement metrics and journal records.
 
 When :mod:`buildlimits.server_drain` applies a decision, :func:`record_load_state`
-tracks whether cache load is known and :func:`record_settlement` reports
-changes to the waiting groups. :mod:`buildlimits.server_release` defines
+tracks whether cache load is known and emits settlement transitions prepared
+by :mod:`buildlimits.server_release`. That policy module defines
 ``SettleStarts`` and decides when a surplus has settled. This module makes no
 release decisions. It suppresses sink failures so that a broken journal or
 metrics sink cannot prevent a token return.
@@ -11,6 +11,7 @@ metrics sink cannot prevent a token return.
 import contextlib
 import typing as typ
 
+from buildlimits import server_release
 from buildlimits.cache_backend import LiveCacheWorkError
 from buildlimits.drain_summary import SuccessSummary
 from buildlimits.journal_priority import Priority
@@ -25,7 +26,7 @@ from buildlimits.metrics import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits import admission_state, drain_ports, server_drain, server_release
+    from buildlimits import admission_state, drain_ports, server_drain
 
 
 class DrainMetrics:
@@ -189,8 +190,8 @@ def record_load_state(
     state: server_drain.DrainState,
     *,
     unknown: bool,
-) -> None:
-    """Emit one transition per change in server-load readability.
+) -> bool:
+    """Emit readability transitions, discarding rejected emissions.
 
     Parameters
     ----------
@@ -202,15 +203,19 @@ def record_load_state(
         The drain bookkeeping that remembers the last reading.
     unknown : bool
         Whether the latest cache reading failed.
+
+    Returns
+    -------
+    bool
+        Whether delivery succeeded, or no transition needed delivery.
     """
-    if unknown != state.load_unknown:
-        state.load_unknown = unknown
-        with contextlib.suppress(Exception):
-            metrics.emit(
-                "cache_load_unknown",
-                **gauge_fields(counts()),
-                load_unknown=unknown,
-            )
+    if unknown == state.load_unknown:
+        return True
+    fields = gauge_fields(counts())
+    state.load_unknown = unknown
+    return deliver(
+        lambda: metrics.emit("cache_load_unknown", **fields, load_unknown=unknown)
+    )
 
 
 def record_settlement(
@@ -219,8 +224,8 @@ def record_settlement(
     *,
     now: float,
     decision: server_drain.DrainDecision | None = None,
-) -> float:
-    """Count changed groups once per operation and return the longest release wait.
+) -> bool:
+    """Deliver settlement transitions, discarding rejected emissions.
 
     A missing decision interrupts every wait. Count a restart when the old
     evidence expires, so no group identities survive a failed probe.
@@ -238,98 +243,70 @@ def record_settlement(
 
     Returns
     -------
-    float
-        Longest wait among released groups, zero for an immediate release.
+    bool
+        Whether both sinks accepted every nonempty transition.
     """
-    prepared = prepare_settlement(previous, now=now, decision=decision)
-    record_prepared_settlement(ports, prepared)
-    return prepared.elapsed
-
-
-class Settlement(typ.NamedTuple):
-    """Prepared transition values, computed before committing a release."""
-
-    current: int
-    elapsed: float
-    transitions: tuple[_Transition, ...]
-
-
-def prepare_settlement(
-    previous: server_release.SettleStarts,
-    *,
-    now: float,
-    decision: server_drain.DrainDecision | None = None,
-) -> Settlement:
-    """Compute transitions without emitting them or changing settlement state.
-
-    Returns
-    -------
-    Settlement
-        Aggregate operations and elapsed duration ready for committed reporting.
-    """
-    waiting = decision.settling if decision else {}
-    released = {group.group_id for group in decision.releases} if decision else set()
-    ended = previous.keys() - waiting.keys()
-    reset = ended - released
-    completed = ended & released
-    elapsed = max((now - previous[key] for key in completed), default=0.0)
-    started = len(waiting.keys() - previous.keys())
-    interrupted = max((now - previous[key] for key in reset), default=0.0)
-    reason = "failed" if decision is None else "unselected"
-    transitions = (
-        _Transition("settle_started", started, 0.0, "selected"),
-        _Transition("settle_restarted", len(reset), interrupted, reason),
+    selection = (
+        server_release.Settlement(decision.releases, decision.settling)
+        if decision
+        else None
     )
-    if decision is not None:
-        transitions += (
-            _Transition(
-                "settle_released", len(completed), elapsed, decision.release_reason
-            ),
-        )
-    return Settlement(len(waiting), elapsed, transitions)
+    prepared = server_release.prepare_settlement(
+        previous,
+        now=now,
+        selection=selection,
+        reason=decision.release_reason if decision else "failed",
+    )
+    return record_prepared_settlement(ports, prepared)
 
 
 def record_prepared_settlement(
-    ports: drain_ports.DrainCommandPorts, prepared: Settlement
-) -> None:
-    """Deliver prepared transitions after the corresponding release commits."""
+    ports: drain_ports.DrainCommandPorts, prepared: server_release.SettlementReport
+) -> bool:
+    """Deliver prepared transitions, discarding rejected emissions.
+
+    Returns
+    -------
+    bool
+        Whether both sinks accepted every nonempty transition.
+    """
+    accepted = True
     for transition in prepared.transitions:
-        _settle_event(ports, prepared.current, transition)
-
-
-class _Transition(typ.NamedTuple):
-    """One aggregate change shared by the settlement metric and journal."""
-
-    operation: str
-    count: int
-    elapsed: float
-    reason: str
+        accepted = _settle_event(ports, prepared.current, transition) and accepted
+    return accepted
 
 
 def _settle_event(
     ports: drain_ports.DrainCommandPorts,
     current: int,
-    change: _Transition,
-) -> None:
-    """Keep both sinks independent and quiet on unchanged readings."""
+    change: server_release.SettleTransition,
+) -> bool:
+    """Deliver to independent sinks, discarding rejected emissions.
+
+    Returns
+    -------
+    bool
+        Whether both deliveries succeeded, including an empty transition.
+    """
     operation, count, elapsed, reason = change
     if count == 0:
-        return
-    with contextlib.suppress(Exception):
-        ports.metrics.emit(
+        return True
+    metric_ok = deliver(
+        lambda: ports.metrics.emit(
             "server_drain_settle",
             **{operation: count},
             settle_seconds=elapsed,
             settling=current,
             settle_reason=reason,
         )
-    with contextlib.suppress(Exception):
-        cache = ascii(ports.cache_name[:32])[1:-1]
-        ports.journal.write(
-            f"{operation} cache_name={cache} groups={count} "
-            f"elapsed_seconds={elapsed:.3f} settling={current} reason={reason}",
-            priority=Priority.INFO,
-        )
+    )
+    cache = ascii(ports.cache_name[:32])[1:-1]
+    line = (
+        f"{operation} cache_name={cache} groups={count} "
+        f"elapsed_seconds={elapsed:.3f} settling={current} reason={reason}"
+    )
+    journal_ok = deliver(lambda: ports.journal.write(line, priority=Priority.INFO))
+    return metric_ok and journal_ok
 
 
 def deliver(action: cabc.Callable[[], object]) -> bool:
