@@ -81,7 +81,13 @@ def test_the_admitted_event_carries_the_class(
     )
     pending = launch_pending(PROC_MACRO)
 
-    effect_dispatch.record_admitted(supervisor, pending, cached=False)
+    effect_dispatch.record_admitted(
+        effect_dispatch.AdmissionObservation(
+            supervisor.settings.cache_mode, supervisor.backend.name, supervisor.metrics
+        ),
+        pending,
+        cached=False,
+    )
 
     assert emitted[0]["event"] == "request_admitted", "the event is an admission"
     assert emitted[0]["priority_class"] == "gating", "the admission is attributed"

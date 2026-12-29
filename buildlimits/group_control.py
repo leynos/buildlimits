@@ -88,7 +88,11 @@ class ScopeControl(typ.Protocol):
         ...
 
     def population(self, group_id: str) -> Population:
-        """Read membership without emitting metrics or changing lifecycle state.
+        """Read membership without changing compiler-group lifecycle state.
+
+        Implementations may record observation metrics. For example, the Linux
+        drain adapter records an empty-check attempt, while a direct Scopes
+        query records none. Observation failures retain their original error.
 
         Raises
         ------

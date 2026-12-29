@@ -649,7 +649,7 @@ decision clocks, stop-mode observation and admission failure callbacks.
 Admission and release observations have separate callbacks.
 `placement_observation.observe` surrounds the workflow with tracing, including
 exceptional exits and the strongest stop mode observed during placement. The
-composition edge `supervisor_wiring.launch_ports` binds those dependencies.
+composition edge `supervisor_wiring.launch_group` binds those dependencies.
 `group_wiring.launch_group` receives explicit ports, resource owner and span
 factory. `draining_groups` selects only admission records in `DRAINING` state.
 Notify the requester before release. A failed reply abandons the child, while
@@ -3128,3 +3128,12 @@ not retain the group resource owner. These inputs are sampled immediately
 before each placement. `ObservedScopes` reuses the Linux scope adapter solely
 for drain passes that require metrics. Direct `Scopes.population` calls remain
 queries without metric emission.
+
+The launch composition constructs named `LaunchPorts` from the event-loop
+owners. It supplies the stop-mode callback explicitly. Placement failure uses
+`PlacementFailure` callbacks for honouring stop requests, reading winding-down
+state and applying launch failure. Admission metrics use `AdmissionObservation`
+with cache mode, backend name and the metric sink. These records are internal
+placement collaborators. Reuse them for launch failure and admission
+observation, without passing the supervisor aggregate to those operations. Only
+the composition root binds event-loop stop flags and effect dispatch.

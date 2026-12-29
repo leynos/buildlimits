@@ -310,11 +310,11 @@ def test_shutdown_attempts_every_close_on_failure(supervisor: Supervisor) -> Non
     )
 
 
-def test_scope_observation_records_metric_without_signalling_or_mutation(
+def test_scope_query_preserves_signals_registry_and_deadline(
     supervisor: Supervisor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An armed deadline remains untouched by a metrics-bearing scope read."""
+    """A direct scope query preserves its armed deadline and resource registry."""
     from buildlimits import group_drain
 
     groups = supervisor.groups
