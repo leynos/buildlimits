@@ -212,7 +212,13 @@ def _qualify_source(source: Path, stem: str, version: str) -> None:
 
 
 def qualify(directory: Path, manifest: Path) -> None:
-    """Validate a release, for example qualify(Path('dist'), Path('pyproject.toml')).
+    """Validate the wheel and source archive against project release metadata.
+
+    For example, ``dist`` must contain ``buildlimits-0.1.0-py3-none-any.whl``
+    and ``buildlimits-0.1.0.tar.gz`` when the manifest declares version 0.1.0.
+    Both archives are checked against the manifest and provisioning assets. An
+    unexpected filename, missing asset or inconsistent metadata raises
+    ``ReleaseAssetError``.
 
     Raises
     ------
@@ -221,8 +227,9 @@ def qualify(directory: Path, manifest: Path) -> None:
 
     Examples
     --------
-    >>> from pathlib import Path
-    >>> qualify(Path("dist"), Path("pyproject.toml"))  # doctest: +SKIP
+    With those archives present, call
+    ``qualify(Path("dist"), Path("pyproject.toml"))``. Success returns None;
+    mismatched metadata raises ReleaseAssetError before attestation.
     """
     project = tomllib.loads(manifest.read_text(encoding="utf-8"))["project"]
     version = project["version"]

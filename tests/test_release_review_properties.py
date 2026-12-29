@@ -11,6 +11,7 @@ from scripts import release_gh_version
 from scripts.release_assets import PypiFile, ReleaseAssetError
 from scripts.release_index import IndexPolicy, poll_index
 from scripts.release_provenance import has_matching_subject
+from scripts.release_queries import read_inventory
 
 _NAME = st.text(
     alphabet=string.ascii_lowercase + string.digits + "-_.", min_size=1, max_size=32
@@ -69,7 +70,11 @@ def test_index_poll_obeys_status_attempt_and_visibility_contract(
         return status, body if status == 200 else ""
 
     policy = IndexPolicy(
-        fetch, sleeps.append, lambda: float(len(fetched)), len(statuses), 0.25
+        lambda url: read_inventory(url, fetch),
+        sleeps.append,
+        lambda: float(len(fetched)),
+        len(statuses),
+        0.25,
     )
     expected_index: dict[str, PypiFile] | None = None
     invalid_status: int | None = None

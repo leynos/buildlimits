@@ -1,4 +1,9 @@
-"""Decode GitHub and PEP 691 transport documents into release inventories."""
+"""Decode release inventories into validated values.
+
+PEP 691 and GitHub JSON are converted to distribution identities and digests.
+release_queries owns client and HTTP handling and delegates metadata validation
+here before inventories reach the polling and reconciliation policies.
+"""
 
 import json
 import urllib.parse as urlparse

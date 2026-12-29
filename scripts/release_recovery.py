@@ -9,7 +9,6 @@ while reconciling the draft.
 """
 
 import dataclasses as dc
-import json
 import re
 import typing as typ
 
@@ -260,7 +259,7 @@ def _matching_proof(
         try:
             if adapter.verify(path, bundle, identity):
                 return bundle
-        except ReleaseAssetError, json.JSONDecodeError:
+        except ReleaseAssetError:
             failures += 1
     message = (
         f"no matching verified provenance for {path.name}; "

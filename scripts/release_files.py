@@ -1,4 +1,8 @@
-"""Read file digests at the release filesystem boundary."""
+"""Read file digests at the release filesystem boundary.
+
+sha256_file streams an archive into SHA-256. The recovery adapter and CLI use
+its digest as an input to value-based comparisons in release_digests.
+"""
 
 import hashlib
 import typing as typ

@@ -11,13 +11,10 @@ environment and output effects.
 """
 
 import json
-import re
 import shutil
 import sys
-import tempfile
 import time
 import typing as typ
-from http import HTTPStatus
 from pathlib import Path
 
 from cyclopts import App
@@ -28,11 +25,7 @@ from scripts.release_assets import (
     collect_distributions,
     missing_names,
 )
-from scripts.release_commands import (
-    require_success,
-    run_command,
-)
-from scripts.release_curl import SIMPLE_INDEX_CURL_ARGUMENTS
+from scripts.release_commands import run_command
 from scripts.release_digests import (
     require_github_release_digests,
     require_local_distribution_digests,
@@ -46,9 +39,14 @@ from scripts.release_environment import (
 from scripts.release_files import sha256_file
 from scripts.release_gateway import ReleaseAdapter
 from scripts.release_index import IndexPolicy, poll_index
-from scripts.release_metadata import parse_github_asset_digests
 from scripts.release_phase import phase
 from scripts.release_ports import ProvenancePolicy
+from scripts.release_queries import (
+    ensure_draft,
+    fetch_index_once,
+    read_inventory,
+    release_assets,
+)
 from scripts.release_recovery import (
     execute_recovery,
     plan_recovery,
@@ -58,11 +56,9 @@ from scripts.release_recovery import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-_SIMPLE_ACCEPT = "application/vnd.pypi.simple.v1+json"
 # PyPI's index may lag after upload; allow a bounded window for its files to appear.
 _INDEX_ATTEMPTS = 12
 _INDEX_RETRY_DELAY_SECONDS = 5
-_DRAFT_LOOKUP_ATTEMPTS = 3
 _DRAFT_LOOKUP_DELAY_SECONDS = 2
 
 
@@ -95,36 +91,14 @@ def _copy_distributions(source: Path, destination: Path) -> None:
 
 
 def _fetch_index_once(url: str) -> tuple[int, str]:
-    """Return the HTTP status and the PEP 691 body for a successful lookup.
+    """Fetch a response, for example a missing project returns (404, "").
 
     Returns
     -------
     tuple[int, str]
-
-    Raises
-    ------
-    ReleaseAssetError
-        If the input violates the release contract.
+        HTTP status and successful response body.
     """
-    # Curl can truncate a partial response on retry only with seekable output.
-    with tempfile.TemporaryDirectory() as directory:
-        response = Path(directory) / "index.json"
-        result = run_command([
-            *SIMPLE_INDEX_CURL_ARGUMENTS,
-            "--header",
-            f"Accept: {_SIMPLE_ACCEPT}",
-            "--output",
-            str(response),
-            url,
-        ])
-        require_success(result, "curl Simple index request")
-        try:
-            status = int(result.stdout)
-        except ValueError as error:
-            msg = "curl did not report an HTTP status for the Simple index"
-            raise ReleaseAssetError(msg) from error
-        body = response.read_text(encoding="utf-8") if status == HTTPStatus.OK else ""
-    return status, body
+    return fetch_index_once(url, run_command)
 
 
 def _read_index(
@@ -142,7 +116,7 @@ def _read_index(
 
     """
     policy = IndexPolicy(
-        _fetch_index_once,
+        lambda location: read_inventory(location, _fetch_index_once),
         time.sleep if sleep is None else sleep,
         time.monotonic if clock is None else clock,
         _INDEX_ATTEMPTS,
@@ -196,62 +170,24 @@ def _stage_missing(
 
 
 def _ensure_draft(*, sleep: cabc.Callable[[float], None] | None = None) -> None:
-    """Create a draft release only when the tag has no release yet."""
-    sleep = time.sleep if sleep is None else sleep
-    tag = _required("RELEASE_TAG")
-    for attempt in range(_DRAFT_LOOKUP_ATTEMPTS):
-        view = run_command(["gh", "release", "view", tag, "--json", "tagName"])
-        if view.returncode == 0:
-            print(f"Reusing the existing release for {tag}.")
-            return
-        diagnostic = f"{view.stdout}\n{view.stderr}".casefold()
-        if "not found" not in diagnostic and "404" not in diagnostic:
-            require_success(view, "gh release view")
-        if attempt + 1 < _DRAFT_LOOKUP_ATTEMPTS:
-            print(
-                f"GitHub draft not found; retry {attempt + 1}/{_DRAFT_LOOKUP_ATTEMPTS}"
-            )
-            print(f"Retry delay: {_DRAFT_LOOKUP_DELAY_SECONDS}s")
-            sleep(_DRAFT_LOOKUP_DELAY_SECONDS)
-
-    create = run_command([
-        "gh",
-        "release",
-        "create",
-        tag,
-        "--draft",
-        "--verify-tag",
-        "--generate-notes",
-        "--title",
-        tag,
-    ])
-    require_success(create, "gh release create")
-    print(f"Created a draft release for {tag}.")
+    """Compose the draft adapter with workflow identity and bounded retries."""
+    ensure_draft(
+        _required("RELEASE_TAG"),
+        run_command,
+        time.sleep if sleep is None else sleep,
+        _DRAFT_LOOKUP_DELAY_SECONDS,
+    )
 
 
 def _release_assets(tag: str, expected: cabc.Collection[str]) -> dict[str, str | None]:
-    """Read release asset names and digests with the GitHub CLI.
+    """Read draft inventory, for example a draft without assets returns {}.
 
     Returns
     -------
     dict[str, str | None]
-
-    Raises
-    ------
-    ReleaseAssetError
-        If public or carrying assets outside the release contract.
+        Asset names and advertised digests.
     """
-    result = run_command(["gh", "release", "view", tag, "--json", "assets,isDraft"])
-    require_success(result, "gh release view")
-    assets = parse_github_asset_digests(result.stdout)
-    if json.loads(result.stdout).get("isDraft") is not True:
-        msg = "release must be a draft before reconciliation"
-        raise ReleaseAssetError(msg)
-    for name in assets.keys() - set(expected):
-        if not re.fullmatch(r"[0-9]+-[0-9]+\.sigstore\.json", name):
-            msg = "unexpected asset on GitHub release"
-            raise ReleaseAssetError(msg)
-    return assets
+    return release_assets(tag, expected, run_command)
 
 
 def _recover_release() -> dict[str, str]:
@@ -318,17 +254,7 @@ def _publish_release() -> None:
     for bundle_name in selected:
         require_github_release_digests(names, index, assets, bundle_name)
     prerelease = _prerelease_flag()
-    require_success(
-        run_command([
-            "gh",
-            "release",
-            "edit",
-            tag,
-            "--draft=false",
-            f"--prerelease={prerelease}",
-        ]),
-        "gh release edit",
-    )
+    ReleaseAdapter(run_command, print).publish(tag, prerelease)
     print(f"Published release {tag} with PyPI's distribution bytes.")
 
 

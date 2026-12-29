@@ -3023,20 +3023,36 @@ The runtime package does not depend on the release-only dependency group.
 clients used by the release workflow; the group is not part of project runtime
 dependencies.
 
-| Module               | Responsibility and effect boundary                                                                                                                                                   |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `release_assets`     | Shared distribution records, filename checks, PEP 691 and GitHub asset parsing, and file hashing. Parsing and validation do not invoke external clients; `sha256_file` reads a file. |
-| `release_digests`    | Compares local, PyPI, and GitHub distribution digests. The comparisons are value-based; local digest checks read the candidate files.                                                |
-| `release_inventory`  | `qualify` reads the built wheel and source archive to check their metadata, file manifests, provisioning units, and console scripts before attestation.                              |
-| `release_provenance` | Checks GitHub's attestation JSON for a statement whose subject names the exact file and SHA-256 digest.                                                                              |
-| `release_curl`       | Holds the fixed HTTPS-only curl arguments used for PyPI index and file requests.                                                                                                     |
-| `release_index`      | `IndexPolicy` carries the fetch, sleep, and clock operations; `poll_index` owns bounded waiting for PyPI index visibility.                                                           |
-| `release_commands`   | Runs allowlisted `curl` and `gh` commands through Cuprum with deadlines; `download_pypi_file` also checks the downloaded digest.                                                     |
-| `release_recovery`   | `plan_recovery` records the release inventories and byte-source choices. `execute_recovery` verifies provenance, obtains canonical bytes, and uploads only missing release assets.   |
-| `release_phase`      | Wraps a CLI action with one fixed outcome record, elapsed time, and workflow run identifier while preserving exceptions.                                                             |
-| `release_assets_cli` | The workflow entry point. Its commands validate build output, stage absent PyPI files, create the draft, recover canonical bytes and publish only after final checks.                |
-| `release_version`    | Checks the pushed tag against `[project].version` and writes the validated workflow outputs.                                                                                         |
-| `release_gh_version` | Rejects GitHub CLI versions older than 2.102.0 before provenance verification.                                                                                                       |
+| Module               | Responsibility and effect boundary                                                                                                                                                 |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `release_assets`     | Shared distribution records, filename checks and digest contracts. Delegates transport parsing and file hashing to their boundary modules.                                         |
+| `release_digests`    | Compares local, PyPI, and GitHub distribution digests. The comparisons consume digest values from the adapters.                                                                    |
+| `release_inventory`  | `qualify` reads the built wheel and source archive to check their metadata, file manifests, provisioning units, and console scripts before attestation.                            |
+| `release_provenance` | Checks GitHub's attestation JSON for a statement whose subject names the exact file and SHA-256 digest.                                                                            |
+| `release_curl`       | Holds the fixed HTTPS-only curl arguments used for PyPI index and file requests.                                                                                                   |
+| `release_index`      | `IndexPolicy` carries the fetch, sleep, and clock operations; `poll_index` owns bounded waiting for PyPI index visibility.                                                         |
+| `release_commands`   | Runs allowlisted `curl` and `gh` commands through Cuprum with deadlines; `download_pypi_file` also checks the downloaded digest.                                                   |
+| `release_recovery`   | `plan_recovery` records the release inventories and byte-source choices. `execute_recovery` verifies provenance, obtains canonical bytes, and uploads only missing release assets. |
+| `release_phase`      | Wraps a CLI action with one fixed outcome record, elapsed time, and workflow run identifier while preserving exceptions.                                                           |
+| `release_assets_cli` | The workflow entry point. Its commands validate build output, stage absent PyPI files, create the draft, recover canonical bytes and publish only after final checks.              |
+| `release_version`    | Checks the pushed tag against `[project].version` and writes the validated workflow outputs.                                                                                       |
+| `release_gh_version` | Rejects GitHub CLI versions older than 2.102.0 before provenance verification.                                                                                                     |
+
+The CLI composes workflow environment and command runners. `release_queries`
+owns curl response files, HTTP status decoding, GitHub JSON inventories and
+bounded draft lookup retries. `release_index` receives decoded inventories
+through its fetch operation and only decides whether visibility satisfies the
+expected filenames. `release_gateway` implements `ReleaseOperations` for the
+recovery policy. `release_environment` validates workflow values at composition
+time, `release_files` streams digests, and `release_metadata` validates JSON
+values. These helpers share the existing inventory and recovery contracts.
+
+The local `pure-python-wheel` action builds both archive formats with
+`uv build`. `release_inventory.qualify` checks their metadata and assets before
+the workflow attests them. The action installs each archive in its own virtual
+environment outside the checkout and renders its provisioning units. The
+archive end-to-end test also compares all seven rendered files, catching
+missing contents that an import from the working checkout would conceal.
 
 The `release` dependency group pins Cyclopts and Cuprum for this workflow. The
 runtime package has no dependency on either tool. The

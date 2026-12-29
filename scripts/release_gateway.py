@@ -1,4 +1,10 @@
-"""Translate release effects into bounded GitHub and PyPI client invocations."""
+"""Translate recovery effects into bounded GitHub and PyPI invocations.
+
+ReleaseAdapter implements ReleaseOperations for release_recovery. It receives
+a command runner and owns client flags, file removal, digest reads and proof
+verification. Source selection and reconciliation order belong to the recovery
+policy. Discovery and draft creation are provided by release_queries.
+"""
 
 import dataclasses as dc
 import json
@@ -45,6 +51,11 @@ class ReleaseAdapter:
         -------
         bool
             Whether verified provenance contains this exact distribution.
+
+        Raises
+        ------
+        ReleaseAssetError
+            If the verifier returns invalid JSON.
         """
         repo = identity.repository
         result = self.runner([
@@ -69,9 +80,12 @@ class ReleaseAdapter:
             "json",
         ])
         require_success(result, "gh attestation verify")
-        return has_matching_subject(
-            json.loads(result.stdout), path.name, sha256_file(path)
-        )
+        try:
+            document = json.loads(result.stdout)
+        except json.JSONDecodeError as error:
+            msg = "invalid verifier JSON"
+            raise ReleaseAssetError(msg) from error
+        return has_matching_subject(document, path.name, sha256_file(path))
 
     def download(self, tag: str, path: Path) -> None:
         """Fetch one immutable asset, e.g. download('v1', Path('file.whl'))."""
@@ -87,6 +101,23 @@ class ReleaseAdapter:
                 str(path),
             ]),
             "gh release download",
+        )
+
+    def publish(self, tag: str, prerelease: str) -> None:
+        """Publish the verified draft, e.g. publish("v1.0.0", "false").
+
+        Client refusal propagates as a release error.
+        """
+        require_success(
+            self.runner([
+                "gh",
+                "release",
+                "edit",
+                tag,
+                "--draft=false",
+                f"--prerelease={prerelease}",
+            ]),
+            "gh release edit",
         )
 
     def upload(self, tag: str, path: Path) -> None:
@@ -115,6 +146,18 @@ class ReleaseAdapter:
     @staticmethod
     def remove(path: Path) -> None:
         """Remove a replaceable local candidate before its canonical download.
+
+        For example, a stale wheel is removed before restoring the verified
+        PyPI bytes::
+
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+
+            with TemporaryDirectory() as directory:
+                candidate = Path(directory) / "buildlimits-0.1.0.whl"
+                candidate.write_bytes(b"stale candidate")
+                ReleaseAdapter.remove(candidate)
+                assert not candidate.exists()
 
         Raises
         ------

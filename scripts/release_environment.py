@@ -1,4 +1,9 @@
-"""Read and validate the release workflow environment at composition time."""
+"""Read release workflow identity and paths at CLI composition time.
+
+The helpers validate required values, resolve the selected-proof exchange file
+and escape workflow diagnostics. release_assets_cli supplies these values to
+release policies and adapters so inner decisions do not read process state.
+"""
 
 import os
 from pathlib import Path

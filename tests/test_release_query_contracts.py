@@ -8,6 +8,7 @@ from scripts.release_curl import (
     SIMPLE_INDEX_CURL_ARGUMENTS,
 )
 from scripts.release_index import IndexPolicy, poll_index
+from scripts.release_queries import read_inventory
 
 
 @pytest.mark.parametrize(
@@ -40,7 +41,11 @@ def test_release_transport_is_https_only_and_bounded(
 def test_index_rejects_malformed_success_without_retry() -> None:
     """A 200 response with invalid JSON cannot become an empty successful inventory."""
     sleeps: list[float] = []
-    policy = IndexPolicy(lambda _: (200, "not-json"), sleeps.append, lambda: 0.0)
+    policy = IndexPolicy(
+        lambda url: read_inventory(url, lambda _: (200, "not-json")),
+        sleeps.append,
+        lambda: 0.0,
+    )
     with pytest.raises(ReleaseAssetError):
         poll_index("https://pypi.org/simple/example/", ("example.whl",), policy)
     assert not sleeps, "invalid metadata fails immediately"

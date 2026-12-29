@@ -1,4 +1,9 @@
-"""Operations and source identity required by release recovery policy."""
+"""Describe recovery operations and accepted provenance identity.
+
+ReleaseOperations is implemented by release_gateway.ReleaseAdapter and injected
+into release_recovery. ProvenancePolicy carries the source and signer identity
+from CLI composition to verification without reading workflow environment.
+"""
 
 import dataclasses as dc
 import typing as typ

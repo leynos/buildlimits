@@ -96,3 +96,11 @@ def test_unrelated_bundles_do_not_hide_an_older_verified_subject(
             "report failed verification separately from verified subject mismatches"
         )
         assert len(verified) == 3, "exhaust candidates before refusing the distribution"
+
+
+def test_invalid_verifier_json_is_a_release_boundary_error(tmp_path: Path) -> None:
+    """Transport decoding failures cannot leak into recovery policy."""
+    adapter = ReleaseAdapter(lambda _: Result(0, "not-json", ""))
+    identity = ProvenancePolicy("owner/repo", "ref", "sha", "workflow", "predicate")
+    with pytest.raises(ReleaseAssetError, match="invalid verifier JSON"):
+        adapter.verify(tmp_path / "wheel.whl", tmp_path / "proof.json", identity)
