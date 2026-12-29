@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pool_helpers
 import pytest
+from group_drain_helpers import advance_drain
 from groups_helpers import FakeGroups
 from request_helpers import crate_pending
 from supervisor_helpers import supervisor
@@ -16,7 +17,6 @@ from buildlimits import (
     cgroups,
     group_drain,
     group_recovery,
-    group_wiring,
     launch,
     supervisor_placement,
 )
@@ -114,7 +114,7 @@ class Control:
     def advance(self, draining: cabc.Container[str]) -> list[str]:
         """Escalate and probe the fake receipt using production drain policy."""
         assert isinstance(self.placed, Receipt), "drain requires a placed group"
-        return group_drain.advance(self, [self.placed], draining, self.now)
+        return advance_drain(self, [self.placed], draining, self.now)
 
     def remove(self, group_id: str) -> None:
         """Record resource cleanup after the final observation."""
@@ -373,7 +373,7 @@ def test_real_groups_keep_placement_and_abandonment_order(
     client, connection = socket.socketpair()
     with client, connection:
         entry.conn = connection if scenario.connected else None
-        group_wiring.launch_group(supervisor, 1, "g1", cached=False)
+        supervisor._launch(1, "g1", cached=False)
 
     assert order == list(scenario.expected), (
         "the held child follows the selected lifecycle"
