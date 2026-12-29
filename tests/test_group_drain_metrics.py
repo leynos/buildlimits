@@ -3,6 +3,7 @@
 import errno
 import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -211,7 +212,7 @@ def test_removed_scope_cannot_receive_a_late_signal(supervisor: Supervisor) -> N
     with pytest.raises(KeyError, match="g1"):
         scopes.signal_scope("g1", force=True)
     with pytest.raises(KeyError, match="g1"):
-        scopes.observe_population_and_record_metric("g1")
+        scopes.population("g1")
 
 
 def test_scope_adapter_uses_shimmed_cgroup_files(tmp_path: Path) -> None:
@@ -229,17 +230,17 @@ def test_scope_adapter_uses_shimmed_cgroup_files(tmp_path: Path) -> None:
     assert (scope_dir / "cgroup.kill").read_text(encoding="ascii") == "1", (
         "force termination uses the kernel's group-wide control"
     )
-    assert scopes.observe_population_and_record_metric("g1") is Population.POPULATED, (
+    assert scopes.population("g1") is Population.POPULATED, (
         "a populated control file retains the group"
     )
 
     events.write_text("populated 0\n", encoding="ascii")
-    assert scopes.observe_population_and_record_metric("g1") is Population.EMPTY, (
+    assert scopes.population("g1") is Population.EMPTY, (
         "an empty control file is verified through the adapter"
     )
     events.write_text("populated unknown\n", encoding="ascii")
     with pytest.raises(OSError, match="invalid cgroup population observation"):
-        scopes.observe_population_and_record_metric("g1")
+        scopes.population("g1")
 
 
 def test_retry_and_cleanup_share_the_original_owner(
@@ -314,8 +315,6 @@ def test_scope_observation_records_metric_without_signalling_or_mutation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An armed deadline remains untouched by a metrics-bearing scope read."""
-    from unittest import mock
-
     from buildlimits import group_drain
 
     groups = supervisor.groups
@@ -337,3 +336,26 @@ def test_scope_observation_records_metric_without_signalling_or_mutation(
         "observation never consumes an armed deadline"
     )
     assert supervisor.admission.tokens_held() == held, "admission retains the token"
+
+
+def test_population_query_does_not_emit_metrics(
+    supervisor: Supervisor, metric_sink: RecordingSink, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Direct scope reads leave the metric sink untouched on success or failure."""
+    scopes = Scopes(supervisor.groups.running, supervisor.groups.drain_metrics)
+    monkeypatch.setattr(cgroups, "is_populated", lambda _path: False)
+    assert scopes.population("g1") is Population.EMPTY, (
+        "an empty scope has no live work"
+    )
+    monkeypatch.setattr(cgroups, "is_populated", lambda _path: True)
+    assert scopes.population("g1") is Population.POPULATED, (
+        "a populated scope retains work"
+    )
+    with pytest.raises(KeyError):
+        scopes.population("missing")
+
+    failure = OSError("population unavailable")
+    monkeypatch.setattr(cgroups, "is_populated", mock.Mock(side_effect=failure))
+    with pytest.raises(OSError, match="population unavailable"):
+        scopes.population("g1")
+    assert metric_sink.records == [], "query callers choose their observation policy"

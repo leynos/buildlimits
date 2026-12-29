@@ -1,4 +1,4 @@
-"""Tests for recovery-specific status diagnostics."""
+"""Check status rendering preserves recovery evidence and human diagnostics."""
 
 from buildlimits.status_render import render
 

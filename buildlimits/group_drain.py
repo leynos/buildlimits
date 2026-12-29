@@ -51,7 +51,9 @@ def observe_empty_and_record_metric(
     """
     return (
         running.group_id in draining
-        and control.observe_population_and_record_metric(running.group_id)
+        and control.record_population_check(
+            lambda: control.population(running.group_id)
+        )
         is Population.EMPTY
     )
 

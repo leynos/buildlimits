@@ -649,7 +649,7 @@ decision clocks, stop-mode observation and admission failure callbacks.
 Admission and release observations have separate callbacks.
 `placement_observation.observe` surrounds the workflow with tracing, including
 exceptional exits and the strongest stop mode observed during placement. The
-composition edge `supervisor_placement.launch_ports` binds those dependencies.
+composition edge `supervisor_wiring.launch_ports` binds those dependencies.
 `group_wiring.launch_group` receives explicit ports, resource owner and span
 factory. `draining_groups` selects only admission records in `DRAINING` state.
 Notify the requester before release. A failed reply abandons the child, while
@@ -661,8 +661,13 @@ lifetime contract and cannot be inferred from an admission token.
 `group_drain` reads one explicit timestamp per tick. The original group record
 holds the deadline. Repeated cancellation preserves it, and failed escalation
 leaves it armed. `group_scope.Scopes` borrows that registry for one pass. Its
-Linux probes propagate read errors to the existing retry loop. Neither an
-unknown observation nor successful signalling establishes emptiness.
+Linux probes propagate read errors to the existing retry loop.
+`Scopes.population` is a query with no metric emission. The drain command wraps
+it with `ScopeControl.record_population_check`, retaining attempt, failure and
+recovery metrics. `Population` contains only `EMPTY` and `POPULATED`. Invalid
+or unavailable observations raise the original error and retain the group. The
+adapter never converts failed observations into evidence of emptiness. Neither
+an unknown observation nor successful signalling establishes emptiness.
 
 The lifecycle port reports leader exits separately from empty draining scopes.
 `group_recovery.empty_groups` accepts the draining identifiers and a
@@ -670,12 +675,13 @@ The lifecycle port reports leader exits separately from empty draining scopes.
 and effect callbacks, outcome recording and evidence collection. The
 composition root supplies these collaborators. Tests can therefore drive the
 lifecycle with admission and deterministic fakes, without a supervisor or
-selector. Evidence collection is supplied separately to the recovery workflow,
-so it does not reach through the resource owner into its label collector. Only
-after a verified empty observation does the supervisor remove the group and
-report it to admission. Admission alone decides whether to return the token or
-retain it for detached work. Shutdown closes remaining child handles without
-making an empty observation.
+selector. `tests/group_drain_helpers.py` delegates to the production drain
+sequence for these deterministic tests. Evidence collection is supplied
+separately to the recovery workflow, so it does not reach through the resource
+owner into its label collector. Only after a verified empty observation does
+the supervisor remove the group and report it to admission. Admission alone
+decides whether to return the token or retain it for detached work. Shutdown
+closes remaining child handles without making an empty observation.
 
 ## 5. Admission core
 
@@ -3111,5 +3117,5 @@ the configuration cannot be read.
 The resource owner calls `group_drain.escalate` before
 `group_drain.observe_empty_and_record_metric` for each record. Escalation
 consumes only successfully signalled deadlines. The emptiness query probes only
-draining scopes and records the `empty_check` metric through
-`ScopeControl.observe_population_and_record_metric`.
+draining scopes. Its separate command records the `empty_check` metric through
+`ScopeControl.record_population_check`.

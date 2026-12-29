@@ -1,5 +1,6 @@
-"""Drive cancellation and empty verification without a kernel or a clock."""
+"""Exercise drain deadlines and scope evidence through group_control and group_drain."""
 
+import collections.abc as cabc
 import contextlib
 import dataclasses as dc
 from pathlib import Path
@@ -26,7 +27,7 @@ class Record:
 class Script:
     """A deterministic control adapter with independently scripted evidence."""
 
-    state: Population = Population.UNKNOWN
+    state: Population = Population.POPULATED
     signals: list[tuple[str, bool]] = dc.field(default_factory=list)
     probes: list[str] = dc.field(default_factory=list)
     fail_signal: bool = False
@@ -37,7 +38,13 @@ class Script:
         if self.fail_signal:
             raise ProcessLookupError
 
-    def observe_population_and_record_metric(self, group_id: str) -> Population:
+    def record_population_check(
+        self, query: cabc.Callable[[], Population]
+    ) -> Population:
+        """Execute the observation with no external metric sink."""
+        return query()
+
+    def population(self, group_id: str) -> Population:
         """Return the observation even when a preceding signal succeeded."""
         self.probes.append(group_id)
         return self.state
@@ -62,7 +69,7 @@ def test_retry_preserves_first_deadline(start: int, grace: int, retry: int) -> N
     assert not script.probes, "no empty check until the leader exits"
 
 
-def test_failed_escalation_and_unknown_probe_retain_the_group() -> None:
+def test_failed_escalation_and_populated_probe_retain_the_group() -> None:
     """Surviving descendants remain covered until explicit empty evidence."""
     record = Record(kill_at=1)
     script = Script(fail_signal=True)
@@ -70,7 +77,7 @@ def test_failed_escalation_and_unknown_probe_retain_the_group() -> None:
         advance_drain(script, [record], {"g1"}, 1)
     assert not script.probes, "the failed signal interrupted this pass"
     script.fail_signal = False
-    assert not advance_drain(script, [record], {"g1"}, 2), "unknown"
+    assert not advance_drain(script, [record], {"g1"}, 2), "populated"
     assert script.signals == [("g1", True)] * 2, "retry the failed escalation"
     script.state = Population.POPULATED
     assert not advance_drain(script, [record], {"g1"}, 3), "still live"
@@ -175,7 +182,8 @@ def test_production_drain_sequence_preserves_per_record_order() -> None:
     from buildlimits.group_control import ScopeControl
 
     control = mock.create_autospec(ScopeControl, instance=True, spec_set=True)
-    control.observe_population_and_record_metric.return_value = Population.EMPTY
+    control.population.return_value = Population.EMPTY
+    control.record_population_check.side_effect = lambda query: query()
     records = [Record("first", 0.0), Record("second", 0.0)]
     assert group_drain.signal_due_and_observe_empty(
         control,
@@ -188,7 +196,8 @@ def test_production_drain_sequence_preserves_per_record_order() -> None:
         for scope in ("first", "second")
         for call in (
             mock.call.signal_scope(scope, force=True),
-            mock.call.observe_population_and_record_metric(scope),
+            mock.call.record_population_check(mock.ANY),
+            mock.call.population(scope),
         )
     ]
     assert control.mock_calls == expected, (
