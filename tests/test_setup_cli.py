@@ -23,7 +23,6 @@ from buildlimits import (
     outcome_archive_cli,
     outcome_retention,
     service,
-    setup_activation,
     setup_cli,
     setup_manager,
     setup_options,
@@ -57,13 +56,13 @@ def _setup_inputs(root: Path, problem: str = "") -> setup_cli.Inputs:
     inputs = setup_cli.system_inputs()
     env = {"HOME": str(root.parent), "XDG_CONFIG_HOME": str(root)}
     limit = 1024 if problem == "limit" else 65536
-    host = dc.replace(
-        inputs.host,
+    context = dc.replace(inputs.context, env=env, home=root.parent)
+    return dc.replace(
+        inputs,
+        context=context,
         probe=lambda _: probe,
         activate=lambda: (limit, [root / "systemd/user"]),
     )
-    context = dc.replace(inputs.context, env=env, home=root.parent)
-    return dc.replace(inputs, context=context, host=host)
 
 
 def _expect_setup(
@@ -239,11 +238,8 @@ def test_manager_preflight(
     inputs = _setup_inputs(root)
     inputs = dc.replace(
         inputs,
-        host=dc.replace(
-            inputs.host,
-            activate=lambda: setup_activation.activate_and_read_limits(
-                runner=query, prlimit=limits, sleep=lambda _: None
-            ),
+        activate=lambda: setup_cli.activate_manager(
+            runner=query, prlimit=limits, sleep=lambda _: None
         ),
     )
     if problem == "usable":

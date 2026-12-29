@@ -71,11 +71,10 @@ def test_probe_distinguishes_permission_failure(tmp_path: Path) -> None:
         ).has_controllers()
 
 
-@pytest.mark.parametrize("fault", ["missing", "duplicate", "not-executable"])
-def test_distribution_refusal_names_the_record_problem(
-    tmp_path: Path, fault: str
-) -> None:
-    """An unusable package record fails before a command is rendered."""
+def _installed_records(
+    tmp_path: Path, fault: str | None = None
+) -> list[importlib.metadata.PackagePath] | None:
+    """Read the distribution record for four commands with an optional defect."""
     metadata = tmp_path / "buildlimits-1.dist-info"
     metadata.mkdir()
     names = ["status", "rustc", "rustdoc", "supervisor"]
@@ -87,7 +86,15 @@ def test_distribution_refusal_names_the_record_problem(
     if fault == "duplicate":
         records.append(records[-1])
     (metadata / "RECORD").write_text("\n".join(records))
-    files = importlib.metadata.PathDistribution(metadata).files
+    return importlib.metadata.PathDistribution(metadata).files
+
+
+@pytest.mark.parametrize("fault", ["missing", "duplicate", "not-executable"])
+def test_distribution_refusal_names_the_record_problem(
+    tmp_path: Path, fault: str
+) -> None:
+    """An unusable package record fails before a command is rendered."""
+    files = _installed_records(tmp_path, fault)
     selected = None if fault == "missing" else files
     expected = {
         "missing": "distribution metadata",
@@ -165,3 +172,18 @@ def test_installed_commands_use_injected_access_check(tmp_path: Path) -> None:
             is_executable=denied,
         )
     denied.assert_called_once_with(command.resolve())
+
+
+def test_script_paths_use_injected_filesystem_queries(tmp_path: Path) -> None:
+    """Recorded executable selection needs only the supplied path readers."""
+    records = _installed_records(tmp_path)
+    queries = setup_scripts.FileQueries(
+        resolve=lambda path: Path("/installed") / path.name,
+        is_file=lambda path: path.parent == Path("/installed"),
+    )
+    commands = setup_scripts.installed_scripts(
+        records, history=False, is_executable=lambda _: True, files_on_host=queries
+    )
+    assert commands == {"supervisor": Path("/installed/build-limits-supervisor")}, (
+        "resolution and inspection follow the supplied installation queries"
+    )

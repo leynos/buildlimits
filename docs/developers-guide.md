@@ -3138,12 +3138,13 @@ standalone command adapters. They share no supervisor lifecycle state.
 
 `setup_cli.system_inputs` selects production dependencies. `Inputs` carries the
 `Context` for environment, home and executable lookup, `Package` for the
-installed record, assets and executable reader, and `Host` for resource probes
-and the separate activation command. `compose_plan` returns a `Plan` without
-publishing files. `main` prints a preview or explicitly runs prerequisite
-validation, activation, manager validation and publication, in that order. It
-sends output to the supplied stream. Preview never invokes resource
-observations or the activation dependency.
+installed record, assets and executable reader. The read-only `probe` and
+manager `activate` command are independent injected dependencies.
+`compose_plan` returns a `Plan` carrying an explicit `apply` choice without
+publishing files or inspecting the host. `main` prints a preview or explicitly
+runs prerequisite validation, activation, manager validation and publication,
+in that order. It sends output to the supplied stream. Preview never invokes
+resource observations or the activation dependency.
 
 `setup_options.arguments` converts validated command-line arguments into a
 frozen `SetupOptions` value shared by planning, rendering and host checks. Only
@@ -3167,15 +3168,19 @@ silently dropping the destination from the plan.
 socket, device and backend-socket observations are all deferred until invoked
 during explicit preflight. Constructing a probe reads no filesystem resource.
 The resource observations are independent of supervisor health checks. Every
-probe can raise `SetupError` when inspection fails. A missing resource returns
-false, while denied inspection preserves its cause. Console script checks use
-`Package.is_executable`, supplied by the command adapter. Publication validates
-all destinations before calculating the missing files, then uses an exclusive
-hard link so a racing writer is preserved.
+The host probe can raise `SetupError` when inspection fails. `host_problem`
+returns a typed refusal and does not format that exception. A missing resource
+returns false, while denied inspection preserves its cause. Console script
+checks use `Package.is_executable`, supplied by the command adapter. The
+setup-only `setup_scripts.FileQueries` groups path resolution and file
+inspection. Its default filesystem queries can be replaced when testing
+recorded commands. Publication validates all destinations before calculating
+the missing files, then uses an exclusive hard link so a racing writer is
+preserved.
 
 `buildlimits/setup_activation.py` owns cold-registration retry policy.
-`activate_and_read_limits` combines the explicit activation command with a
-kernel read. `activate_and_identify` runs
+`setup_cli.activate_manager` composes that command with the separate
+`setup_limits.manager_limits` kernel query. `activate_and_identify` runs
 `setup_activation.activate_and_identify_manager` once, then retries transport
 failures after the injected delays `(0.1, 0.3)`. The default therefore allows
 three complete attempts. Exhaustion names that count in the final diagnostic.

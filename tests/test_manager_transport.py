@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from buildlimits import setup_activation, setup_manager
+from buildlimits import setup_cli, setup_manager
 from buildlimits.systemd import SystemdError, UserManager
 
 if typ.TYPE_CHECKING:
@@ -166,7 +166,7 @@ def test_setup_waits_for_manager_registration(*, available: bool) -> None:
         )
 
     if available:
-        assert setup_activation.activate_and_read_limits(
+        assert setup_cli.activate_manager(
             runner=query, prlimit=lambda *_: (1024, 65536), sleep=delays.append
         ) == (65536, [Path("/custom/user")]), (
             "read both properties from the newly registered manager"
@@ -175,7 +175,7 @@ def test_setup_waits_for_manager_registration(*, available: bool) -> None:
         with pytest.raises(
             setup_manager.SetupError, match=r"3 attempts:.*connection does not exist"
         ):
-            setup_activation.activate_and_read_limits(
+            setup_cli.activate_manager(
                 runner=query, prlimit=lambda *_: (1024, 65536), sleep=delays.append
             )
         assert paths == 3, "stop after the bounded discovery attempts"

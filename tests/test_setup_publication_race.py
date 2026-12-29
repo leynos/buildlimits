@@ -1,4 +1,8 @@
-"""Exercise no-replacement publication and complete conflict validation."""
+"""Exercise setup_install publication after destination validation.
+
+The setup contract refuses overwrites even when a new destination appears
+between validation and exclusive publication.
+"""
 
 from pathlib import Path
 from unittest import mock

@@ -1,6 +1,6 @@
 """Explain unmet standalone setup prerequisites from sampled host evidence.
 
-setup_host.validate_prerequisites passes the selected options and the deferred
+setup_cli.validate_prerequisites passes the selected options and the deferred
 HostProbe from setup_manager to host_problem. Manager activation and kernel
 limit readings belong to setup_activation and setup_limits respectively.
 """

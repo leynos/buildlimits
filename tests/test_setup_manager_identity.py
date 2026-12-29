@@ -11,7 +11,7 @@ from unittest import mock
 
 import pytest
 
-from buildlimits import bus_properties, setup_activation, setup_contract
+from buildlimits import bus_properties, setup_activation, setup_cli, setup_contract
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -75,7 +75,7 @@ def test_invalid_discovery_is_not_retried() -> None:
     run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "not-json", ""))
 
     with pytest.raises(setup_contract.SetupError):
-        setup_activation.activate_and_read_limits(
+        setup_cli.activate_manager(
             runner=run, prlimit=lambda *_: (1, 65536), sleep=sleeps.append
         )
     assert not sleeps, "retry only transport-level BusCallError"

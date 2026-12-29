@@ -17,9 +17,11 @@ from importlib import metadata
 from pathlib import Path
 
 from buildlimits import (
+    bus_properties,
     setup_activation,
     setup_host,
     setup_install,
+    setup_limits,
     setup_manager,
     setup_options,
     setup_prerequisites,
@@ -35,17 +37,30 @@ if typ.TYPE_CHECKING:
     from buildlimits.setup_manager import HostProbe
 
 
-def activate_manager() -> tuple[int, list[Path]]:
+def activate_manager(
+    *,
+    runner: systemd.Runner = systemd.run,
+    prlimit: cabc.Callable[[int, int], tuple[int, int]] = resource.prlimit,
+    sleep: cabc.Callable[[float], None] = time.sleep,
+) -> tuple[int, list[Path]]:
     """Activate the manager and read limits using production command readers.
 
     Returns
     -------
     tuple[int, list[Path]]
         Hard ceiling and unit search paths after bounded cold registration.
+
+    Raises
+    ------
+    SetupError
+        If manager activation or kernel inspection fails.
     """
-    return setup_activation.activate_and_read_limits(
-        runner=systemd.run, prlimit=resource.prlimit, sleep=time.sleep
-    )
+    try:
+        pid, roots = setup_activation.activate_and_identify(runner, sleep, (0.1, 0.3))
+        return setup_limits.manager_limits(pid, roots, prlimit)
+    except (bus_properties.BusQueryError, systemd.SystemdError, OSError) as error:
+        message = f"Check user bus access and manager process limits: {error}"
+        raise SetupError(message) from error
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -67,20 +82,13 @@ class Package:
 
 
 @dc.dataclass(frozen=True, slots=True)
-class Host:
-    """Deferred host inspection and the explicit manager activation command."""
-
-    probe: cabc.Callable[[cabc.Mapping[str, str]], HostProbe]
-    activate: cabc.Callable[[], tuple[int, list[Path]]] = activate_manager
-
-
-@dc.dataclass(frozen=True, slots=True)
 class Inputs:
     """Purpose-shaped command context, package evidence and host operations."""
 
     context: Context
     package: Package
-    host: Host
+    probe: cabc.Callable[[cabc.Mapping[str, str]], HostProbe]
+    activate: cabc.Callable[[], tuple[int, list[Path]]] = activate_manager
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -89,7 +97,7 @@ class Plan:
 
     files: dict[Path, str]
     units: Path
-    probe: HostProbe | None
+    apply: bool
     assets: Path
 
 
@@ -99,7 +107,7 @@ def compose_plan(options: setup_options.SetupOptions, inputs: Inputs) -> Plan:
     Returns
     -------
     Plan
-        Files and optional deferred apply-only host observations.
+        Files and an explicit choice between preview and publication.
     """
     root = setup_options.config_root({
         **inputs.context.env,
@@ -125,7 +133,7 @@ def compose_plan(options: setup_options.SetupOptions, inputs: Inputs) -> Plan:
     return Plan(
         files,
         root / "systemd/user",
-        inputs.host.probe(inputs.context.env) if options.apply else None,
+        options.apply,
         inputs.package.assets,
     )
 
@@ -162,7 +170,7 @@ def system_inputs(
     return Inputs(
         Context(os.environ, Path.home(), shutil.which),
         Package(records, is_executable=lambda path: os.access(path, os.X_OK)),
-        Host(host_probe),
+        host_probe,
     )
 
 
@@ -185,9 +193,9 @@ def main(
     try:
         selected = system_inputs() if inputs is None else inputs
         plan = compose_plan(options, selected)
-        if plan.probe is not None:
-            validate_prerequisites(options, plan.probe)
-            identity = selected.host.activate()
+        if plan.apply:
+            validate_prerequisites(options, selected.probe(selected.context.env))
+            identity = selected.activate()
             setup_host.inspect_manager(plan.units, identity, plan.assets)
             setup_install.install(plan.units, plan.files)
             print(

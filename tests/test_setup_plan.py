@@ -55,21 +55,23 @@ def test_plan_uses_selected_assets_without_host_observation(tmp_path: Path) -> N
     inputs = setup_cli.Inputs(
         setup_cli.Context({}, tmp_path, lambda _: None),
         setup_cli.Package(setup_cli.metadata.files, assets=assets),
-        setup_cli.Host(probe),
+        probe,
     )
     plan = setup_cli.compose_plan(setup_options.arguments(["--render"]), inputs)
     assert list(plan.files.values()) == ["[Slice]\n"], "render only supplied assets"
-    assert plan.assets == assets and plan.probe is None, "retain preview ownership"
+    assert plan.assets == assets and not plan.apply, "retain preview ownership"
     probe.assert_not_called()
 
 
 def test_preview_and_host_validation_do_not_activate(tmp_path: Path) -> None:
     """Read-only validation has no path to the separately supplied command."""
     activate = mock.Mock(side_effect=AssertionError("unexpected activation"))
+    observe = mock.Mock(side_effect=AssertionError("unexpected host probe"))
     inputs = dc.replace(
         setup_cli.system_inputs(),
         context=dc.replace(setup_cli.system_inputs().context, home=tmp_path, env={}),
-        host=dc.replace(setup_cli.system_inputs().host, activate=activate),
+        probe=observe,
+        activate=activate,
     )
     assert setup_cli.main(["--render"], inputs=inputs, output=io.StringIO()) == 0, (
         "preview remains inert"
@@ -79,6 +81,7 @@ def test_preview_and_host_validation_do_not_activate(tmp_path: Path) -> None:
     units = tmp_path / "units"
     setup_host.inspect_manager(units, (65536, [units]), inputs.package.assets)
     activate.assert_not_called()
+    observe.assert_not_called()
 
 
 def test_plan_without_cli_parser(tmp_path: Path) -> None:
