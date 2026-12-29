@@ -97,13 +97,12 @@ def start(
     outputs: stop_report_publication.ReportSinks,
     announcement: str | None = None,
 ) -> None:
-    """Begin the watch and publish initial observations through supplied writers.
+    """Publish initial observations after shutdown control starts the watch.
 
     For example, start(port, outputs) broadcasts the initial stage
     without an additional announcement.
     """
     sinks = outputs
-    port.watch.begin(port.clock())
     supervisor_stop_report.publish_start(port, sinks)
     if announcement is not None:
         stop_report_publication.announce(sinks, announcement)

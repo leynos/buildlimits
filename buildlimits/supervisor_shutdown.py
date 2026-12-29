@@ -64,6 +64,26 @@ def request_graceful_stop(supervisor: Supervisor) -> None:
     supervisor._graceful_stop_requested = True
 
 
+def _begin_stop(
+    supervisor: Supervisor,
+    journal: cabc.Callable[..., None],
+    announcement: str | None = None,
+) -> None:
+    """Start either shutdown mode before attempting the first report.
+
+    For example, escalation preserves the original graceful stop deadline.
+    """
+    supervisor._stopping = True
+    supervisor.stop_watch.begin(supervisor.clock())
+    stop_report_wiring.begin(
+        supervisor._report_port,
+        stop_report_wiring.OutputBinding(
+            lambda: stop_report_wiring.sinks(supervisor, journal), journal
+        ),
+        announcement,
+    )
+
+
 def graceful_stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
     """Let running groups finish, launch nothing more, then exit.
 
@@ -80,14 +100,7 @@ def graceful_stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> 
     """
     if supervisor.admission.closing or not supervisor.admission.healthy:
         return
-    supervisor._stopping = True
-    stop_report_wiring.begin(
-        supervisor._report_port,
-        stop_report_wiring.OutputBinding(
-            lambda: stop_report_wiring.sinks(supervisor, journal), journal
-        ),
-        _GRACEFUL_STOP,
-    )
+    _begin_stop(supervisor, journal, _GRACEFUL_STOP)
     notify_status(_STATUS)
     supervisor.emit_metric("health_changed", health="restarting")
     supervisor._apply(supervisor.admission.begin_closing())
@@ -166,13 +179,7 @@ def stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
     supervisor : Supervisor
         The supervisor to drain.
     """
-    supervisor._stopping = True
-    stop_report_wiring.begin(
-        supervisor._report_port,
-        stop_report_wiring.OutputBinding(
-            lambda: stop_report_wiring.sinks(supervisor, journal), journal
-        ),
-    )
+    _begin_stop(supervisor, journal)
     if supervisor.admission.healthy:
         journal("stopping: draining every compiler group before exit")
         effects = supervisor.admission.health_failed()
