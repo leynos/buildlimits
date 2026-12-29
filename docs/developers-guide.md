@@ -2199,13 +2199,13 @@ launch to `group_placement.place`. `PlacementFailure` carries `message` and a
 typed domain `refusal`; `supervisor_placement` maps this to scope placement or
 the bounded strict-custody refusals `lease_custody_refused`,
 `lease_custody_timeout` and `lease_custody_unavailable`. A refused placement
-has already abandoned the held child. The caller maps its refusal to metrics
-separately, then passes the supervisor, entry and group ID to `fail_placement`.
-Placement applies returned descriptor changes to the pending request and waits
-up to five seconds for cgroup membership. Only after membership is confirmed
-does `lease_custody.arm_request_custody` invoke the injected
-`Groups.custody_arm` operation for a strict request. Supply scope membership
-through `Groups.membership_wait` and held-child creation through
+has already abandoned the held child. The caller passes the supervisor, entry
+and group ID to `fail_placement`, checks the stop mode again and then maps the
+refusal to its metrics category. Placement applies returned descriptor changes
+to the pending request and waits up to five seconds for cgroup membership. Only
+after membership is confirmed does `lease_custody.arm_request_custody` invoke
+the injected `Groups.custody_arm` operation for a strict request. Supply scope
+membership through `Groups.membership_wait` and held-child creation through
 `PlacementPorts.spawn`, so placement can be exercised without host calls. Its
 default implementation, `lease_custody_transport.arm_custody`, returns a typed
 `CustodyRefusal` on failure. The transport opens the placed scope's
@@ -2233,7 +2233,7 @@ qualification. Hosted runners may reap orphaned processes, which invalidates
 the scenario that kills the launcher and observes its survivor. Use the
 reproducible checkout and launcher commands below on a disposable account whose
 manager permits that lifetime. The integration test pins rust-cleanup to
-`8cf3006a7c77c839ef0ed24e721ff40fa6cc5eb8`. It checks the checkout revision,
+`2f79951ecaab43e667e46de42c001c2f0f115af3`. It checks the checkout revision,
 working tree, launcher interpreter, editable source metadata and console entry
 point before running real scopes.
 
@@ -2244,7 +2244,7 @@ acceptance test from the Buildlimits checkout.
 RUST_CLEANUP_CHECKOUT="$HOME/src/rust-cleanup"
 git clone git@github.com:leynos/rust-cleanup.git "$RUST_CLEANUP_CHECKOUT"
 git -C "$RUST_CLEANUP_CHECKOUT" checkout --detach \
-  8cf3006a7c77c839ef0ed24e721ff40fa6cc5eb8
+  2f79951ecaab43e667e46de42c001c2f0f115af3
 make -C "$RUST_CLEANUP_CHECKOUT" build
 BUILD_LIMITS_LEASE_LAUNCHER="$RUST_CLEANUP_CHECKOUT/.venv/bin/rust-cleanup-lease" \
   make test-systemd-user
