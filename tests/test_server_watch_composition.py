@@ -159,5 +159,7 @@ def test_scoped_work_needs_no_detached_drain(mode: str) -> None:
     """Direct compilers and kache children both leave with their scope."""
     watch = selected_watch(mode, Admission(cached=False))
     watch.drain_orphans()
-    assert watch.server is None, "selection supplies no detached control"
+    assert watch.drain_fault_kind is None, "scoped work cannot create a drain fault"
+    assert watch.drain_fault is None, "scoped work cannot report an unknown drain"
+    assert watch.drain_attempts == 0, "scoped work never enters detached accounting"
     assert watch.release_drained_tokens() == [], "scope exit accounts for the work"

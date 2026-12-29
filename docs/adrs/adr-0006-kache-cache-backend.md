@@ -2,6 +2,8 @@
 
 ## Status
 
+Amended by ADR-0025 (2026-12-26).
+
 Accepted. Admitted compilations may be composed with kache instead of sccache,
 selected by `cache_mode = "kache"`. kache runs a cache miss as a child of the
 wrapper inside the admitted scope, so kache groups are admitted as direct work
@@ -724,12 +726,11 @@ reader does not carry its conclusions across to kache.
   `KACHE_SCHEDULER=0`, bounded by `BUILD_LOCK_TIMEOUT` for the waiting side.
 - **The stray-process guard is observational.** A stray kache process outside
   every scope is reported, not removed.
-- **Unavailable membership remains unknown in status.** The strict containment
-  observer requires readable membership for the slice and every descendant. An
-  unreadable or missing membership file makes the observation unavailable.
-  Polling retains its previous reading and reports the failure. The standalone
-  tolerant `kache_guard.find` helper may skip unreadable membership. Neither
-  reading authorizes token return.
+- **An unreadable cgroup directory reads as no members.** `kache_guard` treats
+  a failed read as a missing one, so a diagnostic cannot fault status, and the
+  price is that a slice or scope nobody can read is indistinguishable from an
+  empty one. A scope that becomes unreadable while it still holds a stray would
+  let the read look clean.
 - **`cache_recovery` being inert** means a shared configuration file says
   something that has no effect in kache mode. Status is the only surface that
   tells the operator.
@@ -776,7 +777,19 @@ groups still able to own it cover. `accounted_drain` keeps its
 stopped-and-empty meaning for start-up and the recovery transaction's
 accounting phase. The kache lifecycle in this record is unchanged.
 
+## Amendments
+
+The original consequence above remains as the accepted historical decision. The
+selected-capabilities addendum below records its observation refinement.
+
 ## Addendum: selected cache capabilities (2026-12-26)
+
+This refinement supersedes the earlier consequence that unreadable membership
+appears empty in status. The strict containment observer requires readable
+membership for the slice and every descendant. Missing or unreadable membership
+makes status explicitly unavailable. Polling retains its previous reading and
+reports the failure. The standalone tolerant `kache_guard.find` helper may skip
+unreadable membership. Neither reading authorizes token return.
 
 [ADR 025](adr-0025-selected-cache-capabilities.md) refines this decision by
 selecting composition, detached control and containment observation as backend

@@ -1,6 +1,13 @@
-"""Recover retained tokens using restart exclusion and strict accounting.
+"""Recover shared admission when detached cache work retains its tokens.
 
-Visible-root grace permits a stop. Release still requires stopped-empty proof.
+Block new cache users, retry stopping with backoff and require stopped-and-empty
+proof before release. Visible-root grace permits only a stop.
+
+recovery_starvation triggers recovery, recovery_stop guards the stop and
+recovery_account controls accounting. recovery_reclaim retires the barrier;
+recovery_abandon retires a lapsed premise. recovery_roots tracks visible roots,
+recovery_guidance supplies operator text and recovery_outlook projects status.
+The DetachedCacheBackend port in cache_backend owns detached control.
 """
 
 import contextlib
@@ -50,35 +57,27 @@ class CacheRecovery:
     Parameters
     ----------
     policy : str
-        ``manual`` acts only on operator request; ``starved`` also opens on
-        starved cache work.
+        Only ``starved`` adds automatic recovery to manual requests.
     cache : DetachedCacheBackend | None
         The selected detached backend, whose control verbs manage its work.
     marker : Path
-        The restart barrier honoured by the selected restart authority,
-        so no cache returns before its work is accounted.
+        Blocks restart until detached work is accounted for.
     counts : Callable[[], Counts]
         Reads the admission gauges; this machine never advances them.
     fault_kind : Callable[[], str | None]
         Classifies the drain probe's last fault; a manager fault never stops the cache.
     zero_visible_roots : Callable[[], bool]
-        Whether the probe established zero visible roots; unproven answers
-        False and releases no token.
+        Unknown root counts return False and cannot release tokens.
     roots_are_visible : Callable[[], bool]
-        Whether the probe established a visible root; unknown answers False,
-        so it never starts the stop's grace.
+        Only a confirmed visible root starts the stop grace period.
     metrics : MetricsPort
         Failure-isolated port for recovery transitions.
     hold_cache : Callable[[float], None]
-        Denies composition for that many seconds, and nothing else, to close
-        the window in which a token can arrive between stop and restart.
+        Blocks new cache users between stop and restart for this duration.
     release_cache : Callable[[], None]
-        Ends the hold once the restart has been accepted, re-deciding
-        composition on a fresh probe. A refused restart keeps it: a group
-        composed with a server that did not come back is unaccounted.
+        Reprobe after an accepted restart. Refusal keeps the hold.
     drain_age : RetainedDrainAge
-        The retained-drain age shared with the server watch, so a partial
-        release restarts the clock the trigger reads.
+        Shared with the watch so a partial release resets the trigger clock.
     """
 
     policy: str

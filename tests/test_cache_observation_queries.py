@@ -177,3 +177,20 @@ def test_alternate_observer_failure_has_neutral_provenance() -> None:
     assert "stray_kache_observation_complete" not in reading, (
         "only kache owns kache provenance"
     )
+    rendered = status_render.render(reading)
+    assert "stray cache process observation unknown" in rendered, (
+        "human output must preserve unavailable alternate evidence"
+    )
+    assert "stray kache" not in rendered, "alternate observers retain their identity"
+
+
+def test_unavailable_kache_reading_renders_unknown() -> None:
+    """A saved kache document with no processes still exposes unavailable evidence."""
+    rendered = status_render.render({
+        "stray_kache_processes": [],
+        "stray_kache_observation_source": "unavailable",
+        "stray_kache_observation_complete": False,
+    })
+    assert "stray cache process observation unknown" in rendered, (
+        "the established kache diagnostic remains visible independently"
+    )

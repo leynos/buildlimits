@@ -126,7 +126,10 @@ def _stray_lines(state: cabc.Mapping[str, object]) -> list[str]:
     >>> _stray_lines({})
     []
     """
-    if state.get("stray_kache_observation_source") == "unavailable":
+    if any(
+        state.get(f"{prefix}_observation_source") == "unavailable"
+        for prefix in ("stray_kache", "stray_cache")
+    ):
         return ["stray cache process observation unknown: containment is unavailable"]
     label, strays = next(
         ((label, state[key]) for key, label in STRAY_FIELDS if state.get(key)),

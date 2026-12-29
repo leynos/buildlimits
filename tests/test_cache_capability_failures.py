@@ -3,7 +3,7 @@
 These cases verify refusal leaves restart exclusion and admission untouched.
 """
 
-import ast
+import contextlib
 from pathlib import Path
 from unittest import mock
 
@@ -12,14 +12,15 @@ from cache_recovery_machines import machine_for
 
 from buildlimits import (
     bus_properties,
-    cache_backends,
     kache_guard,
     recovery_reclaim,
     sccache,
     systemd,
 )
 from buildlimits.cache_backend import CacheError
+from buildlimits.config import SupervisorConfig
 from buildlimits.recovery_barrier import RecoveryBarrier
+from buildlimits.supervisor import Supervisor
 
 
 def test_missing_control_leaves_recovery_idle(tmp_path: Path) -> None:
@@ -120,16 +121,17 @@ def test_observer_adapter_translates_group_identifiers(tmp_path: Path) -> None:
     strays.refresh.assert_called_once_with(tmp_path / "slice", [tmp_path / "held"])
 
 
-def test_cache_wiring_uses_capabilities() -> None:
-    """Supervisor composition must not select control by display mode."""
-    source = Path(cache_backends.__file__).with_name("supervisor.py")
-    tree = ast.parse(source.read_text(encoding="utf-8"))
-    wiring = next(
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == "_cache_wiring"
-    )
-    assert not any(
-        isinstance(node, ast.Attribute) and node.attr == "cache_mode"
-        for node in ast.walk(wiring)
-    ), "cache policy selects capabilities independently of configured mode"
+@pytest.mark.parametrize("mode", ["direct", "kache", "sccache"])
+def test_cache_wiring_uses_capabilities(mode: str) -> None:
+    """The real supervisor shares the selected control with watch and recovery."""
+    with contextlib.closing(
+        Supervisor(SupervisorConfig(cache_mode=mode))
+    ) as supervisor:
+        if mode == "sccache":
+            assert supervisor.server.server is supervisor.recovery.cache, (
+                "watch and recovery share one selected detached authority"
+            )
+            assert supervisor.server.server is not None, "cached mode has control"
+        else:
+            assert supervisor.server.server is None, "scoped work has no control"
+            assert supervisor.recovery.cache is None, "scoped work has no recovery"

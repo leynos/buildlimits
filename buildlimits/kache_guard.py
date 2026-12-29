@@ -43,10 +43,9 @@ STRAY_EXECUTABLES = frozenset({"kache", "kache-engine"})
 class Strays:
     """The kache processes last found outside every admitted scope.
 
-    The reading is taken at admission, on the cache poll and whenever status is
-    asked for, and kept here so that status can report it. Only a *change* is
-    journalled, so a daemon that stays behind is named once rather than on
-    every poll.
+    Admission and cache polling refresh the retained reading and journal
+    changes, so a daemon that stays behind is named once. Status takes a fresh
+    observation without updating this retained reading or its journal baseline.
 
     Attributes
     ----------

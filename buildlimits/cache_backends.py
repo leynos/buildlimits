@@ -4,7 +4,10 @@ This is the composition root for cache adapters, kept out of
 :mod:`buildlimits.supervisor` so that adding a backend is one table entry and
 one branch here rather than another layer in the event loop's own module.
 
-Only the selected backend supplies optional control and observation ports.
+select returns the composition backend, optional managed detached adapter and
+optional containment observer. Direct mode has neither optional port. Kache
+supplies observation without managed detached control; sccache supplies managed
+detached control without containment observation.
 
 See ``docs/adrs/adr-0006-kache-cache-backend.md``.
 """
