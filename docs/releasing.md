@@ -42,8 +42,8 @@ reject the extended queue option, so this follows the same concurrency policy
 as Cuprum.
 
 The CLI reports one bounded outcome per invoked phase, for example
-`release phase=ensure-draft outcome=failed`. It also records elapsed time and
-the GitHub run identifier. Phase names are fixed; the workflow emits no
+`release phase=recover-release outcome=failed`. It also records elapsed time
+and the GitHub run identifier. Phase names are fixed; the workflow emits no
 metrics, so job logs and annotations are the diagnostic surface. A timed-out
 client names the allowlisted program and deadline. A non-zero client exit
 reports its command label and exit code, but does not print captured standard
@@ -92,3 +92,15 @@ and helpers adapt these revisions, as recorded in
   informs per-file evidence matching and delayed publication. Buildlimits
   verifies the draft pair before handing it to the publisher, so an interrupted
   upload leaves recoverable evidence.
+
+The draft job runs `ensure-draft` before `recover-release`. The former only
+looks up or creates the draft. The latter returns the selected proof inventory
+and its command adapter writes the configured proof file for final readback.
+`ATTESTATIONS_DIR` selects the local evidence directory explicitly. Recovery
+receives a release adapter and the exact signer, predicate and source identity
+from the workflow composition root. The adapter owns client commands, file
+hashing, local replacement and candidate bundle discovery.
+
+The Simple index deliberately accepts HTTP 404 while a pending publisher has no
+project page. Its curl arguments preserve that response for the retry policy.
+Distribution downloads require HTTP success and keep their HTTPS-only policy.

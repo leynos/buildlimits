@@ -11,6 +11,8 @@ import pytest
 from scripts import release_assets_cli, release_recovery
 from scripts.release_assets import ReleaseAssetError
 from scripts.release_commands import Result
+from scripts.release_gateway import ReleaseAdapter
+from scripts.release_ports import ProvenancePolicy
 
 
 def test_prior_bundle_recovery_rejects_ambiguous_current_bundles(
@@ -21,7 +23,12 @@ def test_prior_bundle_recovery_rejects_ambiguous_current_bundles(
     (tmp_path / "10-2.sigstore.json").write_text("{}", encoding="utf-8")
 
     with pytest.raises(ReleaseAssetError, match="exactly one"):
-        release_recovery.download_prior_bundles("v1.0.0", {}, directory=tmp_path)
+        release_recovery.download_prior_bundles(
+            "v1.0.0",
+            {},
+            directory=tmp_path,
+            adapter=ReleaseAdapter(lambda _: Result(0, "", "")),
+        )
 
 
 def test_attestation_verifier_failure_is_a_release_refusal(tmp_path: Path) -> None:
@@ -36,13 +43,16 @@ def test_attestation_verifier_failure_is_a_release_refusal(tmp_path: Path) -> No
         return Result(1, "", "signature verification failed")
 
     with pytest.raises(ReleaseAssetError, match="gh attestation verify failed"):
-        release_recovery.verify_distribution(
+        ReleaseAdapter(reject).verify(
             distribution,
             bundle,
-            identity=release_recovery.ReleaseIdentity(
-                "leynos/buildlimits", "refs/tags/v1.0.0", "f" * 40
+            identity=ProvenancePolicy(
+                "leynos/buildlimits",
+                "refs/tags/v1.0.0",
+                "f" * 40,
+                "leynos/buildlimits/.github/workflows/release.yml",
+                "https://slsa.dev/provenance/v1",
             ),
-            runner=reject,
         )
 
 
@@ -58,4 +68,13 @@ def test_staging_cleanup_refuses_nested_entries(tmp_path: Path) -> None:
 
     assert marker.read_text(encoding="utf-8") == "owned by prior state", (
         "release guard preserves the expected state"
+    )
+
+
+def test_replacement_refuses_directory(tmp_path: Path) -> None:
+    """A failed unlink names the candidate and preserves the original error."""
+    with pytest.raises(ReleaseAssetError, match="Cannot remove local") as raised:
+        ReleaseAdapter.remove(tmp_path)
+    assert isinstance(raised.value.__cause__, IsADirectoryError), (
+        "the filesystem refusal remains available to the operator"
     )

@@ -16,13 +16,9 @@ from pathlib import Path
 import pytest
 
 from scripts import release_assets_cli, release_gh_version, release_version
-from scripts.release_assets import (
-    ReleaseAssetError,
-    collect_distributions,
-    parse_github_asset_digests,
-    parse_pep691_index,
-)
+from scripts.release_assets import ReleaseAssetError, collect_distributions
 from scripts.release_inventory import qualify
+from scripts.release_metadata import parse_github_asset_digests, parse_pep691_index
 from scripts.release_provenance import has_matching_subject
 
 STEM = "buildlimits-1.0.0"

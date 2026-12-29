@@ -175,6 +175,7 @@ jobs:
         env:
           DIST_DIR: dist/release
           PROOFS_PATH: dist/proofs.json
+          ATTESTATIONS_DIR: dist/attestations
           SIMPLE_INDEX_URL: https://pypi.org/simple/buildlimits/
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
@@ -182,6 +183,7 @@ jobs:
           gh --version | python3 scripts/release_gh_version.py
           uv sync --locked --only-group release
           .venv/bin/python -m scripts.release_assets_cli ensure-draft
+          .venv/bin/python -m scripts.release_assets_cli recover-release
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

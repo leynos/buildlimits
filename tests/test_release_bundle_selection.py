@@ -10,8 +10,11 @@ from pathlib import Path
 import pytest
 
 from scripts import release_recovery as recovery
-from scripts.release_assets import ReleaseAssetError, sha256_file
+from scripts.release_assets import ReleaseAssetError
 from scripts.release_commands import Result
+from scripts.release_files import sha256_file
+from scripts.release_gateway import ReleaseAdapter
+from scripts.release_ports import ProvenancePolicy
 
 
 def _verification(wheel: Path, newer_exit: int, *, is_match: bool) -> Result:
@@ -51,7 +54,13 @@ def test_unrelated_bundles_do_not_hide_an_older_verified_subject(
         name: sha256_file(tmp_path / name) for name in previous
     }
     plan = recovery.plan_recovery("v1", (wheel,), {}, assets)
-    identity = recovery.ReleaseIdentity("owner/repo", "refs/tags/v1", "a" * 40)
+    identity = ProvenancePolicy(
+        "owner/repo",
+        "refs/tags/v1",
+        "a" * 40,
+        "owner/repo/.github/workflows/release.yml",
+        "https://slsa.dev/provenance/v1",
+    )
     verified: list[str] = []
 
     def runner(arguments: list[str]) -> Result:
@@ -67,7 +76,9 @@ def test_unrelated_bundles_do_not_hide_an_older_verified_subject(
         return _verification(wheel, newer_exit, is_match=is_match)
 
     if has_matching_proof:
-        _, selected = recovery._select_provenance(plan, identity, runner, directory)
+        _, selected = recovery._select_provenance(
+            plan, identity, ReleaseAdapter(runner), directory
+        )
         assert selected == {"10-1.sigstore.json": assets["10-1.sigstore.json"]}, (
             "select only the exact successfully verified subject"
         )
@@ -78,7 +89,9 @@ def test_unrelated_bundles_do_not_hide_an_older_verified_subject(
         with pytest.raises(
             ReleaseAssetError, match="no matching verified provenance"
         ) as failure:
-            recovery._select_provenance(plan, identity, runner, directory)
+            recovery._select_provenance(
+                plan, identity, ReleaseAdapter(runner), directory
+            )
         assert f"{3 if newer_exit else 0} verifier failure(s)" in str(failure.value), (
             "report failed verification separately from verified subject mismatches"
         )

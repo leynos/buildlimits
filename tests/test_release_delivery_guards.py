@@ -23,7 +23,8 @@ def test_publish_release_uses_requested_prerelease_flag(
 ) -> None:
     """Pass the tag classification through to the GitHub release edit."""
     monkeypatch.setenv("PRERELEASE", prerelease)
-    cli.app(["ensure-draft"], result_action="return_value")
+    for command in ("ensure-draft", "recover-release"):
+        cli.app([command], result_action="return_value")
     hosts.pypi.update(PAIR)
 
     cli._publish_release()
@@ -39,7 +40,8 @@ def test_local_bytes_must_match_already_published_pypi_digest(
 ) -> None:
     """Do not stage or publish local files that disagree with PyPI."""
     if phase == "publish-release":
-        cli._draft()
+        cli._ensure_draft()
+        cli._save_recovery()
     hosts.pypi.update({WHEEL: b"different wheel", SOURCE: PAIR[SOURCE]})
 
     with pytest.raises(ReleaseAssetError, match="differ"):
@@ -76,7 +78,8 @@ def test_remote_failures_refuse_every_recovery_upload(
         hosts.pypi[WHEEL] = b"published wheel"
         hosts.pypi_downloads[WHEEL] = b"corrupt wheel"
 
+    cli._ensure_draft()
     with pytest.raises(ReleaseAssetError, match=message):
-        cli._draft()
+        cli._save_recovery()
     assert not hosts.uploads, "remote failures precede every upload"
     assert not hosts.published, "remote failures leave the release private"

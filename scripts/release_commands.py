@@ -12,8 +12,9 @@ import typing as typ
 
 from cuprum import Program, ProgramCatalogue, ProjectSettings, sh
 
-from scripts.release_assets import ReleaseAssetError, sha256_file
+from scripts.release_assets import ReleaseAssetError
 from scripts.release_curl import PYPI_DOWNLOAD_CURL_ARGUMENTS
+from scripts.release_files import sha256_file
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -79,6 +80,12 @@ def require_success(result: Result, command: str) -> None:
     ------
     ReleaseAssetError
         If the input violates the release contract.
+
+    Examples
+    --------
+    >>> require_success(Result(0, "", ""), "gh release view")
+    >>> print("GitHub release metadata is available")
+    GitHub release metadata is available
     """
     if result.returncode:
         msg = f"{command} failed with exit {result.returncode}"

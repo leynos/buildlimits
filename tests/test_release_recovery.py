@@ -14,13 +14,10 @@ import pytest
 import yaml
 
 from scripts import release_assets_cli as cli
-from scripts import release_commands, release_recovery, release_version
-from scripts.release_assets import (
-    ReleaseAssetError,
-    parse_github_asset_digests,
-    parse_pep691_index,
-)
+from scripts import release_commands, release_version
+from scripts.release_assets import ReleaseAssetError
 from scripts.release_commands import Result
+from scripts.release_metadata import parse_github_asset_digests, parse_pep691_index
 
 WHEEL = "buildlimits-1.0.0-py3-none-any.whl"
 SOURCE = "buildlimits-1.0.0.tar.gz"
@@ -39,6 +36,12 @@ SUCCESS = Result(0, "", "")
 def drive(command: str) -> None:
     """Return control to the test after a successful Cyclopts command."""
     cli.app([command], result_action="return_value")
+
+
+def recover() -> None:
+    """Follow the workflow order, creating a draft before reconciling its bytes."""
+    drive("ensure-draft")
+    drive("recover-release")
 
 
 class Hosts:
@@ -175,6 +178,7 @@ def hosts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Hosts:
         "GITHUB_SHA": "f" * 40,
         "GITHUB_REPOSITORY": "leynos/buildlimits",
         "DIST_DIR": "dist/release",
+        "ATTESTATIONS_DIR": "dist/attestations",
         "STAGING_DIR": "stage",
         "PRERELEASE": "false",
         "GITHUB_OUTPUT": "outputs",
@@ -182,9 +186,10 @@ def hosts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Hosts:
     }.items():
         monkeypatch.setenv(name, value)
     service = Hosts()
-    for module in (cli, release_commands, release_recovery):
+    for module in (cli, release_commands):
         monkeypatch.setattr(module, "run_command", service.invoke)
-    monkeypatch.setattr(cli.time, "sleep", lambda _delay: None)
+    monkeypatch.setattr(cli, "_DRAFT_LOOKUP_DELAY_SECONDS", 0)
+    monkeypatch.setattr(cli, "_INDEX_RETRY_DELAY_SECONDS", 0)
     Path("dist/release").mkdir(parents=True)
     Path("dist/attestations").mkdir()
     for name, data in PAIR.items():
@@ -198,6 +203,7 @@ def test_release_round_trip(hosts: Hosts, published: dict[str, bytes]) -> None:
     """Only missing names enter the protected publisher."""
     hosts.pypi.update(published)
     drive("ensure-draft")
+    drive("recover-release")
     assert hosts.uploads[0] == PROOF, "proof must precede files"
     drive("stage-pypi")
     outputs = Path("outputs").read_text(encoding="utf-8").splitlines()
@@ -224,6 +230,7 @@ def test_carry_over_verified_previous_bytes(hosts: Hosts, origin: str) -> None:
     if origin != "pypi":
         hosts.assets.update(earlier)
     drive("ensure-draft")
+    drive("recover-release")
     assert hosts.assets[WHEEL] == earlier[WHEEL], "preserve canonical bytes"
     assert "9-1.sigstore.json" not in hosts.uploads, "never replace older evidence"
     drive("stage-pypi")
@@ -241,7 +248,7 @@ def test_preflight_refuses_untrusted_bytes(hosts: Hosts, cause: str) -> None:
     if cause == "conflict":
         hosts.assets[WHEEL] = b"unrelated"
     with pytest.raises(ReleaseAssetError):
-        drive("ensure-draft")
+        recover()
     assert not hosts.uploads, "refuse uploads on preflight failure"
     assert not hosts.published, "failed preflight must not publish"
 
@@ -250,6 +257,7 @@ def test_preflight_refuses_untrusted_bytes(hosts: Hosts, cause: str) -> None:
 def test_refuse_incomplete_publication(hosts: Hosts, missing: str) -> None:
     """Final verification reads both inventories again."""
     drive("ensure-draft")
+    drive("recover-release")
     if missing != "index":
         hosts.pypi.update(PAIR)
         del hosts.assets[missing]
@@ -328,10 +336,11 @@ def test_existing_release_guard(
     if not public:
         hosts.assets["buildlimits-2.0.0.tar.gz"] = b"unexpected"
     original = hosts.assets.copy()
+    drive("ensure-draft")
     with pytest.raises(ReleaseAssetError, match=r"draft|unexpected"):
-        drive("ensure-draft")
+        drive("recover-release")
     assert hosts.assets == original, "refusal must precede all uploads"
-    assert "phase=ensure-draft outcome=failed" in capsys.readouterr().out, (
+    assert "phase=recover-release outcome=failed" in capsys.readouterr().out, (
         "record refusal"
     )
 
@@ -344,11 +353,12 @@ def test_extra_asset_before_publication(
 ) -> None:
     """Check the final inventory even after successful staging."""
     drive("ensure-draft")
+    drive("recover-release")
     hosts.pypi.update(PAIR)
     hosts.assets[extra] = b"foreign"
     with pytest.raises(ReleaseAssetError, match="unexpected"):
         drive("publish-release")
     assert not hosts.published, "a foreign distribution must block publication"
     output = capsys.readouterr().out
-    assert "phase=ensure-draft outcome=success" in output, "record completion"
+    assert "phase=recover-release outcome=success" in output, "record completion"
     assert "phase=publish-release outcome=failed" in output, "record refusal"

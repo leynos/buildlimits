@@ -12,14 +12,9 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from scripts import release_version
-from scripts.release_assets import (
-    PypiFile,
-    ReleaseAssetError,
-    missing_names,
-    parse_github_asset_digests,
-    parse_pep691_index,
-)
+from scripts.release_assets import PypiFile, ReleaseAssetError, missing_names
 from scripts.release_digests import digest_mismatches
+from scripts.release_metadata import parse_github_asset_digests, parse_pep691_index
 
 _SAFE_CHARACTERS = string.ascii_letters + string.digits + "._+-"
 _SAFE_NAME = st.text(alphabet=_SAFE_CHARACTERS, max_size=24).map(

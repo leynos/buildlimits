@@ -8,11 +8,10 @@ They use `release_assets.PypiFile`, `ReleaseAssetError`, and `sha256_file`;
 
 import typing as typ
 
-from scripts.release_assets import PypiFile, ReleaseAssetError, sha256_file
+from scripts.release_assets import PypiFile, ReleaseAssetError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
 
 def digest_mismatches(
@@ -68,14 +67,14 @@ def digest_mismatches(
 
 
 def require_local_distribution_digests(
-    distributions: cabc.Sequence[Path], index: cabc.Mapping[str, PypiFile]
+    local_digests: cabc.Mapping[str, str], index: cabc.Mapping[str, PypiFile]
 ) -> None:
     """Require local distributions to match the digests advertised by PyPI.
 
     Parameters
     ----------
-    distributions : collections.abc.Sequence[pathlib.Path]
-        The local wheel and source archive that would be released.
+    local_digests : collections.abc.Mapping[str, str]
+        Precomputed names and digests of the local release files.
     index : collections.abc.Mapping[str, PypiFile]
         PyPI Simple-index entries for those distribution filenames.
 
@@ -83,9 +82,26 @@ def require_local_distribution_digests(
     ------
     ReleaseAssetError
         If any local distribution is absent from PyPI or has different bytes.
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> from scripts.release_files import sha256_file
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as temporary_directory:
+    ...     archive = Path(temporary_directory) / "buildlimits-1.0.0.tar.gz"
+    ...     _ = archive.write_bytes(b"release archive")
+    ...     digest = sha256_file(archive)
+    ...     index = {
+    ...         archive.name: PypiFile(
+    ...             digest, "https://files.pythonhosted.org/archive"
+    ...         )
+    ...     }
+    ...     require_local_distribution_digests({archive.name: digest}, index)
+    ...     print("local bytes match PyPI")
+    local bytes match PyPI
     """
-    names = [path.name for path in distributions]
-    local_digests = {path.name: sha256_file(path) for path in distributions}
+    names = local_digests.keys()
     problems = digest_mismatches(names, index, local_digests, "local build")
     if problems:
         msg = "local release distributions differ from PyPI: " + "; ".join(problems)
@@ -115,6 +131,20 @@ def require_github_release_digests(
     ------
     ReleaseAssetError
         If a distribution differs or the bundle is absent.
+
+    Examples
+    --------
+    >>> name = "buildlimits-1.0.0.tar.gz"
+    >>> digest = "a" * 64
+    >>> index = {
+    ...     name: PypiFile(digest, "https://files.pythonhosted.org/archive")
+    ... }
+    >>> assets = {name: digest, "buildlimits-provenance.json": None}
+    >>> require_github_release_digests(
+    ...     [name], index, assets, "buildlimits-provenance.json"
+    ... )
+    >>> print("distribution matches and provenance bundle is present")
+    distribution matches and provenance bundle is present
     """
     problems = digest_mismatches(names, index, assets)
     if problems:

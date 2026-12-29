@@ -27,6 +27,7 @@ SIMPLE_INDEX_CURL_ARGUMENTS = (
     "10",
     "--max-time",
     "30",
+    "--globoff",
     "--write-out",
     "\\n%{http_code}",
 )

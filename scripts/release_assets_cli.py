@@ -3,14 +3,14 @@
 `.github/workflows/release.yml` invokes this module with
 `python -m scripts.release_assets_cli`. `collect` validates and copies the
 attested pair, `stage-pypi` stages files absent from PyPI, `ensure-draft`
-reconciles the GitHub draft and its provenance, and `publish-release` performs
+creates or reuses the draft. `recover-release` reconciles bytes and proofs.
+`publish-release` performs
 the final checks before publication. This adapter composes the validation,
 index, command, digest, recovery, and phase helpers; it owns workflow
 environment and output effects.
 """
 
 import json
-import os
 import re
 import shutil
 import sys
@@ -27,8 +27,6 @@ from scripts.release_assets import (
     ReleaseAssetError,
     collect_distributions,
     missing_names,
-    parse_github_asset_digests,
-    sha256_file,
 )
 from scripts.release_commands import (
     require_success,
@@ -39,10 +37,19 @@ from scripts.release_digests import (
     require_github_release_digests,
     require_local_distribution_digests,
 )
+from scripts.release_environment import (
+    _escape_workflow_command_data,
+    _prerelease_flag,
+    _proofs_path,
+    _required,
+)
+from scripts.release_files import sha256_file
+from scripts.release_gateway import ReleaseAdapter
 from scripts.release_index import IndexPolicy, poll_index
+from scripts.release_metadata import parse_github_asset_digests
 from scripts.release_phase import phase
+from scripts.release_ports import ProvenancePolicy
 from scripts.release_recovery import (
-    ReleaseIdentity,
     execute_recovery,
     plan_recovery,
     require_bundles,
@@ -57,35 +64,6 @@ _INDEX_ATTEMPTS = 12
 _INDEX_RETRY_DELAY_SECONDS = 5
 _DRAFT_LOOKUP_ATTEMPTS = 3
 _DRAFT_LOOKUP_DELAY_SECONDS = 2
-
-
-def _required(name: str) -> str:
-    """Return a required workflow environment value.
-
-    Returns
-    -------
-    str
-
-    Raises
-    ------
-    ReleaseAssetError
-        If the input violates the release contract.
-    """
-    value = os.environ.get(name)
-    if value is None or not value.strip():
-        msg = f"required environment variable {name} is missing"
-        raise ReleaseAssetError(msg)
-    return value
-
-
-def _escape_workflow_command_data(value: str) -> str:
-    """Escape untrusted text before placing it in a workflow command.
-
-    Returns
-    -------
-    str
-    """
-    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def _clear_directory(directory: Path) -> None:
@@ -169,6 +147,7 @@ def _read_index(
         time.monotonic if clock is None else clock,
         _INDEX_ATTEMPTS,
         _INDEX_RETRY_DELAY_SECONDS,
+        print,
     )
     return poll_index(url, expected, policy)
 
@@ -192,7 +171,7 @@ def _stage_pypi() -> None:
     distributions = collect_distributions(Path(_required("DIST_DIR")))
     index = _read_index(_required("SIMPLE_INDEX_URL"))
     known = tuple(path for path in distributions if path.name in index)
-    require_local_distribution_digests(known, index)
+    require_local_distribution_digests({p.name: sha256_file(p) for p in known}, index)
     destination = Path(_required("STAGING_DIR"))
     _clear_directory(destination)
     _stage_missing(distributions, index, destination)
@@ -216,9 +195,9 @@ def _stage_missing(
         print("Every distribution is already on PyPI; skipping the upload.")
 
 
-def _ensure_draft() -> None:
+def _ensure_draft(*, sleep: cabc.Callable[[float], None] | None = None) -> None:
     """Create a draft release only when the tag has no release yet."""
-    collect_distributions(Path(_required("DIST_DIR")))
+    sleep = time.sleep if sleep is None else sleep
     tag = _required("RELEASE_TAG")
     for attempt in range(_DRAFT_LOOKUP_ATTEMPTS):
         view = run_command(["gh", "release", "view", tag, "--json", "tagName"])
@@ -233,7 +212,7 @@ def _ensure_draft() -> None:
                 f"GitHub draft not found; retry {attempt + 1}/{_DRAFT_LOOKUP_ATTEMPTS}"
             )
             print(f"Retry delay: {_DRAFT_LOOKUP_DELAY_SECONDS}s")
-            time.sleep(_DRAFT_LOOKUP_DELAY_SECONDS)
+            sleep(_DRAFT_LOOKUP_DELAY_SECONDS)
 
     create = run_command([
         "gh",
@@ -275,54 +254,19 @@ def _release_assets(tag: str, expected: cabc.Collection[str]) -> dict[str, str |
     return assets
 
 
-def _prerelease_flag() -> str:
-    """Return the validated ``PRERELEASE`` workflow value.
-
-    Returns
-    -------
-    str
-
-    Raises
-    ------
-    ReleaseAssetError
-        If the input violates the release contract.
-    """
-    prerelease = _required("PRERELEASE").lower()
-    if prerelease not in {"true", "false"}:
-        msg = "PRERELEASE must be either true or false"
-        raise ReleaseAssetError(msg)
-    return prerelease
-
-
-def _proofs_path() -> Path:
-    """Resolve the workflow's selected-proof exchange file.
-
-    Returns
-    -------
-    Path
-        An explicitly configurable path, defaulting beside DIST_DIR.
-    """
-    return Path(
-        os.environ.get(
-            "PROOFS_PATH", str(Path(_required("DIST_DIR")).parent / "proofs.json")
-        )
-    )
-
-
-def _draft() -> dict[str, str]:
-    """Resolve canonical bytes and verify evidence before entering PyPI.
+def _recover_release() -> dict[str, str]:
+    """Resolve canonical bytes and return verified provenance for PyPI.
 
     Returns
     -------
     dict[str, str]
-        Selected proof digests also written to the workflow exchange file.
+        Selected proof digests for the command adapter to persist.
 
     Raises
     ------
     ReleaseAssetError
         If the input violates the release contract.
     """
-    _ensure_draft()
     tag = _required("RELEASE_TAG")
     files = collect_distributions(Path(_required("DIST_DIR")))
     names = [path.name for path in files]
@@ -332,21 +276,31 @@ def _draft() -> dict[str, str]:
         _read_index(_required("SIMPLE_INDEX_URL")),
         _release_assets(tag, names),
     )
+    for name, source in plan.sources.items():
+        print(f"release distribution={name} source={source}")
     selected = execute_recovery(
         plan,
-        ReleaseIdentity(
+        ProvenancePolicy(
             _required("GITHUB_REPOSITORY"),
             _required("GITHUB_REF"),
             _required("GITHUB_SHA"),
+            f"{_required('GITHUB_REPOSITORY')}/.github/workflows/release.yml",
+            "https://slsa.dev/provenance/v1",
         ),
+        directory=Path(_required("ATTESTATIONS_DIR")),
+        adapter=ReleaseAdapter(run_command, print),
     )
     assets = _release_assets(tag, names)
     require_bundles(selected, assets)
     if any(assets.get(path.name) != sha256_file(path) for path in files):
         msg = "GitHub draft differs from verified release"
         raise ReleaseAssetError(msg)
-    _proofs_path().write_text(json.dumps(selected), encoding="utf-8")
     return selected
+
+
+def _save_recovery() -> None:
+    """Persist the selected proof inventory for the final workflow phase."""
+    _proofs_path().write_text(json.dumps(_recover_release()), encoding="utf-8")
 
 
 def _publish_release() -> None:
@@ -355,11 +309,14 @@ def _publish_release() -> None:
     distributions = collect_distributions(Path(_required("DIST_DIR")))
     names = [path.name for path in distributions]
     index = _read_index(_required("SIMPLE_INDEX_URL"), names)
-    require_local_distribution_digests(distributions, index)
+    require_local_distribution_digests(
+        {p.name: sha256_file(p) for p in distributions}, index
+    )
     assets = _release_assets(tag, names)
     selected = json.loads(_proofs_path().read_text(encoding="utf-8"))
     require_bundles(selected, assets)
-    require_github_release_digests(names, index, assets, next(iter(selected)))
+    for bundle_name in selected:
+        require_github_release_digests(names, index, assets, bundle_name)
     prerelease = _prerelease_flag()
     require_success(
         run_command([
@@ -378,7 +335,8 @@ def _publish_release() -> None:
 app = App()
 app.command(phase("collect", _collect), name="collect")
 app.command(phase("stage-pypi", _stage_pypi), name="stage-pypi")
-app.command(phase("ensure-draft", _draft), name="ensure-draft")
+app.command(phase("ensure-draft", _ensure_draft), name="ensure-draft")
+app.command(phase("recover-release", _save_recovery), name="recover-release")
 app.command(phase("publish-release", _publish_release), name="publish-release")
 
 if __name__ == "__main__":

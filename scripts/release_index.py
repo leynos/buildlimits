@@ -10,7 +10,8 @@ and clock access.
 import dataclasses as dc
 import typing as typ
 
-from scripts.release_assets import PypiFile, ReleaseAssetError, parse_pep691_index
+from scripts.release_assets import PypiFile, ReleaseAssetError
+from scripts.release_metadata import parse_pep691_index
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -25,6 +26,7 @@ class IndexPolicy:
     clock: cabc.Callable[[], float]
     attempts: int = 12
     delay: float = 5
+    report: cabc.Callable[[str], None] = lambda _line: None
 
 
 def poll_index(
@@ -64,8 +66,10 @@ def poll_index(
         if not expected_names or expected_names <= index.keys():
             return index
         if attempt + 1 < policy.attempts:
-            print(f"PyPI index HTTP {status}; retry {attempt + 1}/{policy.attempts}")
-            print(f"Retry delay: {policy.delay}s")
+            policy.report(
+                f"PyPI index HTTP {status}; retry {attempt + 1}/{policy.attempts}"
+            )
+            policy.report(f"Retry delay: {policy.delay}s")
             policy.sleep(policy.delay)
     absent = sorted(expected_names - index.keys())
     msg = (

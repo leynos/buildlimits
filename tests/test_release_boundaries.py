@@ -14,6 +14,7 @@ from scripts import release_assets_cli as cli
 from scripts import release_commands as commands
 from scripts import release_recovery as recovery
 from scripts.release_assets import ReleaseAssetError
+from scripts.release_gateway import ReleaseAdapter
 
 
 def test_planning_has_no_external_effects(
@@ -23,7 +24,7 @@ def test_planning_has_no_external_effects(
     runner = mock.Mock(
         side_effect=AssertionError("planning invoked an external client")
     )
-    monkeypatch.setattr(recovery, "run_command", runner)
+    monkeypatch.setattr(ReleaseAdapter, "download", runner)
     files = (tmp_path / "absent.whl",)
     assets: dict[str, str | None] = {files[0].name: "a" * 64}
     plan = recovery.plan_recovery("v1", files, {}, assets)

@@ -1,0 +1,34 @@
+"""Read file digests at the release filesystem boundary."""
+
+import hashlib
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
+
+
+def sha256_file(path: Path) -> str:
+    """Return a file's SHA-256 hex digest without loading it all at once.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        File to hash.
+
+    Returns
+    -------
+    str
+        Lowercase hexadecimal SHA-256 digest.
+
+    Examples
+    --------
+    >>> from pathlib import Path
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as temporary_directory:
+    ...     path = Path(temporary_directory) / "release.whl"
+    ...     _ = path.write_bytes(b"release")
+    ...     sha256_file(path)
+    'a4d451ec23463726f72c43d64c710968f6b602cd653b4de8adee1b556240a829'
+    """
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
