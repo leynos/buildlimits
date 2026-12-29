@@ -1151,11 +1151,12 @@ diagnostic field retains the raw observation. Keep the snapshot free of JSON
 keys and presentation rounding. `status_snapshot.recovery_document` owns that
 mapping and is used by `recovery_command.describe`, so the status and operator
 reply keep the same recovery fields. Both cap the raw diagnostic text at 400
-characters. Only `status_render` escapes control characters for the single-line
-human report. `RecoveryView.describe` returns the typed `RecoverySnapshot` to
-the command adapter. `RecoveryView.outlook(now, counts=...)` accepts the
-already sampled admission counts so eligibility and status use the same
-observation.
+characters and leave it unescaped in structured output. The `status_render` and
+`recover_cli` human output boundaries escape control characters and non-ASCII
+text once for their single-line reports. `RecoveryView.describe` returns the
+typed `RecoverySnapshot` to the command adapter.
+`RecoveryView.outlook(now, counts=...)` accepts the already sampled admission
+counts so eligibility and status use the same observation.
 
 `status_snapshot.Pool.backend` is an explicitly supplied value. Its default is
 `None`, which omits `pool_backend`, `pool_scope` and `capacity_source`. A

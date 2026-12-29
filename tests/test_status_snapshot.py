@@ -7,6 +7,7 @@ import typing as typ
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
+from status_snapshot_helpers import idle_snapshot
 
 from buildlimits import status_render, status_snapshot
 from buildlimits.admission_state import Counts
@@ -18,39 +19,7 @@ from buildlimits.recovery_policy import State
 @pytest.fixture
 def idle() -> status_snapshot.Snapshot:
     """Supply an idle local pool with unavailable descriptor enumeration."""
-    return _idle_snapshot()
-
-
-def _idle_snapshot() -> status_snapshot.Snapshot:
-    """Build a fresh idle local snapshot for generated projection cases."""
-    return status_snapshot.Snapshot(
-        pool=status_snapshot.Pool(
-            counts=Counts(0, 0, 0, 0, 0, 1, 0), device=None, backend="local"
-        ),
-        cache=status_snapshot.Cache(
-            mode="direct",
-            enabled=False,
-            strays=(),
-            fault=None,
-            kind=None,
-            attempts=0,
-            action=None,
-            fallback=False,
-        ),
-        recovery=RecoverySnapshot(10.0, State(), Outlook(False, None, False)),
-        lifecycle=status_snapshot.Lifecycle(
-            healthy=True,
-            closing=False,
-            restarting=False,
-            stop_stage="none",
-            health_reason=None,
-        ),
-        queued=(),
-        groups=(),
-        diagnostics=status_snapshot.Diagnostics(
-            descriptors={"open": None, "sampling_errno": 13},
-        ),
-    )
+    return idle_snapshot()
 
 
 def test_local_status_preserves_unknown_and_absent_sections(
@@ -176,7 +145,7 @@ def test_generated_queue_partition_matches_every_priority(
         status_snapshot.Waiting(index, "compile", "/work", 0.0, priority)
         for index, priority in enumerate(priorities)
     )
-    document = status_snapshot.project(dc.replace(_idle_snapshot(), queued=queued))
+    document = status_snapshot.project(dc.replace(idle_snapshot(), queued=queued))
     emitted_queue = typ.cast("list[dict[str, object]]", document["queued"])
     admission = document["admission"]
     assert isinstance(admission, dict), "admission section is present"
@@ -227,7 +196,7 @@ def _timed_snapshot(timing: ProjectionTiming) -> status_snapshot.Snapshot:
         Outlook(automatic=True, opens_in=timing.opens_in, pending=True),
     )
     return dc.replace(
-        _idle_snapshot(),
+        idle_snapshot(),
         recovery=recovery,
         queued=(
             status_snapshot.Waiting(
@@ -315,7 +284,7 @@ def test_generated_repeated_projections_do_not_share_mutable_containers(
         for index, priority in enumerate(priorities)
     )
     sample = dc.replace(
-        _idle_snapshot(),
+        idle_snapshot(),
         queued=queued,
         groups=(
             status_snapshot.Compiler(
@@ -328,9 +297,9 @@ def test_generated_repeated_projections_do_not_share_mutable_containers(
                 admitted=0.0,
             ),
         ),
-        cache=dc.replace(_idle_snapshot().cache, strays=(1234,)),
+        cache=dc.replace(idle_snapshot().cache, strays=(1234,)),
         diagnostics=dc.replace(
-            _idle_snapshot().diagnostics,
+            idle_snapshot().diagnostics,
             outcomes={"values": outcome_values, "nested": {"rows": [1]}},
             retention={"rows": len(outcome_values), "nested": {"pids": [1234]}},
         ),

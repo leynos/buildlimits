@@ -1,0 +1,54 @@
+# serializer version: 1
+# name: test_fixed_status_document
+  dict({
+    'admission': dict({
+      'draining': 0,
+      'queued': 0,
+      'queued_gating': 0,
+      'queued_ordinary': 0,
+      'ready': True,
+      'reason': '1 of 1 slot available',
+      'running': 0,
+      'server_drain': 0,
+      'state': 'ready',
+    }),
+    'cache_mode': 'direct',
+    'cache_recovery': dict({
+      'attempts': 0,
+      'automatic': False,
+      'cooling_for': 0.0,
+      'last_fault': None,
+      'opens_in': None,
+      'pending': False,
+      'phase': 'idle',
+      'retry_in': 0.0,
+      'roots_waited': 0.0,
+    }),
+    'caching': False,
+    'capacity': 1,
+    'capacity_source': 'enforced',
+    'descriptors': dict({
+      'open': None,
+      'sampling_errno': 13,
+    }),
+    'device': None,
+    'drain_attempts': 0,
+    'drain_fault': None,
+    'drain_fault_kind': None,
+    'groups': list([
+    ]),
+    'health_reason': None,
+    'healthy': True,
+    'held': 0,
+    'pool_backend': 'local',
+    'pool_scope': 'supervisor',
+    'queued': list([
+    ]),
+    'recovery_action': None,
+    'recovery_action_is_fallback': False,
+    'restarting': False,
+    'stop_stage': 'none',
+    'stray_kache_processes': list([
+    ]),
+  })
+# ---

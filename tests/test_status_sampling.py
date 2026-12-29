@@ -7,13 +7,16 @@ from unittest import mock
 
 import pytest
 from graceful_stop_helpers import build_running
+from hypothesis import given
+from hypothesis import strategies as st
 
 from buildlimits import kache_guard, status, status_cli, status_snapshot
+from buildlimits.admission_state import Counts
 from buildlimits.config import SupervisorConfig
+from buildlimits.recovery_policy import Phase, State
 from buildlimits.recovery_view import RecoveryView
 
 if typ.TYPE_CHECKING:
-    from buildlimits.admission_state import Counts
     from buildlimits.recovery_outlook import Outlook
 
 
@@ -157,5 +160,53 @@ def test_status_sample_keeps_transaction_diagnostics(tmp_path: Path) -> None:
         recovery = document["cache_recovery"]
         assert isinstance(recovery, dict), "the recovery projection is a mapping"
         assert recovery["last_fault"] == fault[:400], "the wire projection owns the cap"
+    finally:
+        supervisor.selector.close()
+
+
+@given(
+    queued=st.integers(0, 1000),
+    held=st.integers(0, 1000),
+    phase=st.sampled_from((
+        "idle",
+        "quiescing",
+        "stopping",
+        "accounting",
+        "restarting",
+    )),
+)
+def test_generated_counts_are_shared_with_recovery(
+    tmp_path_factory: pytest.TempPathFactory, queued: int, held: int, phase: Phase
+) -> None:
+    """Changing admission and recovery values still samples counts only once."""
+    root = tmp_path_factory.mktemp("shared-counts")
+    supervisor, _groups = build_running(root, lambda: 10.0)
+    counts = Counts(queued, held, held, 0, 0, max(1, held), 0)
+    supervisor.recovery.view.transaction.commit(State(phase=phase))
+    original = RecoveryView.outlook
+    observed: list[Counts] = []
+
+    def outlook(self: RecoveryView, now: float, *, counts: Counts) -> Outlook:
+        """Observe the object used by recovery eligibility."""
+        observed.append(counts)
+        return original(self, now, counts=counts)
+
+    try:
+        with (
+            mock.patch.object(
+                type(supervisor.admission), "counts", return_value=counts
+            ) as read,
+            mock.patch.object(RecoveryView, "outlook", outlook),
+        ):
+            snapshot = status.sample(supervisor, 10.0)
+        assert observed == [counts], "recovery receives one sample"
+        assert observed[0] is snapshot.pool.counts, (
+            "the typed snapshot shares that object"
+        )
+        read.assert_called_once_with()
+        document = status_snapshot.project(snapshot)
+        assert (
+            not {"pool_backend", "pool_scope", "capacity_source"} & document.keys()
+        ), "live sampling preserves the legacy provenance branch"
     finally:
         supervisor.selector.close()

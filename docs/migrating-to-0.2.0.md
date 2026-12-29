@@ -33,6 +33,11 @@ less. A new variable, `BUILD_LIMITS_ROUTINE_LINES`, restores the routine lines.
 An operator who only runs the supervisor and never reads its journal by hand
 still has nothing to do.
 
+Recovery status bounds `cache_recovery.last_fault` in JSON to the first 400
+characters of diagnostic text. The human `cache recovery last fault:` line
+escapes control characters and non-ASCII text once, so it can display escape
+sequences. See the [users' guide](users-guide.md) for operator guidance.
+
 Supervisor stop reporting is additive. Slow and blocked stops add status,
 metrics, and journal details. The supervisor continues waiting until running
 work is accounted for, regardless of report stage. See

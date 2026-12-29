@@ -2169,6 +2169,12 @@ action line.
   run the command if the work does not end. A refused restart keeps its
   `cache recovery last fault:` line.
 
+The `cache recovery last fault:` line escapes control characters and non-ASCII
+text, so a fault can contain visible escape sequences such as `\n` or `\u2603`.
+The JSON `cache_recovery.last_fault` value keeps the first 400 characters of
+the raw diagnostic text. Human output escapes that bounded text once. See
+[Migrating to 0.2.0](migrating-to-0.2.0.md) for these status changes.
+
 The `--json` document backs the lines. Under `cache_recovery`, `automatic` says
 whether the cache mode and policy let the trigger act, `opens_in` is the
 seconds the idle trigger still waits on time alone (`null` when waiting will
