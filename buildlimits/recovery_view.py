@@ -53,4 +53,4 @@ class RecoveryView:
         view = recovery_outlook.project(state, reading)
         return status_snapshot.recovery_document(
             recovery_outlook.RecoverySnapshot(now, state, view)
-        ) | {"last_fault": state.last_fault}
+        )
