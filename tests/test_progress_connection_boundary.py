@@ -128,6 +128,11 @@ def test_adapter_connection_wait_hides_previous_queue_position(
     connect = adapter.connect
     attempts = []
 
+    def synchronized_sleep(delay: float) -> None:
+        """Let the real writer drain before the fake clock skips a pulse interval."""
+        assert progress_writer.wait(5), "the previous diagnostic completed"
+        clock.advance(delay)
+
     client, server = _connected_adapter(monkeypatch)
     with client, server:
         server.sendall(encode_reply(Queued(9)))
@@ -150,7 +155,7 @@ def test_adapter_connection_wait_hides_previous_queue_position(
                 dataclasses.replace(
                     dialler,
                     make_socket=mock.Mock(side_effect=OSError("unavailable")),
-                    sleep=clock.advance,
+                    sleep=synchronized_sleep,
                 ),
             )
 
@@ -167,7 +172,7 @@ def test_adapter_connection_wait_hides_previous_queue_position(
                     },
                 ),
                 retry=RetryWait(
-                    clock=Clock(now=lambda: clock.time, sleep=clock.advance)
+                    clock=Clock(now=lambda: clock.time, sleep=synchronized_sleep)
                 ),
             )
     assert len(attempts) >= 2, "queued admission reached an unavailable retry"
