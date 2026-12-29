@@ -1,0 +1,113 @@
+"""Guard unavailable-supervisor retries and observational loss access."""
+
+import io
+from pathlib import Path
+from unittest import mock
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from buildlimits import adapter
+from buildlimits.adapter_observation import AdmissionProgress, ProgressPresenter
+from buildlimits.heartbeat_writer import ProgressWriter
+from buildlimits.progress_loss import LossCause, LossLedger
+
+
+@pytest.mark.parametrize("timeout", [0.01, 0.3, 10.0])
+def test_failed_socket_creation_pulses_before_bounded_sleep(timeout: float) -> None:
+    """Every unavailable attempt reports before its bounded transport pause."""
+    now = [0.0]
+    calls: list[tuple[str, float]] = []
+
+    def sleep(delay: float) -> None:
+        """Record each wait and advance the connection clock."""
+        calls.append(("sleep", delay))
+        now[0] += delay
+
+    dialler = adapter.Dialler(
+        make_socket=mock.Mock(side_effect=OSError("unavailable")),
+        sleep=sleep,
+        pulse=lambda: calls.append(("pulse", now[0])),
+    )
+    with pytest.raises(adapter.AdapterError, match="unavailable"):
+        adapter.connect(
+            Path("/missing"),
+            2.0,
+            adapter.WaitTiming(lambda: now[0], lambda: timeout),
+            dialler,
+        )
+    elapsed = 0.0
+    for pulse, sleep_call in zip(calls[::2], calls[1::2], strict=True):
+        assert pulse == ("pulse", elapsed), "observe before every pause"
+        assert sleep_call[0] == "sleep", "sleep follows the pulse"
+        assert sleep_call[1] == pytest.approx(
+            min(2.0 - elapsed, 1.0, max(0.05, timeout))
+        ), "bound each retry by the deadline and pulse interval"
+        elapsed += sleep_call[1]
+
+
+def test_unavailable_supervisor_uses_injected_writer(progress_writer, capfd) -> None:
+    """A transport retry publishes the reason through the invocation writer."""
+    now = [1.0]
+    beat = AdmissionProgress(
+        "probe", 1.0, lambda: now[0], presenter=ProgressPresenter(progress_writer)
+    )
+    now[0] = 2.0
+    dialler = adapter.Dialler(
+        make_socket=mock.Mock(side_effect=OSError("unavailable")),
+        sleep=lambda delay: now.__setitem__(0, now[0] + delay),
+        pulse=lambda: beat.pulse("the build-limits supervisor", show_position=False),
+    )
+    with pytest.raises(adapter.AdapterError):
+        adapter.connect(
+            Path("/missing"),
+            3.0,
+            adapter.WaitTiming(lambda: now[0], lambda: 10.0),
+            dialler,
+        )
+    assert progress_writer.wait(5), "accepted diagnostic finishes"
+    assert "waiting for the build-limits supervisor" in capfd.readouterr().err, (
+        "identify the transport wait"
+    )
+
+
+def test_loss_queries_never_publish() -> None:
+    """All three loss accessors observe without scheduling a delivery."""
+    stream = io.StringIO()
+    writer = ProgressWriter(stream)
+    presenter = ProgressPresenter(writer)
+    beat = AdmissionProgress("probe", 1, presenter=presenter)
+    with (
+        mock.patch.object(writer, "report") as report,
+        mock.patch.object(writer, "render") as render,
+    ):
+        assert writer.dropped == 0, "initial count"
+        assert writer.loss_summary.dropped == 0, "initial summary"
+        assert beat.loss_view()().dropped == 0, "initial read port"
+    report.assert_not_called()
+    render.assert_not_called()
+    assert not stream.getvalue(), "queries emit nothing"
+
+
+@given(
+    st.lists(st.sampled_from(list(LossCause)), max_size=100),
+    st.integers(min_value=1, max_value=20),
+)
+def test_loss_counts_saturate_and_break_ties_by_declaration(events, ceiling) -> None:
+    """Generated deliveries remain monotonic with a bounded dominant cause."""
+    ledger = LossLedger()
+    expected = dict.fromkeys(LossCause, 0)
+    with mock.patch("buildlimits.progress_loss.MAX_COUNTER", ceiling):
+        for total, cause in enumerate(events, 1):
+            previous = ledger.snapshot()
+            ledger.record(cause)
+            expected[cause] = min(ceiling, expected[cause] + 1)
+            assert ledger.snapshot() == expected, "saturate only the recorded cause"
+            assert all(expected[key] >= previous[key] for key in LossCause), (
+                "counts never decrease"
+            )
+            assert ledger.summary.dropped == min(ceiling, total), "total saturates"
+            assert ledger.summary.dominant_cause is max(
+                LossCause, key=expected.__getitem__
+            ), "declaration order breaks ties"

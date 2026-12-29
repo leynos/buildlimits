@@ -16,8 +16,8 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, 
 from buildlimits.adapter_observation import (
     AdmissionProgress,
     ProgressPresenter,
-    paced_sleep,
 )
+from buildlimits.adapter_pacing import paced_sleep
 from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.heartbeat_config import DEFAULT_HEARTBEAT_SECONDS, heartbeat_seconds
 from buildlimits.heartbeat_writer import MAX_PENDING_NOTICES, Delivery, ProgressWriter

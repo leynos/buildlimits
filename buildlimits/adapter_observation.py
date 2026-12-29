@@ -10,7 +10,6 @@ import time
 import typing as typ
 
 from buildlimits.adapter_progress import ProgressEvent, render
-from buildlimits.adapter_retry import RetryPacing
 from buildlimits.heartbeat import Heartbeat
 from buildlimits.heartbeat_writer import Delivery, ProgressWriter
 
@@ -37,25 +36,47 @@ class ProgressPresenter:
     def __init__(
         self,
         writer: ProgressWriter | None = None,
-        renderer: cabc.Callable[[ProgressEvent], str | None] = render,
+        renderer: cabc.Callable[[ProgressEvent], str | None] | None = None,
     ) -> None:
-        """Bind one invocation's diagnostic writer."""
+        """Use bounded built-in formatting unless a callback is supplied.
+
+        For example, ProgressPresenter(renderer=custom) runs custom on the
+        output worker, so callback failures cannot interrupt admission.
+        """
         self.writer = writer if writer is not None else ProgressWriter(None)
-        self.renderer = renderer
+        self.renderer = render if renderer is None else renderer
+        self.render_on_worker = renderer is not None
         self.announced: set[Stage] = set()
 
     def present(self, event: ProgressEvent, *, notice: bool = False) -> None:
         """Deliver a pulse or one-time transition without changing the schedule."""
-        if event.stage in _DEDUPLICATED_NOTICE_STAGES and event.stage in self.announced:
-            return
-        if self.renderer is render:
-            result = self.writer.report(render(event), notice=notice)
+        repeated = (
+            event.stage in _DEDUPLICATED_NOTICE_STAGES and event.stage in self.announced
+        )
+        if not self.render_on_worker:
+            if repeated:
+                return
+            result = self.writer.report(self.renderer(event), notice=notice)
         else:
             result = self.writer.render(
-                functools.partial(self.renderer, event), notice=notice
+                functools.partial(self._render_observation, event, repeated=repeated),
+                notice=notice,
             )
         if result is Delivery.ACCEPTED and event.stage in _DEDUPLICATED_NOTICE_STAGES:
             self.announced.add(event.stage)
+
+    def _render_observation(
+        self, event: ProgressEvent, *, repeated: bool
+    ) -> str | None:
+        """Observe accepted transitions, suppressing only repeated notice output.
+
+        Returns
+        -------
+        str | None
+            A line for the first notice, or no repeated line.
+        """
+        line = self.renderer(event)
+        return None if repeated else line
 
 
 class AdmissionProgress:
@@ -93,9 +114,11 @@ class AdmissionProgress:
         report_transition(self, "admitted", notice)
         self.schedule.admitted()
 
-    def pulse(self, waiting_for: str = "a compile slot") -> None:
+    def pulse(
+        self, waiting_for: str = "a compile slot", *, show_position: bool = True
+    ) -> None:
         """Offer a due pulse without postponing a ready reply."""
-        event = self.schedule.take_due_event(waiting_for)
+        event = self.schedule.take_due_event(waiting_for, show_position=show_position)
         if event is not None:
             self.presenter.present(event)
 
@@ -105,33 +128,3 @@ def report_transition(
 ) -> None:
     """Present a transition without updating scheduling state."""
     beat.presenter.present(beat.schedule.observe(stage, detail), notice=True)
-
-
-def retry_pacing(
-    beat: AdmissionProgress, sleep: cabc.Callable[[float], None]
-) -> RetryPacing:
-    """Bind the retry loop to a pulse-aware pause and refusal observer.
-
-    Returns
-    -------
-    RetryPacing
-        Two callbacks scoped to this admission attempt.
-    """
-    return RetryPacing(
-        functools.partial(paced_sleep, beat, sleep),
-        beat.report_queue,
-    )
-
-
-def paced_sleep(
-    beat: AdmissionProgress, sleep: cabc.Callable[[float], None], delay: float
-) -> None:
-    """Split an admission backoff at pulse deadlines without making requests."""
-    end = beat.schedule.clock() + delay
-    while delay > 0:
-        beat.pulse()
-        chunk = min(delay, beat.schedule.timeout())
-        if chunk > 0:
-            sleep(chunk)
-        delay = min(delay - chunk, end - beat.schedule.clock())
-    beat.pulse()

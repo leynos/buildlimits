@@ -11,7 +11,8 @@ from journal_fixtures import journal_fields, journal_receiver
 
 from buildlimits import adapter
 from buildlimits.adapter_invocation import AdmissionAttempt, QueuedRestartError
-from buildlimits.adapter_observation import AdmissionProgress, retry_pacing
+from buildlimits.adapter_observation import AdmissionProgress
+from buildlimits.adapter_pacing import retry_pacing
 from buildlimits.adapter_retry import retry_request
 from buildlimits.journal_native import MAX_DATAGRAM_BYTES, JournalSink
 from buildlimits.protocol import Admitted, Exit, Finished, encode_reply

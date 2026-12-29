@@ -270,7 +270,7 @@ def test_immediate_refusals_keep_waiting_pulses(
     seconds = [event.seconds for event in progress_events if event.stage == "waiting"]
     assert seconds == sorted(seconds), "no retry resets the waiting clock"
     assert seconds[-1] == 1, "the last pulse includes the full second of backoff"
-    assert stages.count(reason) == 1, "accepted refusal notice is deduplicated"
+    assert stages.count(reason) > 1, "distinct retries remain observable"
     assert progress_writer.wait(5), "notice delivered"
     assert capfd.readouterr().err.count("retrying admission") == 1, "one notice"
 

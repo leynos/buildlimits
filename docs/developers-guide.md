@@ -422,6 +422,7 @@ Each module owns one decision. This table is the single module inventory.
 | `adapter`, `adapter_*`, `heartbeat`, `rustdoc`, `timing`                           | Cargo-facing entry points, restart handling, signal handling, progress and rustdoc                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `adapter_connection`                                                               | Supervisor socket setup, retrying connects, `Dialler` callbacks and the `WaitTiming` clock/deadline port shared with reply reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `adapter_lifecycle`                                                                | Observe cancellation and failure during admission and separate keyboard unwinding from fatal signal handling                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `adapter_pacing`                                                                   | Bind retry pauses to observation deadlines without issuing requests or writing diagnostics                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `adapter_observation`                                                              | Schedule admission events, present due pulses and suppress repeated accepted notices                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `adapter_progress`                                                                 | Define progress events and render optional diagnostic lines                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `heartbeat_config`                                                                 | Select the first finite positive interval from `BUILD_LIMITS_HEARTBEAT_SECS`, `RUSTC_HEARTBEAT_SECS` or 45 seconds, clamped to 0.1 seconds through one day                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -3128,8 +3129,7 @@ writer to exercise a failed launch without changing thread creation elsewhere.
 `BUILD_LIMITS_HEARTBEAT_SECS` and `RUSTC_HEARTBEAT_SECS`, then falls back to 45
 seconds. It clamps the interval to 0.1 seconds through one day.
 `Heartbeat.take_due_event()` advances the next deadline only for a due pulse.
-`adapter_observation.paced_sleep` wakes at these deadlines without retrying
-early.
+`adapter_pacing.paced_sleep` wakes at these deadlines without retrying early.
 
 The standalone pulse fixture retains its original timestamp and elapsed value
 to exercise parsing of a real diagnostic. Compare its shape and crate identity
@@ -3149,3 +3149,17 @@ check standalone reporting and external ownership. The separate systemd case
 skips unless `BUILD_LIMITS_HOST_ACCEPTANCE=1` and a user manager is available.
 It starts a test supervisor to check token and lease lifetime under
 backpressure. Neither check contacts a deployed service.
+
+The adapter composes the built-in bounded renderer with
+`ProgressPresenter(renderer=None)`. Supplying a callback automatically runs it
+on the bounded diagnostic worker. Every accepted retry observation reaches that
+callback. Repeated busy and restart lines remain suppressed after formatting.
+`adapter_pacing` binds retry sleeps to pulse deadlines without owning the
+presenter or writer. The caller passes `show_position=False` for supervisor
+connection waits, so wording does not select whether a queue position is
+meaningful.
+
+`Heartbeat.set_queue_position` and `Heartbeat.clear_queue_position` update
+membership without queue events. Admission clears the position through that
+boundary. `AdapterMetrics.interrupted_by_signal` records interruption without
+rendering or waiting for the diagnostic worker.

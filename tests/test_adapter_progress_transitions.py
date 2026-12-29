@@ -35,7 +35,10 @@ def test_queued_presentation_precedes_admitted_phase_reset(
             order.append("notice")
 
     beat = AdmissionProgress(
-        "probe", 100.0, lambda: now, presenter=ProgressPresenter(renderer=render)
+        "probe",
+        100.0,
+        lambda: now,
+        presenter=ProgressPresenter(renderer=render),
     )
     summary = mock.create_autospec(AdapterMetrics, instance=True)
 

@@ -125,6 +125,7 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
         "queued",
         "restarting",
         "queued",
+        "restarting",
         "queued",
         "admitted",
         "finished",

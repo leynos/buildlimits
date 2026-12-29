@@ -1,7 +1,4 @@
-"""Compiler adapters preserve invocation state and streams under admission.
-
-Cargo enters through RUSTC_WRAPPER or RUSTDOC. Progress writes only to stderr.
-"""
+"""Compiler adapters preserve invocation state and streams under admission."""
 
 import functools
 import os
@@ -27,8 +24,9 @@ from buildlimits.adapter_observation import (
     AdmissionProgress,
     ProgressPresenter,
     report_transition,
-    retry_pacing,
 )
+from buildlimits.adapter_pacing import retry_pacing
+from buildlimits.adapter_progress import render
 from buildlimits.adapter_replies import next_reply as _next_reply
 from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce, observe_signals
@@ -94,22 +92,21 @@ def run(
 ) -> int:
     """Run one compiler invocation under admission.
 
-    Use the invocation environment, retry clock and supplied or native metrics.
-
     Returns
     -------
     int
         The compiler status, reproducing signals by killing this process.
 
-    CLI invocations report admission errors before finalization. Other
-    callers receive the exception. Interruptions always propagate.
     """
     env = invocation.env
     heartbeat = AdmissionProgress(
         crate_label(invocation.argv),
         heartbeat_seconds(env),
         clock=retry.clock.now,
-        presenter=ProgressPresenter(invocation.writer, invocation.renderer),
+        presenter=ProgressPresenter(
+            invocation.writer,
+            renderer=None if invocation.renderer is render else invocation.renderer,
+        ),
     )
     unavailable = positive_seconds(
         env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
@@ -123,8 +120,6 @@ def run(
 
     try:
         observe = functools.partial(report_transition, heartbeat)
-        # Signal delivery can interrupt a locked writer. Never re-enter it
-        # through a caller-supplied renderer on this path.
         with (
             observe_signals(summary.interrupted_by_signal),
             observe_progress(observe, summary.interrupted_by_keyboard),
@@ -169,7 +164,9 @@ def _request_once(
             WaitTiming(heartbeat.schedule.clock, heartbeat.schedule.timeout),
             Dialler(
                 attempted=summary.attempted,
-                pulse=functools.partial(heartbeat.pulse, "the build-limits supervisor"),
+                pulse=functools.partial(
+                    heartbeat.pulse, "the build-limits supervisor", show_position=False
+                ),
             ),
         )
     except AdapterError:

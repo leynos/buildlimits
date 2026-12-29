@@ -119,14 +119,16 @@ class Heartbeat:
         return max(0.0, self.next_due - self.clock())
 
     def take_due_event(
-        self, waiting_for: str = "a compile slot"
+        self, waiting_for: str | None = None, *, show_position: bool | None = None
     ) -> ProgressEvent | None:
         """Consume one due deadline and return a pulse observation.
 
         Parameters
         ----------
-        waiting_for : str
-            What a waiting line says the build is waiting for.
+        waiting_for : str | None
+            An alternative wait reason. Omit for a compile slot.
+        show_position : bool | None
+            Include queue position for an alternative wait reason.
 
         Returns
         -------
@@ -140,5 +142,9 @@ class Heartbeat:
         elapsed = int(now - self.phase_started)
         if self.running:
             return ProgressEvent("active", self.label, elapsed)
-        ahead = self.ahead if waiting_for == "a compile slot" else None
+        if show_position is None:
+            show_position = waiting_for is None
+        if waiting_for is None:
+            waiting_for = "a compile slot"
+        ahead = self.ahead if show_position else None
         return ProgressEvent("waiting", self.label, elapsed, ahead, waiting_for)
