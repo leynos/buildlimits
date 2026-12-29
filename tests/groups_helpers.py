@@ -154,7 +154,7 @@ class FakeGroups:
         self.order.append("abandon")
 
     @staticmethod
-    def advance(draining: cabc.Set[str]) -> list[str]:
+    def signal_due_and_observe_empty(draining: cabc.Set[str]) -> list[str]:
         """Report no scope as empty yet, so admission keeps every group.
 
         The real registry reads the slice and reports the draining groups whose

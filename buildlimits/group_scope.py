@@ -67,7 +67,7 @@ class Scopes:
             ),
         )
 
-    def population(self, group_id: str) -> Population:
+    def observe_population_and_record_metric(self, group_id: str) -> Population:
         """Probe the scope and emit an ``empty_check`` metric.
 
         Read failures propagate for retry.
@@ -76,6 +76,12 @@ class Scopes:
         -------
         Population
             Whether the group is populated or verified empty.
+
+        Notes
+        -----
+        Propagates OSError from control operations and KeyError for a missing
+        registry entry. These originate in collaborators. The ScopeControl
+        protocol documents their Raises contract.
         """
         populated = self.metrics.call(
             "empty_check",

@@ -418,25 +418,27 @@ none. Four mechanisms resist drift.
 it, as Table 5 shows. An action is atomic exactly where the code runs within
 one event-loop callback or one ordered tick sub-step.
 
-| Model action    | Code                                        | Atomic unit                   |
-| --------------- | ------------------------------------------- | ----------------------------- |
-| Submit          | `Admission.submit`                          | Listener callback             |
-| TokenArrives    | `Admission.token_arrived`                   | Pool callback                 |
-| Cancel          | `Admission.cancel`                          | Connection callback           |
-| LeaderExits     | `Groups.reap`, `Admission.leader_exited`    | `SIGCHLD` callback            |
-| ScopeEmpties    | `Groups.advance`, `Admission.group_emptied` | Tick, before the server poll  |
-| DrainProbe      | `ServerWatch.release_drained_tokens`        | Server poll, first            |
-| RecoveryStep    | `CacheRecovery.tick`, one `_step`           | Server poll, after DrainProbe |
-| OperatorRequest | `CacheRecovery.request`                     | Connection callback           |
-| CacheRefresh    | `ServerWatch.refresh_cache_mode`            | Cache poll                    |
-| HealthFails     | `Admission.health_failed`                   | Pool failure or device poll   |
+| Model action    | Code                                                             | Atomic unit                   |
+| --------------- | ---------------------------------------------------------------- | ----------------------------- |
+| Submit          | `Admission.submit`                                               | Listener callback             |
+| TokenArrives    | `Admission.token_arrived`                                        | Pool callback                 |
+| Cancel          | `Admission.cancel`                                               | Connection callback           |
+| LeaderExits     | `Groups.reap`, `Admission.leader_exited`                         | `SIGCHLD` callback            |
+| ScopeEmpties    | `Groups.signal_due_and_observe_empty`, `Admission.group_emptied` | Tick, before the server poll  |
+| DrainProbe      | `ServerWatch.release_drained_tokens`                             | Server poll, first            |
+| RecoveryStep    | `CacheRecovery.tick`, one `_step`                                | Server poll, after DrainProbe |
+| OperatorRequest | `CacheRecovery.request`                                          | Connection callback           |
+| CacheRefresh    | `ServerWatch.refresh_cache_mode`                                 | Cache poll                    |
+| HealthFails     | `Admission.health_failed`                                        | Pool failure or device poll   |
 
 _Table 5: Model actions and the code they transcribe._
 
-The `ScopeEmpties` action corresponds to `group_drain.advance` reporting
-`Population.EMPTY` for a draining group. An unsuccessful probe, a pending
-deadline or a signal alone cannot enable that action. The Linux adapter stores
-the deadline on the scope record. It introduces no additional model token.
+The `ScopeEmpties` action corresponds to
+`group_drain.signal_due_and_observe_empty` reporting verified empty membership
+for a draining compiler group. Each record's due escalation is attempted before
+its membership observation. A deadline that is not yet due does not prevent an
+empty observation. Unknown membership or a failed probe cannot establish
+emptiness. Admission retains authority over token return and detached work.
 
 **Mechanical drift check.** Each supervisor action carries a
 `# maps: <dotted path>` comment. A pytest parses the model and fails if any

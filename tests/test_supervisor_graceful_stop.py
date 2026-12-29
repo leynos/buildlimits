@@ -87,7 +87,7 @@ class RecordingGroups:
     def close_children(self) -> None:
         """Leave the scripted groups untouched because they own no handles."""
 
-    def advance(self, draining: object) -> list[str]:
+    def signal_due_and_observe_empty(self, draining: object) -> list[str]:
         """Report no group as emptied."""
         del draining
         return []

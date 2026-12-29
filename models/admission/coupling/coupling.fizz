@@ -269,7 +269,7 @@ atomic fair action LeaderExitsUncached:  # fairness: F2
 
 # ---------------------------------------------------------------------------
 # The supervisor's composite poll, F1. It empties one draining scope and then
-# probes the retained work, in the order D10 fixes for `Groups.advance` and
+# probes the retained work, in the order D10 fixes for `Groups.signal_due_and_observe_empty` and
 # `ServerWatch.release_drained_tokens`. The recovery step is absent: it is the
 # transaction model's subject.
 # ---------------------------------------------------------------------------

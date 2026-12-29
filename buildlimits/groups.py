@@ -48,7 +48,7 @@ class Groups:
     """Every admitted group whose scope has not yet emptied.
 
     Slots keep each group record's layout closed, matching the rest of the
-    package. A suite that substitutes ``reap``, ``terminate`` or ``advance``
+    package. A suite that substitutes ``reap`` or ``terminate``
     patches the class rather than the instance: a slotted instance refuses a
     method rebound on it, while the class attribute is still replaceable.
 
@@ -288,7 +288,7 @@ class Groups:
             for running in self.running.values():
                 release.callback(running.child.close)
 
-    def advance(self, draining: cabc.Container[str]) -> list[str]:
+    def signal_due_and_observe_empty(self, draining: cabc.Container[str]) -> list[str]:
         """Escalate overdue terminations and find emptied draining scopes.
 
         Parameters
@@ -300,15 +300,19 @@ class Groups:
         -------
         list[str]
             Draining groups whose scopes have no processes left.
+
+        Notes
+        -----
+        Propagates OSError from control operations and KeyError for a missing
+        registry entry. These originate in collaborators. The ScopeControl
+        protocol documents their Raises contract.
         """
-        control = Scopes(self.running, self.drain_metrics)
-        now = self.clock()
-        emptied = []
-        for running in self.running.values():
-            group_drain.escalate(control, running, now)
-            if group_drain.is_empty(control, running, draining):
-                emptied.append(running.group_id)
-        return emptied
+        return group_drain.signal_due_and_observe_empty(
+            Scopes(self.running, self.drain_metrics),
+            self.running.values(),
+            draining,
+            self.clock(),
+        )
 
     def remove(self, group_id: str) -> None:
         """Forget an emptied group and close what its launch child left.

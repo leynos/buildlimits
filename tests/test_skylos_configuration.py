@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 EXPECTED_ENTRYPOINTS = {
-    "buildlimits.groups.Groups.advance": "buildlimits/groups.py",
+    "buildlimits.groups.Groups.signal_due_and_observe_empty": "buildlimits/groups.py",
     "buildlimits.groups.Groups.remove": "buildlimits/groups.py",
     "buildlimits.recovery_clock.RunSince.reset": "buildlimits/recovery_clock.py",
     "buildlimits.recovery_clock.RunSince.record_run": "buildlimits/recovery_clock.py",

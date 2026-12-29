@@ -217,7 +217,7 @@ def test_empty_observation_follows_admission_effects() -> None:
     returned: list[bytes] = []
     order: list[str] = []
     control = mock.Mock()
-    control.advance.return_value = ["g1"]
+    control.signal_due_and_observe_empty.return_value = ["g1"]
 
     def apply(effects: list[Effect]) -> None:
         """Serve the returned token before allowing the outcome hook to run."""

@@ -96,14 +96,16 @@ def test_terminated_scope_is_reported_only_after_kernel_emptiness(
 
         monkeypatch.setattr(cgroups, "is_populated", observe)
         try:
-            assert not groups.advance({"g1"}), "a held live child cannot drain"
+            assert not groups.signal_due_and_observe_empty({"g1"}), (
+                "a held live child cannot drain"
+            )
             assert observations == [True], "kernel population blocks the first report"
             assert groups.release(running), "release the compiler before termination"
             groups.terminate("g1")
             deadline = time.monotonic() + 15.0
             drained: list[str] = []
             while time.monotonic() < deadline:
-                drained = groups.advance({"g1"})
+                drained = groups.signal_due_and_observe_empty({"g1"})
                 if drained:
                     break
                 assert observations[-1], "every deferred drain observed population"
@@ -117,6 +119,8 @@ def test_terminated_scope_is_reported_only_after_kernel_emptiness(
                 "the compiler must have ended under real scope termination"
             )
             groups.remove("g1")
-            assert not groups.advance({"g1"}), "cleanup cannot report the group again"
+            assert not groups.signal_due_and_observe_empty({"g1"}), (
+                "cleanup cannot report the group again"
+            )
         finally:
             running.child.abandon()

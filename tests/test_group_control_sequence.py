@@ -105,13 +105,13 @@ class Control:
         """Record termination separately from observations of emptiness."""
         self.order.append("kill" if force else "terminate")
 
-    def population(self, group_id: str) -> Population:
+    def observe_population_and_record_metric(self, group_id: str) -> Population:
         """Return only the independently scripted containment observation."""
         assert isinstance(self.placed, Receipt), "probe requires placement"
         assert self.placed.group_id == group_id, "probe the admitted scope only"
         return self.observation
 
-    def advance(self, draining: cabc.Container[str]) -> list[str]:
+    def signal_due_and_observe_empty(self, draining: cabc.Container[str]) -> list[str]:
         """Escalate and probe the fake receipt using production drain policy."""
         assert isinstance(self.placed, Receipt), "drain requires a placed group"
         return advance_drain(self, [self.placed], draining, self.now)
