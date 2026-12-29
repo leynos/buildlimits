@@ -110,7 +110,7 @@ class CacheRecovery:
     _roots_grace: recovery_roots.VisibleRootsGrace = dc.field(
         default_factory=recovery_roots.VisibleRootsGrace, init=False
     )
-    # Derived from ``marker``: the one fact the unit's own condition reads.
+    # The selected restart authority checks this same marker.
     barrier: RecoveryBarrier = dc.field(init=False)
 
     def __post_init__(self) -> None:

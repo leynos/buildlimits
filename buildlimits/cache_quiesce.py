@@ -1,23 +1,18 @@
 """Stop a live managed cache at start-up, under the restart barrier.
 
-A supervisor that exits leaves the managed cache running: the cache is a
-separate unit with its own ``Restart=always``. The next supervisor then finds a
-live server, and a live server may hold accepted requests that wait for a
-jobserver token, so the strict accounting check refuses it. That refusal is
-right for a cache whose users are unknown, and wrong for this one: by the time
-the check runs, start-up has terminated every compiler scope under the
-compilers slice and holds the singleton lock, so no admitted group can still be
-talking to the cache. What remains in it is detached work, which is exactly
-what the recovery transaction stops the cache to account for.
+A managed cache can outlive the supervisor or restart independently. For
+example, the sccache unit uses ``Restart=always``. Its unit condition checks the
+barrier at each start. Other restart authorities must honour the same marker.
+A live server can hold work that still awaits a jobserver token. At start-up
+the supervisor holds the singleton lock and has terminated every compiler
+scope under the compilers slice. It can therefore stop the cache to account
+for detached work before admitting new requests.
 
-This module therefore runs that transaction's first half before the pool
-opens: write the barrier, queue the stop, and wait for the strict check itself
-to prove the service stopped and empty. The strict check stays the only
-authority; this code adds a stop in front of it and never reads a count, an
-idle CPU or a missing process as proof. The barrier is left in place on
-success, because the reclamation that runs next retires it and starts the
-cache, and left in place on failure, because an unaccounted cache must not
-return.
+Before the pool opens, the supervisor writes the barrier, queues the stop
+and waits for strict accounting to prove the service stopped and empty.
+An idle CPU or a missing process cannot establish that proof. On success
+the next reclamation step retires the barrier and starts the cache. On
+failure the barrier stays in place to prevent an unaccounted restart.
 """
 
 import typing as typ
@@ -66,7 +61,7 @@ def quiesce_and_report(
     cache : DetachedCacheBackend
         The managed server.
     barrier : RecoveryBarrier
-        The restart barrier the unit's own condition reads.
+        The marker checked by the selected restart authority.
     clock : Clock
         Monotonic time and sleep; injectable for tests.
     report : Callable[[str, float], None]
@@ -113,7 +108,7 @@ def quiesce_live_cache(
     cache : DetachedCacheBackend
         The managed server.
     barrier : RecoveryBarrier
-        The restart barrier the unit's own condition reads.
+        The marker checked by the selected restart authority.
     clock : Clock
         Monotonic time and sleep; injectable for tests.
     timeout : float
@@ -167,7 +162,7 @@ def _await_stopped(cache: DetachedCacheBackend, clock: Clock, timeout: float) ->
     ------
     QuiesceTimeoutError
         If the service is not verified stopped and empty in time. The last
-        reading is reported, because it says whether the unit was still
+        reading is reported, because it says whether the service was still
         stopping, held surviving processes, or could not be read.
     """
     deadline = clock.now() + timeout

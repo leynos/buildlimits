@@ -205,7 +205,7 @@ class ServerWatch:
         Parameters
         ----------
         barrier : RecoveryBarrier
-            The restart barrier the managed unit's condition reads.
+            The marker checked by the selected restart authority.
         timing : Clock
             Monotonic time and sleep for the bounded wait.
 
