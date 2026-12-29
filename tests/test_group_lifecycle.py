@@ -1,6 +1,5 @@
 """Exercise drain deadlines and scope evidence through group_control and group_drain."""
 
-import collections.abc as cabc
 import contextlib
 import dataclasses as dc
 from pathlib import Path
@@ -37,12 +36,6 @@ class Script:
         self.signals.append((group_id, force))
         if self.fail_signal:
             raise ProcessLookupError
-
-    def record_population_check(
-        self, query: cabc.Callable[[], Population]
-    ) -> Population:
-        """Execute the observation with no external metric sink."""
-        return query()
 
     def population(self, group_id: str) -> Population:
         """Return the observation even when a preceding signal succeeded."""
@@ -183,7 +176,6 @@ def test_production_drain_sequence_preserves_per_record_order() -> None:
 
     control = mock.create_autospec(ScopeControl, instance=True, spec_set=True)
     control.population.return_value = Population.EMPTY
-    control.record_population_check.side_effect = lambda query: query()
     records = [Record("first", 0.0), Record("second", 0.0)]
     assert group_drain.signal_due_and_observe_empty(
         control,
@@ -196,10 +188,25 @@ def test_production_drain_sequence_preserves_per_record_order() -> None:
         for scope in ("first", "second")
         for call in (
             mock.call.signal_scope(scope, force=True),
-            mock.call.record_population_check(mock.ANY),
             mock.call.population(scope),
         )
     ]
     assert control.mock_calls == expected, (
         "each escalation precedes its own probe before the next record"
     )
+
+
+def test_placement_inputs_bind_explicit_guard_observations() -> None:
+    """Placement callbacks need no group owner and retain their supplied inputs."""
+    from unittest import mock
+
+    from buildlimits import group_wiring
+
+    clock = mock.Mock()
+    notice = mock.Mock()
+    refresh = mock.Mock()
+    inputs = group_wiring.placement_inputs(clock, notice, refresh)
+    inputs.refresh_guard()
+    refresh.assert_called_once_with()
+    assert inputs.wall_clock is clock, "placement must use the injected clock"
+    assert inputs.cache_notice is notice, "placement must use the injected notice"

@@ -19,8 +19,8 @@ from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
 from buildlimits.group_compose import compose_launch
+from buildlimits.group_scope import ObservedScopes, Scopes
 from buildlimits.group_scope import Running as Running
-from buildlimits.group_scope import Scopes
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 from buildlimits.oom_rank import OomRanker, warning_ranker
@@ -308,7 +308,7 @@ class Groups:
         protocol documents their Raises contract.
         """
         return group_drain.signal_due_and_observe_empty(
-            Scopes(self.running, self.drain_metrics),
+            ObservedScopes(self.running, self.drain_metrics),
             self.running.values(),
             draining,
             self.clock(),

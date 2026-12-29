@@ -105,12 +105,6 @@ class Control:
         """Record termination separately from observations of emptiness."""
         self.order.append("kill" if force else "terminate")
 
-    def record_population_check(
-        self, query: cabc.Callable[[], Population]
-    ) -> Population:
-        """Execute the observation with no external metric sink."""
-        return query()
-
     def population(self, group_id: str) -> Population:
         """Return only the independently scripted containment observation."""
         assert isinstance(self.placed, Receipt), "probe requires placement"

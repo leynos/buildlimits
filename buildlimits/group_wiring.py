@@ -55,22 +55,19 @@ def compiler_groups(inputs: CompilerInputs, selector: selectors.BaseSelector) ->
     )
 
 
-def placement_inputs(groups: Groups) -> group_control.PlacementInputs:
-    """Bind only observations the placement workflow requires from its owner.
-
-    This is the composition edge for guard, clock and reply metadata. It adds
-    no resource lifetime or admission state to the workflow.
+def placement_inputs(
+    wall_clock: group_control.WallClock,
+    cache_notice: group_control.CacheNotice,
+    refresh_guard: cabc.Callable[[], None],
+) -> group_control.PlacementInputs:
+    """Bind observations, e.g. a direct build supplies an inert guard callback.
 
     Returns
     -------
     PlacementInputs
-        The callbacks borrowed from the resource owner for this launch.
+        Explicit clock, reply metadata and guard callback for one placement.
     """
-    return group_control.PlacementInputs(
-        groups.wall_clock,
-        ft.partial(kache_guard.refresh_guard, groups),
-        groups.cache_notice,
-    )
+    return group_control.PlacementInputs(wall_clock, refresh_guard, cache_notice)
 
 
 def launch_group(
@@ -82,7 +79,20 @@ def launch_group(
     """Place through explicit ports and record the supplied span factory."""
     placement_observation.observe(
         lambda: supervisor_placement.launch(
-            ports, effect, groups, placement_inputs(groups)
+            ports,
+            effect,
+            groups,
+            placement_inputs(
+                groups.wall_clock,
+                groups.cache_notice,
+                ft.partial(
+                    kache_guard.refresh,
+                    enabled=kache_guard.guarded(groups),
+                    guard=groups.guard,
+                    slice_dir=groups.slice_dir,
+                    admitted=kache_guard.admitted_scopes(groups),
+                ),
+            ),
         ),
         start,
         ports.stop_mode,

@@ -86,16 +86,25 @@ class Scopes:
         populated = cgroups.is_populated(self.running[group_id].scope_dir)
         return Population.POPULATED if populated else Population.EMPTY
 
-    def record_population_check(
-        self, query: cabc.Callable[[], Population]
-    ) -> Population:
-        """Record one probe attempt, preserving its result and original failure.
+
+class ObservedScopes(Scopes):
+    """Apply drain metrics at the adapter boundary for a control pass.
+
+    For example, a populated reading records pending work and is returned
+    unchanged. Direct Scopes queries remain available without observation.
+    """
+
+    def population(self, group_id: str) -> Population:
+        """Record one query, preserving its result and original exception.
 
         Returns
         -------
         Population
-            The query result, unchanged by metric delivery.
+            The underlying scope reading, unchanged by metric delivery.
         """
+        read_population = super().population
         return self.metrics.call(
-            "empty_check", query, pending=lambda result: result is Population.POPULATED
+            "empty_check",
+            lambda: read_population(group_id),
+            pending=lambda result: result is Population.POPULATED,
         )

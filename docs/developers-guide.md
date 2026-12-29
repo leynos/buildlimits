@@ -662,12 +662,14 @@ lifetime contract and cannot be inferred from an admission token.
 holds the deadline. Repeated cancellation preserves it, and failed escalation
 leaves it armed. `group_scope.Scopes` borrows that registry for one pass. Its
 Linux probes propagate read errors to the existing retry loop.
-`Scopes.population` is a query with no metric emission. The drain command wraps
-it with `ScopeControl.record_population_check`, retaining attempt, failure and
-recovery metrics. `Population` contains only `EMPTY` and `POPULATED`. Invalid
-or unavailable observations raise the original error and retain the group. The
-adapter never converts failed observations into evidence of emptiness. Neither
-an unknown observation nor successful signalling establishes emptiness.
+`Scopes.population` is a query with no metric emission. The composition edge
+supplies `ObservedScopes` for drain passes, retaining attempt, failure and
+recovery metrics in the adapter. The domain control port contains signalling
+and population operations only. `Population` contains only `EMPTY` and
+`POPULATED`. Invalid or unavailable observations raise the original error and
+retain the group. The adapter never converts failed observations into evidence
+of emptiness. Neither an unknown observation nor successful signalling
+establishes emptiness.
 
 The lifecycle port reports leader exits separately from empty draining scopes.
 `group_recovery.empty_groups` accepts the draining identifiers and a
@@ -3115,7 +3117,14 @@ holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
 
 The resource owner calls `group_drain.escalate` before
-`group_drain.observe_empty_and_record_metric` for each record. Escalation
-consumes only successfully signalled deadlines. The emptiness query probes only
-draining scopes. Its separate command records the `empty_check` metric through
-`ScopeControl.record_population_check`.
+`group_drain.observe_empty` for each record. Escalation consumes only
+successfully signalled deadlines. The emptiness query probes only draining
+scopes. The `ObservedScopes` adapter records the `empty_check` metric around
+that query, preserving the original result and exception.
+
+Placement guard composition binds the enabled flag, stray observer, slice
+directory and admitted scope paths to `kache_guard.refresh`. The callback does
+not retain the group resource owner. These inputs are sampled immediately
+before each placement. `ObservedScopes` reuses the Linux scope adapter solely
+for drain passes that require metrics. Direct `Scopes.population` calls remain
+queries without metric emission.

@@ -325,7 +325,7 @@ def test_scope_observation_records_metric_without_signalling_or_mutation(
     signal = mock.Mock(side_effect=AssertionError("observation signalled"))
     monkeypatch.setattr(cgroups, "terminate", signal)
     monkeypatch.setattr(cgroups, "is_populated", lambda _path: False)
-    assert group_drain.observe_empty_and_record_metric(
+    assert group_drain.observe_empty(
         Scopes(groups.running, groups.drain_metrics),
         running,
         {"g1"},
