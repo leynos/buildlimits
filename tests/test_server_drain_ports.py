@@ -274,8 +274,8 @@ def test_the_command_emits_metrics_only_through_the_injected_port() -> None:
     gauges = released[0]
     assert gauges["released"] == 1, "one token's return is counted"
     assert ledger.counts_calls == 1, "one release reads the ledger gauges once"
-    assert gauges["held"] == 1, "the gauge snapshot comes from the ledger"
-    assert gauges["server_drain"] == 1, "the retained count is the ledger's"
+    assert gauges["held"] == 0, "the prepared gauge accounts for the release"
+    assert gauges["server_drain"] == 0, "released drains leave the gauge"
     assert gauges["capacity"] == 2, "the capacity is the ledger's"
 
 
