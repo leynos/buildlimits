@@ -58,9 +58,10 @@ The package owns the templates in `buildlimits/units/`. Edit those sources when
 changing the systemd user services, slices, archive timer or default supervisor
 configuration. The standalone command in `buildlimits/setup_cli.py` composes the
 `setup_*.py` modules. Options, executable discovery and rendering produce a
-preview without writing files. On explicit apply, `setup_host` validates
-prerequisites and unit ownership around the manager activation step. Only
-`setup_install` publishes the rendered files. See the
+preview without writing files. On explicit apply,
+`setup_cli.validate_prerequisites` checks prerequisites before activating the
+manager. `setup_host` then checks its descriptor ceiling and unit ownership.
+Only `setup_install` publishes the rendered files. See the
 [developers' guide](developers-guide.md) for the module boundaries.
 
 Generated and local-only paths stay out of version control: `.venv`,

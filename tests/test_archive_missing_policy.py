@@ -7,12 +7,14 @@ directory so any unexpected maintenance output is visible.
 
 import datetime as dt
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from archive_cli_helpers import command_arguments, sealed_source
 from outcome_test_helpers import records_at
 from segment_test_helpers import document
 
+from buildlimits import config
 from buildlimits.outcome_archive_cli import main
 
 
@@ -51,3 +53,20 @@ def test_run_refuses_missing_configuration_without_output(
         "explicit maintenance policy is required"
     )
     assert not list(tmp_path.iterdir()), "refusal leaves no store or report output"
+
+
+@pytest.mark.parametrize("command", ["inspect", "run", "retain"])
+@pytest.mark.parametrize("explicit", [False, True])
+def test_only_explicit_maintenance_requires_configuration(
+    command: str, *, explicit: bool
+) -> None:
+    """All archive commands choose policy requirements before any store effects."""
+    arguments = [command, *(["--config", "/absent.toml"] if explicit else [])]
+    with mock.patch(
+        "buildlimits.outcome_archive_cli.config.load",
+        side_effect=config.ConfigError("unavailable policy"),
+    ) as load:
+        assert main(arguments) == 2, "configuration refusal stops the command"
+    assert load.call_args.kwargs["required"] is (explicit and command != "inspect"), (
+        "only maintenance with an explicit policy requires that file"
+    )

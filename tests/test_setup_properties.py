@@ -13,7 +13,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from buildlimits import setup_cli, setup_install, setup_render
+from buildlimits import setup_cli, setup_install, setup_options, setup_render
 
 
 @given(st.text(alphabet=st.characters(categories=("L", "N", "P", "Zs", "S"))))
@@ -61,3 +61,26 @@ def test_partial_install_converges(present: set[int]) -> None:
         setup_install.install(units, files)
         assert installed == {path: path.stat().st_ino for path in files}, "no rewrites"
         assert files == {path: path.read_text() for path in files}, "preserve contents"
+
+
+@given(
+    parts=st.lists(
+        st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789", min_size=1),
+        min_size=1,
+        max_size=5,
+    ),
+    absolute=st.booleans(),
+)
+def test_configuration_root_preserves_absolute_paths_and_refuses_relative_ones(
+    parts: list[str], *, absolute: bool
+) -> None:
+    """Generated XDG paths cannot silently become relative installation roots."""
+    path = Path(*parts)
+    if absolute:
+        path = Path("/") / path
+        assert setup_options.config_root({"XDG_CONFIG_HOME": str(path)}) == path, (
+            "preserve the explicit absolute configuration root"
+        )
+    else:
+        with pytest.raises(setup_cli.SetupError, match="absolute"):
+            setup_options.config_root({"XDG_CONFIG_HOME": str(path)})
