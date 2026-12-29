@@ -29,7 +29,13 @@ def test_per_request_records_carry_no_supervisor_wide_fields(
     supervisor.requests.metrics = metrics
     entry = crate_pending(1)
     supervisor.requests.pending[1] = entry
-    effect_dispatch.record_admitted(supervisor, entry, cached=False)
+    effect_dispatch.record_admitted(
+        effect_dispatch.AdmissionObservation(
+            supervisor.settings.cache_mode, supervisor.backend.name, supervisor.metrics
+        ),
+        entry,
+        cached=False,
+    )
     supervisor.requests.finish(1, Exit(code=0))
     supervisor.requests._rejected("busy")
     assert [r["BUILD_LIMITS_EVENT"] for r in metric_sink.records] == [

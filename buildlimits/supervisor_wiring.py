@@ -141,41 +141,6 @@ def watch_and_recovery(
     return watch, recovery
 
 
-def launch_ports(supervisor: Supervisor) -> supervisor_placement.LaunchPorts:
-    """Bind the owner once, e.g. admission failure applies its returned effects.
-
-    Returns
-    -------
-    LaunchPorts
-        Request, admission and observation callbacks for the placement workflow.
-    """
-
-    def launched(entry: Pending, group_id: str, *, cached: bool) -> None:
-        """Write the routine line before recording a successful launch."""
-        supervisor.routine_lines.write(
-            admitted_line(entry, cached=cached, cache_name=supervisor.backend.name),
-            routine=True,
-        )
-        supervisor.outcomes.launched(entry, group_id)
-
-    return supervisor_placement.LaunchPorts(
-        supervisor.requests.pending.__getitem__,
-        supervisor.requests.notify,
-        supervisor.clock,
-        ft.partial(
-            group_wiring.stop_mode,
-            lambda: supervisor._stop_requested,
-            lambda: supervisor._graceful_stop_requested or supervisor.admission.closing,
-        ),
-        ft.partial(supervisor_shutdown.fail_placement, supervisor),
-        lambda group_id: supervisor._apply(
-            supervisor.admission.launch_failed(group_id)
-        ),
-        ft.partial(effect_dispatch.record_admitted, supervisor),
-        launched,
-    )
-
-
 def exec_outcome(supervisor: Supervisor, group_id: str) -> None:
     """Bind only the group owner and pending requests to execution recovery."""
     supervisor_placement.exec_outcome(
@@ -186,9 +151,51 @@ def exec_outcome(supervisor: Supervisor, group_id: str) -> None:
 def launch_group(
     supervisor: Supervisor, request_id: int, group_id: str, *, cached: bool
 ) -> None:
-    """Bind the placement ports at the supervisor composition boundary."""
+    """Compose explicit launch ports, e.g. stop is honoured before refusal."""
+    requests = supervisor.requests
+    admission = supervisor.admission
+    apply_effects = supervisor._apply
+    routine_lines = supervisor.routine_lines
+    outcomes = supervisor.outcomes
+    backend_name = supervisor.backend.name
+
+    def launched(entry: Pending, group_id: str, *, cached: bool) -> None:
+        """Write the routine line before recording a successful launch."""
+        routine_lines.write(
+            admitted_line(entry, cached=cached, cache_name=backend_name),
+            routine=True,
+        )
+        outcomes.launched(entry, group_id)
+
+    def launch_failed(group_id: str) -> None:
+        """Apply failure effects, e.g. return a token after a refused placement."""
+        apply_effects(admission.launch_failed(group_id))
+
+    stop_mode = ft.partial(
+        group_wiring.stop_mode,
+        lambda: supervisor._stop_requested,
+        lambda: supervisor._graceful_stop_requested or admission.closing,
+    )
+    failure = supervisor_shutdown.PlacementFailure(
+        ft.partial(supervisor_shutdown.honour_stop_request, supervisor),
+        lambda: admission.winding_down,
+        launch_failed,
+    )
+    observation = effect_dispatch.AdmissionObservation(
+        supervisor.settings.cache_mode, backend_name, supervisor.metrics
+    )
+    ports = supervisor_placement.LaunchPorts(
+        lookup=requests.pending.__getitem__,
+        notify=requests.notify,
+        clock=supervisor.clock,
+        stop_mode=stop_mode,
+        fail_placement=ft.partial(supervisor_shutdown.fail_placement, failure),
+        launch_failed=launch_failed,
+        admitted=ft.partial(effect_dispatch.record_admitted, observation),
+        launched=launched,
+    )
     group_wiring.launch_group(
-        launch_ports(supervisor),
+        ports,
         supervisor.groups,
         None if supervisor.tracer is None else supervisor.tracer.start,
         Launch(request_id, group_id, cached),
