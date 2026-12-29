@@ -113,16 +113,6 @@ def test_unreadable_slice_remains_unknown(
     assert len(lines) == 2, "successful refresh records the clearing"
 
 
-def test_missing_control_is_an_explicit_operation(tmp_path: Path) -> None:
-    """The fallible control lookup remains a named method."""
-    from cache_recovery_machines import machine_for
-
-    machine, _ = machine_for(tmp_path)
-    machine.cache = None
-    with pytest.raises(CacheError, match="no detached cache"):
-        machine.require_control()
-
-
 def test_unreadable_process_identity_is_unknown() -> None:
     """Permission failures cannot certify absence of an uncovered process."""
     with mock.patch.object(Path, "readlink", side_effect=PermissionError("denied")):

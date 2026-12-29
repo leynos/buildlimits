@@ -12,15 +12,18 @@ from cache_recovery_machines import machine_for
 
 from buildlimits import (
     bus_properties,
+    cache_backends,
+    cache_guard,
     kache_guard,
     recovery_reclaim,
     sccache,
+    supervisor_polling,
     systemd,
 )
-from buildlimits.cache_backend import CacheError
+from buildlimits.cache_backend import CacheError, DirectCache
 from buildlimits.config import SupervisorConfig
 from buildlimits.recovery_barrier import RecoveryBarrier
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 
 
 def test_missing_control_leaves_recovery_idle(tmp_path: Path) -> None:
@@ -139,3 +142,30 @@ def test_cache_wiring_uses_capabilities(mode: str) -> None:
         else:
             assert supervisor.server.server is None, "scoped work has no control"
             assert supervisor.recovery.cache is None, "scoped work has no recovery"
+
+
+def test_poll_refreshes_selected_containment_observer(tmp_path: Path) -> None:
+    """A due cache poll forwards admitted identities to the selected observer."""
+    refresh = mock.Mock()
+    selected = cache_guard.ContainmentObserver(mock.Mock(), refresh)
+    chosen = cache_backends.Backends(
+        composition=DirectCache(),
+        guard=lambda _paths, _slice: selected,
+        observer_kind="cache",
+    )
+    with contextlib.closing(
+        Supervisor(
+            SupervisorConfig(cache_mode="direct"),
+            ports=SupervisorPorts(backends=chosen),
+        )
+    ) as supervisor:
+        supervisor.groups.running["held"] = mock.Mock(scope_dir=tmp_path / "held")
+        supervisor._next_server_poll = supervisor._next_health_poll = 100.0
+        supervisor._next_cache_poll = 0.0
+        supervisor_polling.poll_services(supervisor, 0.0)
+        refresh.assert_called_once_with(["held"])
+        supervisor.groups.running.clear()
+        supervisor_polling.poll_services(supervisor, 1.0)
+        assert refresh.call_count == 1, "the observer waits for its poll interval"
+        supervisor_polling.poll_services(supervisor, 5.0)
+        assert refresh.call_args.args == ([],), "a later poll sees retired scopes"

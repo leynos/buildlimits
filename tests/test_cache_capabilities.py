@@ -221,7 +221,7 @@ def test_reject_different_restart_barrier(
         pass  # Entering the context alone must reject the barrier.
 
 
-@pytest.mark.parametrize("fault", ["nonzero", "unreadable", "stop"])
+@pytest.mark.parametrize("fault", ["nonzero", "unreadable", "stop", "false", "float"])
 def test_accounting_fault_keeps_barrier(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fault: str
 ) -> None:
@@ -229,7 +229,9 @@ def test_accounting_fault_keeps_barrier(
     marker = tmp_path / "hold"
     remote = RemoteCache(
         restart_barrier=marker,
-        load=int(fault == "nonzero"),
+        load=typ.cast(
+            "int", {"nonzero": 1, "false": False, "float": 0.0}.get(fault, 0)
+        ),
         broken=fault == "unreadable",
         refuse_stop=fault == "stop",
     )
@@ -248,10 +250,11 @@ def test_accounting_fault_keeps_barrier(
             supervisor.server.drain_orphans()
 
 
-def test_nonzero_quiescence_cannot_succeed(tmp_path: Path) -> None:
+@pytest.mark.parametrize("load", [1, False, 0.0])
+def test_nonzero_quiescence_cannot_succeed(tmp_path: Path, load: object) -> None:
     """A live service must prove an empty stop before quiescence succeeds."""
     marker = tmp_path / "hold"
-    remote = RemoteCache(restart_barrier=marker, load=1)
+    remote = RemoteCache(restart_barrier=marker, load=typ.cast("int", load))
     with pytest.raises(cache_backend.StartupAccountingError):
         cache_quiesce.quiesce_live_cache(
             remote, RecoveryBarrier(marker), FakeClock().timing(), timeout=0.1
@@ -383,10 +386,12 @@ def test_stray_status_follows_selected_observer(tmp_path: Path) -> None:
         ), "use a neutral warning"
 
 
-def test_accounting_query_preserves_fake_state() -> None:
-    """Sampling load cannot perform the simulated watchdog's command."""
-    remote = RemoteCache(stopped=True, load=0)
-    assert remote.accounted_drain() == 0, "the service is empty"
-    assert not remote.accounted, "sampling preserves the test state"
-    remote.simulate_watchdog_restart()
-    assert remote.accounted, "the explicit command records the proof"
+def test_startup_accounting_query_preserves_fake_state(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The watch checks accounting without borrowing the watchdog command."""
+    remote = RemoteCache(restart_barrier=tmp_path / "hold", stopped=True)
+    with _selected(monkeypatch, tmp_path, remote) as supervisor:
+        supervisor.server.drain_orphans()
+        assert not remote.accounted, "startup sampling preserves watchdog state"
+        assert not remote.restarts, "the startup proof cannot restart the service"

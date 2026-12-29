@@ -1443,12 +1443,26 @@ kills. In kache mode no such process ever holds a token, because no second
 admission layer exists to account for.
 
 If containment cannot be read, status reports the observation as unknown. The
-existing process list stays a list, and the document additionally reports
+existing process list stays a list. For the kache observer the document reports
 `stray_kache_observation_complete: false` and
 `stray_kache_observation_source: "unavailable"`. An empty list in this case
 cannot certify that no uncovered processes exist. Status queries do not update
 the observer's state or consume its next journal message. A failed poll retains
 its last successful observation and reports the read failure.
+
+Other selected containment observers use `stray_cache_processes`,
+`stray_cache_observation_complete` and `stray_cache_observation_source`. Their
+legacy `stray_kache_processes` list stays empty. An unavailable neutral
+observation has the same uncertainty as an unavailable kache observation.
+
+Before deploying a detached cache, attempt an independent service restart while
+accounting is pending and verify that the restart barrier excludes it. Inspect
+the loaded unit condition and every external watchdog or start path, as
+required by [ADR 025](adrs/adr-0025-selected-cache-capabilities.md). The
+supervisor compares the marker declared by the selected control adapter with
+its configured marker before opening admission. That comparison does not
+inspect the loaded systemd unit or prove that independent restart paths obey
+the marker. Keep deployment blocked until that qualification succeeds.
 
 ### What recovery means in each mode
 
