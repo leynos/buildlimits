@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Small scripted rustc used to exercise sccache without a real compilation.
 
 Example
@@ -6,7 +7,6 @@ Run ``python tests/fake_rustc.py -vV`` to report the fixed toolchain identity
 used for sccache's compiler probe.
 """
 
-# !/usr/bin/env python3
 import hashlib
 import os
 import sys

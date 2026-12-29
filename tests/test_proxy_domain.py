@@ -33,7 +33,7 @@ def test_invalid_sample_cannot_cross_the_request_boundary() -> None:
             "invalid wire fields produce no sample"
         )
     assert observations.summary.count == 0, "invalid input leaves the count unchanged"
-    assert not observations.summary.failures, "reject unrecognised reasons"
+    assert not observations.summary.failures, "reject unrecognized reasons"
     assert retry_identity("secret") is None, (
         "invalid keys cannot suppress later reports"
     )
