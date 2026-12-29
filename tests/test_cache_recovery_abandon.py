@@ -20,6 +20,7 @@ from cache_recovery_scenarios import retained_counts
 from priority_capture import capture_recovery, lines_at
 
 from buildlimits import cache_recovery
+from buildlimits import recovery_policy as policy_core
 from buildlimits.metrics import Metrics
 
 if typ.TYPE_CHECKING:
@@ -50,7 +51,7 @@ def _retire_scene(tmp_path: Path, *, barrier_written: bool) -> ScriptedCache:
     # Script a prior fault and a running age so the retirement must clear both.
     transaction = cache.machine.transaction
     cache.machine.transaction.commit(
-        dc.replace(transaction.state, last_fault="an earlier stop fault")
+        dc.replace(transaction.state, last_fault=policy_core.Fault.OPERATION)
     )
     cache.machine.drain_age.record(1, now=0.0)
     assert tick_phase(cache, now) == "idle", "returned work opens no stop"

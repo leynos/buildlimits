@@ -25,11 +25,10 @@ from buildlimits.recovery_starvation import StarvationReading
         trigger=st.sampled_from(["manual", "starved"]),
     ),
     now=st.integers(min_value=0, max_value=100000),
-    reason=st.text(max_size=800),
     visible=st.booleans(),
 )
 def test_backoff_retirement_and_restore_bounds(
-    state: policy.State, now: int, reason: str, *, visible: bool
+    state: policy.State, now: int, *, visible: bool
 ) -> None:
     """Generated phases preserve quiet backoff, retirement and retry bounds."""
     state = dc.replace(state, next_action=float(now + 1))
@@ -52,9 +51,10 @@ def test_backoff_retirement_and_restore_bounds(
         assert due.operation is None, "idle cannot issue a host operation"
     if due.operation == "retire":
         assert due.state.roots_since is None, "retirement clears interrupted grace"
-    failed, reportable = policy.restore_failed(state, reason, float(now))
-    assert failed == reportable, "restoration reports the state it retains"
-    assert failed.last_fault == reason[:400], "fault evidence has a bounded size"
+    failed = policy.restore_failed(state, float(now))
+    assert failed.last_fault is policy.Fault.BARRIER, (
+        "restoration retains only its typed fault category"
+    )
     assert now <= failed.next_action <= now + policy.RECOVERY_MAX_RETRY_SECONDS, (
         "restoration schedules a retry within the maximum delay"
     )

@@ -16,6 +16,13 @@ import enum
 import typing as typ
 
 from buildlimits import recovery_roots, recovery_starvation
+from buildlimits.recovery_effects import (
+    Effect,
+    Open,
+    ReleaseCache,
+    ResetDrainAge,
+    RestoreBarrier,
+)
 
 if typ.TYPE_CHECKING:
     from buildlimits.recovery_starvation import StarvationReading
@@ -28,6 +35,14 @@ type Phase = typ.Literal["idle", "quiescing", "stopping", "accounting", "restart
 type Operation = typ.Literal["write", "stop", "account", "restart", "retire"]
 
 
+class Fault(enum.Enum):
+    """Policy fault categories, independent of adapter diagnostic wording."""
+
+    OPERATION = "operation"
+    WAITING = "waiting"
+    BARRIER = "barrier"
+
+
 @dc.dataclass(frozen=True, slots=True)
 class State:
     """Transaction facts at a poll boundary. All times are monotonic."""
@@ -35,7 +50,7 @@ class State:
     phase: Phase = "idle"
     attempts: int = 0
     next_action: float = 0.0
-    last_fault: str | None = None
+    last_fault: Fault | None = None
     cooling: float = 0.0
     trigger: str = "manual"
     roots_since: float | None = None
@@ -60,6 +75,7 @@ class Plan:
     refusal: str = ""
     is_deadline: bool = False
     record_drain: bool = False
+    effects: tuple[Effect, ...] = ()
 
 
 class AccountingFact(enum.Enum):
@@ -186,7 +202,7 @@ def _stop(state: State, reading: StarvationReading, *, visible: bool) -> Plan:
     return Plan(observed, "stop", is_deadline=verdict == "deadline")
 
 
-def failure(state: State, now: float, reason: str) -> State:
+def failure(state: State, now: float, category: Fault) -> State:
     """Schedule bounded backoff, e.g. the first failure waits 30 seconds.
 
     Returns
@@ -199,12 +215,12 @@ def failure(state: State, now: float, reason: str) -> State:
     return dc.replace(
         state,
         attempts=attempts,
-        last_fault=reason[:400],
+        last_fault=category,
         next_action=now + delay,
     )
 
 
-def restore_failed(state: State, reason: str, now: float) -> tuple[State, State]:
+def restore_failed(state: State, now: float) -> State:
     """Schedule a failed barrier restoration and return its reportable state.
 
     The restoration failure spends one retry just like other host failures,
@@ -212,41 +228,47 @@ def restore_failed(state: State, reason: str, now: float) -> tuple[State, State]
 
     Returns
     -------
-    tuple[State, State]
-        The next transaction state and the failure state to report.
+    State
+        The retry state, which also supplies the reportable failure.
     """
-    failed = failure(state, now, reason)
-    return failed, failed
+    return failure(state, now, Fault.BARRIER)
 
 
 def completed_state(
     plan: Plan, result: Result, now: float
-) -> tuple[State, State | None]:
+) -> tuple[State, State | None, tuple[Effect, ...]]:
     """Apply one observation and return state plus reportable failure.
 
     Returns
     -------
-    tuple[State, State | None]
+    tuple[State, State | None, tuple[Effect, ...]]
         The next state and, for failed feedback, its retry state before any
-        terminal cooldown is applied. A queued stop still needs accounting
-        proof before restart.
+        terminal cooldown is applied, followed by ordered driver effects.
+        A queued stop still needs accounting proof before restart.
     """
     state = plan.state
     match result:
         case Pending():
-            return dc.replace(
-                state, last_fault=result.reason[:400], next_action=now
-            ), None
+            return (
+                dc.replace(state, last_fault=Fault.WAITING, next_action=now),
+                None,
+                (),
+            )
         case Failed():
-            failed = failure(state, now, result.reason)
+            failed = failure(state, now, Fault.OPERATION)
             if (
                 plan.operation in {"restart", "retire"}
                 and failed.attempts >= RECOVERY_FAILURE_LIMIT
             ):
-                return _finish(failed, now), failed
-            return failed, failed
+                return (
+                    _finish(failed, now),
+                    failed,
+                    _finish_effects(plan, succeeded=False),
+                )
+            effects = (RestoreBarrier(),) if plan.operation == "retire" else ()
+            return failed, failed, effects
         case Accepted():
-            return _accepted(plan, now), None
+            return _accepted(plan, now), None, _finish_effects(plan, succeeded=True)
 
 
 def _accepted(plan: Plan, now: float) -> State:
@@ -309,3 +331,50 @@ def accounting_result(fact: AccountingFact) -> Result:
         case AccountingFact.INVALID:
             return Failed("invalid cache accounting observation")
     typ.assert_never(fact)
+
+
+def _finish_effects(plan: Plan, *, succeeded: bool) -> tuple[Effect, ...]:
+    """Select completion effects, e.g. a failed restart retains permission.
+
+    Returns
+    -------
+    tuple[Effect, ...]
+        Reset retention before releasing permission on successful retirement.
+    """
+    if plan.operation not in {"restart", "retire"}:
+        return ()
+    effects: tuple[Effect, ...] = (
+        (ResetDrainAge(),) if plan.operation == "retire" else ()
+    )
+    return effects + ((ReleaseCache(),) if succeeded else ())
+
+
+def manual_open(state: State, fault_kind: str | None, trigger: str) -> Plan:
+    """Select a manual opening, e.g. an unreadable manager refuses it.
+
+    Returns
+    -------
+    Plan
+        At most one opening effect, or a refusal.
+    """
+    if state.phase != "idle":
+        return Plan(state)
+    reason = recovery_starvation.refusal(fault_kind)
+    return Plan(state, refusal=reason, effects=() if reason else (Open(trigger),))
+
+
+def automatic_open(state: State, reading: StarvationReading) -> Plan:
+    """Select automatic opening from the complete starvation observation.
+
+    Returns
+    -------
+    Plan
+        An opening only when the starvation policy authorizes it.
+    """
+    reason = recovery_starvation.starvation(reading)
+    effects = (
+        ()
+        if reason is None
+        else (Open("starved", reason, recovery_starvation.proof(reading) == "stale"),)
+    )
+    return Plan(state, effects=effects)

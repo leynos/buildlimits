@@ -10,7 +10,6 @@ barrier, requests a stop, observes accounting and restarts the cache. Read-only
 status projection belongs to recovery_view.
 """
 
-import contextlib
 import dataclasses as dc
 import typing as typ
 
@@ -25,8 +24,6 @@ from buildlimits.cache_backend import (
     LiveCacheWorkError,
     StoppedPopulatedCacheError,
 )
-from buildlimits.journal import log
-from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
 from buildlimits.recovery_policy import RECOVERY_FAILURE_LIMIT as RECOVERY_FAILURE_LIMIT
 from buildlimits.recovery_policy import RECOVERY_MAX_RETRY_SECONDS
@@ -37,8 +34,15 @@ from buildlimits.recovery_reclaim import (
     reclaim_after_accounting,
     restart_fault,
 )
-from buildlimits.recovery_reporting import report_deadline_stop, report_failure
+from buildlimits.recovery_reporting import (
+    report_completion,
+    report_deadline_stop,
+    report_failure,
+    report_opening,
+    report_stale,
+)
 from buildlimits.recovery_stop import request_stop as stop_cache
+from buildlimits.recovery_transaction import Transaction as Transaction
 from buildlimits.recovery_view import RecoveryView
 from buildlimits.systemd import SystemdError
 
@@ -58,28 +62,6 @@ class RequestOutcome:
 
     opened: bool
     blocked: str = ""
-
-
-@dc.dataclass(slots=True)
-class Transaction:
-    """Driver-owned state cell read by recovery guidance and the watch."""
-
-    policy: str
-    initial_state: dc.InitVar[policy_core.State | None] = None
-    _state: policy_core.State = dc.field(init=False)
-
-    def __post_init__(self, initial_state: policy_core.State | None) -> None:
-        """Start from an explicit snapshot, e.g. State("stopping") on replay."""
-        self._state = initial_state or policy_core.State()
-
-    def commit(self, state: policy_core.State) -> None:
-        """Publish a policy-selected snapshot, including observations and refusals."""
-        self._state = state
-
-    @property
-    def state(self) -> policy_core.State:
-        """The immutable snapshot currently shared with readers."""
-        return self._state
 
 
 @dc.dataclass(slots=True)
@@ -195,17 +177,16 @@ class CacheRecovery:
         Returns
         -------
         RequestOutcome
-            The opening or refusal result.
+            The opening or refusal result. The supervisor serializes calls on
+            its event-loop turn. This method supplies no synchronization.
         """
         if self.state.phase != "idle":
             return RequestOutcome(opened=False)
-        reason = recovery_starvation.refusal(self.inputs.observe_drain().fault_kind)
-        if not reason:
-            # Held now as well as on the first tick: a group composed between
-            # the two would be running when the stop is queued.
-            self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
-            self._begin(trigger, now)
-        return RequestOutcome(opened=not reason, blocked=reason)
+        plan = policy_core.manual_open(
+            self.state, self.inputs.observe_drain().fault_kind, trigger
+        )
+        self._effects(plan.effects, now)
+        return RequestOutcome(opened=bool(plan.effects), blocked=plan.refusal)
 
     def tick(self, now: float) -> None:
         """Drive one synchronous operation, committing only its returned result."""
@@ -248,20 +229,8 @@ class CacheRecovery:
         )
         self.drain_age.is_announced = decision.is_announced
         if decision.should_announce:
-            with contextlib.suppress(OSError):
-                log(
-                    "tokens have been held for visible cache work for "
-                    f"{reading.drain_age:.0f}s and no recovery is opening for them",
-                    priority=Priority.WARNING,
-                )
-        reason = recovery_starvation.starvation(reading)
-        if reason is not None:
-            self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
-            self._begin("starved", now, reason)
-            if recovery_starvation.proof(reading) == "stale":
-                self.metrics.emit(
-                    "cache_recovery", phase=self.state.phase, recovery_stale_openings=1
-                )
+            report_stale(reading.drain_age)
+        self._effects(policy_core.automatic_open(self.state, reading).effects, now)
 
     def _begin(self, trigger: str, now: float, reason: str = "") -> None:
         """Open one transaction and announce it once, with the reason if known."""
@@ -272,13 +241,7 @@ class CacheRecovery:
             **gauge_fields(self.inputs.counts()),
             phase=self.state.phase,
         )
-        with contextlib.suppress(OSError):
-            why = f" ({reason})" if reason else ""
-            log(
-                f"{trigger} recovery of the managed cache{why}: writing the "
-                f"restart barrier {self.barrier.path}",
-                priority=Priority.WARNING,
-            )
+        report_opening(trigger, reason, str(self.barrier.path))
 
     def _execute(self, operation: policy_core.Operation) -> policy_core.Result:
         """Interpret a single ordered operation, e.g. clear before queuing start.
@@ -328,12 +291,19 @@ class CacheRecovery:
     ) -> None:
         """Feed the result back before publishing the next phase."""
         previous = plan.state
-        updated, failed = policy_core.completed_state(plan, result, now)
+        previous_text = self.transaction.diagnostic_text
+        updated, failed, effects = policy_core.completed_state(plan, result, now)
+        if isinstance(result, (policy_core.Failed, policy_core.Pending)):
+            self.transaction.diagnostic_text = result.reason
         Transaction.commit(self.transaction, updated)
         if failed is not None:
-            report_failure(previous, failed, self.metrics)
-            if plan.operation == "retire" and updated.phase != "idle":
-                self._restore(now)
+            report_failure(
+                failed,
+                self.metrics,
+                previous_text=previous_text,
+                diagnostic_text=self.transaction.diagnostic_text,
+            )
+        self._effects(effects, now)
         if updated.phase == previous.phase:
             return
         if plan.is_deadline:
@@ -341,7 +311,7 @@ class CacheRecovery:
                 previous.roots_waited(now), previous.phase, self.metrics
             )
         if updated.phase == "idle":
-            self._finished(plan, now)
+            report_completion(plan, result, self.inputs.counts(), self.metrics)
         else:
             self.metrics.emit(
                 "cache_recovery",
@@ -355,30 +325,33 @@ class CacheRecovery:
             self.barrier.write()
         except OSError as error:
             reason = f"cannot restore {self.barrier.path}: {error}"
-            previous = self.state
-            updated, failed = policy_core.restore_failed(previous, reason, now)
-            Transaction.commit(self.transaction, updated)
-            report_failure(previous, failed, self.metrics)
-
-    def _finished(self, plan: policy_core.Plan, now: float) -> None:
-        """Release permission only after a successful restart acknowledgement."""
-        if plan.operation == "retire":
-            self.drain_age.record(0, now=now)
-        if self.state.last_fault is None:
-            self.release_cache()
-            if plan.operation == "retire":
-                with contextlib.suppress(OSError):
-                    log(
-                        "cache recovery: attribution returned every retained "
-                        "token; the cache was not stopped"
-                    )
-        else:
-            self.metrics.emit(
-                "cache_recovery", phase=plan.state.phase, recovery_failures=1
+            previous_text = self.transaction.diagnostic_text
+            self.transaction.diagnostic_text = reason
+            failed = policy_core.restore_failed(self.state, now)
+            Transaction.commit(self.transaction, failed)
+            report_failure(
+                failed,
+                self.metrics,
+                previous_text=previous_text,
+                diagnostic_text=self.transaction.diagnostic_text,
             )
-        self.metrics.emit(
-            "cache_recovery",
-            **gauge_fields(self.inputs.counts()),
-            phase="idle",
-            recovery_completions=1,
-        )
+
+    def _effects(self, effects: tuple[policy_core.Effect, ...], now: float) -> None:
+        """Interpret the ordered effects selected by the policy."""
+        for effect in effects:
+            match effect:
+                case policy_core.ReleaseCache():
+                    self.release_cache()
+                case policy_core.RestoreBarrier():
+                    self._restore(now)
+                case policy_core.ResetDrainAge():
+                    self.drain_age.record(0, now=now)
+                case policy_core.Open():
+                    self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
+                    self._begin(effect.trigger, now, effect.reason)
+                    if effect.is_stale:
+                        self.metrics.emit(
+                            "cache_recovery",
+                            phase=self.state.phase,
+                            recovery_stale_openings=1,
+                        )

@@ -46,4 +46,6 @@ class RecoveryView:
         state = self.transaction.state
         reading = self.inputs.reading(self.transaction, now, self.elapsed(now))
         view = recovery_outlook.project(state, reading)
-        return recovery_outlook.describe(state, view, now)
+        return recovery_outlook.describe(
+            state, view, now, diagnostic_text=self.transaction.diagnostic_text
+        )

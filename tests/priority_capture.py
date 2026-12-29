@@ -2,7 +2,7 @@
 
 import typing as typ
 
-from buildlimits import cache_recovery, recovery_reporting
+from buildlimits import recovery_reporting
 from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
@@ -51,9 +51,9 @@ def capture_recovery(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Priorit
     Returns
     -------
     list[tuple[str, Priority]]
-        The list :func:`capture_lines` fills for the two modules.
+        The list :func:`capture_lines` fills for the recovery reporter.
     """
-    return capture_lines(monkeypatch, cache_recovery, recovery_reporting)
+    return capture_lines(monkeypatch, recovery_reporting)
 
 
 def lines_at(lines: list[tuple[str, Priority]], name: str) -> list[str]:

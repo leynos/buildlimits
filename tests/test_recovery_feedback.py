@@ -14,7 +14,7 @@ from cache_recovery_helpers import gauges
 from cache_recovery_machines import scripted_machine
 from supervisor_helpers import one_slot_supervisor
 
-from buildlimits import cache_recovery, recovery_outlook
+from buildlimits import cache_recovery, recovery_outlook, recovery_reporting
 from buildlimits import recovery_policy as policy
 from buildlimits.recovery_starvation import StarvationReading
 from buildlimits.recovery_view import RecoveryView
@@ -100,7 +100,7 @@ def test_outlook_status_and_pending_queries_do_not_write(
     machine.hold_cache = lambda seconds: effect_calls.append(("hold", seconds))
     machine.release_cache = lambda: effect_calls.append(("release",))
     journal = mock.Mock()
-    monkeypatch.setattr(cache_recovery, "log", journal)
+    monkeypatch.setattr(recovery_reporting, "log", journal)
     state = machine.state
     reading = StarvationReading(
         "sccache", "starved", 0.0, 0.0, gauges(), "live_work", False, 0.0
@@ -148,7 +148,7 @@ def test_watch_reads_live_snapshots_without_calling_the_driver(
                 RecoveryView, "outlook", side_effect=AssertionError("driver query")
             ),
             mock.patch.object(machine.metrics, "emit") as emit,
-            mock.patch.object(cache_recovery, "log") as journal,
+            mock.patch.object(recovery_reporting, "log") as journal,
         ):
             assert pending() is expected, "the watch projects the live transaction"
         assert machine.transaction is transaction, "the watch preserves its transaction"
@@ -173,10 +173,14 @@ def test_recovery_projection_preserves_original_feedback(
     machine = dc.replace(
         machine,
         transaction=cache_recovery.Transaction(
-            "starved", policy.completed_state(plan, feedback(reason), 0.0)[0]
+            "starved",
+            policy.completed_state(plan, feedback(reason), 0.0)[0],
+            diagnostic_text=reason,
         ),
     )
-    assert machine.state.last_fault == reason, "retain the original observation"
+    assert machine.state.last_fault is (
+        policy.Fault.OPERATION if feedback is policy.Failed else policy.Fault.WAITING
+    ), "retain the original observation"
     assert machine.view.describe(0.0)["last_fault"] == reason, (
         "internal projection keeps raw feedback"
     )

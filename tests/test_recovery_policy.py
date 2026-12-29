@@ -96,17 +96,19 @@ def test_stop_verdict_returns_next_clock_without_mutating_input(
 def test_accounting_waits_for_positive_evidence(trigger: str) -> None:
     """Even a queued stop and zero retained tokens cannot authorize restart."""
     stop = policy.Plan(policy.State("stopping", trigger=trigger), "stop")
-    accounting, _ = policy.completed_state(stop, policy.Accepted(), 1.0)
+    accounting, _, _effects = policy.completed_state(stop, policy.Accepted(), 1.0)
     assert accounting.phase == "accounting", "a stop only queues the job"
     reading = StarvationReading(
         "sccache", trigger, 0.0, 2.0, gauges(), None, False, 0.0
     )
     observe = policy.plan_tick(accounting, reading, visible=False)
     assert observe.operation == "account", "zero tokens still need the empty proof"
-    waiting, _ = policy.completed_state(
+    waiting, _, _effects = policy.completed_state(
         observe, policy.Pending("still live"), reading.now
     )
-    failed, _ = policy.completed_state(observe, policy.Failed("unknown"), reading.now)
+    failed, _, _effects = policy.completed_state(
+        observe, policy.Failed("unknown"), reading.now
+    )
     assert waiting.phase == failed.phase == "accounting", (
         "neither reading proves emptiness"
     )
@@ -158,18 +160,18 @@ def test_failed_barrier_restore_returns_retry_and_reportable_failure() -> None:
         "stopping",
         attempts=policy.RECOVERY_FAILURE_LIMIT - 1,
         next_action=5.0,
-        last_fault="earlier issue",
+        last_fault=policy.Fault.OPERATION,
     )
-    reason = "cannot restore recovery barrier"
 
-    next_state, reportable = policy.restore_failed(previous, reason, now=10.0)
+    next_state = policy.restore_failed(previous, now=10.0)
 
-    assert next_state == reportable, "the scheduled failure is the reportable fact"
     assert next_state.phase == "stopping", "compensation does not finish recovery"
     assert next_state.attempts == policy.RECOVERY_FAILURE_LIMIT, (
         "compensation failure spends one attempt"
     )
-    assert next_state.last_fault == reason, "the barrier failure remains reportable"
+    assert next_state.last_fault is policy.Fault.BARRIER, (
+        "the barrier failure remains reportable"
+    )
     assert next_state.next_action == pytest.approx(130.0), "retry uses bounded backoff"
     assert next_state.cooling == previous.cooling, (
         "compensation avoids terminal cooldown"
@@ -218,26 +220,27 @@ def test_an_absent_operation_cannot_be_acknowledged() -> None:
 @given(
     attempts=st.integers(min_value=0),
     now=st.floats(min_value=-1_000_000, max_value=1_000_000),
-    reason=st.text(max_size=500),
 )
 def test_failure_backoff_is_bounded_and_preserves_feedback(
-    attempts: int, now: float, reason: str
+    attempts: int, now: float
 ) -> None:
-    """Every failure advances by the capped retry interval and keeps its text."""
-    state = policy.failure(policy.State(attempts=attempts), now, reason)
+    """Every failure advances by the capped retry interval and keeps its typed category."""
+    state = policy.failure(policy.State(attempts=attempts), now, policy.Fault.OPERATION)
     delay = min(
         policy.RECOVERY_RETRY_SECONDS * (attempts + 1),
         policy.RECOVERY_MAX_RETRY_SECONDS,
     )
     assert state.next_action == now + delay, "retry delay follows the bounded formula"
     assert state.attempts == attempts + 1, "one failure spends one attempt"
-    assert state.last_fault == reason[:400], "policy state keeps the source feedback"
+    assert state.last_fault is policy.Fault.OPERATION, (
+        "policy state keeps the fault classification"
+    )
 
 
 @given(
     operation=st.sampled_from(["restart", "retire"]),
-    now=st.floats(min_value=-1_000_000, max_value=1_000_000),
     reason=st.text(max_size=500),
+    now=st.floats(min_value=-1_000_000, max_value=1_000_000),
 )
 def test_terminal_restart_and_retire_failures_enter_cooldown(
     operation: policy.Operation, now: float, reason: str
@@ -247,12 +250,16 @@ def test_terminal_restart_and_retire_failures_enter_cooldown(
     plan = policy.Plan(
         policy.State(phase, attempts=policy.RECOVERY_FAILURE_LIMIT - 1), operation
     )
-    state, reported_failure = policy.completed_state(plan, policy.Failed(reason), now)
+    state, reported_failure, _effects = policy.completed_state(
+        plan, policy.Failed(reason), now
+    )
     assert state.phase == "idle", "the terminal failure finishes the transaction"
     assert state.cooling == now + recovery_starvation.cooldown_after(faulted=True), (
         "terminal failure uses the faulted cooldown"
     )
-    assert state.last_fault == reason[:400], "terminal cooldown preserves the failure"
+    assert state.last_fault is policy.Fault.OPERATION, (
+        "terminal cooldown preserves the failure"
+    )
     assert reported_failure is not None, "failure feedback remains reportable"
     assert reported_failure.attempts == policy.RECOVERY_FAILURE_LIMIT, (
         "reported feedback keeps the failed attempt before cooldown"
@@ -297,11 +304,13 @@ def test_accounting_restarts_only_after_due_accounting_is_accepted(
         "only an empty retained drain is ready for an accounting read"
     )
     if plan.operation == "account":
-        accepted, _ = policy.completed_state(plan, policy.Accepted(), reading.now)
-        pending, _ = policy.completed_state(
+        accepted, _, _effects = policy.completed_state(
+            plan, policy.Accepted(), reading.now
+        )
+        pending, _, _effects = policy.completed_state(
             plan, policy.Pending("still running"), reading.now
         )
-        failed, _ = policy.completed_state(
+        failed, _, _effects = policy.completed_state(
             plan, policy.Failed("unreadable"), reading.now
         )
         assert accepted.phase == "restarting", "accepted proof enables restart"
@@ -330,8 +339,8 @@ def test_automatic_retirement_drops_root_grace_before_host_feedback(
     assert plan.state.roots_since is None, (
         "the retired proof is discarded before effects"
     )
-    failed, _ = policy.completed_state(plan, policy.Failed(reason), now)
-    accepted, _ = policy.completed_state(plan, policy.Accepted(), now)
+    failed, _, _effects = policy.completed_state(plan, policy.Failed(reason), now)
+    accepted, _, _effects = policy.completed_state(plan, policy.Accepted(), now)
     assert failed.roots_since is None, "a failed retirement cannot revive old grace"
     assert accepted.roots_since is None, (
         "an accepted retirement cannot revive old grace"

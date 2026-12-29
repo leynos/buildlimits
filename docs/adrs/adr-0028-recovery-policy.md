@@ -70,6 +70,14 @@ spends one attempt. On retirement below the retry limit the driver then
 rewrites the barrier. A failed rewrite spends a second attempt and replaces the
 diagnostic. A successful rewrite retains the original start fault.
 
+The policy now returns typed opening, permission-release, barrier-restoration
+and retention-reset effects. Its completion feedback retains a typed fault
+category. `recovery_transaction.Transaction` owns adapter diagnostic text
+separately. Status and journal render at most 400 characters without changing
+the raw structured status contract. A successful transition clears both facts.
+Policy replay tests check the selected effects. Driver replay still checks
+individual host calls, including the barrier write immediately before stop.
+
 The RFC 0001 transaction model checks ledger ownership and phase order. Its
 accounting step abstracts the service observation because the ledger cannot
 represent detached service activity after its last token returns. The phase
@@ -105,8 +113,8 @@ return a typed acceptance outcome; `recovery_command.request_status` projects
 the response after the call. Root verdicts return their next clock value, and
 the stale-warning policy returns a decision for the driver to apply. Internal
 status retains raw fault text; the renderer escapes it once. The single
-`recovery_policy.completed_state` function returns the next state and any
-failed attempt needed for reporting.
+`recovery_policy.completed_state` function returns the next state, any failed
+attempt needed for reporting and the ordered effects to interpret.
 
 Read-only status projection belongs to `RecoveryView`, which reads the shared
 transaction and inputs and delegates projection to `recovery_outlook`. The

@@ -136,7 +136,11 @@ def project(
 
 
 def describe(
-    state: recovery_policy.State, view: Outlook, now: float
+    state: recovery_policy.State,
+    view: Outlook,
+    now: float,
+    *,
+    diagnostic_text: str | None = None,
 ) -> dict[str, object]:
     """Build the recovery status fields from one state and outlook snapshot.
 
@@ -149,7 +153,7 @@ def describe(
     return {
         "phase": state.phase,
         "attempts": state.attempts,
-        "last_fault": state.last_fault,
+        "last_fault": None if diagnostic_text is None else diagnostic_text[:400],
         "retry_in": round(max(0.0, state.next_action - now), 3),
         "cooling_for": round(max(0.0, state.cooling - now), 3),
         "roots_waited": round(state.roots_waited(now), 3),

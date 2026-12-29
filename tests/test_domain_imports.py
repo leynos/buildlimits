@@ -28,6 +28,8 @@ _RECOVERY = _WIRE | {
         # The shell's placement code tracks requests but speaks no protocol.
         ("groups.py", _WIRE),
         ("recovery_policy.py", _RECOVERY),
+        ("recovery_effects.py", _RECOVERY),
+        ("recovery_view.py", _WIRE | {"systemd", "journal", "recovery_reporting"}),
         ("recovery_outlook.py", _RECOVERY),
         ("recovery_roots.py", _RECOVERY),
         ("recovery_guidance.py", _WIRE | {"journal", "metrics", "recovery_reporting"}),

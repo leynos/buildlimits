@@ -743,13 +743,31 @@ refreshes the cache's reachability.
 
 `Supervisor` delegates construction of the cache watch and recovery machine to
 `supervisor_wiring.watch_and_recovery`. It builds one shared `RetainedDrainAge`
-and one `cache_recovery.Transaction`. `CacheRecovery` owns the transaction cell
-and is its only production writer, publishing immutable `recovery_policy.State`
-snapshots through `Transaction.commit`. Replay tests supply their initial
-snapshot to the transaction constructor. Effect fakes are injected when the
-driver is constructed. The driver owns the mutable retained-drain clock. The
-watch receives only elapsed-time and invalidation callbacks. The watch and
-driver share `RecoveryInputs` to read admission counts, drain faults and root
+and one `cache_recovery.Transaction`. The recovery import boundary is enforced
+by `tests/test_domain_imports.py`. `recovery_policy`, `recovery_effects`,
+`recovery_outlook` and `recovery_roots` import no wire, `cache_recovery`,
+`systemd`, `journal`, `recovery_guidance` or `recovery_reporting` modules.
+`recovery_guidance` additionally excludes metrics and reporting effects.
+`recovery_starvation` excludes requester, barrier, sccache, systemd and journal
+adapters. Both exclude wire modules.
+
+The policy returns typed permission-release, barrier-restoration, drain-age
+reset and opening effects. The driver interprets them in their selected order.
+`recovery_transaction.Transaction` holds the immutable policy snapshot and
+adapter-owned diagnostic text. Policy faults are typed categories. Status and
+journal projection cap diagnostic text at 400 characters and human output
+escapes it once. Successful transitions clear both the category and text.
+`Transaction.commit` publishes a snapshot without transition validation or
+synchronization. The supervisor calls the driver synchronously on its
+event-loop turn. `buildlimits/recovery_view.py` provides the shared read view.
+
+`CacheRecovery` owns the transaction cell and is its only production writer,
+publishing immutable `recovery_policy.State` snapshots through
+`Transaction.commit`. Replay tests supply their initial snapshot to the
+transaction constructor. Effect fakes are injected when the driver is
+constructed. The driver owns the mutable retained-drain clock. The watch
+receives only elapsed-time and invalidation callbacks. The watch and driver
+share `RecoveryInputs` to read admission counts, drain faults and root
 visibility. The probe's `DrainState.recovery_observation` returns immutable
 `DrainEvidence`. `RecoveryInputs.observe_drain` reads the classification and
 zero-root proof together from that value. The watch uses the current

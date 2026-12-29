@@ -6,15 +6,10 @@ projection does not issue host operations or mutate the transaction.
 """
 
 import dataclasses as dc
-import typing as typ
-
-if typ.TYPE_CHECKING:
-    import pytest
 
 from buildlimits import (
     recovery_guidance,
     recovery_outlook,
-    recovery_reporting,
     status_render,
 )
 from buildlimits.admission_state import Counts
@@ -39,17 +34,8 @@ def _reading(drain_age: float) -> StarvationReading:
     )
 
 
-def test_stale_warning_decision_is_pure_and_returns_announcement_state(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The caller owns logging and retains the returned per-run state."""
-    journal_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
-    monkeypatch.setattr(
-        recovery_reporting,
-        "log",
-        lambda *args, **kwargs: journal_calls.append((args, kwargs)),
-    )
-
+def test_stale_warning_decision_is_pure_and_returns_announcement_state() -> None:
+    """The caller retains announcement state while repeated queries stay equal."""
     reading = _reading(RECOVERY_STALE_DRAIN_SECONDS)
     first = recovery_guidance.warn_if_stale(reading, is_announced=False)
     repeated = recovery_guidance.warn_if_stale(reading, is_announced=first.is_announced)
@@ -64,16 +50,17 @@ def test_stale_warning_decision_is_pure_and_returns_announcement_state(
     assert repeated.is_announced is True, "later stale readings retain the mark"
     assert young.should_announce is False, "a young run is not announced"
     assert young.is_announced is False, "a young reading clears the old run mark"
-    assert not journal_calls, "the decision never writes the journal"
+    assert reading == _reading(RECOVERY_STALE_DRAIN_SECONDS), "queries preserve inputs"
 
 
 def test_recovery_fault_stays_raw_until_rendering_escapes_one_line() -> None:
     """Structured status keeps the fault; the human line escapes it once."""
     fault = "cache\n\x1b[31mfailed \u2603"
     document = recovery_outlook.describe(
-        State(phase="stopping", last_fault=fault),
+        State(phase="stopping"),
         recovery_outlook.Outlook(automatic=False, opens_in=None, pending=False),
         now=0.0,
+        diagnostic_text=fault,
     )
 
     assert document["last_fault"] == fault, "the structured projection stays raw"
