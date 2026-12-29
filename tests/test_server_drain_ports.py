@@ -144,6 +144,7 @@ class Fakes:
             metrics=self.metrics,
             journal=self.journal,
             clock=lambda: self.now[0],
+            settlement_clock=lambda: self.now[0],
             drain_age=self.age,
             observer=self.observer,
             automatic_recovery_pending=lambda: self.pending[0],

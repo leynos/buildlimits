@@ -1,4 +1,8 @@
-"""The drain poll reads a decision before any command applies it."""
+"""The drain poll reads a decision before any command applies it.
+
+It verifies the pure server_drain decision against scripted readings and
+interval evidence before any command changes ownership.
+"""
 
 import typing as typ
 

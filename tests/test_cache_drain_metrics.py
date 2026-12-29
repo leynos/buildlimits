@@ -1,4 +1,8 @@
-"""Due cache probes distinguish ordinary live work from drain faults."""
+"""Due cache probes distinguish ordinary live work from drain faults.
+
+It exercises drain_metrics through the cache lifecycle and verifies bounded
+observations without changing token authority.
+"""
 
 import typing as typ
 

@@ -1,4 +1,4 @@
-"""Tests for the supervisor's decisions about the managed sccache server."""
+"""Test server_watch decisions with scripted probes and real admission state."""
 
 import dataclasses as dc
 import subprocess

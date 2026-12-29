@@ -108,8 +108,10 @@ class DrainCommandPorts:
         the journal wording for its guidance.
     cache_name : str
         The configured cache's name for journal and status wording.
-    settlement_clock : Callable[[], float] | None
-        Optional post-probe settlement time. Retry gates always use clock.
+    settlement_clock : Callable[[], float]
+        Time for settlement and interrupted-interval reporting. Retry gates use clock.
+        Diagnostic delivery booleans are intentionally discarded by the command.
+        Lost emissions are observations and never retried as control operations.
     """
 
     probe: DrainProbePort
@@ -117,11 +119,11 @@ class DrainCommandPorts:
     metrics: MetricsPort
     journal: JournalPort
     clock: cabc.Callable[[], float]
+    settlement_clock: cabc.Callable[[], float]
     drain_age: DrainAgePort
     observer: DrainObserverPort
     automatic_recovery_pending: cabc.Callable[[], bool]
     cache_name: str
-    settlement_clock: cabc.Callable[[], float] | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)

@@ -266,18 +266,28 @@ class ServerWatch:
         """
         return server_drain.release_drained_tokens(
             self.drain,
-            DrainCommandPorts(
-                probe=self.server,
-                ledger=self.admission,
-                metrics=self.metrics,
-                journal=self.journal,
-                clock=self.clock,
-                settlement_clock=self.settlement_clock,
-                drain_age=self.drain_age,
-                observer=self.drain_metrics,
-                automatic_recovery_pending=self.automatic_recovery_pending,
-                cache_name=mode_name(self.cache_mode),
-            ),
+            self.drain_command_ports(),
+        )
+
+    def drain_command_ports(self) -> DrainCommandPorts:
+        """Compose drain dependencies for the real command and injected fixtures.
+
+        Returns
+        -------
+        DrainCommandPorts
+            Shared ledger and observers with separate gate and settlement clocks.
+        """
+        return DrainCommandPorts(
+            probe=self.server,
+            ledger=self.admission,
+            metrics=self.metrics,
+            journal=self.journal,
+            clock=self.clock,
+            settlement_clock=self.settlement_clock or self.clock,
+            drain_age=self.drain_age,
+            observer=self.drain_metrics,
+            automatic_recovery_pending=self.automatic_recovery_pending,
+            cache_name=mode_name(self.cache_mode),
         )
 
     def refresh_cache_mode(self, *, _allow_transient_failure: bool = True) -> None:

@@ -1,7 +1,7 @@
 """Observe an overlap through the drain command's injected clock and observer.
 
-The fixture calls the real ServerWatch command with a frozen clock on a clone
-that shares its ledger and drain state. Other watch operations retain real time.
+The fixture calls the real drain command through ports composed by ServerWatch.
+Only settlement time is frozen; gate and health operations retain real time.
 The ordinary service entry point owns startup and cleanup throughout the probe.
 """
 
@@ -11,14 +11,35 @@ import typing as typ
 from pathlib import Path
 from unittest import mock
 
-from buildlimits import server_drain, service
+from buildlimits import server_drain, server_release, service
 from buildlimits.server_watch import ServerWatch
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.drain_ports import DrainObserverPort
+    from buildlimits.cache_backend import DrainObservation
+    from buildlimits.drain_ports import DrainObserverPort, DrainProbePort
     from buildlimits.effects import Effect
+
+
+@dc.dataclass(slots=True)
+class OwnerProbe:
+    """Capture the exact root count returned through the real probe port."""
+
+    original: DrainProbePort
+    one_root: bool = False
+
+    def drain_observation(self) -> DrainObservation:
+        """Read once and preserve the backend observation unchanged.
+
+        Returns
+        -------
+        DrainObservation
+            The exact sample consumed by the production drain command.
+        """
+        reading = self.original.drain_observation()
+        self.one_root = reading.active_compiles == 1
+        return reading
 
 
 @dc.dataclass(slots=True)
@@ -28,6 +49,7 @@ class OwnerPoll:
     original: DrainObserverPort
     waiting: Path
     observed: Path
+    covered: cabc.Callable[[], bool]
 
     def call[T](
         self,
@@ -47,17 +69,13 @@ class OwnerPoll:
         result = self.original.call(operation, action, pending=pending)
         if not armed:
             return result
-        if isinstance(result, server_drain.DrainDecision) and (
-            result.owners,
-            result.reading.active_compiles,
-        ) == (1, 1):
+        if self.covered():
             self.observed.touch()
         return result
 
 
 def observe(waiting: str, observed: str, config: str) -> None:
     """Inject frozen drain time while preserving the service lifecycle."""
-    original = ServerWatch.release_drained_tokens
     frozen: float | None = None
 
     def observed_drain(watch: ServerWatch) -> list[Effect]:
@@ -69,14 +87,23 @@ def observe(waiting: str, observed: str, config: str) -> None:
             The unchanged effects from the production drain command.
         """
         nonlocal frozen
+        ports = watch.drain_command_ports()
         if frozen is None:
-            frozen = watch.clock()
-        command = dc.replace(
-            watch,
-            settlement_clock=lambda: frozen,
-            drain_metrics=OwnerPoll(watch.drain_metrics, Path(waiting), Path(observed)),
+            frozen = ports.settlement_clock()
+        probe = OwnerProbe(ports.probe)
+        observer = OwnerPoll(
+            ports.observer,
+            Path(waiting),
+            Path(observed),
+            lambda: (
+                probe.one_root
+                and server_release.owner_count(ports.ledger.groups.values()) == 1
+            ),
         )
-        return original(command)
+        command = dc.replace(
+            ports, probe=probe, observer=observer, settlement_clock=lambda: frozen
+        )
+        return server_drain.release_drained_tokens(watch.drain, command)
 
     with mock.patch.object(ServerWatch, "release_drained_tokens", observed_drain):
         sys.exit(service.main(["--config", config]))
