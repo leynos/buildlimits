@@ -1,14 +1,14 @@
 """Settlement transitions describe committed releases across preparation failures."""
 
+import copy
 import dataclasses as dc
 import typing as typ
 from unittest import mock
 
 import pytest
-from test_drain_release_transaction import _release_scene, _settling_scene
+from test_drain_release_transaction import _settling_scene
 
 from buildlimits import drain_guidance, server_drain
-from buildlimits.cache_backend import DrainObservation
 from buildlimits.effects import ReturnToken
 
 if typ.TYPE_CHECKING:
@@ -25,7 +25,7 @@ def test_live_surplus_formatter_failure_preserves_settlement(
     """Retry retains the mature interval and emits completion exactly once."""
     ledger, fakes, ports, state = _settling_scene()
     fakes.now[0] = 6.0
-    before = dc.replace(state, settling_since=dict(state.settling_since))
+    before = copy.deepcopy(state)
     records = list(fakes.metrics.events)
     lines = list(fakes.journal.lines)
     with monkeypatch.context() as patch:
@@ -56,6 +56,8 @@ def _fail_preparation(patch: pytest.MonkeyPatch, ledger: Admission, point: str) 
     match point:
         case "formatter":
             patch.setattr(drain_guidance, "release_line", failure)
+        case "settlement wording":
+            patch.setattr(drain_guidance, "settlement_lines", failure)
         case "counts":
             patch.setattr(type(ledger), "counts", failure)
         case _:
@@ -66,13 +68,16 @@ def _fail_preparation(patch: pytest.MonkeyPatch, ledger: Admission, point: str) 
 
 def test_replaced_identity_never_completes_the_old_settlement() -> None:
     """A mature saved decision cannot complete a replacement group's interval."""
-    ledger, fakes, ports = _release_scene()
+    ledger, fakes, ports, state = _settling_scene()
     original = ledger.groups["g1"]
-    decision = server_drain.DrainDecision(
-        DrainObservation(0, is_verified_empty=False), 6.0, 0, (original,), {}, False
+    fakes.now[0] = 6.0
+    decision = server_drain.drain_decision(
+        ports.probe.drain_observation,
+        tuple(ledger.groups.values()),
+        since=state.settling_since,
+        clock=ports.settlement_clock,
     )
     ledger.groups["g1"] = dc.replace(original, token=b"replacement")
-    state = server_drain.DrainState(settling_since={"g1": 0.0})
     assert not server_drain._apply_decision(state, decision, ports), (
         "retain replacement"
     )
@@ -92,6 +97,9 @@ def test_last_drain_disappearance_reports_interrupted_settlement_once() -> None:
     )
     restarts = fakes.metrics.transitions("settle_restarted")
     assert len(restarts) == 1, "disappearance interrupts the interval visibly"
+    assert restarts[0]["settle_reason"] == "unselected", (
+        "no probe failed when selection disappeared"
+    )
     assert restarts[0]["settle_seconds"] == pytest.approx(3.0), "use settlement time"
     assert not state.settling_since, "the absent group leaves no interval"
     recorded = list(fakes.metrics.events)

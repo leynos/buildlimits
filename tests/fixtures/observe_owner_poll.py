@@ -3,6 +3,12 @@
 The fixture calls the real drain command through ports composed by ServerWatch.
 Only settlement time is frozen; gate and health operations retain real time.
 The ordinary service entry point owns startup and cleanup throughout the probe.
+
+The class-method patch is the fixture's composition seam because service.main
+owns its ServerWatch construction. It is confined to this supervisor subprocess
+and substitutes only port composition. The real release_drained_tokens command
+and ordinary service lifecycle still run. Dedicated OwnerPoll writes the marker
+only for the observed call; it never replaces a decision or release policy.
 """
 
 import dataclasses as dc

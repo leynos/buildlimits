@@ -8,12 +8,15 @@ from hypothesis import given
 from hypothesis import strategies as st
 from test_server_drain_ports import FakeLedger, FakeProbe, Fakes, _drained
 
-from buildlimits import drain_guidance, drain_metrics, server_drain
+from buildlimits import diagnostic_delivery, drain_guidance, server_drain
 from buildlimits.admission import Admission, Group
 from buildlimits.cache_backend import DrainObservation
 from buildlimits.effects import ReturnToken
+from buildlimits.metrics import Metrics
 
 if typ.TYPE_CHECKING:
+    from conftest import RecordingSink
+
     from buildlimits.drain_ports import DrainCommandPorts
 
 
@@ -99,7 +102,7 @@ def test_sink_failures_preserve_committed_returns(
 @pytest.mark.parametrize("accepted", [True, False, None])
 def test_sink_delivery_preserves_explicit_rejection(accepted: bool | None) -> None:
     """An emitter returning False rejected delivery without throwing."""
-    assert drain_metrics.deliver(lambda: accepted) is (accepted is not False), (
+    assert diagnostic_delivery.deliver(lambda: accepted) is (accepted is not False), (
         "explicit rejection is distinct from a void successful journal call"
     )
 
@@ -152,3 +155,23 @@ def _settling_scene() -> tuple[
         "start live settlement"
     )
     return ledger, fakes, ports, state
+
+
+def test_release_report_matches_the_committed_interval(
+    metric_sink: RecordingSink,
+) -> None:
+    """The returned token and journal records share the mature interval."""
+    _ledger, fakes, ports, state = _settling_scene()
+    fakes.now[0] = 6.0
+    ports = dc.replace(ports, metrics=Metrics(metric_sink))
+    assert server_drain.release_drained_tokens(state, ports), "the token returns"
+    completed = metric_sink.of_event("server_drain_settle")
+    released = metric_sink.of_event("server_drain_released")
+    assert len(completed) == len(released) == 1, "one committed release is observed"
+    assert (
+        completed[0]["BUILD_LIMITS_SETTLE_SECONDS"]
+        == released[0]["BUILD_LIMITS_SETTLE_SECONDS"]
+    ), "wire reports share interval evidence"
+    assert float(released[0]["BUILD_LIMITS_SETTLE_SECONDS"]) == pytest.approx(6.0), (
+        "the mature duration is preserved"
+    )

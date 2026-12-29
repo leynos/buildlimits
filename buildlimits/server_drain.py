@@ -34,6 +34,12 @@ if typ.TYPE_CHECKING:
 class DrainState:
     """The drain probe's bookkeeping, separate from admission state.
 
+    Settlement and faults deliberately share this per-watch lifetime. A failed
+    read interrupts the interval and records its retry state together. A
+    successful transaction commits ownership before assigning both captured
+    values. One owner prevents independent reset lifecycles. Classification
+    helpers receive only the interval mapping, never fault or retry fields.
+
     Attributes
     ----------
     fault : str or None
@@ -103,7 +109,9 @@ class DrainDecision:
     @property
     def release_reason(self) -> str:
         """The bounded proof behind a release on this reading."""
-        return "verified_empty" if self.reading.is_verified_empty else "settled"
+        return server_release.release_proof(
+            verified_empty=self.reading.is_verified_empty
+        )
 
     @property
     def release_count(self) -> int:
@@ -133,7 +141,9 @@ def drain_decision(
     read : Callable[[], DrainObservation]
         The cache probe, called once.
     groups : Sequence[Group]
-        The admission ledger at the same instant as the reading.
+        The ledger snapshot captured before the probe. Preparation validates object
+        identity and drain state before releasing the selected groups, so a
+        replaced or changed entry cannot use the older snapshot.
     since : SettleStarts
         The settle periods the previous successful reading left running.
     clock : callable
@@ -151,8 +161,10 @@ def drain_decision(
     draining = [group for group in held if group.state is GroupState.SERVER_DRAIN]
     owners = server_release.owner_count(held)
     selected = server_release.releasable(held, reading.active_compiles)
-    settle = 0.0 if reading.is_verified_empty else server_release.RELEASE_SETTLE_SECONDS
-    settlement = server_release.settled(selected, since, now=now, settle=settle)
+    proof = server_release.release_proof(verified_empty=reading.is_verified_empty)
+    settlement = server_release.settled_from_proof(
+        selected, since, now=now, proof=proof
+    )
     remaining = len(selected) < len(draining)
     return DrainDecision(
         reading, now, owners, settlement.releases, settlement.since, remaining
@@ -192,11 +204,14 @@ def release_drained_tokens(
         group.state is GroupState.SERVER_DRAIN for group in ports.ledger.groups.values()
     )
     if not waiting:
-        drain_metrics.record_settlement(
-            ports, state.settling_since, now=ports.settlement_clock()
+        drain_transaction.report_interruption(
+            ports.reporting,
+            state.settling_since,
+            ports.settlement_clock(),
+            cause="unselected",
         )
         state.settling_since = {}
-        _clear_drain_fault(state)
+        drain_transaction.clear_fault(state)
         return []
     if ports.clock() < state.next_poll:
         return []
@@ -223,8 +238,8 @@ def _interrupt_failed_probe(
 ) -> None:
     """Report an interrupted interval and explicitly assign failed-read state."""
     # An unknown load is not a low one, so it ends every settle period.
-    drain_metrics.record_settlement(
-        ports, state.settling_since, now=ports.settlement_clock()
+    drain_transaction.report_interruption(
+        ports.reporting, state.settling_since, ports.settlement_clock(), cause="failed"
     )
     state.settling_since = {}
     drain_metrics.record_load_state(
@@ -259,10 +274,5 @@ def _apply_decision(
     prepared = drain_transaction.prepare(state, decision, ports)
     effects = drain_transaction.commit(ports, prepared)
     drain_transaction.assign_state(state, prepared)
-    drain_transaction.report(ports, prepared)
+    drain_transaction.report(ports.reporting, prepared)
     return effects
-
-
-def _clear_drain_fault(state: DrainState) -> None:
-    """Clear fault guidance without silently consuming settlement transitions."""
-    drain_transaction.clear_fault(state)

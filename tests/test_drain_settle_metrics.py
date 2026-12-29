@@ -8,6 +8,7 @@ import dataclasses as dc
 
 import pytest
 from broken_stream import broken_stream
+from test_drain_release_transaction import _release_scene, _settling_scene
 from test_server_drain_ports import FakeLedger, FakeProbe, Fakes, _drained
 
 from buildlimits.cache_backend import DrainObservation
@@ -115,11 +116,14 @@ def test_settle_batch_uses_fixed_metric_fields(metrics, metric_sink) -> None:
 @pytest.mark.parametrize("prior_wait", [False, True])
 def test_verified_release_reports_proof(prior_wait: bool) -> None:
     """A stopped cache can return a token without waiting for a settled surplus."""
-    fakes = Fakes(now=[1.0])
-    state = DrainState(settling_since={"g1": 0.0} if prior_wait else {})
+    if prior_wait:
+        _ledger, fakes, ports, state = _settling_scene()
+    else:
+        _ledger, fakes, ports = _release_scene()
+        state = DrainState()
+    fakes.now[0] = 1.0
     stopped = FakeProbe(DrainObservation(0, is_verified_empty=True))
-    ledger = FakeLedger({"g1": _drained("g1", b"a")})
-    effects = release_drained_tokens(state, fakes.ports(stopped, ledger))
+    effects = release_drained_tokens(state, dc.replace(ports, probe=stopped))
     assert effects == [ReturnToken(b"a")], "immediate return"
     event, fields = fakes.metrics.events[-1]
     assert event == "server_drain_released", "the return records its proof"

@@ -84,6 +84,15 @@ class JournalPort(typ.Protocol):
 
 
 @dc.dataclass(frozen=True, slots=True)
+class DrainReportPorts:
+    """The sinks and bounded cache name needed by diagnostic reporting alone."""
+
+    metrics: MetricsPort
+    journal: JournalPort
+    cache_name: str
+
+
+@dc.dataclass(frozen=True, slots=True)
 class DrainCommandPorts:
     """The narrow collaborators one drain command acts through.
 
@@ -124,6 +133,11 @@ class DrainCommandPorts:
     observer: DrainObserverPort
     automatic_recovery_pending: cabc.Callable[[], bool]
     cache_name: str
+
+    @property
+    def reporting(self) -> DrainReportPorts:
+        """Capture reporting capabilities without ledger or control operations."""
+        return DrainReportPorts(self.metrics, self.journal, self.cache_name)
 
 
 @dc.dataclass(frozen=True, slots=True)

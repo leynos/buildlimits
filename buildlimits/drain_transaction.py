@@ -2,7 +2,7 @@
 
 server_drain owns probe timing and fault retries. This module reads the ledger
 and prepares every diagnostic before commitment. It then changes ownership,
-assigns the captured state and delivers observations through drain_metrics.
+assigns captured state and delivers through drain_metrics and settlement_reporting.
 Only commit invokes ledger commands; prepare is read-only and report uses
 failure-isolated sink boundaries. The same synchronous ledger contract applies.
 """
@@ -11,9 +11,11 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits import (
+    diagnostic_delivery,
     drain_guidance,
     drain_metrics,
     server_release,
+    settlement_reporting,
     settlement_transitions,
 )
 from buildlimits.admission_state import GroupState
@@ -22,7 +24,7 @@ from buildlimits.metrics import gauge_fields
 
 if typ.TYPE_CHECKING:
     from buildlimits.admission_state import Counts
-    from buildlimits.drain_ports import DrainCommandPorts
+    from buildlimits.drain_ports import DrainCommandPorts, DrainReportPorts
     from buildlimits.effects import Effect
     from buildlimits.server_drain import DrainDecision, DrainState
 
@@ -160,7 +162,7 @@ def assign_state(state: DrainState, prepared: PreparedRelease) -> None:
     state.settling_since = prepared.decision.settling
 
 
-def report(ports: DrainCommandPorts, prepared: PreparedRelease) -> None:
+def report(ports: DrainReportPorts, prepared: PreparedRelease) -> None:
     """Deliver prepared observations, intentionally discarding rejected emissions."""
     drain_metrics.record_load_state(
         ports.metrics,
@@ -170,10 +172,10 @@ def report(ports: DrainCommandPorts, prepared: PreparedRelease) -> None:
     )
     retention_line = prepared.retention_line
     if retention_line is not None:
-        drain_metrics.deliver(
+        diagnostic_delivery.deliver(
             lambda: ports.journal.write(retention_line, priority=Priority.INFO)
         )
-    drain_metrics.record_prepared_settlement(ports, prepared.settlement, prepared.lines)
+    settlement_reporting.record_settlement(ports, prepared.settlement, prepared.lines)
     if prepared.release_line is not None:
         drain_metrics.record_release(ports, prepared.fields, prepared.release_line)
 
@@ -187,3 +189,24 @@ def clear_fault(state: DrainState) -> None:
     state.journaled_action = None
     state.next_poll = 0.0
     state.fault_roots = None
+
+
+def report_interruption(
+    ports: DrainReportPorts,
+    previous: server_release.SettleStarts,
+    now: float,
+    *,
+    cause: typ.Literal["failed", "unselected"],
+) -> bool:
+    """Prepare and deliver an ended interval without admission capabilities.
+
+    Returns
+    -------
+    bool
+        Whether all nonempty transition observations were accepted.
+    """
+    prepared = settlement_transitions.prepare_settlement(
+        previous, now=now, reason=cause
+    )
+    lines = drain_guidance.settlement_lines(prepared, ports.cache_name)
+    return settlement_reporting.record_settlement(ports, prepared, lines)

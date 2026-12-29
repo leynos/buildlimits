@@ -176,3 +176,35 @@ def settled(
     released = {group.group_id for group in releases}
     waiting = {key: start for key, start in starts.items() if key not in released}
     return Settlement(releases, waiting)
+
+
+type ReleaseProof = typ.Literal["settled", "verified_empty"]
+
+
+def release_proof(*, verified_empty: bool) -> ReleaseProof:
+    """Name the proof established by a backend observation.
+
+    Returns
+    -------
+    ReleaseProof
+        The bounded release reason used by policy and diagnostics.
+    """
+    return "verified_empty" if verified_empty else "settled"
+
+
+def settled_from_proof(
+    selected: cabc.Sequence[Group],
+    since: SettleStarts,
+    *,
+    now: float,
+    proof: ReleaseProof,
+) -> Settlement:
+    """Apply maturity policy, bypassing delay only for a verified-empty proof.
+
+    Returns
+    -------
+    Settlement
+        The eligible releases and the intervals that remain waiting.
+    """
+    settle = 0.0 if proof == "verified_empty" else RELEASE_SETTLE_SECONDS
+    return settled(selected, since, now=now, settle=settle)

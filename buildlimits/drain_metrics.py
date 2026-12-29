@@ -1,18 +1,16 @@
-"""Emit drain and settlement metrics and journal records.
+"""Report drain operations, readability changes and committed token releases.
 
-When server_drain applies a decision, record_load_state tracks readability.
-settlement_transitions classifies reporting operations from the domain outputs
-of server_release, which owns selection and maturity. This module formats and
-delivers the prepared transitions through failure-isolated sinks. It makes no
-release decision. Delivery results report rejection; the command intentionally
-discards them so diagnostics cannot prevent or retry a token return.
+This module retains operation-level counters and maps prepared release values
+to the diagnostic sinks. settlement_reporting delivers settlement transitions.
+Both reporters use diagnostic_delivery for sink failures. Reporting has no
+admission capability and delivery results never authorize control actions.
 """
 
 import contextlib
 import typing as typ
 
-from buildlimits import drain_guidance, server_release, settlement_transitions
 from buildlimits.cache_backend import LiveCacheWorkError
+from buildlimits.diagnostic_delivery import deliver
 from buildlimits.drain_summary import SuccessSummary
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import (
@@ -26,7 +24,7 @@ from buildlimits.metrics import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits import admission_state, drain_ports, server_drain
+    from buildlimits import admission_state, drain_ports
 
 
 class DrainMetrics:
@@ -217,119 +215,8 @@ def record_load_state(
     )
 
 
-def record_settlement(
-    ports: drain_ports.DrainCommandPorts,
-    previous: server_release.SettleStarts,
-    *,
-    now: float,
-    decision: server_drain.DrainDecision | None = None,
-) -> bool:
-    """Deliver settlement transitions, discarding rejected emissions.
-
-    A missing decision interrupts every wait. Count a restart when the old
-    evidence expires, so no group identities survive a failed probe.
-
-    Parameters
-    ----------
-    ports : drain_ports.DrainCommandPorts
-        The existing diagnostic sinks and configured cache name.
-    previous : server_release.SettleStarts
-        The waits before this reading.
-    now : float
-        The monotonic instant of the probe.
-    decision : server_drain.DrainDecision | None
-        The new selection, absent on a probe failure.
-
-    Returns
-    -------
-    bool
-        Whether both sinks accepted every nonempty transition.
-    """
-    selection = (
-        server_release.Settlement(decision.releases, decision.settling)
-        if decision
-        else None
-    )
-    prepared = settlement_transitions.prepare_settlement(
-        previous,
-        now=now,
-        selection=selection,
-        reason=decision.release_reason if decision else "failed",
-    )
-    return record_prepared_settlement(
-        ports, prepared, drain_guidance.settlement_lines(prepared, ports.cache_name)
-    )
-
-
-def record_prepared_settlement(
-    ports: drain_ports.DrainCommandPorts,
-    prepared: settlement_transitions.SettlementReport,
-    lines: cabc.Sequence[str | None],
-) -> bool:
-    """Deliver prepared transitions, discarding rejected emissions.
-
-    Returns
-    -------
-    bool
-        Whether both sinks accepted every nonempty transition.
-    """
-    accepted = True
-    for transition, line in zip(prepared.transitions, lines, strict=True):
-        accepted = _settle_event(ports, prepared.current, transition, line) and accepted
-    return accepted
-
-
-def _settle_event(
-    ports: drain_ports.DrainCommandPorts,
-    current: int,
-    change: settlement_transitions.SettleTransition,
-    line: str | None,
-) -> bool:
-    """Deliver to independent sinks, discarding rejected emissions.
-
-    Returns
-    -------
-    bool
-        Whether both deliveries succeeded, including an empty transition.
-    """
-    operation, count, elapsed, reason = change
-    if count == 0:
-        return True
-    metric_ok = deliver(
-        lambda: ports.metrics.emit(
-            "server_drain_settle",
-            **{operation: count},
-            settle_seconds=elapsed,
-            settling=current,
-            settle_reason=reason,
-        )
-    )
-    journal_ok = line is not None and deliver(
-        lambda: ports.journal.write(line, priority=Priority.INFO)
-    )
-    return metric_ok and journal_ok
-
-
-def deliver(action: cabc.Callable[[], object]) -> bool:
-    """Isolate a diagnostic sink, returning False if it rejects delivery.
-
-    For example, a closed journal returns False without changing admission.
-    Formatting and policy evaluation must precede this boundary.
-
-    Returns
-    -------
-    bool
-        Whether the sink completed delivery.
-    """
-    try:
-        result = action()
-    except Exception:  # ruff: ignore[catch-exception-or-base-exception] - injected sinks cannot lose pending token effects.
-        return False
-    return result is not False
-
-
 def record_release(
-    ports: drain_ports.DrainCommandPorts,
+    ports: drain_ports.DrainReportPorts,
     fields: dict[str, int | float | str | bool],
     line: str,
 ) -> None:
