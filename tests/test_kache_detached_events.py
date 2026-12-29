@@ -32,6 +32,7 @@ from cache_recovery_helpers import (
     manager_for,
 )
 from request_helpers import crate_pending
+from scoped_cache_watch import selected_watch
 
 from buildlimits import effect_dispatch, status, status_render
 from buildlimits.admission import Admission
@@ -48,7 +49,7 @@ from buildlimits.timing import Clock
 if typ.TYPE_CHECKING:
     from conftest import RecordingSink
 
-    from buildlimits.cache_backend import CacheBackend, DetachedCacheBackend
+    from buildlimits.cache_backend import CacheBackend
     from buildlimits.metrics import MetricsPort
 
 
@@ -72,6 +73,7 @@ class _KacheServer:
         ran and found nothing from one that never ran at all.
     """
 
+    enabled: bool = True
     reachable: bool = True
     server_queries: int = 0
     health_queries: int = 0
@@ -164,13 +166,7 @@ def _watch(
     ServerWatch
         The watch a kache supervisor would hold.
     """
-    return ServerWatch(
-        typ.cast("DetachedCacheBackend", server),
-        admission,
-        "kache",
-        typ.cast("CacheBackend", server),
-        metrics=metrics,
-    )
+    return selected_watch("kache", admission, typ.cast("CacheBackend", server), metrics)
 
 
 def _machine(
@@ -202,13 +198,14 @@ def _machine(
     """
     return CacheRecovery(
         "starved",
-        ManagedSccache("cache.service", root / "sccache.sock", manager_for(state)),
+        ManagedSccache("cache.service", root / "sccache.sock", manager_for(state))
+        if cache_mode == "sccache"
+        else None,
         root / "cache-recovery",
         counts=lambda: gauges(queued=1, server_drain=1),
         fault_kind=lambda: "live_work",
         zero_visible_roots=lambda: True,
         roots_are_visible=lambda: False,
-        cache_mode=cache_mode,
         metrics=metrics,
     )
 

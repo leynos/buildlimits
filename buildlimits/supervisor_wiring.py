@@ -9,17 +9,22 @@ the one late-resolved probe that keeps the cycle lazy.
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import cache_recovery, drain_status, recovery_starvation
+from buildlimits import (
+    cache_recovery,
+    config_priority,
+    drain_status,
+    recovery_starvation,
+)
+from buildlimits.admission import Admission
 from buildlimits.server_watch import ServerWatch
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits import config
-    from buildlimits.admission import Admission
+    from buildlimits import cache_backends, config
     from buildlimits.cache_backend import CacheBackend, DetachedCacheBackend
+    from buildlimits.groups import Groups
     from buildlimits.metrics import MetricsPort
-    from buildlimits.systemd import UserManager
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -30,15 +35,13 @@ class Wiring:
     ----------
     settings : config.SupervisorConfig
         The validated supervisor configuration.
-    manager : UserManager
-        The user manager port used to drive the cache unit.
     clock : Callable[[], float]
         Monotonic time, read per call by every late probe.
     admission : Admission
         Admission books; recovery reports its token counts here.
     metrics : MetricsPort
         Event metrics shared by the watch and recovery.
-    server : DetachedCacheBackend
+    server : DetachedCacheBackend | None
         The managed server the composition root built. The watch probes it and
         recovery drives its lifecycle, so both must see the same instance.
     backend : CacheBackend
@@ -48,11 +51,10 @@ class Wiring:
     """
 
     settings: config.SupervisorConfig
-    manager: UserManager
     clock: cabc.Callable[[], float]
     admission: Admission
     metrics: MetricsPort
-    server: DetachedCacheBackend
+    server: DetachedCacheBackend | None
     backend: CacheBackend
 
 
@@ -72,7 +74,7 @@ def watch_and_recovery(
 
     Examples
     --------
-    ``watch_and_recovery(Wiring(settings, manager, clock, admission, metrics,
+    ``watch_and_recovery(Wiring(settings, clock, admission, metrics,
     server, backend))`` returns a watch whose ``automatic_recovery_pending``
     reads the recovery machine built in the same call.
     """
@@ -117,7 +119,6 @@ def watch_and_recovery(
         fault_kind=lambda: watch.drain_fault_kind,
         zero_visible_roots=lambda: drain_status.zero_visible_roots(watch.drain),
         roots_are_visible=lambda: drain_status.roots_are_visible(watch.drain),
-        cache_mode=settings.cache_mode,
         metrics=wiring.metrics,
         hold_cache=watch.hold_cache,
         release_cache=watch.release_cache,
@@ -125,3 +126,37 @@ def watch_and_recovery(
     )
     holder.append(recovery)
     return watch, recovery
+
+
+def admission_for(
+    settings: config.SupervisorConfig, backend: CacheBackend
+) -> Admission:
+    """Build the admission policy from the selected cache capabilities.
+
+    Returns
+    -------
+    Admission
+        The policy that accounts for the selected backend's work.
+
+    Examples
+    --------
+    Direct mode keeps all work in scope, so admission need not hold a
+    detached cache grant.
+    """
+    return Admission(
+        cache_detached=not backend.in_scope_work,
+        capacity=settings.slots,
+        priority=config_priority.priority_for(settings),
+    )
+
+
+def bind_containment(groups: Groups, selected: cache_backends.Backends) -> None:
+    """Bind only admitted scope paths and the slice directory for observation.
+
+    This composition helper shares no registry with the selected adapter.
+    """
+    if selected.guard is not None:
+        groups.guard = selected.guard(
+            lambda ids: [groups.running[key].scope_dir for key in ids],
+            lambda: groups.slice_dir,
+        )

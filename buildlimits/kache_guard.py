@@ -13,25 +13,25 @@ terminate-on-leader-exit path; a stray process outside every scope is the
 operator's to remove, and status names it. Nothing here ever holds or returns
 a token.
 
-The executable test is kache's, because kache is the only in-scope cache the
-supervisor composes. A future in-scope backend needs its own test here, which
-is why the gate is a capability rather than a mode name.
+Other backends can supply their own observer at composition.
 """
 
 import contextlib
 import dataclasses as dc
 import typing as typ
-from pathlib import Path
 
-from buildlimits import cgroups
-from buildlimits.cache_modes import is_cache
+from buildlimits import cgroups, kache_observation
+from buildlimits.cache_backend import CacheError
+from buildlimits.cache_guard import ContainmentObserver
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    from pathlib import Path
 
-    from buildlimits.groups import Groups
+    from buildlimits.cache_guard import ScopeResolver, SliceDirectory
+
 
 #: Names that identify a kache process outside an admitted compiler scope.
 #: The v2 client ``exec``s ``kache-engine`` in place, so a snapshot may see
@@ -43,10 +43,9 @@ STRAY_EXECUTABLES = frozenset({"kache", "kache-engine"})
 class Strays:
     """The kache processes last found outside every admitted scope.
 
-    The reading is taken at admission, on the cache poll and whenever status is
-    asked for, and kept here so that status can report it. Only a *change* is
-    journalled, so a daemon that stays behind is named once rather than on
-    every poll.
+    Admission and cache polling refresh the retained reading and journal
+    changes, so a daemon that stays behind is named once. Status takes a fresh
+    observation without updating this retained reading or its journal baseline.
 
     Attributes
     ----------
@@ -57,6 +56,7 @@ class Strays:
 
     pids: tuple[int, ...] = ()
     _journaled: tuple[int, ...] = ()
+    _unreadable: bool = False
 
     def describe(self) -> list[int]:
         """Return the last reading as a JSON-compatible list.
@@ -75,10 +75,11 @@ class Strays:
         """
         return list(self.pids)
 
+    @staticmethod
     def observe(
-        self, slice_dir: Path | None, admitted: cabc.Iterable[Path]
+        slice_dir: Path | None, admitted: cabc.Iterable[Path]
     ) -> tuple[int, ...]:
-        """Take a reading and keep it, without journalling anything.
+        """Take a reading without storing it or journalling anything.
 
         Status calls this so that an operator asking for the document gets a
         current answer. It deliberately leaves the journalled baseline alone:
@@ -89,7 +90,7 @@ class Strays:
         ----------
         slice_dir : Path | None
             The compilers slice, or ``None`` before the supervisor has passed
-            its restart barrier, when there is nothing to read yet.
+            its restart barrier, when containment evidence is not available yet.
         admitted : Iterable[Path]
             The scope directories of the groups admission currently holds.
 
@@ -97,10 +98,23 @@ class Strays:
         -------
         tuple[int, ...]
             The uncovered kache process identifiers, in scope-name order.
+
+        Raises
+        ------
+        CacheError
+            When containment membership is unavailable.
         """
-        found = () if slice_dir is None else find(slice_dir, admitted)
-        self.pids = found
-        return found
+        if slice_dir is None:
+            message = "cache containment is not initialized"
+            raise CacheError(message)
+        members, covered = kache_observation.membership(slice_dir, admitted)
+        return stray_processes(
+            members,
+            admitted=covered,
+            is_kache=lambda pid: kache_observation.is_cache_process(
+                pid, STRAY_EXECUTABLES
+            ),
+        )
 
     def refresh(self, slice_dir: Path | None, admitted: cabc.Iterable[Path]) -> None:
         """Take a reading and journal a stray appearing or clearing.
@@ -109,11 +123,20 @@ class Strays:
         ----------
         slice_dir : Path | None
             The compilers slice, or ``None`` before the supervisor has passed
-            its restart barrier, when there is nothing to read yet.
+            its restart barrier, when containment evidence is not available yet.
         admitted : Iterable[Path]
             The scope directories of the groups admission currently holds.
         """
-        found = self.observe(slice_dir, admitted)
+        try:
+            found = self.observe(slice_dir, admitted)
+        except CacheError as error:
+            if not self._unreadable:
+                with contextlib.suppress(OSError):
+                    log(str(error), priority=Priority.WARNING)
+            self._unreadable = True
+            return
+        self._unreadable = False
+        self.pids = found
         if found == self._journaled:
             return
         previously = self._journaled
@@ -124,54 +147,6 @@ class Strays:
                     _line(found),
                     priority=Priority.WARNING if found else Priority.NOTICE,
                 )
-
-
-def guarded(groups: Groups) -> bool:
-    """Report whether this configuration can start a cache process in a scope.
-
-    Only an in-scope cache is composed from inside an admitted group, so only
-    it can leave a daemon behind there. ``direct`` caches nothing and the
-    detached backend's work lives in its own service, so both skip the read.
-
-    Parameters
-    ----------
-    groups : Groups
-        The group registry holding the settings and the composed backend.
-
-    Returns
-    -------
-    bool
-        ``True`` when the slice must be read for stray cache processes.
-    """
-    return is_cache(groups.settings.cache_mode) and groups.backend.in_scope_work
-
-
-def refresh_guard(groups: Groups) -> None:
-    """Read the slice again when this configuration is guarded.
-
-    Parameters
-    ----------
-    groups : Groups
-        The group registry holding the settings, the backend and the reading.
-    """
-    if guarded(groups):
-        groups.guard.refresh(groups.slice_dir, admitted_scopes(groups))
-
-
-def admitted_scopes(groups: Groups) -> list[Path]:
-    """List the scopes admission still holds, which the guard treats as covered.
-
-    Parameters
-    ----------
-    groups : Groups
-        The group registry.
-
-    Returns
-    -------
-    list[Path]
-        The scope directory of every group whose scope has not yet emptied.
-    """
-    return [running.scope_dir for running in groups.running.values()]
 
 
 def find(slice_dir: Path, admitted: cabc.Iterable[Path]) -> tuple[int, ...]:
@@ -225,9 +200,9 @@ def _or_nothing[T](read: cabc.Callable[[Path], list[T]], path: Path) -> list[T]:
     The slice and its scopes can both disappear between the check that they
     exist and the read that follows, which raises ``OSError``. This guard only
     reports, so an unreadable directory is treated exactly as a missing one:
-    as nothing found. Raising would turn a diagnostic into a poll fault and,
-    on the status path, into a failed status query, for a reading that can
-    only ever add a line to the journal.
+    as nothing found. This helper serves the tolerant standalone ``find``
+    report only. The observer read port uses strict membership and exposes
+    unavailable evidence explicitly to status and the refresh command.
 
     Parameters
     ----------
@@ -367,9 +342,23 @@ def _is_kache(pid: int) -> bool:
         entry is not evidence of one.
     """
     try:
-        target = Path(f"/proc/{pid}/exe").readlink()
-    except OSError:
+        return kache_observation.is_cache_process(pid, STRAY_EXECUTABLES)
+    except CacheError:
         return False
-    # A replaced binary still has a live process holding the deleted inode,
-    # which the kernel marks in the link text rather than the file name.
-    return target.name.removesuffix(" (deleted)") in STRAY_EXECUTABLES
+
+
+def bind_observer(
+    strays: Strays, resolve: ScopeResolver, slice_directory: SliceDirectory
+) -> ContainmentObserver:
+    """Bind host membership queries to explicit directory providers.
+
+    Returns
+    -------
+    ContainmentObserver
+        Read and refresh operations sharing the supplied path providers.
+    """
+    return ContainmentObserver(
+        lambda ids: strays.observe(slice_directory(), resolve(ids)),
+        lambda ids: strays.refresh(slice_directory(), resolve(ids)),
+        status_prefix="stray_kache",
+    )

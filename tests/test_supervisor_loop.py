@@ -20,7 +20,7 @@ from buildlimits import supervisor as supervisor_module
 from buildlimits.admission import Admission
 from buildlimits.config import SupervisorConfig
 from buildlimits.pool import PoolFailure, Token
-from buildlimits.supervisor import Supervisor, SupervisorTelemetry
+from buildlimits.supervisor import Supervisor, SupervisorPorts, SupervisorTelemetry
 from buildlimits.supervisor_polling import HEALTH_POLL_SECONDS
 from buildlimits.systemd import UserManager
 from buildlimits.timing import Clock
@@ -42,7 +42,7 @@ def supervisor() -> cabc.Iterator[Supervisor]:
     manager = UserManager(_empty_runner)
     instance = Supervisor(
         SupervisorConfig(),
-        manager,
+        SupervisorPorts(manager=manager),
         clock=Clock(now=lambda: 0.0, sleep=lambda _seconds: None),
     )
     yield instance
@@ -86,7 +86,7 @@ def test_start_opens_the_pool_and_registers_the_listener(
     )
     instance = Supervisor(
         settings,
-        UserManager(_empty_runner),
+        SupervisorPorts(manager=UserManager(_empty_runner)),
         clock=lambda: 0.0,
         telemetry=SupervisorTelemetry(metrics=metrics),
     )

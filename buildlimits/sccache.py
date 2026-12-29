@@ -71,6 +71,8 @@ class ManagedSccache:
         The client that composes a cached group. It is the configured
         command, which may be an absolute path or a name resolved on the
         build's ``PATH``.
+    restart_barrier : Path or None
+        Marker the managed unit must check before any start.
     root_counter : RootCounter or None
         Counts the child trees rooted at the server's own processes. ``None``
         reads :func:`buildlimits.proc_trees.count_children` at call time, so a
@@ -83,7 +85,9 @@ class ManagedSccache:
     manager: UserManager = dc.field(default_factory=UserManager)
     executable: str = "sccache"
     root_counter: RootCounter | None = dc.field(default=None, kw_only=True)
+    restart_barrier: Path | None = dc.field(default=None, kw_only=True)
     name: str = dc.field(init=False, default="sccache")
+    enabled: bool = dc.field(init=False, default=True)
     in_scope_work: bool = dc.field(init=False, default=False)
 
     def compose(
@@ -341,12 +345,17 @@ class ManagedSccache:
         except SccacheError:
             return None
 
+    @property
+    def restart_identity(self) -> str | None:
+        """The marker identity enforced by the restart authority."""
+        return None if self.restart_barrier is None else str(self.restart_barrier)
+
     def stop(self) -> None:
         """Ask the manager to queue a stop for the managed server.
 
         Raises
         ------
-        SystemdError
+        CacheError
             If the manager refuses the job or cannot be reached. The unit may
             still be live afterwards: only :meth:`accounted_drain` proves that
             it stopped and emptied.
@@ -358,7 +367,7 @@ class ManagedSccache:
 
         Raises
         ------
-        SystemdError
+        CacheError
             If the manager refuses the job or cannot be reached.
         """  # ruff: ignore[extraneous-docstring-exception] - _control raises it.
         self._control("start")
@@ -368,7 +377,7 @@ class ManagedSccache:
 
         Raises
         ------
-        SystemdError
+        CacheError
             If neither transport can queue the job. Both faults are reported
             together so the operator sees the whole reason.
         """
@@ -383,4 +392,4 @@ class ManagedSccache:
                     f"{ascii(str(private_error)[:300])[1:-1]}; "
                     f"{ascii(str(public_error)[:300])[1:-1]}"
                 )
-                raise SystemdError(msg) from public_error
+                raise CacheError(msg) from public_error

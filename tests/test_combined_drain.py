@@ -24,7 +24,7 @@ from buildlimits.descriptors import close_all
 from buildlimits.protocol import Exit
 from buildlimits.requesters import listen
 from buildlimits.status_render import render
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 from buildlimits.systemd import UserManager
 
 if typ.TYPE_CHECKING:
@@ -93,7 +93,7 @@ def _combined(_report: int, directory: str) -> object:
 
     supervisor = Supervisor(
         SupervisorConfig(cache_mode="sccache"),
-        _manager(state, []),
+        SupervisorPorts(manager=_manager(state, [])),
         clock=lambda: state.now,
     )
     typ.cast(

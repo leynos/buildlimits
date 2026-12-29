@@ -10,7 +10,6 @@ from buildlimits import (
     cache_backends,
     cgroups,
     config,
-    config_priority,
     effect_dispatch,
     group_recovery,
     startup,
@@ -25,7 +24,6 @@ from buildlimits import (
     supervisor_signals,
     supervisor_wiring,
 )
-from buildlimits.admission import Admission
 from buildlimits.drain_loop import MAX_INTERNAL_FAILURES as MAX_INTERNAL_FAILURES
 from buildlimits.drain_loop import DrainLoop, LoopEffects
 from buildlimits.groups import Groups
@@ -36,6 +34,7 @@ from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
 from buildlimits.pool import PoolFailure, Token, TokenPool
 from buildlimits.requesters import RequestObservation, Requests, listen
 from buildlimits.service_readiness import notify_ready
+from buildlimits.supervisor_ports import SupervisorPorts as SupervisorPorts
 from buildlimits.systemd import UserManager
 from buildlimits.timing import Clock, as_clock
 
@@ -77,12 +76,10 @@ class Supervisor:
 
     Parameters
     ----------
-    settings : config.SupervisorConfig
-        The validated configuration.
-    manager : UserManager
-        The user manager port.
     clock : Callable[[], float] | Clock
         Monotonic time; a Clock also supplies control-fault retry sleep.
+    ports : SupervisorPorts | None
+        Host manager and selected cache ports, built when omitted.
     telemetry : SupervisorTelemetry | None
         Failure-isolated metrics, operation spans and the journal's
         routine-line setting; defaults to no tracing and no routine lines.
@@ -91,14 +88,15 @@ class Supervisor:
     def __init__(
         self,
         settings: config.SupervisorConfig,
-        manager: UserManager | None = None,
+        ports: SupervisorPorts | None = None,
         clock: cabc.Callable[[], float] | Clock = time.monotonic,
         *,
         telemetry: SupervisorTelemetry | None = None,
     ) -> None:
         """Assemble the supervisor; :meth:`start` does the work of starting."""
         self.settings = settings
-        self.manager = manager or UserManager()
+        supplied = ports if ports is not None else SupervisorPorts()
+        self.manager = supplied.manager or UserManager()
         self.timing = as_clock(clock)
         self.clock = self.timing.now
         observations = telemetry if telemetry is not None else SupervisorTelemetry()
@@ -106,20 +104,14 @@ class Supervisor:
             observations.metrics if observations.metrics is not None else Metrics()
         )
         self.tracer = observations.tracer
-        self.routine_lines = (
-            observations.routine_lines
-            if observations.routine_lines is not None
-            else RoutineLineWriter()
-        )
+        lines = observations.routine_lines
+        self.routine_lines = lines if lines is not None else RoutineLineWriter()
 
-        built = cache_backends.select(settings, self.manager)
-        # Composition sites ask this object for argv, environment and capability.
+        built = supplied.select_backends(settings, self.manager)
+        self.admission = supervisor_wiring.admission_for(settings, built.composition)
+        self.label_source = built.labels
         self.backend: CacheBackend = built.composition
-        self.admission = Admission(
-            cache_detached=not self.backend.in_scope_work,
-            capacity=settings.slots,
-            priority=config_priority.priority_for(settings),
-        )
+        wiring = self._cache_wiring(built)
         self.selector = selectors.DefaultSelector()
         self.requests = Requests(
             self.selector,
@@ -129,9 +121,13 @@ class Supervisor:
             ),
         )
         self.groups = Groups(
-            settings, self.manager, self.selector, self.clock, self.backend
+            settings,
+            self.manager,
+            self.selector,
+            self.clock,
+            self.backend,
         )
-        wiring = self._cache_wiring(built)
+        supervisor_wiring.bind_containment(self.groups, built)
         self.server, self.recovery = supervisor_wiring.watch_and_recovery(wiring)
         self.pool: TokenPool | None = None
         self.listener: socket.socket | None = None
@@ -161,21 +157,27 @@ class Supervisor:
         self._effect_handlers = effect_dispatch.effect_handlers(self)
 
     def _cache_wiring(self, built: cache_backends.Backends) -> supervisor_wiring.Wiring:
-        """Share the selected backend pair between the watch and recovery.
+        """Share the selected capabilities between watch and recovery.
 
         Returns
         -------
         supervisor_wiring.Wiring
-            The existing supervisor ports and both adapters from one selection.
+            The selected ports. For example, direct mode has no server.
 
-        Examples
-        --------
-        ``self._cache_wiring(built).server`` is ``built.managed``, so recovery
-        always drives the very server the watch probes.
+        Raises
+        ------
+        ValueError
+            If the service and supervisor use different restart barriers.
         """
+        if (
+            built.managed is not None
+            and built.managed.restart_identity
+            != cache_backends.barrier_identity(self.settings.recovery_marker)
+        ):
+            msg = "detached cache must honour the supervisor restart barrier"
+            raise ValueError(msg)
         return supervisor_wiring.Wiring(
             self.settings,
-            self.manager,
             self.clock,
             self.admission,
             self.metrics,

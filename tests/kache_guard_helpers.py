@@ -99,6 +99,11 @@ def cache_processes(monkeypatch: pytest.MonkeyPatch) -> set[int]:
     """
     is_kache: set[int] = set()
     monkeypatch.setattr(kache_guard, "_is_kache", lambda pid: pid in is_kache)
+    monkeypatch.setattr(
+        kache_guard.kache_observation,
+        "is_cache_process",
+        lambda pid, _names: pid in is_kache,
+    )
     return is_kache
 
 
@@ -123,6 +128,7 @@ def observed_stray(
         journals from now on, in order.
     """
     fake_scope(slice_dir, "forgotten", [4242])
+    (slice_dir / "cgroup.procs").touch()
     cache_processes.update({4242})
     lines = journalled_lines(monkeypatch)
     return kache_guard.Strays(), lines

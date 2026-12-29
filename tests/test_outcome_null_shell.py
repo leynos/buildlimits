@@ -11,7 +11,8 @@ from unittest import mock
 
 import pytest
 
-from buildlimits import supervisor_outcomes
+from buildlimits import cache_backends, supervisor_outcomes
+from buildlimits.config import SupervisorConfig
 from buildlimits.request_labels import NO_LABELS, RequestLabels
 from buildlimits.supervisor_outcome_setup import FailedOutcomeShell, GroupEnding
 from buildlimits.supervisor_outcomes import build_shell, start_labels
@@ -63,6 +64,12 @@ def _recording_supervisor(tmp_path: Path, cache_mode: str) -> SimpleNamespace:
             cache_mode=cache_mode,
             socket_path=tmp_path / "run" / "supervisor.sock",
         ),
+        label_source=cache_backends.select(
+            SupervisorConfig(
+                cache_mode=cache_mode, socket_path=tmp_path / "run" / "supervisor.sock"
+            ),
+            mock.Mock(),
+        ).labels,
         groups=SimpleNamespace(labels="untouched", process_id=4242),
         metrics=SimpleNamespace(emit=lambda *_a, **_k: None),
     )

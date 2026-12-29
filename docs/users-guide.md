@@ -136,7 +136,7 @@ with exit status 2, and nothing is half-applied.
 | `admission_priority`                    | `off`                                          | `off` keeps first-in, first-out admission; `gating` lets proc-macro and build-script compiles overtake ordinary ones; see [Admit gating compiles first](#admit-gating-compiles-first)                                                                                                                 |
 | `priority_max_bypass`                   | `4`                                            | How many times a request may be overtaken before it is protected; 1 to 1000, inert while `admission_priority` is `off`                                                                                                                                                                                |
 | `cache_recovery`                        | `starved`                                      | `starved` or `manual`; see [Recover a retained managed cache](#recover-a-retained-managed-cache)                                                                                                                                                                                                      |
-| `recovery_marker`                       | `$XDG_RUNTIME_DIR/buildlimits/cache-recovery`  | The restart barrier the managed cache unit honours                                                                                                                                                                                                                                                    |
+| `recovery_marker`                       | `$XDG_RUNTIME_DIR/buildlimits/cache-recovery`  | The restart barrier the managed cache unit honours. A different declared marker causes [start-up refusal](#start-up-refusal).                                                                                                                                                                         |
 | `kache_executable`                      | `kache`                                        | The kache client used in `kache` mode; see [Choose a cache backend](#choose-a-cache-backend)                                                                                                                                                                                                          |
 | `kache_socket`                          | **required** in `kache` mode                   | The separately managed kache daemon's socket, exported as `KACHE_SOCKET_PATH`; there is no default                                                                                                                                                                                                    |
 | `kache_cache_dir`                       | unset                                          | The kache store, exported as `KACHE_CACHE_DIR` and checked by health                                                                                                                                                                                                                                  |
@@ -1433,12 +1433,36 @@ a notice on standard error and `direct_fallback` as its `cache_path`. Nothing
 is held up waiting for a daemon to appear.
 
 A `kache` or `kache-engine` process found outside every admitted scope is
-listed in `stray_kache_processes` in the status document, always present so
-that an empty list means "none found" rather than "not guarded". When the
-reading changes, the guard also writes a plain line to the journal, beginning
+listed in `stray_kache_processes` in the status document. This field is always
+present and stays empty when the kache guard is absent. Other containment
+observers report their own list in `stray_cache_processes` and the status
+command labels them as stray cache processes. When the kache reading changes,
+the guard also writes a plain line to the journal, beginning
 `stray kache process outside admitted scopes:`. The guard reports; it never
 kills. In kache mode no such process ever holds a token, because no second
 admission layer exists to account for.
+
+If containment cannot be read, status reports the observation as unknown. The
+existing process list stays a list. For the kache observer the document reports
+`stray_kache_observation_complete: false` and
+`stray_kache_observation_source: "unavailable"`. An empty list in this case
+cannot certify that no uncovered processes exist. Status queries do not update
+the observer's state or consume its next journal message. A failed poll retains
+its last successful observation and reports the read failure.
+
+Other selected containment observers use `stray_cache_processes`,
+`stray_cache_observation_complete` and `stray_cache_observation_source`. Their
+legacy `stray_kache_processes` list stays empty. An unavailable neutral
+observation has the same uncertainty as an unavailable kache observation.
+
+Before deploying a detached cache, attempt an independent service restart while
+accounting is pending and verify that the restart barrier excludes it. Inspect
+the loaded unit condition and every external watchdog or start path, as
+required by [ADR 025](adrs/adr-0025-selected-cache-capabilities.md). The
+supervisor compares the marker declared by the selected control adapter with
+its configured marker before opening admission. That comparison does not
+inspect the loaded systemd unit or prove that independent restart paths obey
+the marker. Keep deployment blocked until that qualification succeeds.
 
 ### What recovery means in each mode
 
@@ -1703,6 +1727,13 @@ they do not prove that descriptors are leak-free.
 
 ### Start-up refusal
 
+If the detached cache declares a different marker from `recovery_marker`,
+start-up fails with
+`detached cache must honour the supervisor restart barrier`. Align the marker
+settings before restarting. Then follow the
+[selected cache migration guide](migrating-to-selected-cache-capabilities.md)
+to verify that the loaded unit and external restart paths respect the barrier.
+
 Before it opens the pool, the supervisor requires the managed sccache service
 to be stopped and its control group empty, because a live server with no
 visible compiler children may still hold accepted work waiting for a Cargo
@@ -1915,7 +1946,7 @@ drain fault kind: live_work
 drain check failed; tokens retained: retained detached work: 2 visible
 compiler root(s) in the live sccache server, beyond the 1 cached group(s)
 that may own them
-fallback recovery action: Automatic recovery of the managed sccache service is
+fallback recovery action: Automatic recovery of the managed cache service is
 pending and needs no operator action yet. As a fallback only, if it does not
 start or complete, run build-limits-recover to stop the service under the
 admission barrier, verify it is stopped and empty, and release the retained
@@ -2030,10 +2061,10 @@ stopping the cache would interrupt them; until then the transaction reports
 `cache recovery stopping` with the reason as its last fault. Groups composed
 without the cache do not hold the stop, and every request admitted while a
 transaction runs is composed that way, so a busy queue cannot hold it off. The
-command refuses outright only while the user manager's transport is faulted,
-because a service whose state cannot be read must not be stopped. A supervisor
-in `direct` cache mode manages no cache, and one in `kache` mode manages no
-service, so both answer with `no-cache-recovery`; see
+command refuses outright while the cache state is unreadable, because a service
+whose state cannot be read must not be stopped. A supervisor in `direct` cache
+mode manages no cache, and one in `kache` mode manages no service, so both
+answer with `no-cache-recovery`; see
 [Choose a cache backend](#choose-a-cache-backend).
 
 `--wait` polls the status document every 2 seconds for up to `--wait-timeout`
@@ -2127,8 +2158,8 @@ answer to only one of them:
 | `drain_fault_kind`  | Meaning                                                                                             | Action                                                                                                                                                                                                                           |
 | ------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `live_work`         | Live server work beyond the cached groups that could own it, or a live count that could not be read | Under `starved`, wait: tokens return as attribution covers the visible work with other cached groups, and the countdown opens the fallback stop. If the count is unreadable and no countdown appears, run `build-limits-recover` |
-| `stopped_populated` | The cache is stopped but its control group still holds work                                         | Inspect the surviving processes and wait for them to exit; tokens stay held until then                                                                                                                                           |
-| `manager`           | The cache's state could not be read at all                                                          | Restore the systemd user-manager transport. Do not stop or restart the cache                                                                                                                                                     |
+| `stopped_populated` | The cache is stopped but still has outstanding work                                                 | Check the backend diagnostics and wait for the work to finish. Tokens stay held until the backend verifies completion.                                                                                                           |
+| `manager`           | The cache's state could not be read at all                                                          | Restore access to the cache state. For managed sccache check the systemd user manager. Do not stop or restart the cache                                                                                                          |
 
 _Table 7: Drain fault kinds and their remedies._
 

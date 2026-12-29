@@ -9,6 +9,7 @@ ceiling.
 """
 
 import pytest
+from scoped_cache_watch import selected_watch
 from test_server_watch import FakeServer, _watch
 
 from buildlimits.admission import Admission
@@ -151,3 +152,14 @@ def test_a_reachable_probe_restores_composition_immediately() -> None:
     server.reachable = True
     watch.refresh_cache_mode()
     assert watch.admission.cached, "the first reachable reading restores composition"
+
+
+@pytest.mark.parametrize("mode", ["direct", "kache"])
+def test_scoped_work_needs_no_detached_drain(mode: str) -> None:
+    """Direct compilers and kache children both leave with their scope."""
+    watch = selected_watch(mode, Admission(cached=False))
+    watch.drain_orphans()
+    assert watch.drain_fault_kind is None, "scoped work cannot create a drain fault"
+    assert watch.drain_fault is None, "scoped work cannot report an unknown drain"
+    assert watch.drain_attempts == 0, "scoped work never enters detached accounting"
+    assert watch.release_drained_tokens() == [], "scope exit accounts for the work"

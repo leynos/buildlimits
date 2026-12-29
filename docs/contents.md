@@ -19,6 +19,9 @@
 - [Migrating to cache-outcome recording](migrating-to-cache-outcome-recording.md)
   gives the opt-in, rollback and downgrade sequence for the outcome store and
   its journal vocabulary.
+- [Selected cache capability migration](migrating-to-selected-cache-capabilities.md)
+  explains how to verify restart exclusion and configure matching restart
+  markers for detached cache control.
 - [Migrating to periodic gauge snapshots](migrating-to-gauge-snapshots.md)
   gives the reader-before-writer upgrade order, the mixed-window reading rules
   and the rollback sequence for the new `gauges` event.
@@ -98,6 +101,8 @@
   records why the adapters mark rust-cleanup lease descriptors close-on-exec,
   why they keep their own copies, and why they then remove
   `RUST_CLEANUP_LEASE_FDS`.
+- [ADR 025: select cache capabilities once](adrs/adr-0025-selected-cache-capabilities.md)
+  records ownership of detached control and containment observation.
 
 ## Conventions
 

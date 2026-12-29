@@ -21,6 +21,7 @@ from buildlimits.cache_backend import (
     CacheError,
     LiveCacheWorkError,
     StoppedPopulatedCacheError,
+    require_empty,
 )
 
 if typ.TYPE_CHECKING:
@@ -41,7 +42,10 @@ class AccountingPort(typ.Protocol):
 
     counts: cabc.Callable[[], Counts]
     drain_age: RetainedDrainAge
-    cache: DetachedCacheBackend
+
+    def require_control(self) -> DetachedCacheBackend:
+        """Require the active transaction's accounting port."""
+        ...
 
     def expedite(self, now: float) -> None:
         """Make the next phase step due at ``now``."""
@@ -82,7 +86,7 @@ def account(machine: AccountingPort, now: float) -> None:
     if server_drain != 0:
         return
     try:
-        machine.cache.accounted_drain()
+        require_empty(machine.require_control())
     except (LiveCacheWorkError, StoppedPopulatedCacheError) as error:
         # The service is live or still emptying: an ordinary wait, not a
         # failed read, so it neither spends an attempt nor delays the poll.

@@ -383,6 +383,7 @@ Each module owns one decision. This table is the single module inventory.
 | `supervisor_polling`                                                               | Poll cadence and ordered server, pool and cache checks; no token-release decisions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `supervisor_signals`, `supervisor_shutdown`                                        | `SIGCHLD` self-pipe wake-up; graceful and immediate stop sequencing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `supervisor_outcome_setup`, `supervisor_outcomes`                                  | Resource-free disabled shell and failure-isolated recording shell. `is_gate_due(progress, now, next_gate_at)` decides when the baseline gate may fire and replaces `supervisor_outcomes._is_gate_due`: with a baseline it is false until a launch in the attribution window has ended, and then it waits for the later of the recorder's next read and the gate time. `mint_generation()` returns a random 32-character lowercase hexadecimal token per supervisor process, path-free and host-free; `launch_payload(entry, salt, generation)` is the single constructor of a cached launch's `LaunchPayload`, including its `supervisor_generation` |
+| `supervisor_ports`                                                                 | Groups optional manager and cache adapters and selects the configured backend when none is supplied                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `supervisor_wiring`                                                                | Builds the cache watch and recovery machine, including their late-resolved mutual probes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `supervisor_observability`                                                         | Wires cached pressure, periodic gauges and drain observation into existing owners                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `effect_dispatch`                                                                  | Effect handlers and their metric and health mappings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -393,7 +394,7 @@ Each module owns one decision. This table is the single module inventory.
 | `request_observation`                                                              | The metric and journal dependencies one request table reports through                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `descriptor_policy`, `descriptor_budget`                                           | Pure budget arithmetic; OS sampling, retention accounting and status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `listener_pressure`                                                                | Listener backpressure after accept-time exhaustion                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `groups`, `group_drain`, `group_exec`, `group_recovery`                            | Compiler scopes; terminate, escalate and empty checks; the exec-failure read, written at error priority; consumed-exit recovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `groups`, `group_drain`, `group_exec`, `group_recovery`, `scope_placement`         | Compiler scopes; terminate, escalate and empty checks; the exec-failure read, written at error priority; consumed-exit recovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `compiler_shim`                                                                    | Generates the per-compiler POSIX shell shim sccache runs; refuses rustup proxies (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `compiler_resolution`                                                              | Adapter-side resolution of a rustup proxy to its concrete compiler (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `request_marker`                                                                   | Parses and bounds the per-request marker files the shim writes (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -412,7 +413,8 @@ Each module owns one decision. This table is the single module inventory.
 | `pool`                                                                             | The token device, read on a thread of its own                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `sccache`, `sccache_cgroup`, `server_watch`                                        | The managed cache's reachability, control-group reads and accounting; `SERVER_DRAIN` release                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `cache_backend`, `cache_backends`, `cache_modes`                                   | The backend protocols, the composition root that turns a mode into adapters, and the vocabulary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `kache`, `kache_guard`, `compiler_argv`                                            | The in-scope cache's composition and health; stray-process reports; leading cache-layer removal                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `cache_guard`                                                                      | Application-level process-containment observation for the selected cache backend                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `kache`, `kache_guard`, `kache_observation`, `compiler_argv`                       | The in-scope cache's composition and health; kache process identification; leading cache-layer removal                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `server_drain`, `drain_ports`, `drain_status`, `drain_faults`, `server_release`    | The `SERVER_DRAIN` lifecycle, the narrow ports its command reads, the read-only guidance and root predicates, the fault report and its retry budget, and the attribution rule that selects the groups a visible-work reading releases                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `cache_recovery`, `recovery_*`                                                     | The recovery transaction, its barrier, reclamation, trigger and guidance                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `cache_quiesce`                                                                    | Start-up stop of a live managed cache under the barrier, before the strict accounting                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -453,7 +455,7 @@ Each module owns one decision. This table is the single module inventory.
 | `config_mode_keys`                                                                 | `foreign_key_error(values)`: the written-key rule for settings that only mean something under one cache mode or recording state; `config.from_mapping` runs it before range validation and raises `ConfigError` with the message it returns                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `config_retention`                                                                 | Retention settings, the `RetentionRule` alias and `retention_rules(header_floor)`; the old module-level `RETENTION_RULES` tuple is gone                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `config_values`                                                                    | Type coercion from parsed TOML values to supervisor field types                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `status`, `status_client`, `status_render`, `status_cli`                           | The status document, its transport, rendering and command                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `status`, `status_client`, `status_render`, `status_cli`, `status_strays`          | The status document, its transport, rendering and command                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `status_sections`                                                                  | Reading an optional nested status section, treating an absent or malformed one as empty                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `status_render_retention`                                                          | The retention line of the rendered status, naming the same bounds as the archive report                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `status_render_outcomes`                                                           | The optional cache-outcome section of the status summary: bounded counts and closed reasons only, with no attempt, generation, path or cache key                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -751,8 +753,9 @@ the managed cache to be accounted stopped and empty, or raises
 before that, `cache_quiesce.quiesce_live_cache` stops a cache the manager
 reports live: start-up holds the singleton lock and has terminated every
 compiler scope, so no admitted group can use it. It writes the barrier, queues
-the stop and polls `accounted_drain` for up to 45 seconds; it never reads a
-count or an idle CPU as proof, and it leaves the barrier for
+the stop and polls `require_empty` for up to 45 seconds. Only an exact integer
+zero proves that the service is stopped and empty; non-zero, malformed and
+faulted answers cannot pass the barrier. It leaves the barrier for
 `reclaim_after_accounting` to retire. A stopped cache that holds processes, a
 state the manager cannot report and a stop that does not complete all still
 reach `drain_orphans` or fail start-up with exit 2. On success the supervisor
@@ -784,6 +787,12 @@ preserves that retry reason, and the token returns once. Without a stop, the
 failure remains `launch-failed`. A pending immediate stop is consumed before
 the failed placement can emit `Shutdown`: `SIGINT` refuses queued requests as
 `unhealthy` and prevents adapters from retrying the failed placement.
+
+The selected `cache_backends.Backends.labels` factory constructs request labels
+from an explicit process identity. Outcome recording consumes that factory, so
+selecting an alternate backend does not depend on the display mode. The
+containment observer owns its `status_prefix` provenance. Status uses that
+prefix directly, retaining kache wire fields and neutral alternate fields.
 
 ## 7. Launching a compiler
 
@@ -841,31 +850,34 @@ the root forgets to pass is invisible there; `tests/test_cache_backends.py`
 exists to catch exactly that, by driving `select` with a non-default setting
 and asking the adapter what it would actually run.
 
-Two readers hold a mode string rather than a backend, because the value they
-judge crossed a boundary before an adapter was built: `ServerWatch` keeps
-`cache_mode` beside its `backend`, and the recovery modules (`recovery_reclaim`,
-`recovery_outlook`, `recovery_starvation`) take one as an argument. They ask
-`buildlimits.cache_modes.is_detached_mode` instead, which is the `ModeFacts`
-row projected by the same table `select` reads, so the two answers cannot
-disagree - but a new conditional added here must decide deliberately which form
-it is given.
+[ADR 025](adrs/adr-0025-selected-cache-capabilities.md) defines selection.
+`Backends` checks that the same object supplies composition and detached
+control when work can outlive a scope. An in-scope backend must have no
+detached control; a detached backend must supply itself as that control port.
+`admission_for` derives admission's detached-work policy from the selected
+backend's `in_scope_work` capability. `DetachedCacheBackend.restart_identity`
+names the exclusion marker its restart authority honours. `ServerWatch` retains
+the configured name for messages. The selected backend's `enabled` flag
+determines whether to probe it and whether a fallback notice is relevant.
 
 `CacheBackend` is what admission needs: `compose(argv, env)` returns the
 composed vector and environment, `is_reachable()` answers health,
 `fallback_notice()` words the line an uncached build sees, `name` provides the
 journal and status wording, and `in_scope_work` states the capability.
 `DetachedCacheBackend` adds the lifecycle only a detached backend has:
-`accounted_drain`, `drain_observation`, `stop`, `start` and the `unit` a
-refused control verb must name. `drain_observation` returns a
+`accounted_drain`, `drain_observation`, `stop` and `start`. The adapter
+translates control refusals into `CacheError`. `drain_observation` returns a
 `DrainObservation`: a live service's visible compiler trees, or the verified
-stopped-and-empty proof. `accounted_drain` keeps the stricter startup and
-recovery meaning and refuses a live service. `DirectCache` implements the first
-with no cache and `ManagedSccache` implements both; `Kache` implements only the
-first, and its absence from the second is the type-level statement that an
-in-scope cache has no managed service to drain or stop. The drain, quiesce and
-recovery paths annotate `DetachedCacheBackend`, not `ManagedSccache`, so that
-statement is enforced by the type checker: one of them reaching for a member
-only the sccache adapter has would fail `make typecheck`.
+stopped-and-empty proof. `require_empty` is the strict accounting helper used
+at start-up and recovery: only exact integer zero is accepted. The restart
+barrier declared by `DetachedCacheBackend.restart_identity` must be honoured by
+every start path. `DirectCache` implements the composition protocol with no
+cache; `ManagedSccache` implements both protocols, and `Kache` implements only
+composition. This is the type-level statement that an in-scope cache has no
+managed service to drain or stop. The drain, quiesce and recovery paths annotate
+`DetachedCacheBackend`, not `ManagedSccache`, so that statement is enforced by
+the type checker: one of them reaching for a member only the sccache adapter
+has would fail `make typecheck`.
 
 `ManagedSccache` takes a keyword-only `root_counter`, default `None`, which
 resolves `proc_trees.count_children` at call time. It is the seam a test or a
@@ -912,12 +924,40 @@ propagates.
 `in_scope_work` is the capability the object-holding paths read. `Supervisor`
 projects it once into `Admission(cache_detached=...)`, and the `SERVER_DRAIN`
 state it gates is likewise read from that value rather than from a mode string,
-so a backend that cannot leave work behind cannot reach it.
-`kache_guard.guarded` reads the same capability to decide whether the
-compilers' slice needs reading for stray cache processes. The start-up quiesce,
-`drain_orphans` and the recovery transaction have only a mode string at the
-point they run, so they consult `is_detached_mode`; a backend that is in scope
-never enters them, because the same table gives that mode `in_scope_work=True`.
+so a backend that cannot leave work behind cannot reach it. Start-up and
+recovery use the selected control port when present.
+`cache_guard.ContainmentObserver` is the optional reporting port for processes
+outside held scopes. Its `observe` method samples for status and `refresh`
+journals changes. Only the kache adapter supplies it today.
+
+Containment callbacks accept admission group identifiers. The composition
+boundary in `kache_guard.bind_observer` resolves those identifiers to held
+scope directories for the filesystem adapter. Observer status keys retain the
+existing public fields. `status_strays` owns the legacy field-to-label mapping
+for rendering saved documents, so status policy does not select by vendor.
+Detached control exposes an opaque `restart_identity`; the composition root
+compares the configured marker identity before sharing the port with recovery.
+The marker path remains private to its adapter and the restart authority.
+
+Containment observation is a read-only query that raises `CacheError` when
+membership cannot be read. The adapter's `refresh` command alone records the
+last successful process list and journal baseline. A failed poll retains that
+baseline and reports the failure once until observation succeeds again. Status
+preserves the existing process-list field and adds
+`stray_kache_observation_complete = false` and
+`stray_kache_observation_source = "unavailable"` only for an unreadable query.
+Other observers use the backend-neutral `stray_cache_observation_complete` and
+`stray_cache_observation_source` fields for an unavailable query. This additive
+provenance follows the typed-status vocabulary in #180. Rendered status names
+the observation as unknown. An empty list without these fields continues to
+mean that the successful read found no uncovered processes.
+
+`supervisor` constructs the host adapters and `groups` places compiler children
+through `scope_placement.ScopePlacement`. The systemd adapter translates scope
+creation failures to `PlacementError`, preserving diagnostics and their cause.
+The supervisor retains the user manager at its composition boundary. Cache
+policy checks forbid service-manager imports in `groups` and inspect the
+supervisor's capability wiring separately from adapter construction.
 
 To add a backend:
 
@@ -932,9 +972,8 @@ To add a backend:
    `DetachedCacheBackend`.
 3. Add one branch to `cache_backends.select`, passing every configuration
    value the adapter reads -- the tests above will notice a dropped one.
-4. If the backend can start a cache process inside a group, extend
-   `kache_guard`'s executable test to recognize it; the guard is gated on the
-   capability rather than the mode for that reason.
+4. Supply a containment observer if the backend needs a stray-process
+   check. Keep its process identification in that adapter.
 5. Record the decision in an ADR and link it from the design documents.
 
 ## 8. Wire protocol
@@ -1118,13 +1157,11 @@ not `drain_attempts`. The action reads as the fallback while automatic recovery
 is pending and as the operator command otherwise, so a manual policy or an
 exhausted outlook still names who must act. Guidance also appears for a live
 count that cannot be read, and for the stopped-populated and manager faults.
-`recovery_stop.request_stop(cache, fault_kind)` owns the one refusal that
-stands between a transaction and a stop: it raises `SystemdError` without
-stopping the cache when the last drain fault was a `manager` transport fault,
-because a cache whose state cannot be read must not be stopped, and otherwise
-queues the stop. `CacheRecovery.request_stop` delegates to it and `_try_stop`
-calls that method. The `DrainLoop` internal-error action involves no cache
-recovery and stays mandatory. Deferred: shortening
+`recovery_stop.request_stop(cache, fault_kind)` refuses to stop the cache when
+the last drain fault means its state is unreadable. It raises `CacheError` and
+otherwise queues the stop. `CacheRecovery.request_stop` delegates to it and
+`_try_stop` calls that method. The `DrainLoop` internal-error action involves
+no cache recovery and stays mandatory. Deferred: shortening
 `RECOVERY_STALE_DRAIN_SECONDS` when retention covers most of the pool.
 
 The automatic stop has a second, longer deadline. `_try_stop` first applies
@@ -3026,3 +3063,12 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
+
+## Supervisor composition ports
+
+The selected cache adapters can be supplied through the Supervisor constructor's
+`ports` argument as a `SupervisorPorts` value. Containment observer factories
+receive a group-identifier to scope-directory resolver and a slice-directory
+provider. Composition supplies the observer kind separately. Status owns the
+corresponding legacy kache and neutral cache field names. These providers
+belong to containment observation and grant no authority to release tokens.

@@ -8,7 +8,7 @@ the stop must wait, which :mod:`buildlimits.recovery_starvation` answers.
 
 import typing as typ
 
-from buildlimits.systemd import SystemdError
+from buildlimits.cache_backend import CacheError
 
 if typ.TYPE_CHECKING:
     from buildlimits.cache_backend import DetachedCacheBackend
@@ -36,7 +36,7 @@ def request_stop(
 
     Raises
     ------
-    SystemdError
+    CacheError
         If the barrier cannot be written, the manager refuses the job, cannot
         be reached, or last failed a drain query for transport reasons.
     """
@@ -44,11 +44,11 @@ def request_stop(
         barrier.write()
     except OSError as error:
         msg = f"cannot write {barrier.path}: {error}"
-        raise SystemdError(msg) from error
+        raise CacheError(msg) from error
     if fault_kind == "manager":
         msg = (
-            f"cannot stop {cache.unit}: the user manager transport is "
-            "faulted; restore it and the cache's state is readable again"
+            f"cannot stop {cache.name}: the cache state is "
+            "unreadable; restore access before stopping the cache"
         )
-        raise SystemdError(msg)
+        raise CacheError(msg)
     return cache.stop()

@@ -1,6 +1,7 @@
 """The restart barrier that keeps the managed cache down while it is unaccounted.
 
-The managed cache unit carries
+Every restart authority checks the same marker before starting its cache.
+For example, the managed sccache unit carries
 ``ConditionPathExists=!%t/buildlimits/cache-recovery``, so this file decides
 whether a queued start reaches the service at all. Every operation therefore
 has two outcomes the recovery transaction must tell apart: the file changed,
@@ -24,7 +25,7 @@ class RecoveryBarrier:
     ----------
     path : Path
         The barrier's location in the supervisor's runtime directory. The
-        managed unit's own condition reads the same path.
+        selected restart authority checks the same path.
     """
 
     path: Path
@@ -42,7 +43,7 @@ class RecoveryBarrier:
         self.path.write_text("recovering\n", encoding="ascii")
 
     def clear(self) -> None:
-        """Remove the barrier, leaving no reason for the unit to stay down.
+        """Remove the barrier so the restart authority can permit a start.
 
         Raises
         ------
@@ -50,6 +51,6 @@ class RecoveryBarrier:
             If the barrier survives the removal, which happens when its
             runtime directory or filesystem is no longer writable. A caller
             that only wants the barrier gone must not report a start that the
-            unit's own condition would then skip.
+            restart authority would then refuse.
         """  # ruff: ignore[extraneous-docstring-exception] - unlink raises it.
         self.path.unlink(missing_ok=True)

@@ -52,7 +52,7 @@ def _reading(*, roots: int, cached_moving: int, drain_age: float) -> StarvationR
         A reading that every clause but the evidence clause permits.
     """
     return StarvationReading(
-        cache_mode="sccache",
+        has_detached_work=True,
         policy="starved",
         cooling=0.0,
         now=1_000.0,

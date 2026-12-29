@@ -2,6 +2,8 @@
 
 ## Status
 
+Amended by ADR-0025 (2026-12-26).
+
 Accepted. Admitted compilations may be composed with kache instead of sccache,
 selected by `cache_mode = "kache"`. kache runs a cache miss as a child of the
 wrapper inside the admitted scope, so kache groups are admitted as direct work
@@ -774,6 +776,27 @@ releases the surplus, and keeps the token for work beyond what the cached
 groups still able to own it cover. `accounted_drain` keeps its
 stopped-and-empty meaning for start-up and the recovery transaction's
 accounting phase. The kache lifecycle in this record is unchanged.
+
+## Amendments
+
+The original consequence above remains as the accepted historical decision. The
+selected-capabilities addendum below records its observation refinement.
+
+## Addendum: selected cache capabilities (2026-12-26)
+
+This refinement supersedes the earlier consequence that unreadable membership
+appears empty in status. The strict containment observer requires readable
+membership for the slice and every descendant. Missing or unreadable membership
+makes status explicitly unavailable. Polling retains its previous reading and
+reports the failure. The standalone tolerant `kache_guard.find` helper may skip
+unreadable membership. Neither reading authorizes token return.
+
+[ADR 025](adr-0025-selected-cache-capabilities.md) refines this decision by
+selecting composition, detached control and containment observation as backend
+capabilities. `ManagedSccache` is no longer the sole implementation of the
+detached lifecycle. The detached protocol no longer exposes a `unit` field;
+service-specific unit handling stays inside the sccache adapter. The original
+accounting guarantees and the in-scope kache policy remain in force.
 
 [issue-27]: https://github.com/leynos/buildlimits/issues/27
 [issue-30]: https://github.com/leynos/buildlimits/issues/30

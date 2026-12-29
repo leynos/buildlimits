@@ -11,13 +11,15 @@ from buildlimits.admission import GroupState
 from buildlimits.config import SupervisorConfig
 from buildlimits.protocol import Exit
 from buildlimits.status_render import render
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 
 
 def test_completed_request_keeps_metadata_until_server_drain_finishes() -> None:
     """Plain and structured status identify retained work after socket cleanup."""
     supervisor = Supervisor(
-        SupervisorConfig(), typ.cast("typ.Any", object()), clock=lambda: 15.0
+        SupervisorConfig(),
+        SupervisorPorts(manager=typ.cast("typ.Any", object())),
+        clock=lambda: 15.0,
     )
     supervisor.admission.cached = True
     try:

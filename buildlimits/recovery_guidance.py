@@ -14,7 +14,6 @@ so its guidance is about the cache alone.
 import contextlib
 import typing as typ
 
-from buildlimits.cache_modes import is_detached_mode
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 from buildlimits.recovery_starvation import RECOVERY_STALE_DRAIN_SECONDS, starvation
@@ -25,26 +24,26 @@ if typ.TYPE_CHECKING:
 
 GUIDANCE: dict[str, str] = {
     "quiescing": (
-        "The recovery barrier could not be written, so the managed sccache "
+        "The recovery barrier could not be written, so the managed cache "
         "service may restart while its work is unaccounted. Restore the "
         "supervisor's runtime directory and re-run build-limits-recover; "
         "tokens remain held."
     ),
     "stopping": (
-        "The managed sccache service could not be stopped. Check the systemd "
-        "user manager and the unit's state, then re-run build-limits-recover; "
+        "The managed cache service could not be stopped. Check the cache "
+        "control endpoint and service state, then re-run build-limits-recover; "
         "any tokens still retained stay held until attribution covers the "
         "visible work with other cached groups or the service is verified "
-        "stopped and empty, and stopping sccache by hand does not release them."
+        "stopped and empty, and stopping the service by hand does not release them."
     ),
     "accounting": (
-        "The managed sccache service could not be verified stopped and empty. "
-        "Check the user manager and the service's control group, then re-run "
+        "The managed cache service could not be verified stopped and empty. "
+        "Check the control endpoint and outstanding work, then re-run "
         "build-limits-recover; the restart barrier stays in place until the "
         "proof succeeds."
     ),
     "restarting": (
-        "The managed sccache service could not be restarted, or its recovery "
+        "The managed cache service could not be restarted, or its recovery "
         "barrier could not be removed, after its work was accounted for. "
         "Restore the supervisor's runtime directory and re-run "
         "build-limits-recover; admission has already released the retained "
@@ -115,7 +114,7 @@ def warn_if_stale(clock: RetainedDrainAge, reading: StarvationReading) -> None:
     if reading.drain_age < RECOVERY_STALE_DRAIN_SECONDS:
         clock.is_announced = False
         return
-    is_silent = is_detached_mode(reading.cache_mode) and starvation(reading) is None
+    is_silent = reading.has_detached_work and starvation(reading) is None
     if is_silent and not clock.is_announced:
         clock.is_announced = True
         with contextlib.suppress(OSError):

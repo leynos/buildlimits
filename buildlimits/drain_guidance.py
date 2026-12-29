@@ -25,27 +25,27 @@ type FaultKind = typ.Literal["live_work", "stopped_populated", "manager"]
 FAULT_PREFIXES: dict[FaultKind, str] = {
     "live_work": "holding tokens for ",
     "stopped_populated": "holding tokens while the stopped cache is not empty: ",
-    "manager": "cannot read the sccache server's load; holding tokens: ",
+    "manager": "cannot read the detached cache load; holding tokens: ",
 }
 
 # Operator guidance is chosen by what the failed check actually proved:
 # live work needs a coordinated recovery, a stopped populated service needs
-# its cgroup inspected, and a transport fault needs the manager restored.
+# its outstanding work checked, and an unreadable state needs access restored.
 MANDATORY_ACTIONS: dict[FaultKind, str] = {
     "live_work": (
         "Attribution returns a token when the visible work fits within the "
         "cached groups that may own it. If it does not, run build-limits-recover "
-        "to stop the managed sccache service under the admission barrier, verify "
+        "to stop the managed cache service under the admission barrier, verify "
         "it is stopped and empty, and release the retained tokens."
     ),
     "stopped_populated": (
-        "The managed sccache service is stopped but its control group still "
-        "holds work. Inspect the surviving processes and wait for them to "
-        "exit; tokens remain held until the group is empty."
+        "The managed cache service is stopped but still has outstanding work. "
+        "Check the backend diagnostics and wait for that work to finish. "
+        "Tokens remain held until the backend verifies completion."
     ),
     "manager": (
-        "Restore the systemd user-manager transport and re-read the managed "
-        "sccache service state; do not stop or restart sccache for this fault, "
+        "Restore access to the detached cache and re-read the "
+        "service state; do not stop or restart the cache for this fault, "
         "and do not release tokens until the service is verified stopped and "
         "empty."
     ),
@@ -55,7 +55,7 @@ MANDATORY_ACTIONS: dict[FaultKind, str] = {
 # automatic recovery is due or under way. Agents read the mandatory text as an
 # order to escalate, which turned a wait of up to five minutes into a report.
 PENDING_LIVE_WORK_ACTION = (
-    "Automatic recovery of the managed sccache service is pending and needs no "
+    "Automatic recovery of the managed cache service is pending and needs no "
     "operator action yet. As a fallback only, if it does not start or "
     "complete, run build-limits-recover to stop the service under the "
     "admission barrier, verify it is stopped and empty, and release the "

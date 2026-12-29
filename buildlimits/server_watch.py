@@ -15,9 +15,7 @@ to account for, so nothing waits and nothing is drained. Only one question is
 left, whether new groups can be composed with it, and that is asked of
 whichever backend the mode selected.
 
-``server`` is therefore the detached adapter and is touched only under
-:func:`buildlimits.cache_modes.is_detached_mode`, while ``backend`` is the
-health port every cache mode has.
+The detached port is absent for in-scope work.
 """
 
 import dataclasses as dc
@@ -25,10 +23,14 @@ import time
 import typing as typ
 
 from buildlimits import cache_quiesce, server_drain
-from buildlimits.cache_backend import CacheBackend, CacheError, DirectCache
+from buildlimits.cache_backend import (
+    CacheBackend,
+    CacheError,
+    DirectCache,
+    StartupAccountingError,
+    require_empty,
+)
 from buildlimits.cache_modes import (
-    is_cache,
-    is_detached_mode,
     mode_name,
     reachability_line,
 )
@@ -38,7 +40,6 @@ from buildlimits.journal import Journal, log
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, gauge_fields
 from buildlimits.recovery_starvation import RetainedDrainAge
-from buildlimits.sccache import StartupAccountingError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -106,7 +107,7 @@ class ServerWatch:
         Diagnostic sink the drain command writes through.
     """
 
-    server: DetachedCacheBackend
+    server: DetachedCacheBackend | None
     admission: Admission
     cache_mode: str
     backend: CacheBackend = dc.field(default_factory=DirectCache)
@@ -196,7 +197,7 @@ class ServerWatch:
             Whether the configuration names a cache and no recovery hold is
             outstanding.
         """
-        return is_cache(self.cache_mode) and self.clock() >= self._cache_hold_until
+        return self.backend.enabled and self.clock() >= self._cache_hold_until
 
     def quiesce_live_cache(self, barrier: RecoveryBarrier, timing: Clock) -> None:
         """Stop a live cache under the barrier so that start-up can account for it.
@@ -204,7 +205,7 @@ class ServerWatch:
         Parameters
         ----------
         barrier : RecoveryBarrier
-            The restart barrier the managed unit's condition reads.
+            The marker checked by the selected restart authority.
         timing : Clock
             Monotonic time and sleep for the bounded wait.
 
@@ -214,7 +215,7 @@ class ServerWatch:
             If the live cache cannot be stopped and verified; see
             :func:`buildlimits.cache_quiesce.quiesce_live_cache`.
         """  # ruff: ignore[extraneous-docstring-exception] - cache_quiesce raises it.
-        if is_detached_mode(self.cache_mode):
+        if self.server is not None:
             cache_quiesce.quiesce_and_report(
                 self.server, barrier, timing, self._report_quiesce
             )
@@ -235,16 +236,15 @@ class ServerWatch:
             verified. Coordinate a quiet server stop before restarting this
             supervisor; startup must not interrupt another build's work.
         """
-        if not is_detached_mode(self.cache_mode):
+        if self.server is None:
             return
         try:
-            self.server.accounted_drain()
+            require_empty(self.server)
         except CacheError as error:
-            name = mode_name(self.cache_mode)
             msg = (
                 f"startup cannot account for managed cache work: {error}; "
-                f"operator action: coordinate a quiet {name} stop, verify its "
-                "empty cgroup, then restart admission; "
+                "operator action: coordinate a quiet cache stop, verify no "
+                "work remains, then restart admission; "
                 "do not interrupt active builds"
             )
             raise StartupAccountingError(msg) from error
@@ -261,6 +261,8 @@ class ServerWatch:
             The returns admission decides on, or nothing while no token waits
             or the reading cannot be trusted.
         """
+        if self.server is None:
+            return []
         return server_drain.release_drained_tokens(
             self.drain,
             DrainCommandPorts(
@@ -307,7 +309,7 @@ class ServerWatch:
             unreachable answer there is the absence the hold was protecting
             against, not noise.
         """
-        if not is_cache(self.cache_mode):
+        if not self.backend.enabled:
             self._unreachable_polls = 0
             self.admission.cached = False
             return

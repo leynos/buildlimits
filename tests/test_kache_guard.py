@@ -15,7 +15,6 @@ import selectors
 import typing as typ
 from pathlib import Path
 
-import pytest
 from fake_cache_processes import kill_and_reap
 from kache_guard_helpers import cache_processes, fake_scope
 from kache_stand_in import (
@@ -25,48 +24,18 @@ from kache_stand_in import (
     start_ready_kache,
 )
 
-from buildlimits import kache_guard
-from buildlimits.cache_backend import CacheBackend, DirectCache
+from buildlimits import cache_guard, kache_guard
 from buildlimits.config import SupervisorConfig
 from buildlimits.groups import Groups, Running
 from buildlimits.kache import Kache
-from buildlimits.sccache import ManagedSccache
 
 if typ.TYPE_CHECKING:
+    import pytest
+
     from buildlimits.launch import HeldChild
     from buildlimits.systemd import UserManager
 
 __all__ = ["cache_processes"]  # Re-exported so pytest finds the fixture here.
-
-
-def _backend(cache_mode: str, *, in_scope: bool = True) -> CacheBackend:
-    """Build the backend a given mode composes, or a stand-in of one capability."""
-    if cache_mode == "kache":
-        if in_scope:
-            return Kache("/managed/kache")
-        return ManagedSccache("stand-in.service", Path("/stand-in.sock"))
-    if cache_mode == "sccache":
-        return ManagedSccache("stand-in.service", Path("/stand-in.sock"))
-    return DirectCache()
-
-
-def _groups(
-    selector: selectors.BaseSelector,
-    cache_mode: str = "kache",
-    *,
-    in_scope: bool = True,
-    slice_dir: Path | None = None,
-) -> Groups:
-    """Build a group registry with the backend a mode selects."""
-    groups = Groups(
-        SupervisorConfig(cache_mode=cache_mode),
-        typ.cast("UserManager", object()),
-        selector,
-        lambda: 0.0,
-        _backend(cache_mode, in_scope=in_scope),
-    )
-    groups.slice_dir = slice_dir
-    return groups
 
 
 def test_a_scope_admission_has_forgotten_is_not_covered(
@@ -222,32 +191,15 @@ def test_a_process_in_the_slice_itself_is_found(
     )
 
 
-@pytest.mark.parametrize(
-    ("cache_mode", "in_scope", "expected"),
-    [
-        ("kache", True, True),
-        ("kache", False, False),
-        ("sccache", False, False),
-        ("direct", True, False),
-    ],
-    ids=["in-scope-cache", "in-scope-mode-detached-adapter", "detached", "no-cache"],
-)
-def test_the_guard_is_gated_on_the_capability_not_the_mode(
-    selector: selectors.BaseSelector,
-    cache_mode: str,
-    in_scope: bool,
-    expected: bool,
-) -> None:
-    """Only a mode that is a cache *and* works in scope can leave a daemon behind."""
-    groups = _groups(selector, cache_mode, in_scope=in_scope)
-    assert kache_guard.guarded(groups) is expected, (
-        "the read is skipped for every mode that cannot start a cache in a scope"
-    )
-
-
 def test_a_held_group_covers_its_scope(selector: selectors.BaseSelector) -> None:
     """Every group whose scope has not emptied is what admission still holds."""
-    groups = _groups(selector)
+    groups = Groups(
+        SupervisorConfig(cache_mode="kache"),
+        typ.cast("UserManager", object()),
+        selector,
+        lambda: 0.0,
+        Kache("/managed/kache"),
+    )
     groups.running["g1"] = Running(
         "g1", 1, Path("/slice/buildlimits-g1.scope"), typ.cast("HeldChild", object())
     )
@@ -255,10 +207,9 @@ def test_a_held_group_covers_its_scope(selector: selectors.BaseSelector) -> None
         "g2", 2, Path("/slice/buildlimits-g2.scope"), typ.cast("HeldChild", object())
     )
 
-    assert kache_guard.admitted_scopes(groups) == [
-        Path("/slice/buildlimits-g1.scope"),
-        Path("/slice/buildlimits-g2.scope"),
-    ], "the covered scopes are exactly the running groups'"
+    assert cache_guard.admitted_group_ids(groups) == ["g1", "g2"], (
+        "the covered identifiers are exactly the held groups"
+    )
 
 
 def test_the_guard_finds_a_real_process_named_kache_that_it_was_shown(

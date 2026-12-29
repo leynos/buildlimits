@@ -101,12 +101,11 @@ class LiveCacheWorkError(CacheError):
 
 
 class StoppedPopulatedCacheError(CacheError):
-    """A detached cache is stopped but its control group still holds work.
+    """A stopped detached cache still has outstanding work.
 
-    The cgroup need not name the process that holds the retained work; a
-    member may simply be slow to exit. Either way the stopped state cannot
-    account for it, so the diagnosis is separate from both a live cache and a
-    manager transport fault.
+    The backend can confirm that the service stopped and that work remains.
+    Keep the affected grants until the backend verifies completion. This is
+    distinct from a live service or an unreadable state.
     """
 
 
@@ -137,6 +136,11 @@ class CacheBackend(typ.Protocol):
     @property
     def name(self) -> str:
         """The backend's name, for the journal and status wording."""
+        ...
+
+    @property
+    def enabled(self) -> bool:
+        """Whether to probe and compose a cache when healthy."""
         ...
 
     @property
@@ -212,14 +216,15 @@ class DetachedCacheBackend(CacheBackend, typ.Protocol):
     stopped, empty cache accounts for zero work, which is what
     :meth:`accounted_drain` reports.
 
-    ``unit`` is part of the protocol because a refusal to queue a control verb
-    has to name the service the operator must repair, and because a detached
-    backend is by definition one the supervisor manages as a unit.
+    Every restart path, including an independent watchdog, must honour the
+    selected restart barrier until accounting retires it. An adapter that
+    cannot enforce this exclusion cannot implement detached control.
+    Lifecycle failures are reported as CacheError with adapter diagnostics.
     """
 
     @property
-    def unit(self) -> str:
-        """The systemd user unit this backend's lifecycle controls."""
+    def restart_identity(self) -> str | None:
+        """Opaque identity enforced by the restart authority, checked at selection."""
         ...
 
     def accounted_drain(self) -> int:
@@ -250,9 +255,8 @@ class DetachedCacheBackend(CacheBackend, typ.Protocol):
         Raises
         ------
         CacheError
-            If the unit, its control group or its processes cannot be read. A
-            caller must then retain every token: an unknown load is not a zero
-            load.
+            If the backend's work or service state cannot be read. Callers
+            must retain every token until they can establish the load.
         """
         ...
 
@@ -263,6 +267,24 @@ class DetachedCacheBackend(CacheBackend, typ.Protocol):
     def start(self) -> None:
         """Ask the backend to start accepting work again."""
         ...
+
+
+def require_empty(cache: DetachedCacheBackend) -> None:
+    """Require the strict accounting proof before releasing a restart barrier.
+
+    Raises
+    ------
+    CacheError
+        If the backend cannot prove a stopped service without detached work.
+
+    Examples
+    --------
+    A positive count blocks both start-up and restart even after a stop.
+    """
+    remaining = cache.accounted_drain()
+    if type(remaining) is not int or remaining != 0:
+        msg = "detached cache did not prove a stopped and empty service"
+        raise CacheError(msg)
 
 
 class DirectCache:
@@ -285,6 +307,7 @@ class DirectCache:
     """
 
     name = "direct"
+    enabled = False
     in_scope_work = True
 
     def is_reachable(self) -> bool:  # ruff: ignore[unused-self] - protocol member.

@@ -3,7 +3,6 @@
 import typing as typ
 
 from buildlimits.admission_state import GroupState
-from buildlimits.cache_modes import is_cache
 from buildlimits.effects import (
     Launch,
     NotifyFinished,
@@ -75,7 +74,7 @@ def record_admitted(supervisor: Supervisor, entry: Pending, *, cached: bool) -> 
         if cached
         else (
             "direct_fallback"
-            if is_cache(supervisor.settings.cache_mode) and entry.request.cacheable
+            if supervisor.backend.enabled and entry.request.cacheable
             else "direct"
         )
     )

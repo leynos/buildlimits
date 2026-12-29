@@ -147,7 +147,6 @@ def _unreadable_reclaim(tmp: Path, patch: pytest.MonkeyPatch) -> None:
 
     patch.setattr(Path, "stat", unreadable)
     recovery_reclaim.reclaim_after_accounting(
-        cache_mode="sccache",
         barrier=RecoveryBarrier(tmp / "barrier"),
         cache=machine_for(tmp)[0].cache,
     )

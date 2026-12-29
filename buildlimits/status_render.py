@@ -12,6 +12,7 @@ from buildlimits.status_render_outcomes import outcome_lines
 from buildlimits.status_render_retention import retention_lines
 from buildlimits.status_render_units import unit_lines
 from buildlimits.status_sections import section_of
+from buildlimits.status_strays import STRAY_FIELDS
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -125,12 +126,20 @@ def _stray_lines(state: cabc.Mapping[str, object]) -> list[str]:
     >>> _stray_lines({})
     []
     """
-    strays = state.get("stray_kache_processes")
+    if any(
+        state.get(f"{prefix}_observation_source") == "unavailable"
+        for prefix in ("stray_kache", "stray_cache")
+    ):
+        return ["stray cache process observation unknown: containment is unavailable"]
+    label, strays = next(
+        ((label, state[key]) for key, label in STRAY_FIELDS if state.get(key)),
+        ("", None),
+    )
     if not strays:
         return []
     listed = ", ".join(str(pid) for pid in typ.cast("list[int]", strays))
     return [
-        f"stray kache process outside admitted scopes: {listed}; no token covers it"
+        f"stray {label} process outside admitted scopes: {listed}; no token covers it"
     ]
 
 

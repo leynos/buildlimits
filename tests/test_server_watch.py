@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from admission_drain_helpers import watch_recovery_action
 from cache_recovery_helpers import fixture_cgroup
+from scoped_cache_watch import selected_watch
 from test_ports import FakeRunner
 
 from buildlimits.admission import Admission, GroupState, ReturnToken
@@ -37,6 +38,7 @@ class FakeServer:
     unit: str = "s.service"
     stopped: bool = False
     drain_queries: int = 0
+    enabled: bool = True
     in_scope_work: bool = False
 
     def drain_observation(self) -> DrainObservation:
@@ -96,16 +98,20 @@ def _watch(
     mode: str = "sccache",
     backend: FakeServer | None = None,
 ) -> ServerWatch:
-    """Watch a fake server for an admission state.
-
-    ``server`` is the detached adapter the drain paths query; ``backend`` is the
-    health port :meth:`ServerWatch.refresh_cache_mode` probes, defaulting to it.
-    """
+    """Wire fake control only when the scenario includes detached work."""
+    selected = backend if backend is not None else server
+    selected.enabled = mode != "direct"
+    if mode != "sccache":
+        return selected_watch(
+            mode,
+            admission or Admission(cached=False),
+            typ.cast("CacheBackend | None", backend),
+        )
     return ServerWatch(
         typ.cast("DetachedCacheBackend", server),
         admission or Admission(cached=False),
         mode,
-        typ.cast("CacheBackend", backend if backend is not None else server),
+        typ.cast("CacheBackend", selected),
     )
 
 
@@ -132,13 +138,6 @@ def test_verified_stopped_server_allows_startup() -> None:
     server = FakeServer(stopped=True)
     _watch(server).drain_orphans()
     assert server.drain_queries == 1, "the stopped proof is checked before admission"
-
-
-def test_direct_mode_never_queries_the_server() -> None:
-    """A host that does not cache has no server work to drain."""
-    server = FakeServer(load=SccacheError("unreachable manager"))
-    _watch(server, mode="direct").drain_orphans()
-    assert server.drain_queries == 0, "direct mode leaves the server alone"
 
 
 def test_an_unknown_load_holds_the_server_drain_token() -> None:
@@ -185,18 +184,6 @@ def test_no_waiting_token_means_no_query() -> None:
     """The load is only read while a server-drain token waits."""
     watch = _watch(FakeServer(load=SccacheError("never read")))
     assert not watch.release_drained_tokens(), "nothing waits, so nothing is read"
-
-
-def test_an_in_scope_cache_is_never_drained() -> None:
-    """Only a detached backend has work outside a scope to account for.
-
-    kache's compiler is a child of the wrapper inside the group, so there is
-    nothing for start-up to account for and nothing for a stop to find. Asking
-    the detached adapter here would be asking the wrong port.
-    """
-    server = FakeServer(load=SccacheError("nothing should read the server"))
-    _watch(server, mode="kache").drain_orphans()
-    assert server.drain_queries == 0, "an in-scope cache is never accounted for"
 
 
 def test_a_probe_fault_is_reported_once(capsys: pytest.CaptureFixture[str]) -> None:
@@ -375,8 +362,8 @@ def test_kind_specific_guidance_names_the_right_operator_action(
         populated.release_drained_tokens()
     assert populated.drain_attempts == 8, "the guidance needs the exhausted limit"
     populated_action = watch_recovery_action(populated) or ""
-    assert "control group still holds work" in populated_action, (
-        "a stopped populated cache names the surviving processes"
+    assert "still has outstanding work" in populated_action, (
+        "a stopped populated cache identifies the outstanding work"
     )
     assert "build-limits-recover" not in populated_action, "not for a populated stop"
 

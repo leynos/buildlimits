@@ -1,8 +1,13 @@
 """Recover shared admission when detached cache work retains its tokens.
 
-Attribution returns tokens when detached work ends. For retained tokens,
-recovery blocks new cache users and retries the stop. Visible-root grace
-permits only a stop. Accounting still requires stopped-and-empty proof.
+Block new cache users, retry stopping with backoff and require stopped-and-empty
+proof before release. Visible-root grace permits only a stop.
+
+recovery_starvation triggers recovery, recovery_stop guards the stop and
+recovery_account controls accounting. recovery_reclaim retires the barrier;
+recovery_abandon retires a lapsed premise. recovery_roots tracks visible roots,
+recovery_guidance supplies operator text and recovery_outlook projects status.
+The DetachedCacheBackend port in cache_backend owns detached control.
 """
 
 import contextlib
@@ -17,6 +22,7 @@ from buildlimits import (
     recovery_roots,
     recovery_starvation,
 )
+from buildlimits.cache_backend import CacheError
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
@@ -27,7 +33,6 @@ from buildlimits.recovery_reclaim import (
     restart_fault,
 )
 from buildlimits.recovery_stop import request_stop as stop_cache
-from buildlimits.systemd import SystemdError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -52,41 +57,31 @@ class CacheRecovery:
     Parameters
     ----------
     policy : str
-        ``manual`` acts only on operator request; ``starved`` also opens on
-        starved cache work.
-    cache : DetachedCacheBackend
-        The managed server, whose control verbs queue jobs.
+        Only ``starved`` adds automatic recovery to manual requests.
+    cache : DetachedCacheBackend | None
+        The selected detached backend, whose control verbs manage its work.
     marker : Path
-        The restart barrier; the unit refuses to start while the file exists,
-        so no cache returns before its work is accounted.
+        Blocks restart until detached work is accounted for.
     counts : Callable[[], Counts]
         Reads the admission gauges; this machine never advances them.
     fault_kind : Callable[[], str | None]
         Classifies the drain probe's last fault; a manager fault never stops the cache.
     zero_visible_roots : Callable[[], bool]
-        Whether the probe established zero visible roots; unproven answers
-        False and releases no token.
+        Unknown root counts return False and cannot release tokens.
     roots_are_visible : Callable[[], bool]
-        Whether the probe established a visible root; unknown answers False,
-        so it never starts the stop's grace.
-    cache_mode : str
-        Only ``sccache`` owns the barrier and server.
+        Only a confirmed visible root starts the stop grace period.
     metrics : MetricsPort
         Failure-isolated port for recovery transitions.
     hold_cache : Callable[[float], None]
-        Denies composition for that many seconds, and nothing else, to close
-        the window in which a token can arrive between stop and restart.
+        Blocks new cache users between stop and restart for this duration.
     release_cache : Callable[[], None]
-        Ends the hold once the restart has been accepted, re-deciding
-        composition on a fresh probe. A refused restart keeps it: a group
-        composed with a server that did not come back is unaccounted.
+        Reprobe after an accepted restart. Refusal keeps the hold.
     drain_age : RetainedDrainAge
-        The retained-drain age shared with the server watch, so a partial
-        release restarts the clock the trigger reads.
+        Shared with the watch so a partial release resets the trigger clock.
     """
 
     policy: str
-    cache: DetachedCacheBackend
+    cache: DetachedCacheBackend | None
     marker: Path
     counts: cabc.Callable[[], Counts] = dc.field(kw_only=True)
     fault_kind: cabc.Callable[[], str | None] = dc.field(kw_only=True)
@@ -96,7 +91,6 @@ class CacheRecovery:
     roots_are_visible: cabc.Callable[[], bool] = dc.field(
         default=lambda: False, kw_only=True
     )
-    cache_mode: str = dc.field(default="sccache", kw_only=True)
     metrics: MetricsPort = dc.field(default_factory=Metrics, kw_only=True)
     hold_cache: cabc.Callable[[float], None] = dc.field(
         default=lambda _seconds: None, kw_only=True
@@ -104,8 +98,6 @@ class CacheRecovery:
     release_cache: cabc.Callable[[], None] = dc.field(
         default=lambda: None, kw_only=True
     )
-    # The transaction's own state is never a constructor argument, so no
-    # caller can pass a phase where the managed server belongs.
     _phase: Phase = dc.field(default="idle", init=False)
     _attempts: int = dc.field(default=0, init=False)
     _next_action: float = dc.field(default=0.0, init=False)
@@ -118,7 +110,7 @@ class CacheRecovery:
     _roots_grace: recovery_roots.VisibleRootsGrace = dc.field(
         default_factory=recovery_roots.VisibleRootsGrace, init=False
     )
-    # Derived from ``marker``: the one fact the unit's own condition reads.
+    # The selected restart authority checks this same marker.
     barrier: RecoveryBarrier = dc.field(init=False)
 
     def __post_init__(self) -> None:
@@ -153,25 +145,19 @@ class CacheRecovery:
     def request(self, trigger: str, now: float) -> dict[str, object]:
         """Open one transaction, or report the running one.
 
-        Parameters
-        ----------
-        trigger : str
-            ``starved`` for the automatic policy, ``manual`` for an operator.
-        now : float
-            Current monotonic time.
-
         Returns
         -------
         dict[str, object]
             The transaction's description plus ``blocked``: empty when it is
             running, otherwise why it must not start.
         """
+        if self.cache is None:
+            return self.describe(now) | {"blocked": "no detached cache"}
         if self._phase != "idle":
             return self.describe(now) | {"blocked": ""}
         reason = recovery_starvation.refusal(self.fault_kind())
         if not reason:
-            # Held now as well as on the first tick: a group composed between
-            # the two would be running when the stop is queued.
+            # Hold immediately to exclude new cache users before the first tick.
             self.hold_cache(RECOVERY_MAX_RETRY_SECONDS)
             self._begin(trigger, now)
         return self.describe(now) | {"blocked": reason}
@@ -221,15 +207,31 @@ class CacheRecovery:
         """Carry the last fault to status without spending an attempt."""
         self._last_fault = fault
 
+    def require_control(self) -> DetachedCacheBackend:
+        """Require the selected detached control before issuing an operation.
+
+        Returns
+        -------
+        DetachedCacheBackend
+            The selected control port.
+
+        Raises
+        ------
+        CacheError
+            If an in-scope deployment attempts a detached operation.
+        """
+        if self.cache is None:
+            msg = "no detached cache"
+            raise CacheError(msg)
+        return self.cache
+
     def request_stop(self) -> None:
         """Ask the manager to stop the cache behind a written barrier."""
-        stop_cache(self.cache, self.fault_kind(), self.barrier)
+        stop_cache(self.require_control(), self.fault_kind(), self.barrier)
 
     def reclaim_after_accounting(self) -> None:
         """Retire a barrier an interrupted transaction left behind."""
-        reclaim_after_accounting(
-            cache_mode=self.cache_mode, barrier=self.barrier, cache=self.cache
-        )
+        reclaim_after_accounting(barrier=self.barrier, cache=self.cache)
 
     def _reading(self, now: float, drain_age: float) -> StarvationReading:
         """Read every input of the automatic trigger at one instant.
@@ -240,7 +242,7 @@ class CacheRecovery:
             The reading the trigger acts on and status describes.
         """
         return recovery_starvation.StarvationReading(
-            cache_mode=self.cache_mode,
+            has_detached_work=self.cache is not None,
             policy=self.policy,
             cooling=self._cooling,
             now=now,
@@ -316,7 +318,7 @@ class CacheRecovery:
             return
         try:
             self.request_stop()
-        except SystemdError as error:
+        except CacheError as error:
             self.fail(now, str(error))
             return
         if verdict == "deadline":
@@ -326,13 +328,11 @@ class CacheRecovery:
 
     def _try_start(self, now: float) -> None:
         """Clear the barrier, restart the cache, and give up after the limit."""
-        # Released only once the start is accepted: a refused start leaves the
-        # server stopped, and a compiler composed then would start an
-        # unaccountable server of its own.
+        # Keep the hold on refusal so compilers cannot start an untracked server.
         try:
             self.barrier.clear()
-            self.cache.start()
-        except (OSError, SystemdError) as error:
+            self.require_control().start()
+        except (OSError, CacheError) as error:
             self.fail(now, restart_fault(error, self.barrier))
             if self.exhausted():
                 self.finish(now)
@@ -390,8 +390,7 @@ class CacheRecovery:
         self._next_action = now + min(
             RECOVERY_RETRY_SECONDS * self._attempts, RECOVERY_MAX_RETRY_SECONDS
         )
-        # Counted per failure, not per distinct message; only the journal line
-        # is deduplicated.
+        # Count every failure while deduplicating only its journal line.
         self.metrics.emit("cache_recovery", phase=self._phase, recovery_attempts=1)
         if changed:
             with contextlib.suppress(OSError):

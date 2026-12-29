@@ -13,13 +13,12 @@ from cache_unit_fake import STOPPED, CacheUnit
 from pool_helpers import attach_pool
 from request_helpers import crate_pending
 
-from buildlimits import kache_guard
 from buildlimits.admission import Group, GroupState
 from buildlimits.cache_backend import CacheBackend, DirectCache
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Exit
 from buildlimits.pool import Token
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 from buildlimits.supervisor_shutdown import settle_token_request
 from buildlimits.systemd import UserManager
 
@@ -27,6 +26,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
+    from buildlimits.cache_guard import ContainmentObserver
     from buildlimits.groups import Groups
 
 
@@ -53,7 +53,7 @@ class RecordingGroups:
         guard runs at all.
     slice_dir : Path or None
         The compilers' slice the guard would scan, or ``None`` for no scope.
-    guard : kache_guard.Strays
+    guard : ContainmentObserver or None
         The stray-process report the status document reads.
     terminate : collections.abc.Callable[[str], None]
         The termination entry point, bound in ``__post_init__`` to append to
@@ -67,7 +67,7 @@ class RecordingGroups:
     )
     backend: CacheBackend = dc.field(default_factory=DirectCache)
     slice_dir: Path | None = None
-    guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
+    guard: ContainmentObserver | None = None
     terminate: cabc.Callable[[str], None] = dc.field(init=False)
 
     def __post_init__(self) -> None:
@@ -90,10 +90,14 @@ def running(tmp_path: Path) -> cabc.Iterator[tuple[Supervisor, RecordingGroups]]
     unit = CacheUnit(barrier=tmp_path / "cache-recovery", state=STOPPED)
     supervisor = Supervisor(
         SupervisorConfig(recovery_marker=unit.barrier),
-        UserManager(unit.runner),
+        SupervisorPorts(manager=UserManager(unit.runner)),
         clock=lambda: -1.0,
     )
-    groups = RecordingGroups(settings=supervisor.settings, backend=supervisor.backend)
+    groups = RecordingGroups(
+        settings=supervisor.settings,
+        backend=supervisor.backend,
+        guard=supervisor.groups.guard,
+    )
     supervisor.groups = typ.cast("Groups", groups)
     attach_pool(supervisor)
     supervisor.admission.groups["g1"] = Group("g1", 1, b"+", cached=False)

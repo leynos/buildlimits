@@ -1,8 +1,8 @@
 """Retire a restart barrier that an interrupted recovery transaction left.
 
 A supervisor that dies mid-transaction leaves the barrier in place, and the
-managed unit's own ``ConditionPathExists=!`` is what reads it: a cache behind a
-surviving barrier is never merely slow, its start is skipped outright. Only an
+selected backend's restart authority honours it: a cache behind a
+surviving barrier cannot restart until exclusion is retired. Only an
 accounted start-up can retire it, so this runs before the transaction state
 machine exists rather than as one of its steps — the next supervisor start has
 just proved the cache stopped and empty, which is what makes the barrier
@@ -10,13 +10,14 @@ obsolete.
 
 The barrier is cleared before the cache is started, because that proof is what
 made it obsolete: a refusal must not re-block a cache whose tokens admission
-already released. Two failures are the exception, and neither is fatal.
+already released. Managed sccache enforces this exclusion with its unit's
+``ConditionPathExists=!``. Two failures are the exception, and neither is fatal.
 
-- A barrier that cannot be inspected may hide one the unit still honours, so
+- A barrier that cannot be inspected may hide active restart exclusion, so
   nothing is started and nothing is cleared: start and clear are each unsafe on
   evidence that cannot be read.
-- A barrier that cannot be cleared would have its start skipped by the unit's
-  own condition, so nothing is queued.
+- A barrier that cannot be cleared still excludes a restart, so nothing is
+  queued.
 
 Both are reported rather than guessed at, because the operator who sees no
 cache must be told why instead of inferring it from a supervisor quietly
@@ -26,11 +27,10 @@ compiling directly.
 import contextlib
 import typing as typ
 
-from buildlimits.cache_modes import is_detached_mode
+from buildlimits.cache_backend import CacheError
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 from buildlimits.recovery_barrier import RecoveryBarrier
-from buildlimits.systemd import SystemdError
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -41,8 +41,8 @@ if typ.TYPE_CHECKING:
 def new_barrier(marker: Path) -> RecoveryBarrier:
     """Derive the barrier handle for a marker path.
 
-    The managed unit's ``ConditionPathExists=!`` and this handle read the same
-    file, so the path is the only fact a caller supplies; that is why the
+    The selected backend's restart authority and this handle read the same
+    marker, so the path is the only fact a caller supplies; that is why the
     transaction derives its handle here rather than accepting one.
 
     Parameters
@@ -58,12 +58,12 @@ def new_barrier(marker: Path) -> RecoveryBarrier:
     return RecoveryBarrier(marker)
 
 
-def restart_fault(error: OSError | SystemdError, barrier: RecoveryBarrier) -> str:
+def restart_fault(error: OSError | CacheError, barrier: RecoveryBarrier) -> str:
     """Describe a refused restart, naming the barrier only for a barrier.
 
     Parameters
     ----------
-    error : OSError | SystemdError
+    error : OSError | CacheError
         The failure the restart step met.
     barrier : RecoveryBarrier
         The barrier whose removal failed, if that is what failed.
@@ -71,7 +71,7 @@ def restart_fault(error: OSError | SystemdError, barrier: RecoveryBarrier) -> st
     Returns
     -------
     str
-        The fault text for the status surface and journal. A ``SystemdError``
+        The fault text for the status surface and journal. A ``CacheError``
         carries the manager's own refusal of the start, so prefixing it with
         the barrier's path would attribute the fault to the wrong step.
     """
@@ -84,17 +84,13 @@ def restart_fault(error: OSError | SystemdError, barrier: RecoveryBarrier) -> st
 
 def reclaim_after_accounting(
     *,
-    cache_mode: str,
     barrier: RecoveryBarrier,
-    cache: DetachedCacheBackend,
+    cache: DetachedCacheBackend | None,
 ) -> None:
     """Restore the managed cache after an accounted start-up released its tokens.
 
     Parameters
     ----------
-    cache_mode : str
-        Only a detached mode owns the barrier and the managed server; any
-        other mode returns without touching either.
     barrier : RecoveryBarrier
         The restart barrier left by an interrupted transaction, if any.
     cache : DetachedCacheBackend
@@ -105,7 +101,7 @@ def reclaim_after_accounting(
     Every failure is logged and swallowed: accounting has already succeeded,
     so admission must not wait on a cache that is only slow to return.
     """
-    if not is_detached_mode(cache_mode):
+    if cache is None:
         return
     try:
         # Stat the path rather than asking ``Path.exists``: from Python 3.14
@@ -121,7 +117,7 @@ def reclaim_after_accounting(
         stale = False
     except OSError as error:
         # Start and clear are both unsafe here. An unreadable path may hide a
-        # barrier the unit can still see, so a start issued now would be
+        # barrier still enforced by the restart authority. A start could be
         # accepted and then skipped; it may equally be a barrier already gone
         # with an unreadable parent, where a clear would fail anyway. Leaving
         # the file alone fails closed: nothing returns the cache to work whose
@@ -139,7 +135,7 @@ def reclaim_after_accounting(
             f"reclaimed an interrupted recovery; cannot clear {barrier.path}: {error}"
         )
         return
-    except SystemdError as error:
+    except CacheError as error:
         # The supervisor carries on compiling directly, so the operator who
         # sees no cache must be told why rather than left to guess.
         _report(f"reclaimed an interrupted recovery; cache start refused: {error}")

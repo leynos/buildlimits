@@ -10,7 +10,7 @@ from buildlimits import startup
 from buildlimits import supervisor as supervisor_module
 from buildlimits.config import SupervisorConfig
 from buildlimits.sccache import SccacheError
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 from buildlimits.systemd import UserManager
 
 if typ.TYPE_CHECKING:
@@ -47,7 +47,9 @@ def test_a_cache_that_will_not_stop_refuses_before_pool_or_listener(
         socket_path=tmp_path / "run" / "supervisor.sock",
         recovery_marker=unit.barrier,
     )
-    instance = Supervisor(settings, UserManager(unit.runner), clock.timing())
+    instance = Supervisor(
+        settings, SupervisorPorts(manager=UserManager(unit.runner)), clock.timing()
+    )
     try:
         with pytest.raises(SccacheError, match="operator action"):
             instance.start(

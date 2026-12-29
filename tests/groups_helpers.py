@@ -6,16 +6,14 @@ that: it wants to say whether placement succeeds and to watch the order of the
 effects around it. This module holds that double so the effect tests and the
 guard tests can share one definition rather than drift apart.
 
-``settings`` and ``backend`` are the two members the stray-process guard reads
-to decide whether it has anything to read at all. Their defaults are the
-detached case, so a launch that is not about the guard never touches the slice.
+Tests that observe stray processes bind the adapter to this registry explicitly.
+Other launches leave the observer absent and never read the slice.
 """
 
 import dataclasses as dc
 import typing as typ
 from pathlib import Path
 
-from buildlimits import kache_guard
 from buildlimits.config import SupervisorConfig
 from buildlimits.sccache import ManagedSccache
 from buildlimits.utc_text import utc_now
@@ -25,6 +23,7 @@ if typ.TYPE_CHECKING:
     import datetime as dt
 
     from buildlimits.cache_backend import CacheBackend
+    from buildlimits.cache_guard import ContainmentObserver
     from buildlimits.groups import Running
     from buildlimits.requesters import Pending
 
@@ -59,16 +58,14 @@ class FakeGroups:
     terminate : Callable[[str], None]
         Records a terminate request for a group identifier.
     settings : SupervisorConfig
-        Read by the guard to decide whether this configuration can leave a
-        cache process in a scope. Defaults to the detached case, which cannot.
+        Configuration selected for the launch.
     backend : CacheBackend
-        Read by the guard for the same capability. Defaults to the detached
-        adapter, matching ``settings``.
+        The selected cache adapter, detached by default.
     slice_dir : Path or None
         The compilers slice the guard reads, or ``None`` before start-up has
         established it.
-    guard : kache_guard.Strays
-        The reading the guard keeps, so a test can assert what a launch saw.
+    guard : ContainmentObserver or None
+        Optional observer bound to this registry.
     running : dict[str, object]
         The groups whose scopes admission holds, as the guard's coverage.
     on_place : Callable[[], None]
@@ -85,7 +82,7 @@ class FakeGroups:
         default_factory=lambda: ManagedSccache("x.service", Path("/x.sock"))
     )
     slice_dir: Path | None = None
-    guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
+    guard: ContainmentObserver | None = None
     running: dict[str, object] = dc.field(default_factory=dict)
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
 

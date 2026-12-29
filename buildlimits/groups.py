@@ -12,9 +12,8 @@ import os
 import selectors
 import typing as typ
 
-from buildlimits import cgroups, group_drain, group_exec, kache_guard, launch
+from buildlimits import cache_guard, cgroups, group_drain, group_exec, launch
 from buildlimits.cache_backend import CacheBackend, DirectCache
-from buildlimits.cache_modes import is_cache
 from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
@@ -24,7 +23,7 @@ from buildlimits.journal_priority import Priority
 from buildlimits.oom_rank import OomRanker, warning_ranker
 from buildlimits.request_collector import scope_unit
 from buildlimits.request_labels import NO_LABELS
-from buildlimits.systemd import SystemdError
+from buildlimits.scope_placement import PlacementError
 from buildlimits.utc_text import utc_now
 
 if typ.TYPE_CHECKING:
@@ -36,7 +35,7 @@ if typ.TYPE_CHECKING:
     from buildlimits.group_compose import LaunchCommand
     from buildlimits.request_labels import LabelSource
     from buildlimits.requesters import Pending
-    from buildlimits.systemd import UserManager
+    from buildlimits.scope_placement import ScopePlacement
 
 SCOPE_MOVE_TIMEOUT = 5.0
 
@@ -82,7 +81,7 @@ class Groups:
     ----------
     settings : SupervisorConfig
         The supervisor's configuration.
-    manager : UserManager
+    manager : ScopePlacement
         The user manager port, which creates scopes.
     selector : selectors.BaseSelector
         The event loop's selector, which watches each launch child's error
@@ -100,10 +99,8 @@ class Groups:
         The compilers' slice, known once the supervisor passes its barrier.
     oom_ranker : OomRanker
         Raises each launch child's ``oom_score_adj``; see :mod:`buildlimits.oom_rank`.
-    guard : kache_guard.Strays
-        The last reading of kache processes no admitted scope covers. It is
-        only refreshed when the configured backend is in-scope, because only
-        such a backend can start a kache process from inside a group.
+    guard : cache_guard.ContainmentObserver | None
+        Optional stray-work observer selected with the backend.
     labels : LabelSource
         Per-request shim and marker state, or a source that never labels.
     process_id : int
@@ -111,14 +108,14 @@ class Groups:
     """
 
     settings: SupervisorConfig
-    manager: UserManager
+    manager: ScopePlacement
     selector: selectors.BaseSelector
     clock: cabc.Callable[[], float]
     backend: CacheBackend = dc.field(default_factory=DirectCache)
     drain_metrics: DrainMetrics = dc.field(default_factory=DrainMetrics)
     running: dict[str, Running] = dc.field(default_factory=dict)
     slice_dir: Path | None = None
-    guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
+    guard: cache_guard.ContainmentObserver | None = None
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
     oom_ranker: OomRanker = dc.field(default_factory=warning_ranker)
     labels: LabelSource = NO_LABELS
@@ -371,7 +368,7 @@ class Groups:
         # cached group is serving the request as asked. Only the remaining case
         # -- a request that wanted a cache and did not get one -- has anything
         # to tell the build.
-        wanted = entry.request.cacheable and is_cache(self.settings.cache_mode)
+        wanted = entry.request.cacheable and self.backend.enabled
         if cached or not wanted:
             return ""
         return self.backend.fallback_notice()
@@ -388,7 +385,7 @@ class Groups:
         try:
             self.manager.start_scope(unit, child.pid, self.settings.compilers_slice)
             joined = cgroups.wait_for_membership(child.pid, unit, SCOPE_MOVE_TIMEOUT)
-        except (SystemdError, OSError) as error:
+        except (PlacementError, OSError) as error:
             return str(error)
         if not joined:
             return f"the launch child did not join {unit}"
