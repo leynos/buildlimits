@@ -136,7 +136,7 @@ with exit status 2, and nothing is half-applied.
 | `admission_priority`                    | `off`                                          | `off` keeps first-in, first-out admission; `gating` lets proc-macro and build-script compiles overtake ordinary ones; see [Admit gating compiles first](#admit-gating-compiles-first)                                                                                                                 |
 | `priority_max_bypass`                   | `4`                                            | How many times a request may be overtaken before it is protected; 1 to 1000, inert while `admission_priority` is `off`                                                                                                                                                                                |
 | `cache_recovery`                        | `starved`                                      | `starved` or `manual`; see [Recover a retained managed cache](#recover-a-retained-managed-cache)                                                                                                                                                                                                      |
-| `recovery_marker`                       | `$XDG_RUNTIME_DIR/buildlimits/cache-recovery`  | The restart barrier the managed cache unit honours                                                                                                                                                                                                                                                    |
+| `recovery_marker`                       | `$XDG_RUNTIME_DIR/buildlimits/cache-recovery`  | The restart barrier the managed cache unit honours. A different declared marker causes [start-up refusal](#start-up-refusal).                                                                                                                                                                         |
 | `kache_executable`                      | `kache`                                        | The kache client used in `kache` mode; see [Choose a cache backend](#choose-a-cache-backend)                                                                                                                                                                                                          |
 | `kache_socket`                          | **required** in `kache` mode                   | The separately managed kache daemon's socket, exported as `KACHE_SOCKET_PATH`; there is no default                                                                                                                                                                                                    |
 | `kache_cache_dir`                       | unset                                          | The kache store, exported as `KACHE_CACHE_DIR` and checked by health                                                                                                                                                                                                                                  |
@@ -1726,6 +1726,13 @@ with a numeric `sampling_errno` when enumeration failed; the text summary says
 they do not prove that descriptors are leak-free.
 
 ### Start-up refusal
+
+If the detached cache declares a different marker from `recovery_marker`,
+start-up fails with
+`detached cache must honour the supervisor restart barrier`. Align the marker
+settings before restarting. Then follow the
+[selected cache migration guide](migrating-to-selected-cache-capabilities.md)
+to verify that the loaded unit and external restart paths respect the barrier.
 
 Before it opens the pool, the supervisor requires the managed sccache service
 to be stopped and its control group empty, because a live server with no

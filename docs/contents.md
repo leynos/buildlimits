@@ -17,9 +17,11 @@
   lists what operators must change when moving from `build_limits` in
   dev-env-rocky to this repository's 0.1.0 release.
 - [Migrating to cache-outcome recording](migrating-to-cache-outcome-recording.md)
-- [Selected cache capability migration](migrating-to-selected-cache-capabilities.md)
   gives the opt-in, rollback and downgrade sequence for the outcome store and
   its journal vocabulary.
+- [Selected cache capability migration](migrating-to-selected-cache-capabilities.md)
+  explains how to verify restart exclusion and configure matching restart
+  markers for detached cache control.
 - [Migrating to periodic gauge snapshots](migrating-to-gauge-snapshots.md)
   gives the reader-before-writer upgrade order, the mixed-window reading rules
   and the rollback sequence for the new `gauges` event.
