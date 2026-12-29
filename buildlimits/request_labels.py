@@ -22,11 +22,21 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from buildlimits.effects import Exit
-    from buildlimits.outcome_request_label import RequestEvidence
+    from buildlimits.outcome_request_label import AnyEvidence, RequestEvidence
 
 
 class LabelSource(typ.Protocol):
     """What :class:`~buildlimits.groups.Groups` needs from request labelling."""
+
+    @property
+    def is_windowed(self) -> bool:
+        """Whether requests can use counter-window evidence from this source."""
+        ...
+
+    @property
+    def evidence(self) -> cabc.Mapping[str, int]:
+        """Evidence channel counts, empty for shim sources."""
+        ...
 
     @property
     def fallbacks(self) -> cabc.Mapping[str, int]:
@@ -41,7 +51,7 @@ class LabelSource(typ.Protocol):
         cwd: str,
         /,
     ) -> ComposedLaunch:
-        """Compose one cached request, installing its shim and reserving its marker.
+        """Compose one cached request and reserve the source's evidence.
 
         The result says whether the request is labelled; the caller records
         that on its own state.
@@ -49,17 +59,22 @@ class LabelSource(typ.Protocol):
         ...
 
     def start(self) -> None:
-        """Create the marker directory and delete markers an earlier run left.
+        """Prepare source-specific filesystem state before the first request.
 
-        This touches the file system, so the composition root calls it by name
-        before the first request is composed.
+        The shim source creates its marker directory and deletes markers left
+        by an earlier run. The kache source anchors its event tail only in
+        ``start``. The
+        composition root calls this method before composing any request.
         """
         ...
 
-    def take(self, group_id: str, exit_: Exit | None, /) -> RequestEvidence | None:
-        """Read one group's evidence and remove its marker, or ``None``.
+    def take(self, group_id: str, exit_: Exit | None, /) -> AnyEvidence | None:
+        """Take the group's evidence once, or return ``None``.
 
-        The marker is deleted, so the evidence can be taken once.
+        This is a command that can perform filesystem I/O and mutate source
+        state. Shim sources read and delete the marker. Kache sources sample
+        the event log, claim matched events and expire remembered requests.
+        Each source collects a group's evidence at most once.
         """
         ...
 
@@ -76,7 +91,13 @@ class NoLabels:
         The one shared instance serves every group, so the empty tally is a
         read-only view that no caller can use to gather state.
         """
+        self.evidence: cabc.Mapping[str, int] = types.MappingProxyType({})
         self.fallbacks: cabc.Mapping[str, int] = types.MappingProxyType({})
+
+    @property
+    def is_windowed(self) -> bool:
+        """Use counter-window evidence because this source labels no request."""
+        return True
 
     def compose_and_reserve(  # ruff: ignore[unused-self]  # protocol member; pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -159,6 +180,16 @@ class RequestLabels:
         self.start = self._collector.start
         self.take = self._collector.take
         self.discard = self._collector.discard
+
+    @property
+    def is_windowed(self) -> bool:
+        """Allow the counter window for each request the shim cannot label."""
+        return True
+
+    @property
+    def evidence(self) -> cabc.Mapping[str, int]:
+        """Evidence channel counts, empty for shim sources."""
+        return types.MappingProxyType({})
 
     @property
     def fallbacks(self) -> cabc.Mapping[str, int]:

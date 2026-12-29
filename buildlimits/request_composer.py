@@ -99,7 +99,20 @@ class Unlabelled:
         return False
 
 
-type ComposedLaunch = Labelled | Unlabelled
+@dc.dataclass(frozen=True, slots=True)
+class EventLabelled:
+    """An unchanged launch observed through the cache event log."""
+
+    argv: tuple[str, ...]
+    env: dict[str, str]
+
+    @property
+    def is_labelled(self) -> bool:
+        """Whether the recorder should expect individual evidence."""
+        return True
+
+
+type ComposedLaunch = Labelled | Unlabelled | EventLabelled
 """What :meth:`ShimComposer.compose_and_reserve` returns."""
 
 

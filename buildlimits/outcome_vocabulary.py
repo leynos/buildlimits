@@ -34,6 +34,9 @@ type OutcomeReason = typ.Literal[
     "recorder_disabled",
     "shim_unreported",
     "exit_unknown",
+    "kache_ambiguous",
+    "kache_evidence_missing",
+    "kache_unmapped",
 ]
 type StoreReason = typ.Literal[
     "none",

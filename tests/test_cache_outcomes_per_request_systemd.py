@@ -1,21 +1,17 @@
 """Real-user-manager evidence for per-request cache-outcome labels (ADR 014)."""
 
-import pytest
-from cache_outcome_systemd_support import (  # ruff: ignore[typing-only-third-party-import] - pytest-bdd resolves step annotations at run time.
+from cache_outcome_systemd_support import (
+    LABEL_SYSTEMD_MARKS,
     OutcomeWorld,
 )
 from pytest_bdd import parsers, scenarios, then, when
-from systemd_harness import systemd_user_marks
 
 pytest_plugins = [
     "cache_outcome_systemd_support",
     "steps.cache_outcome_common_systemd_steps",
 ]
 
-pytestmark = [
-    *systemd_user_marks("needs a systemd user manager and busctl"),
-    pytest.mark.timeout(180),
-]
+pytestmark = list(LABEL_SYSTEMD_MARKS)
 
 scenarios("features/cache_outcomes_per_request_on_systemd.feature")
 
@@ -59,10 +55,3 @@ def _assert_labelled(
 def _labels(outcome_world: OutcomeWorld, kind: str, first: str, second: str) -> None:
     """Check the labels, in journal order for ``events`` and in any for ``results``."""
     _assert_labelled(outcome_world, (first, second), is_ordered=kind == "events")
-
-
-@then(parsers.parse("build-limits-status counts {count:d} labelled outcomes"))
-def _status_counts(outcome_world: OutcomeWorld, count: int) -> None:
-    """Check the status snapshot reports the label rate's numerator."""
-    section = outcome_world.harness.status()["cache_outcomes"]
-    assert section["labelled"] == count, section

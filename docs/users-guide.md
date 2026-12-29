@@ -124,7 +124,7 @@ with exit status 2, and nothing is half-applied.
 | `cancel_grace_seconds`                  | `10.0`                                         | Seconds between `SIGTERM` and `SIGKILL` for a terminated group                                                                                                                                                                                                                                        |
 | `drain_timeout_seconds`                 | `120.0`                                        | The longest start-up waits for surviving groups to drain                                                                                                                                                                                                                                              |
 | `cache_mode`                            | `sccache`                                      | `sccache` composes admitted compilers with the managed cache; `kache` composes them with an unowned kache daemon; `direct` runs them without a cache. See [Choose a cache backend](#choose-a-cache-backend)                                                                                           |
-| `cache_outcomes`                        | `off`                                          | `record` opts in to observation-only cache outcome recording; it requires `cache_mode = "sccache"`                                                                                                                                                                                                    |
+| `cache_outcomes`                        | `off`                                          | `record` opts in to observation-only cache outcome recording; it requires `cache_mode = "sccache"`, or `cache_mode = "kache"` with `kache_cache_dir` set                                                                                                                                              |
 | `cache_outcomes_max_age_days`           | `30`                                           | Oldest retained outcome age in days; `0` disables age eviction                                                                                                                                                                                                                                        |
 | `cache_outcomes_max_bytes`              | `12582912` (12 MiB)                            | Logical uncompressed bytes retained across active, sealed and archived history; `0` disables the byte bound and requires segmentation. The default is the legacy 12 MiB bound                                                                                                                         |
 | `cache_outcomes_max_records`            | `0`                                            | Cap on retained rows across active and archived history: the planner counts the active file's rows and evicts the oldest closed history to meet it, and the writer applies it to the active file on compaction. `0` keeps the legacy 10,000-row cap in legacy mode and means no cap in segmented mode |
@@ -227,10 +227,11 @@ Check a running compile with `cat /proc/PID/oom_score_adj`.
 
 Outcome recording is off by default. Set `cache_outcomes = "record"` only after
 installing the recording-capable build and all journal readers that understand
-its event vocabulary. Recording requires `cache_mode = "sccache"` and a
-supported server version. This release supports sccache 0.14.0. It observes
-completed cached requests; it never changes admission, cache composition or
-compiler execution.
+its event vocabulary. Recording requires `cache_mode = "sccache"` with a
+supported server version, or `cache_mode = "kache"` with `kache_cache_dir` set.
+This release supports sccache 0.14.0 and the verified kache versions listed
+below. It observes completed cached requests; it never changes admission, cache
+composition or compiler execution.
 
 The local store is `$XDG_STATE_HOME/buildlimits/cache-outcomes.jsonl`, or
 `~/.local/state/buildlimits/cache-outcomes.jsonl` when `XDG_STATE_HOME` is
@@ -354,8 +355,8 @@ distribution. Shims live under `$XDG_RUNTIME_DIR/buildlimits/shims`, and each
 live group has one marker file under `.../markers`; the supervisor deletes a
 marker when the group ends and clears any left behind at start-up. Enabling
 this needs only a new build-limits release: no sccache restart and no sccache
-logging changes. The store moves to format version 6; version 5 history stays
-readable. Before the first version 6 row, a restart seals an older active file
+logging changes. The store moves to format version 7. Version 6 history stays
+readable. Before the first version 7 row, a restart seals an older active file
 in segmented mode and rewrites it in place in unsegmented mode. In segmented
 mode, a file within the segment size whose rows have expired is compacted
 instead, and an oversized file is sealed even then.
@@ -385,6 +386,43 @@ _Table: Fallback reasons._
 The counts are cumulative since the supervisor started and appear only in the
 status output. The metrics report is built from journal events, which do not
 carry them.
+
+#### kache requests
+
+With `cache_mode = "kache"`, `cache_outcomes = "record"` and `kache_cache_dir`
+set, the supervisor labels each cached request from kache's own event log
+instead of a shim
+([ADR 014](adrs/adr-0014-per-request-cache-outcome-labels.md), D9). A kache
+hit makes no compiler call, so a shim cannot prove one, and the compiler
+command is left exactly as the build sent it.
+
+- kache writes one line per request to `events.jsonl` in its runtime directory,
+  which is the store unless `KACHE_RUNTIME_DIR` is set. When the build sets
+  that variable the supervisor counts `events_unavailable`. A request without
+  `--crate-name` or `--out-dir` counts as `request_unparsed`. Both close at
+  exit with `kache_evidence_missing` on success. Neither waits for counter
+  readings.
+- A request is labelled only when the log and the requests the supervisor
+  admitted agree one to one. A `miss` names the directory it rebuilt, so it is
+  matched only if exactly one candidate uses that directory. A `hit` names
+  nothing, so it is labelled only for a request with no peer in its widened
+  time window and exactly one event. Both request boundaries widen by one
+  second, so sequential requests with gaps of up to two seconds can be peers.
+  An event with no crate name can belong to any overlapping request, including
+  requests with different crate names.
+- Otherwise the row is `unattributed` with one of three reasons:
+  `kache_evidence_missing` (no candidate event, including an empty window with
+  concurrent peers, an incomplete log or an unknown initial log boundary),
+  `kache_ambiguous` (more events than admitted requests, which means another
+  kache client wrote one, or a hit that cannot be told from a concurrent
+  peer's) or `kache_unmapped` (the event is not a `hit` or `miss`, or has no
+  `crate_name`, for example `error`. An unnamed event with one candidate closes
+  as `kache_unmapped`; with overlapping requests of any crate names it stays
+  ambiguous and is not assigned to either one.
+- The supervisor never writes to or deletes the log. The status line adds
+  `kache log: ...` with the events nobody claimed, lines it could not read and
+  log resyncs, and `build-limits-metrics` totals the same counters under
+  `kache_evidence`. Verified kache releases are 1.2.2 and 2.0.0-rc.1.
 
 The metrics report's `cache_outcomes` section groups observed outcomes and
 attribution, reading failures and skipped readings, store operations, child
@@ -1216,12 +1254,12 @@ to a prediction only when it became available strictly earlier than that
 prediction's decision; a decision at exactly the availability instant does not
 see it. A completion time is retained for provenance and is never used instead.
 
-The store format is version 6 and the snapshot format is version 7. Store
-documents of versions 1 to 5 and snapshots of versions 1 to 6 still load, with
-the newer evidence reported as `unrecorded` or absent rather than guessed. A
-history whose rows predate the availability marker reports
-`insufficient label-availability times` until new rows are recorded, and one
-whose rows predate the admission field reports `insufficient admission times`.
+The store and snapshot formats are both version 7. Store documents of versions
+1 to 6 and snapshots of versions 1 to 6 still load, with the newer evidence
+reported as `unrecorded` or absent rather than guessed. A history whose rows
+predate the availability marker reports `insufficient label-availability times`
+until new rows are recorded, and one whose rows predate the admission field
+reports `insufficient admission times`.
 
 A counter-window hit or miss label is dated when the statistics reading that
 produced it returned, not when the compilation finished. sccache exposes no

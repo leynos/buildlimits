@@ -49,8 +49,15 @@ type ChildSighting = typ.Literal["seen", "ambiguous", "not_seen", "unavailable"]
 type LabelTimeProvenance = typ.Literal["verified"]
 
 FORMAT_NAME = "buildlimits-cache-outcomes"
-FORMAT_VERSION = 6
-SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2, 3, 4, 5, FORMAT_VERSION})
+FORMAT_VERSION = 7
+KACHE_REASON_VERSION = 7
+KACHE_REASONS = frozenset({
+    "kache_ambiguous",
+    "kache_evidence_missing",
+    "kache_unmapped",
+})
+_LEGACY_REASONS = _OUTCOME_REASONS - KACHE_REASONS
+SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2, 3, 4, 5, 6, FORMAT_VERSION})
 REQUEST_ATTRIBUTION_VERSION = 6
 """The first version whose rows may be attributed to their own request."""
 MAX_RECORD_BYTES = 16 * 1024
@@ -239,6 +246,7 @@ _ACCEPTED_OUTCOME_SHAPES: dict[int, frozenset[frozenset[str]]] = {
     4: frozenset({frozenset(_V3_OUTCOME_FIELDS), frozenset(_V4_OUTCOME_FIELDS)}),
     5: frozenset({frozenset(_OUTCOME_FIELDS)}),
     # Version 6 changes no row shape: it only admits the ``request`` attribution.
+    6: frozenset({frozenset(_OUTCOME_FIELDS)}),
     FORMAT_VERSION: frozenset({frozenset(_OUTCOME_FIELDS)}),
 }
 _SUMMARY_FIELDS = {field.name for field in dc.fields(WindowSummary)} | {"kind"}
@@ -270,7 +278,7 @@ def _valid_outcome(record: OutcomeRecord) -> bool:
     ))
 
 
-def _valid_outcome_fields(value: cabc.Mapping[str, object]) -> bool:
+def _valid_outcome_fields(value: cabc.Mapping[str, object], version: int) -> bool:
     """Check decoded outcome values against their closed vocabularies.
 
     The optional evidence is absent from a version 1 row, which is valid: its
@@ -288,7 +296,10 @@ def _valid_outcome_fields(value: cabc.Mapping[str, object]) -> bool:
         _is_choice(value.get("child_sighting"), _CHILD_SIGHTINGS),
         _valid_number(value.get("runtime_seconds")),
         nonnegative_integer(value.get("child_samples")) is not None,
-        _optional_choice(value.get("outcome_reason"), _OUTCOME_REASONS),
+        _optional_choice(
+            value.get("outcome_reason"),
+            _OUTCOME_REASONS if version >= KACHE_REASON_VERSION else _LEGACY_REASONS,
+        ),
         _optional_choice(value.get("outcome_attribution"), _ATTRIBUTIONS),
         _optional_choice(value.get("label_time_provenance"), _PROVENANCES),
         _optional_digest(value.get("generation_digest")),

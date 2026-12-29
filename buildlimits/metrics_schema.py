@@ -6,10 +6,13 @@ count or duration, or a boolean. :mod:`buildlimits.metrics` owns the boundary
 that reads this catalogue; keeping the tables separate means the accepted
 vocabulary can be reviewed as data, without the validation logic around it.
 
-Nothing here imports anything, so accepted token sets stay data-only. The
+Only the standard library supplies immutable mapping storage here.
+Accepted token sets and counter-name mappings remain data-only. The
 outcome domain's ``typ.Literal`` aliases mirror the cache-result, outcome,
 store, evaluation and gate tables below.
 """
+
+import types
 
 MAX_COUNTER = 10**12
 EVENTS = frozenset({
@@ -102,6 +105,9 @@ OUTCOME_REASONS = frozenset({
     # supervisor never saw: the label is withheld, never guessed (ADR 014).
     "shim_unreported",
     "exit_unknown",
+    "kache_ambiguous",
+    "kache_evidence_missing",
+    "kache_unmapped",
 })
 STORE_REASONS = frozenset({
     "none",
@@ -282,6 +288,11 @@ COUNTERS = frozenset({
     "child_samples",
     "child_samples_taken",
     "child_sample_failures",
+    "kache_events_unclaimed",
+    "kache_events_malformed",
+    "kache_log_resyncs",
+    "kache_events_overflow",
+    "kache_log_read_errors",
     "archived",
     "trimmed",
     "deleted",
@@ -332,3 +343,13 @@ FIELD_KINDS = {
     **dict.fromkeys(COUNTERS | DURATIONS, "counter"),
     **dict.fromkeys(BOOLEANS, "boolean"),
 }
+
+
+KACHE_EVIDENCE_FIELDS = types.MappingProxyType({
+    "unclaimed": "kache_events_unclaimed",
+    "malformed": "kache_events_malformed",
+    "resyncs": "kache_log_resyncs",
+    "overflow": "kache_events_overflow",
+    "read_errors": "kache_log_read_errors",
+})
+"""Source tail counters and their closed outcome-reading field names."""

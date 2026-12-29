@@ -8,6 +8,7 @@ import typing as typ
 from buildlimits.metrics_pressure_report import pressure_sections
 from buildlimits.metrics_priority_report import priority_sections
 from buildlimits.metrics_records import of_event, present_samples
+from buildlimits.metrics_report_kache import kache_section
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -30,13 +31,8 @@ def counts_by(records: cabc.Sequence[Record], field: str) -> dict[str, int]:
     dict[str, int]
         Sorted counts for present tokens.
     """
-    return dict(
-        sorted(
-            collections.Counter(
-                record.fields[field] for record in records if field in record.fields
-            ).items()
-        )
-    )
+    tokens = (record.fields[field] for record in records if field in record.fields)
+    return dict(sorted(collections.Counter(tokens).items()))
 
 
 def percentiles(values: cabc.Sequence[float]) -> dict[str, float | int | None]:
@@ -170,6 +166,7 @@ def _cache_outcomes(records: cabc.Sequence[Record]) -> dict[str, object]:
         "reasons": counts_by(outcome_records, "outcome_reason"),
         "child_sightings": counts_by(outcome_records, "child_sighting"),
         "readings": _readings_section(reading_records),
+        **kache_section(reading_records),
         "store": _store_section(store_records),
     }
 

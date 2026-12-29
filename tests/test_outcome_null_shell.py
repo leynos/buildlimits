@@ -12,6 +12,7 @@ from unittest import mock
 import pytest
 
 from buildlimits import supervisor_outcomes
+from buildlimits.kache_labels import KacheLabels
 from buildlimits.request_labels import NO_LABELS, RequestLabels
 from buildlimits.supervisor_outcome_setup import FailedOutcomeShell, GroupEnding
 from buildlimits.supervisor_outcomes import build_shell, start_labels
@@ -61,6 +62,7 @@ def _recording_supervisor(tmp_path: Path, cache_mode: str) -> SimpleNamespace:
         settings=SimpleNamespace(
             cache_outcomes="record",
             cache_mode=cache_mode,
+            kache_cache_dir=tmp_path / "store",
             socket_path=tmp_path / "run" / "supervisor.sock",
         ),
         groups=SimpleNamespace(labels="untouched", process_id=4242),
@@ -69,15 +71,15 @@ def _recording_supervisor(tmp_path: Path, cache_mode: str) -> SimpleNamespace:
 
 
 @pytest.mark.parametrize(
-    ("cache_mode", "is_labelled"), [("sccache", True), ("kache", False)]
+    ("cache_mode", "source_type"), [("sccache", RequestLabels), ("kache", KacheLabels)]
 )
 def test_the_wiring_returns_the_unstarted_label_source_to_the_caller(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     cache_mode: str,
-    is_labelled: bool,
+    source_type: type[RequestLabels] | type[KacheLabels],
 ) -> None:
-    """Only sccache recording labels requests; the caller installs and starts it."""
+    """The caller installs the selected backend's source and starts it."""
     seen: list[object] = []
 
     class _Shell:
@@ -96,7 +98,7 @@ def test_the_wiring_returns_the_unstarted_label_source_to_the_caller(
 
     assert isinstance(shell, _Shell), "the active shell was built"
     assert seen == [labels], "the shell reports the same source the groups will use"
-    assert isinstance(labels, RequestLabels) is is_labelled, labels
+    assert isinstance(labels, source_type), labels
     assert not (tmp_path / "run" / "markers").exists(), "a builder starts nothing"
     assert supervisor.groups.labels == "untouched", "build_shell assigns nothing"
 

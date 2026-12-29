@@ -1,4 +1,11 @@
-"""Resource-free and construction boundaries for optional outcome recording."""
+"""Build optional outcome-recording resources and supervisor-facing facts.
+
+``build_shell`` assembles the recorder, store, label source and dependencies
+used by :mod:`buildlimits.supervisor_outcomes`; ``start_labels`` prepares that
+source before any group is composed. ``GroupEnding`` captures the evidence a
+supervisor group has at completion. These helpers keep construction and
+recording details outside :mod:`buildlimits.supervisor`'s admission decisions.
+"""
 
 import contextlib
 import dataclasses as dc
@@ -7,6 +14,7 @@ import typing as typ
 
 from buildlimits import outcome_key, outcome_parser, outcome_shell_keys
 from buildlimits.journal import log
+from buildlimits.label_sources import label_source
 from buildlimits.outcome_gate import QuietInputs
 from buildlimits.outcome_record_encode import header_floor_bytes
 from buildlimits.outcome_record_format import MAX_COMPACT_BYTES
@@ -19,7 +27,7 @@ from buildlimits.outcome_recorder_types import (
 from buildlimits.outcome_retention import policy_from_settings
 from buildlimits.outcome_retention_report import RetentionLimits
 from buildlimits.outcome_sightings import request_metadata
-from buildlimits.request_labels import NO_LABELS, RequestLabels
+from buildlimits.request_labels import NO_LABELS
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -33,7 +41,7 @@ if typ.TYPE_CHECKING:
         ServerProcessPort,
         StatisticsPort,
     )
-    from buildlimits.outcome_request_label import RequestEvidence
+    from buildlimits.outcome_request_label import AnyEvidence
     from buildlimits.pending_request import Pending
     from buildlimits.request_labels import LabelSource
     from buildlimits.supervisor import Supervisor
@@ -90,7 +98,7 @@ class GroupEnding:
     group_id: str
     is_cached: bool
     is_clean: bool
-    evidence: RequestEvidence | None = None
+    evidence: AnyEvidence | None = None
 
 
 def is_gate_due(progress: Progress, now: float, next_gate_at: float) -> bool:
@@ -273,7 +281,7 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
         from buildlimits.supervisor_outcomes import OutcomeDependencies as ShellPorts
         from buildlimits.supervisor_outcomes import OutcomeShell
 
-        labels = _request_labels(supervisor)
+        labels = label_source(supervisor.settings, supervisor.groups.process_id)
         shell = OutcomeShell(supervisor, dependencies=ShellPorts(labels=labels))
         return OutcomeWiring(shell, labels)
     except Exception:  # ruff: ignore[catch-exception-or-base-exception] - recorder construction must not block supervisor startup.
@@ -286,24 +294,6 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
                 readings_failed=1,
             )
         return OutcomeWiring(FailedOutcomeShell(), NO_LABELS)
-
-
-def _request_labels(supervisor: Supervisor) -> LabelSource:
-    """Name the label source for sccache recording; any other mode has none.
-
-    Only the sccache backend runs a compiler through a shim, so any other
-    mode keeps the counter window for every request.
-
-    Returns
-    -------
-    LabelSource
-        An unstarted :class:`RequestLabels`, or ``NO_LABELS``.
-    """
-    if supervisor.settings.cache_mode != "sccache":
-        return NO_LABELS
-    return RequestLabels(
-        supervisor.settings.socket_path.parent, supervisor.groups.process_id
-    )
 
 
 def start_labels(supervisor: Supervisor) -> None:

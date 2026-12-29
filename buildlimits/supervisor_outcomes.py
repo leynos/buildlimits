@@ -1,4 +1,11 @@
-"""Isolate cache-outcome recording from supervisor admission decisions."""
+"""Coordinate outcome recording beside supervisor admission.
+
+``OutcomeShell`` advances the recorder, owns its helper and writer hand-offs,
+and publishes outcome telemetry. The supervisor calls it with launch and group
+completion facts, while :mod:`buildlimits.supervisor_outcome_setup` builds its
+store, label source and dependencies. This boundary lets recording observe
+admission without owning tokens, ordering or compiler execution.
+"""
 
 import contextlib
 import datetime as dt
@@ -83,6 +90,7 @@ class OutcomeShell:
             os.environ if dependencies.environment is None else dependencies.environment
         )
         self._supervisor = supervisor
+        self._labels = dependencies.labels
         if dependencies.wall_clock is None:
             self._wall_clock = lambda: dt.datetime.now(dt.UTC)
         else:
@@ -135,7 +143,8 @@ class OutcomeShell:
             supervisor.metrics, supervisor.tracer
         )
         self._counters = outcome_shell_stats.OutcomeCounters(
-            label_fallbacks=dependencies.labels.fallbacks
+            label_fallbacks=dependencies.labels.fallbacks,
+            label_evidence=dependencies.labels.evidence,
         )
         self._next_gate_at = 0.0
         self._disabled = False
@@ -170,7 +179,10 @@ class OutcomeShell:
         if self._disabled or self._closed:
             return supervisor_outcome_setup.disabled_description()
         try:
-            return self._describe()
+            return outcome_shell_status.describe(
+                enabled=not isinstance(self._recorder.state, Disabled),
+                counters=self._counters,
+            )
         except Exception:  # ruff: ignore[catch-exception-or-base-exception] - a status read must not disable recording.
             return {"enabled": False, "reason": "snapshot_unavailable"}
 
@@ -257,12 +269,15 @@ class OutcomeShell:
         """Advance one helper, writer handoff, gate and reading summary."""
         self._advance_helper(now)
         self._drain_writer()
-        if not isinstance(self._recorder.state, Disabled):
+        # A source reports whether its requests can still rely on the counter
+        # window, so recording does not need to branch on a cache mode name.
+        if self._labels.is_windowed and not isinstance(self._recorder.state, Disabled):
             self._sample_children(now)
             if supervisor_outcome_setup.is_gate_due(
                 self._recorder.state.progress, now, self._next_gate_at
             ):
                 self._open_gate(now)
+        self._telemetry.record_evidence(self._counters.label_evidence)
         self._telemetry.flush(now)
 
     def _advance_helper(self, now: float) -> None:
@@ -332,17 +347,6 @@ class OutcomeShell:
         for record in outputs.records:
             self._resources.writer.append(record)
 
-    def _describe(self) -> dict[str, object]:
-        """Build the privacy-safe status payload for record mode.
-
-        Returns
-        -------
-        dict[str, object]
-            Whether recording is still on, plus bounded counters.
-        """
-        enabled = not isinstance(self._recorder.state, Disabled)
-        return {"enabled": enabled, **self._counters.describe()}
-
     def _disable(self) -> None:
         """Request cancellation once, without waiting, and make calls inert.
 
@@ -383,6 +387,7 @@ class OutcomeShell:
     def _close_resources(self, timeout: float) -> None:
         """Publish the last reading summary, then release owned resources."""
         with contextlib.suppress(Exception):
+            self._telemetry.record_evidence(self._counters.label_evidence)
             self._telemetry.flush(self._supervisor.clock(), force=True)
         self._resources.close(timeout)
         self._closed = True
