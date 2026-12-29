@@ -1220,7 +1220,7 @@ graceful stop), the last `drain_fault` and its `drain_fault_kind` (`live_work`,
 `stopped_populated` or `manager`), the `descriptors` gauges, the `stop_stage`
 field and the `cache_recovery` transaction document. `stop_stage` is `none`
 outside a stop, then `draining`, `slow` or `blocked` as the stop progresses.
-`status._stop_stage` derives the value from the stop watch, and
+`supervisor_status._stop_stage` derives the value from the stop watch, and
 `status.describe` includes it in the document.
 
 A live reading that leaves a token held records a `live_work` fault naming the
@@ -1236,10 +1236,11 @@ The status and recovery document commands share `document_cli.document_parser`
 for their program name and raw `--json` option. Each command adds its own
 operational flags after that common setup.
 
-Admission readiness is a separate, pure classification.
-`status_snapshot._admission` passes the supervisor health and closing flags,
-one frozen `Counts` ledger snapshot, the immediate `drain_fault_kind`, and the
-recovery outlook fields `automatic`, `phase`, `attempts` and `pending` to
+Admission readiness is a separate, pure classification. `status.describe` calls
+`status_readiness.classify` before projecting the snapshot. This function
+passes the supervisor health and closing flags, one frozen `Counts` ledger
+snapshot, the immediate `drain_fault_kind`, and the recovery outlook fields
+`automatic`, `phase`, `attempts` and `pending` to
 `admission_readiness.classify`. The classifier does not inspect cache
 reachability or make supervisor calls. It applies this precedence: `unhealthy`,
 `closing`, `blocked`, `draining`, `saturated`, then `ready`. Only `ready`,
