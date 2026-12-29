@@ -301,12 +301,14 @@ class Groups:
         list[str]
             Draining groups whose scopes have no processes left.
         """
-        return group_drain.advance(
-            Scopes(self.running, self.drain_metrics),
-            self.running.values(),
-            draining,
-            self.clock(),
-        )
+        control = Scopes(self.running, self.drain_metrics)
+        now = self.clock()
+        emptied = []
+        for running in self.running.values():
+            group_drain.escalate(control, running, now)
+            if group_drain.is_empty(control, running, draining):
+                emptied.append(running.group_id)
+        return emptied
 
     def remove(self, group_id: str) -> None:
         """Forget an emptied group and close what its launch child left.

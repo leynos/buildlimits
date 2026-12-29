@@ -319,7 +319,7 @@ class Supervisor:
     _reap_leaders = supervisor_signals.reap_leaders
     _exec_outcome = supervisor_placement.exec_outcome
 
-    _launch = group_wiring.launch_group
+    _launch = supervisor_placement.launch_group
 
     # The stop API is bound rather than defined, so the policy it shares lives
     # in ``supervisor_shutdown`` beside its sibling ``supervisor_polling``.
@@ -339,7 +339,7 @@ class Supervisor:
             self._reap_leaders()
         self.requests.prune_completed(self.admission.groups)
         group_recovery.retry_termination(self.groups, self.admission)
-        group_wiring.empty_groups(self)
+        supervisor_placement.empty_groups(self)
         now = self.clock()
         supervisor_polling.poll_services(self, now)
         supervisor_observability.sample(self, now)

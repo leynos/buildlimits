@@ -5,6 +5,7 @@ import dataclasses as dc
 from pathlib import Path
 
 import pytest
+from group_drain_helpers import advance_drain
 from hypothesis import example, given
 from hypothesis import strategies as st
 from import_graph_test_helpers import package_closure
@@ -53,10 +54,10 @@ def test_retry_preserves_first_deadline(start: int, grace: int, retry: int) -> N
     script = Script()
     group_drain.terminate(script, record, start, grace)
     group_drain.terminate(script, record, start + min(retry, grace - 1), grace)
-    group_drain.advance(script, [record], set(), start + grace - 1)
+    advance_drain(script, [record], set(), start + grace - 1)
     assert script.signals == [("g1", False)] * 2, "still within grace"
-    group_drain.advance(script, [record], set(), start + grace)
-    group_drain.advance(script, [record], set(), start + grace + 1)
+    advance_drain(script, [record], set(), start + grace)
+    advance_drain(script, [record], set(), start + grace + 1)
     assert script.signals == [("g1", False)] * 2 + [("g1", True)], "escalate once"
     assert not script.probes, "no empty check until the leader exits"
 
@@ -66,15 +67,15 @@ def test_failed_escalation_and_unknown_probe_retain_the_group() -> None:
     record = Record(kill_at=1)
     script = Script(fail_signal=True)
     with pytest.raises(ProcessLookupError):
-        group_drain.advance(script, [record], {"g1"}, 1)
+        advance_drain(script, [record], {"g1"}, 1)
     assert not script.probes, "the failed signal interrupted this pass"
     script.fail_signal = False
-    assert not group_drain.advance(script, [record], {"g1"}, 2), "unknown"
+    assert not advance_drain(script, [record], {"g1"}, 2), "unknown"
     assert script.signals == [("g1", True)] * 2, "retry the failed escalation"
     script.state = Population.POPULATED
-    assert not group_drain.advance(script, [record], {"g1"}, 3), "still live"
+    assert not advance_drain(script, [record], {"g1"}, 3), "still live"
     script.state = Population.EMPTY
-    assert group_drain.advance(script, [record], {"g1"}, 4) == ["g1"], "verified"
+    assert advance_drain(script, [record], {"g1"}, 4) == ["g1"], "verified"
     assert script.probes == ["g1"] * 3, "one probe per completed tick"
 
 
@@ -125,7 +126,7 @@ def test_generated_drain_actions_preserve_deadline_and_empty_proof(
         escalation_due = deadline_before is not None and now >= deadline_before
         if escalation_due and fail_signal:
             with pytest.raises(ProcessLookupError):
-                group_drain.advance(script, [record], draining, now)
+                advance_drain(script, [record], draining, now)
             assert record.kill_at == deadline_before, (
                 "a failed escalation keeps its deadline armed"
             )
@@ -137,7 +138,7 @@ def test_generated_drain_actions_preserve_deadline_and_empty_proof(
             )
             continue
 
-        emptied = group_drain.advance(script, [record], draining, now)
+        emptied = advance_drain(script, [record], draining, now)
         expected_deadline = None if escalation_due else deadline_before
         assert record.kill_at == expected_deadline, (
             "only a successful due escalation disarms the deadline"

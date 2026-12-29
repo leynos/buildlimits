@@ -649,9 +649,11 @@ decision clocks, stop-mode observation and admission failure callbacks.
 Admission and release observations have separate callbacks.
 `placement_observation.observe` surrounds the workflow with tracing, including
 exceptional exits and the strongest stop mode observed during placement. The
-composition edge `group_wiring.launch_group` binds those dependencies. Notify
-the requester before release. A failed reply abandons the child, while failed
-release performs its own cleanup. The adapter owns descriptors, scope
+composition edge `supervisor_placement.launch_ports` binds those dependencies.
+`group_wiring.launch_group` receives explicit ports, resource owner and span
+factory. `draining_groups` selects only admission records in `DRAINING` state.
+Notify the requester before release. A failed reply abandons the child, while
+failed release performs its own cleanup. The adapter owns descriptors, scope
 membership verification, compiler ranking, labels and shutdown cleanup
 throughout. Descriptor inheritance follows ADR 019. A lease is a separate
 lifetime contract and cannot be inferred from an admission token.
@@ -3105,3 +3107,8 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
+
+The resource owner calls `group_drain.escalate` before `group_drain.is_empty`
+for each record. Escalation consumes only successfully signalled deadlines. The
+emptiness query probes only draining scopes and records the `empty_check`
+metric through `ScopeControl.population`.

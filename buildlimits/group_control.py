@@ -81,7 +81,7 @@ class ScopeControl(typ.Protocol):
         ...
 
     def population(self, group_id: str) -> Population:
-        """Return verified state or propagate the probe failure."""
+        """Observe membership and emit one empty_check metric, or propagate failure."""
         ...
 
 
