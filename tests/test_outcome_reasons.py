@@ -61,7 +61,9 @@ def test_each_outcome_token_reaches_the_metrics_sink(
     field: str, token: str, metric_sink
 ) -> None:
     """Emit every approved outcome token through the fixed metrics boundary."""
-    metrics.Metrics(metric_sink).emit(_EVENT_BY_FIELD[field], **{field: token})
+    metrics.Metrics(metric_sink).emit(
+        _EVENT_BY_FIELD[field], warn_on_loss=True, **{field: token}
+    )
 
     assert metric_sink.records[-1][f"BUILD_LIMITS_{field.upper()}"] == token, (
         f"{field} token {token!r} passes schema validation"

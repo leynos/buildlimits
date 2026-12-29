@@ -2,8 +2,8 @@
 
 ## Status
 
-Proposed. The decision is implemented on the issue #107 branch; accept this
-record when that work merges. It supersedes the label-attribution parts of
+Accepted. PR #108 implemented this decision for sccache. It supersedes the
+label-attribution parts of
 [ADR 011](adr-0011-cache-outcome-admission-time-and-label-loss-accounting.md):
 D3's quiet-point rule remains the fallback, and ADR 011's rejection of
 per-request signals no longer holds for the sccache backend. It refines the
@@ -148,13 +148,26 @@ The compiler must be concrete and named `rustc`:
 - A rustup proxy is never wrapped. The supervisor refuses a path whose
   resolved name is `rustup`.
 - The adapter, which already runs in the requester's process, resolves a proxy
-  before it asks for admission, by running
-  `<proxy> [+toolchain] --print sysroot` and taking `<sysroot>/bin/<name>`. It
-  forwards the answer in `BUILD_LIMITS_COMPILER`. Resolution is not cached:
-  rustup chooses a toolchain from `RUSTUP_TOOLCHAIN`, `+toolchain`, the
-  `rust-toolchain(.toml)` files above the cwd and its override settings, and a
-  cache is only correct if its key covers all of those. The cost is about 31
-  ms, paid only when `argv[0]` is a proxy.
+  before it asks for admission, by running `<proxy> --print sysroot` and taking
+  `<sysroot>/bin/<name>`. It forwards the answer in `BUILD_LIMITS_COMPILER`.
+  With an explicit `+toolchain` it reports `toolchain_argument` without
+  starting a proxy. Resolution is not cached: rustup chooses a toolchain from
+  `RUSTUP_TOOLCHAIN`, `+toolchain`, the `rust-toolchain(.toml)` files above the
+  cwd and its override settings, and a cache is only correct if its key covers
+  all of those. The cost is about 31 ms, paid only when `argv[0]` is a proxy.
+- The adapter times the query and answer validation with a monotonic clock.
+  It sends optional whole milliseconds in `BUILD_LIMITS_PROXY_MS`, omitted if
+  necessary to fit the frame. The adapter attaches the retry identity and
+  timing after compiler resolution; resolution values carry only the concrete
+  path or closed failure reason. When the supervisor decodes a complete compile
+  declaration, `proxy_notes` validates wire timing, retry identity and the
+  closed resolution reason. `ProxyObservations` counts typed samples before
+  admission. `observe_proxy` emits one bounded `proxy_lookup` metric at that
+  request boundary, including for a request later queued, refused or cancelled.
+  The `request_admitted` event does not repeat those proxy fields. A failed
+  metric send cannot delay admission. This observation is independent of shim
+  selection and outcome recording. It adds no network exchange. The values are
+  untrusted observations and never inform admission or cache policy.
 - Anything else (`clippy-driver`, a name other than `rustc`, a resolution
   failure, a shim that cannot be installed) is not wrapped. That request falls
   back to the counter window (D6) and the failure is counted by a closed reason.

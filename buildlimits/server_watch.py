@@ -359,6 +359,7 @@ class ServerWatch:
             if not is_start_up_miss:
                 self.metrics.emit(
                     "cache_reachability",
+                    warn_on_loss=True,
                     **gauge_fields(self.admission.counts()),
                     reachable=reachable,
                 )

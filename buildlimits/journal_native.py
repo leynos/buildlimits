@@ -96,6 +96,21 @@ class JournalSink:
         )
         self._emit(record, message=message, priority=Priority.INFO)
 
+    def emit_warning(self, message: str) -> None:
+        """Send one bounded warning over the same non-blocking journal socket.
+
+        Parameters
+        ----------
+        message : str
+            Fixed diagnostic text without request content.
+
+        Notes
+        -----
+        The socket uses a zero timeout, so a warning cannot wait behind a
+        blocked standard-error stream or hold the supervisor event loop.
+        """
+        self._emit({}, message=message, priority=Priority.WARNING)
+
     def close(self) -> None:
         """Release the lazy socket, allowing the next record to reopen it."""
         conn, self._socket = self._socket, None

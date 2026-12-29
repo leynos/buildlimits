@@ -52,6 +52,7 @@ def publish_run(metrics: MetricsPort | None, report: RunReport) -> None:
     event = _EVENTS[report.operation]
     metrics.emit(
         event,
+        warn_on_loss=True,
         archive_status=report.status,
         archive_reason=report.reason or "none",
         archived=counts["archived"],

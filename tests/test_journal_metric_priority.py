@@ -25,7 +25,9 @@ def _priority_sent(
     with journal_receiver(path) as receiver:
         sink = JournalSink(path, identifier="build-limits-supervisor")
         try:
-            assert Metrics(sink).emit(event, **fields), "the record was delivered"
+            assert Metrics(sink).emit(event, warn_on_loss=True, **fields), (
+                "the record was delivered"
+            )
             return journal_fields(receiver.recv(MAX_DATAGRAM_BYTES))
         finally:
             sink.close()

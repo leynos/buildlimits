@@ -104,8 +104,7 @@ class CacheRecovery:
     release_cache: cabc.Callable[[], None] = dc.field(
         default=lambda: None, kw_only=True
     )
-    # The transaction's own state is never a constructor argument, so no
-    # caller can pass a phase where the managed server belongs.
+    # Constructor inputs cannot override the transaction's internal phase.
     _phase: Phase = dc.field(default="idle", init=False)
     _attempts: int = dc.field(default=0, init=False)
     _next_action: float = dc.field(default=0.0, init=False)
@@ -348,7 +347,8 @@ class CacheRecovery:
         self._attempts = 0
         self._last_fault = None
         self._next_action = now
-        self.metrics.emit("cache_recovery", **gauge_fields(self.counts()), phase=phase)
+        fields = gauge_fields(self.counts())
+        self.metrics.emit("cache_recovery", warn_on_loss=True, phase=phase, **fields)
 
     def exhausted(self) -> bool:
         """Whether the failed attempts have reached the give-up limit.
@@ -376,6 +376,7 @@ class CacheRecovery:
         self._cooling = now + recovery_starvation.cooldown_after(faulted=faulted)
         self.metrics.emit(
             "cache_recovery",
+            warn_on_loss=True,
             **gauge_fields(self.counts()),
             phase=self._phase,
             recovery_completions=1,
@@ -390,8 +391,7 @@ class CacheRecovery:
         self._next_action = now + min(
             RECOVERY_RETRY_SECONDS * self._attempts, RECOVERY_MAX_RETRY_SECONDS
         )
-        # Counted per failure, not per distinct message; only the journal line
-        # is deduplicated.
+        # Deduplicate journal lines while counting every failure.
         self.metrics.emit("cache_recovery", phase=self._phase, recovery_attempts=1)
         if changed:
             with contextlib.suppress(OSError):

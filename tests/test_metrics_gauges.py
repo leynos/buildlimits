@@ -30,7 +30,7 @@ class RecordingPort:
         self.records: list[tuple[str, dict[str, object]]] = []
         self.accepts = True
 
-    def emit(self, event: str, **fields: object) -> bool:
+    def emit(self, event: str, *, warn_on_loss: bool = True, **fields: object) -> bool:
         """Record one event or refuse it.
 
         Returns

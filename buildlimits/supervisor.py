@@ -1,7 +1,6 @@
 """Feed OS events to Admission on one selector thread; pool reads use another."""
 
 import contextlib
-import dataclasses
 import selectors
 import time
 import typing as typ
@@ -32,10 +31,11 @@ from buildlimits.groups import Groups
 from buildlimits.journal import log
 from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
-from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
+from buildlimits.metrics import gauge_fields
 from buildlimits.pool import PoolFailure, Token, TokenPool
 from buildlimits.requesters import RequestObservation, Requests, listen
 from buildlimits.service_readiness import notify_ready
+from buildlimits.supervisor_telemetry import SupervisorTelemetry, metric_ports
 from buildlimits.systemd import UserManager
 from buildlimits.timing import Clock, as_clock
 
@@ -46,30 +46,7 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.admission import Effect
     from buildlimits.cache_backend import CacheBackend
-    from buildlimits.tracing import JournalTracer
 TICK_SECONDS = 0.1
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class SupervisorTelemetry:
-    """Observation ports shared by one supervisor instance.
-
-    Attributes
-    ----------
-    metrics : MetricsPort | None
-        Event metrics; absent selects the no-op-safe default transport.
-    tracer : JournalTracer | None
-        Operation spans; absent disables tracing for embedded use and tests.
-    routine_lines : RoutineLineWriter | None
-        The journal writer, holding the resolved routine-line setting and the
-        stream it governs; absent writes no routine line. The service entry
-        point resolves it from the start-up environment and passes it here, so
-        nothing below it consults the environment.
-    """
-
-    metrics: MetricsPort | None = None
-    tracer: JournalTracer | None = None
-    routine_lines: RoutineLineWriter | None = None
 
 
 class Supervisor:
@@ -102,9 +79,7 @@ class Supervisor:
         self.timing = as_clock(clock)
         self.clock = self.timing.now
         observations = telemetry if telemetry is not None else SupervisorTelemetry()
-        self.metrics = (
-            observations.metrics if observations.metrics is not None else Metrics()
-        )
+        self.metrics, self.metrics_summary = metric_ports(observations)
         self.tracer = observations.tracer
         self.routine_lines = (
             observations.routine_lines
@@ -385,7 +360,9 @@ class Supervisor:
 
     def _metric(self, event: str, **fields: object) -> None:
         """Attach the current gauge snapshot to one dispatch observation."""
-        self.metrics.emit(event, **gauge_fields(self.admission.counts()), **fields)
+        self.metrics.emit(
+            event, warn_on_loss=True, **gauge_fields(self.admission.counts()), **fields
+        )
 
     def status(self) -> dict[str, object]:
         """Describe the supervisor's current state.

@@ -9,6 +9,7 @@ fetches it, :mod:`buildlimits.status_render` presents it, and
 :mod:`buildlimits.status_cli` is the operator command.
 """
 
+import dataclasses as dc
 import resource
 import typing as typ
 
@@ -60,6 +61,7 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
     )
     queued = queued_requests(supervisor.requests.pending, admission.queue, now)
     document: dict[str, object] = {
+        "proxy_lookup": dc.asdict(supervisor.requests.proxy.summary),
         "capacity": supervisor.settings.slots,
         "held": admission.tokens_held(),
         "healthy": admission.healthy,
@@ -93,13 +95,41 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
         "groups": _group_documents(supervisor, now),
         "descriptors": _descriptor_metrics(supervisor),
     }
+    document.update(_optional_sections(supervisor))
+    return document
+
+
+def _optional_sections(supervisor: Supervisor) -> dict[str, object]:
+    """Build status sections that are available only from optional ports.
+
+    Returns
+    -------
+    dict[str, object]
+        Each available summary, outcome or retention section.
+
+    Examples
+    --------
+    >>> from types import SimpleNamespace as Namespace
+    >>> _optional_sections(Namespace(
+    ...     metrics_summary=Namespace(dropped_records=2, dropped_fields=0),
+    ...     outcomes=Namespace(describe=lambda: None, retention=lambda: None),
+    ... ))["metric_delivery"]
+    {'dropped_records': 2, 'dropped_fields': 0}
+    """
+    sections: dict[str, object] = {}
+    summary = supervisor.metrics_summary
+    if summary is not None:
+        sections["metric_delivery"] = {
+            "dropped_records": summary.dropped_records,
+            "dropped_fields": summary.dropped_fields,
+        }
     outcome_status = supervisor.outcomes.describe()
     if outcome_status is not None:
-        document["cache_outcomes"] = outcome_status
+        sections["cache_outcomes"] = outcome_status
     retention_status = supervisor.outcomes.retention()
     if retention_status is not None:
-        document["retention"] = retention_status
-    return document
+        sections["retention"] = retention_status
+    return sections
 
 
 def _admission_document(

@@ -13,11 +13,9 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits.compiler_argv import compiler_argv
-from buildlimits.compiler_resolution import UNRESOLVED_VARIABLE
+from buildlimits.proxy_notes import without_resolution_notes
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
     from buildlimits.cache_backend import CacheBackend
     from buildlimits.request_labels import LabelSource
     from buildlimits.requesters import Pending
@@ -77,22 +75,8 @@ def compose_launch(
     request = entry.request
     argv = compiler_argv(request.argv)
     if not cached:
-        env = _without_resolution_note(request.env)
+        env = without_resolution_notes(request.env)
         return LaunchCommand(argv, env, is_labelled=False)
     plan = labels.compose_and_reserve(argv, request.env, entry.group_id, request.cwd)
-    composed_argv, env = backend.compose(plan.argv, _without_resolution_note(plan.env))
+    composed_argv, env = backend.compose(plan.argv, without_resolution_notes(plan.env))
     return LaunchCommand(composed_argv, env, plan.is_labelled)
-
-
-def _without_resolution_note(env: cabc.Mapping[str, str]) -> dict[str, str]:
-    """Drop the adapter's note on why it named no compiler.
-
-    The note is for the label source to count; the compiler must see exactly
-    the environment it was given.
-
-    Returns
-    -------
-    dict[str, str]
-        A copy of ``env`` without ``BUILD_LIMITS_COMPILER_UNRESOLVED``.
-    """
-    return {k: v for k, v in env.items() if k != UNRESOLVED_VARIABLE}

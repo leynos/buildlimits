@@ -140,3 +140,16 @@ class AdapterMetrics:
         if self._sink is not None:
             with contextlib.suppress(Exception):
                 self._sink.close()
+
+
+def report_identity_loss(message: str) -> None:
+    """Send one fixed diagnostic without waiting on the adapter's stderr.
+
+    For example, an unavailable identity source writes one native journal
+    warning while the compiler request retains its timing and failure notes.
+    """
+    sink = JournalSink(identifier="buildlimits-adapter")
+    try:
+        sink.emit_warning(message)
+    finally:
+        sink.close()

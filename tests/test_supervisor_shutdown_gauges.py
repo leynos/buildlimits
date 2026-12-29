@@ -29,7 +29,7 @@ class _RefusingGauges:
         """Hold the port every non-gauge event is forwarded to."""
         self._inner = inner
 
-    def emit(self, event: str, **fields: object) -> bool:
+    def emit(self, event: str, *, warn_on_loss: bool = True, **fields: object) -> bool:
         """Refuse the gauge record and forward every other event.
 
         Returns
@@ -39,7 +39,7 @@ class _RefusingGauges:
         """
         if event == "gauges":
             return False
-        return self._inner.emit(event, **fields)
+        return self._inner.emit(event, warn_on_loss=warn_on_loss, **fields)
 
 
 def _refusing_port(sink: RecordingSink) -> MetricsPort:

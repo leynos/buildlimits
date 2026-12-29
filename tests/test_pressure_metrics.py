@@ -129,13 +129,15 @@ def test_a_lost_snapshot_keeps_its_maximum_for_the_next_record(metric_sink) -> N
             """Start with one fault remaining."""
             self.failed = False
 
-        def emit(self, event: str, **fields: object) -> bool:
+        def emit(
+            self, event: str, *, warn_on_loss: bool = True, **fields: object
+        ) -> bool:
             """Model one transport fault before using the validating emitter."""
             if not self.failed:
                 self.failed = True
                 msg = "private failure"
                 raise OSError(msg)
-            return Metrics(metric_sink).emit(event, **fields)
+            return Metrics(metric_sink).emit(event, warn_on_loss=warn_on_loss, **fields)
 
     now = [0.0]
     state: dict[str, object] = {"queued": 8}
@@ -342,11 +344,11 @@ def test_pressure_tokens_round_trip_without_new_labels(metric_sink, name: str) -
     """Each accepted pressure label comes only from its frozen vocabulary."""
     emitter = Metrics(metric_sink)
     for token in sorted(VOCABULARIES[name]):
-        emitter.emit("drain_progress", **{name: token})
+        emitter.emit("drain_progress", warn_on_loss=True, **{name: token})
         assert decode_native_fields(metric_sink.records[-1])[name] == token, (
             "fixed tokens survive native decoding"
         )
-    emitter.emit("drain_progress", **{name: "/private/identifier"})
+    emitter.emit("drain_progress", warn_on_loss=True, **{name: "/private/identifier"})
     assert name not in decode_native_fields(metric_sink.records[-1]), (
         "unknown labels cannot escape the schema"
     )

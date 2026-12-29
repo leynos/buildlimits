@@ -7,7 +7,12 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 from outcome_test_helpers import outcome_module
+
+from buildlimits import adapter_proxy, proxy_notes
+from buildlimits.timing import Clock
 
 # Loaded lazily by name, as the other outcome tests do.
 _resolution = functools.partial(outcome_module, "compiler_resolution")
@@ -198,12 +203,18 @@ def test_an_explicit_toolchain_argument_is_not_resolved(tmp_path: Path) -> None:
     proxy = _proxy(tmp_path)
     runner = _Runner(stdout=f"{_toolchain(tmp_path, 'nightly')}\n")
 
-    found = _resolution().resolve_compiler_may_start_proxy(
-        (str(proxy), "+nightly", "-vV"), {}, str(tmp_path), run=runner
+    observed: list[int] = []
+    runtime = _resolution().ResolutionRuntime(
+        max_elapsed_ms=proxy_notes.MAX_PROXY_MS,
+        run=runner,
+        on_proxy_lookup=observed.append,
     )
+    found = runtime.resolve_compiler((str(proxy), "+nightly", "-vV"), {}, str(tmp_path))
 
     assert found == _resolution().Unresolved("toolchain_argument"), "a named reason"
     assert not runner.calls, "and nothing was run"
+
+    assert not observed, "an explicit toolchain never reports a proxy lookup"
 
 
 def test_a_bare_name_is_looked_up_on_the_request_path(tmp_path: Path) -> None:
@@ -219,33 +230,35 @@ def test_a_bare_name_is_looked_up_on_the_request_path(tmp_path: Path) -> None:
     assert found == resolved, "the concrete compiler on PATH"
 
 
-def test_prepare_request_environment_names_the_compiler_for_the_supervisor(
+def test_prepare_compile_environment_names_the_compiler_for_the_supervisor(
     tmp_path: Path,
 ) -> None:
     """The answer travels in the request environment, leaving argv untouched."""
     toolchain = _toolchain(tmp_path, "stable")
     proxy = _proxy(tmp_path)
 
-    env = _resolution().prepare_request_environment(
+    env = adapter_proxy.prepare_compile_environment(
         (str(proxy), "-vV"),
         {"PATH": "/usr/bin"},
         str(tmp_path),
-        run=_Runner(stdout=f"{toolchain}\n"),
+        settings=adapter_proxy.ProxyLookupSettings(
+            run=_Runner(stdout=f"{toolchain}\n")
+        ),
     )
 
     assert env["BUILD_LIMITS_COMPILER"] == str(toolchain / "bin" / "rustc"), env
     assert env["PATH"] == "/usr/bin", "the rest of the environment is unchanged"
 
 
-def test_prepare_request_environment_drops_a_stale_caller_value(tmp_path: Path) -> None:
+def test_prepare_compile_environment_drops_a_stale_caller_value(tmp_path: Path) -> None:
     """A caller cannot name the compiler the supervisor will wrap."""
     proxy = _proxy(tmp_path)
 
-    env = _resolution().prepare_request_environment(
+    env = adapter_proxy.prepare_compile_environment(
         (str(proxy), "-vV"),
         {"BUILD_LIMITS_COMPILER": "/evil/rustc"},
         str(tmp_path),
-        run=_Runner(returncode=1),
+        settings=adapter_proxy.ProxyLookupSettings(run=_Runner(returncode=1)),
     )
 
     assert "BUILD_LIMITS_COMPILER" not in env, "only the adapter's own answer is sent"
@@ -263,11 +276,13 @@ def test_resolving_a_proxy_keeps_rustups_loader_path_repair(tmp_path: Path) -> N
     (toolchain / "lib" / "librustc_driver-abc.so").write_bytes(b"")
     proxy = _proxy(tmp_path)
 
-    env = _resolution().prepare_request_environment(
+    env = adapter_proxy.prepare_compile_environment(
         (str(proxy), "-vV"),
         {"PATH": "/usr/bin", "LD_LIBRARY_PATH": "/poisoned"},
         str(tmp_path),
-        run=_Runner(stdout=f"{toolchain}\n"),
+        settings=adapter_proxy.ProxyLookupSettings(
+            run=_Runner(stdout=f"{toolchain}\n")
+        ),
     )
 
     assert env["LD_LIBRARY_PATH"] == f"{toolchain / 'lib'}:/poisoned", env
@@ -320,11 +335,11 @@ def test_an_unresolved_request_tells_the_supervisor_why(
     """The closed reason travels with the request, so it can be counted."""
     proxy = _proxy(tmp_path)
 
-    env = _resolution().prepare_request_environment(
+    env = adapter_proxy.prepare_compile_environment(
         (str(proxy), "-vV"),
         {"BUILD_LIMITS_COMPILER_UNRESOLVED": "caller's own note"},
         str(tmp_path),
-        run=runner,
+        settings=adapter_proxy.ProxyLookupSettings(run=runner),
     )
 
     assert env["BUILD_LIMITS_COMPILER_UNRESOLVED"] == reason, env
@@ -336,19 +351,45 @@ def test_a_resolved_request_carries_no_reason(tmp_path: Path) -> None:
     toolchain = _toolchain(tmp_path, "stable")
     compiler = str(toolchain / "bin" / "rustc")
 
-    env = _resolution().prepare_request_environment(
+    env = adapter_proxy.prepare_compile_environment(
         (compiler, "-vV"),
         {"BUILD_LIMITS_COMPILER_UNRESOLVED": "proxy_unanswered"},
         str(tmp_path),
-        run=_Runner(),
+        settings=adapter_proxy.ProxyLookupSettings(run=_Runner()),
     )
 
     assert "BUILD_LIMITS_COMPILER_UNRESOLVED" not in env, env
 
 
-def test_the_failures_a_request_may_send_are_exactly_the_closed_reasons() -> None:
-    """The supervisor accepts a reason only if the resolver can produce it."""
-    resolution = _resolution()
-    declared = frozenset(typ.get_args(resolution.ResolutionFailure.__value__))
-
-    assert declared == resolution.RESOLUTION_FAILURES, "the set and the type agree"
+@given(
+    start=st.just(0.0),
+    delta=st.floats(
+        min_value=0, max_value=1e100, allow_nan=False, allow_infinity=False
+    ),
+)
+@example(start=1.0, delta=3.5)
+@example(start=1.0, delta=61.0)
+def test_proxy_timing_clamps_every_nonnegative_delta(
+    tmp_path_factory: pytest.TempPathFactory, start: float, delta: float
+) -> None:
+    """Generated scheduler delays obey the producer millisecond ceiling."""
+    root = tmp_path_factory.mktemp("proxy-clamp")
+    proxy = _proxy(root)
+    observed: list[int] = []
+    ticks = iter((start, start + delta))
+    runtime = _resolution().ResolutionRuntime(
+        max_elapsed_ms=proxy_notes.MAX_PROXY_MS,
+        run=_Runner(stdout="/no/such/toolchain"),
+        clock=Clock(now=lambda: next(ticks)),
+        on_proxy_lookup=observed.append,
+    )
+    sent = adapter_proxy.prepare_resolved_environment(
+        runtime, (str(proxy),), {}, str(root)
+    )
+    assert "BUILD_LIMITS_PROXY_MS" not in sent, "resolution does not attach telemetry"
+    assert sent["BUILD_LIMITS_COMPILER_UNRESOLVED"] == "proxy_answer_unusable", (
+        "an unusable answer remains unresolved"
+    )
+    assert observed == [min(int(delta * 1000), proxy_notes.MAX_PROXY_MS)], (
+        "report elapsed milliseconds up to the wire ceiling"
+    )

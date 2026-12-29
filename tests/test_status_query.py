@@ -1,5 +1,6 @@
 """Tests for fetching, describing and printing the supervisor's status."""
 
+import contextlib
 import functools
 import json
 import socket
@@ -7,10 +8,13 @@ import typing as typ
 from pathlib import Path
 
 import pytest
+from journal_fixtures import journal_receiver
 
 from buildlimits import descriptor_budget, status, status_cli
 from buildlimits.config import SupervisorConfig
 from buildlimits.framing import encode_frame
+from buildlimits.journal_native import JournalSink
+from buildlimits.metrics import Metrics
 from buildlimits.protocol import (
     Queued,
     StatusReport,
@@ -20,7 +24,7 @@ from buildlimits.protocol import (
     recv_frame,
 )
 from buildlimits.status_client import StatusQueryError, query
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 
 # These tests supply the supervisor and must never reach the host's own manager.
 status_main = functools.partial(status_cli.main, units=None)
@@ -323,6 +327,54 @@ def test_an_idle_supervisor_describes_itself(
         )
         # The device path depends on configuration defaults, not on this contract.
         assert {**document, "device": "<device>"} == snapshot, "the document changed"
+
+
+def test_status_preserves_metric_drops_after_the_journal_recovers(
+    tmp_path: Path,
+    owned: contextlib.ExitStack,
+) -> None:
+    """A shared journal outage remains visible in the status document."""
+    path = tmp_path / "journal.sock"
+    sink = owned.enter_context(
+        contextlib.closing(JournalSink(path, identifier="build-limits-supervisor"))
+    )
+    warnings: list[str] = []
+
+    def warn(message: str) -> None:
+        """Record warning attempts before using the unavailable shared journal."""
+        warnings.append(message)
+        sink.emit_warning(message)
+
+    metrics = Metrics(sink, warn=warn)
+    supervisor = owned.enter_context(
+        contextlib.closing(
+            Supervisor(
+                SupervisorConfig(slots=3),
+                typ.cast("UserManager", object()),
+                clock=lambda: 0.0,
+                telemetry=SupervisorTelemetry(metrics=metrics, metrics_summary=metrics),
+            )
+        )
+    )
+    assert not supervisor.metrics.emit("proxy_lookup", warn_on_loss=False), (
+        "proxy record is lost"
+    )
+    assert not warnings, "the quiet proxy loss leaves the warning available"
+    assert not supervisor.metrics.emit("request_admitted"), (
+        "later record and its shared warning are lost"
+    )
+
+    assert len(warnings) == 1, "the later loss attempts a shared-journal warning"
+
+    with journal_receiver(path) as receiver:
+        assert supervisor.metrics.emit("gauges"), "journal transport recovers"
+        assert receiver.recv(8192), "a record reaches the recovered journal"
+        document = status.describe(supervisor)
+
+    assert document["metric_delivery"] == {
+        "dropped_records": 2,
+        "dropped_fields": 0,
+    }, "status retains both metric losses after journal recovery"
 
 
 def test_readiness_uses_the_admission_queue_not_request_metadata() -> None:

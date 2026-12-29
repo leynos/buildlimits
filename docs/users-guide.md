@@ -360,6 +360,35 @@ in segmented mode and rewrites it in place in unsegmented mode. In segmented
 mode, a file within the segment size whose rows have expired is compacted
 instead, and an oversized file is sealed even then.
 
+### Rustup lookup cost
+
+In every cache mode, `build-limits-status --json` includes `proxy_lookup` for
+compile requests decoded since supervisor start. Its `count`, `total_ms` and
+`max_ms` cover timed rustup sysroot queries, including unsuccessful ones. The
+adapter caps each observation at 60,000 ms to allow for scheduling delays
+beyond the ten-second query timeout. Counters saturate at 10¹². The `failures`
+map counts resolution failures by reason, including `no_compiler`,
+`toolchain_argument` and `proxy_check_failed` even when resolution stopped
+before a query. Missing reasons count as zero.
+
+The bounded `proxy_lookup` metric carries optional `proxy_seconds` and
+`resolution_failure` fields. It is emitted when a compile declaration is
+decoded, so a queued, refused or cancelled request is counted without relying
+on a later admission event. A failed metric send does not block admission; the
+lost record is counted, and its local warning is suppressed. A later unrelated
+metric loss can still produce one operator-visible warning through the
+non-blocking native journal socket. `build-limits-status --json` also reports
+`metric_delivery.dropped_records` and `metric_delivery.dropped_fields`, capped
+counters retained by the supervisor and returned through the status socket.
+They remain visible when the journal cannot accept either a metric or its
+warning. Older adapters may report only the reason. Malformed measurements are
+ignored. The supervisor remembers the 4,096 most recently seen observation
+identifiers so admission retries count once within that window. Older adapters
+without an identifier, retries after eviction and retries when identifier
+generation fails can count again. A complete compile declaration contributes
+even if descriptor receipt is truncated. At the frame size limit the adapter
+may omit timing and the identifier to preserve admission.
+
 ### Why a request fell back
 
 The status line's `window fallbacks` clause counts launches that were left to

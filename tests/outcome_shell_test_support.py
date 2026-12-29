@@ -47,7 +47,7 @@ class RecordingMetrics(Metrics):
         super().__init__()
         self.events: list[tuple[str, dict[str, object]]] = []
 
-    def emit(self, event: str, **fields: object) -> bool:
+    def emit(self, event: str, *, warn_on_loss: bool = True, **fields: object) -> bool:
         """Record an event for assertions, then use the real schema boundary.
 
         Returns
@@ -56,7 +56,7 @@ class RecordingMetrics(Metrics):
             Whether the schema boundary accepted the record.
         """
         self.events.append((event, fields))
-        return super().emit(event, **fields)
+        return super().emit(event, warn_on_loss=warn_on_loss, **fields)
 
 
 class PendingStatistics:

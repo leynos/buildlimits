@@ -1,0 +1,167 @@
+"""Coordinate proxy resolution and adapter-owned observation notes.
+
+Resolution stays focused on naming a concrete compiler and measuring a proxy
+query. This adapter-edge module attaches the bounded timing and retry identity
+that the supervisor needs to count observations before request placement.
+"""
+
+import dataclasses as dc
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - fixed argv, no shell.
+import typing as typ
+import uuid
+
+from buildlimits.adapter_metrics import report_identity_loss
+from buildlimits.compiler_resolution import (
+    COMPILER_VARIABLE,
+    UNRESOLVED_VARIABLE,
+    ResolutionRuntime,
+    Runner,
+    Unresolved,
+)
+from buildlimits.metrics_warning import WarningCallback, deliver_warning
+from buildlimits.proxy_notes import (
+    MAX_PROXY_MS,
+    PROXY_ID_VARIABLE,
+    PROXY_MS_VARIABLE,
+    without_resolution_notes,
+)
+from buildlimits.timing import SYSTEM_CLOCK, Clock
+from buildlimits.toolchain_env import toolchain_environment
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+
+def new_proxy_identity() -> str:
+    """Create the retry token at the adapter edge, where randomness belongs.
+
+    Returns
+    -------
+    str
+        A random lowercase hexadecimal token shared by admission retries.
+    """
+    return uuid.uuid4().hex
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ProxyLookupSettings:
+    """The per-invocation clock and retry identity source for proxy notes."""
+
+    run: Runner = subprocess.run
+    warn: WarningCallback = report_identity_loss
+    clock: Clock = SYSTEM_CLOCK
+    proxy_identity_factory: cabc.Callable[[], str] = new_proxy_identity
+
+
+DEFAULT_PROXY_LOOKUP_SETTINGS = ProxyLookupSettings()
+
+
+def attach_proxy_observation(
+    env: dict[str, str],
+    elapsed_ms: int | None,
+    identity_factory: cabc.Callable[[], str],
+    *,
+    warn: WarningCallback = report_identity_loss,
+) -> dict[str, str]:
+    """Add bounded proxy notes after compiler resolution has completed.
+
+    Parameters
+    ----------
+    env : dict[str, str]
+        The compiler environment prepared for the supervisor.
+    elapsed_ms : int | None
+        The measured proxy-query duration, when a query ran.
+    identity_factory : Callable[[], str]
+        The source for an identifier shared by physical admission retries.
+
+    Returns
+    -------
+    dict[str, str]
+        The same mapping with optional proxy notes attached. An unavailable
+        identifier source does not discard a timing or failure reason.
+    """
+    has_observation = elapsed_ms is not None or UNRESOLVED_VARIABLE in env
+    if not has_observation:
+        return env
+    try:
+        env[PROXY_ID_VARIABLE] = identity_factory()
+    except OSError:
+        deliver_warning(warn, "buildlimits: proxy retry identity unavailable")
+    if elapsed_ms is not None:
+        env[PROXY_MS_VARIABLE] = str(elapsed_ms)
+    return env
+
+
+def prepare_compile_environment(
+    argv: cabc.Sequence[str],
+    env: cabc.Mapping[str, str],
+    cwd: str,
+    *,
+    settings: ProxyLookupSettings = DEFAULT_PROXY_LOOKUP_SETTINGS,
+) -> dict[str, str]:
+    """Resolve the compiler, then attach adapter-owned lookup notes.
+
+    Parameters
+    ----------
+    argv : Sequence[str]
+        The compiler invocation after cache-layer removal.
+    env : Mapping[str, str]
+        The caller's environment.
+    cwd : str
+        The caller's working directory.
+    settings : ProxyLookupSettings
+        The injected measurement clock and identifier source for this call.
+
+    Returns
+    -------
+    dict[str, str]
+        A compiler environment with optional bounded proxy notes attached.
+    """
+    elapsed_ms: list[int] = []
+    runtime = ResolutionRuntime(
+        max_elapsed_ms=MAX_PROXY_MS,
+        run=settings.run,
+        clock=settings.clock,
+        on_proxy_lookup=elapsed_ms.append,
+    )
+    prepared = prepare_resolved_environment(runtime, argv, env, cwd)
+    return attach_proxy_observation(
+        prepared,
+        elapsed_ms[0] if elapsed_ms else None,
+        settings.proxy_identity_factory,
+        warn=settings.warn,
+    )
+
+
+def prepare_resolved_environment(
+    runtime: ResolutionRuntime,
+    argv: cabc.Sequence[str],
+    env: cabc.Mapping[str, str],
+    cwd: str,
+) -> dict[str, str]:
+    """Return a compiler environment with only resolution choices applied.
+
+    Parameters
+    ----------
+    argv : Sequence[str]
+        The compiler invocation, compiler first.
+    env : Mapping[str, str]
+        The request's environment.
+    cwd : str
+        The request's working directory.
+
+    Returns
+    -------
+    dict[str, str]
+        A fresh environment with the concrete compiler or closed failure
+        reason. Observation notes remain the adapter's responsibility.
+    """
+    sent = without_resolution_notes(env)
+    sent.pop(COMPILER_VARIABLE, None)
+    found = runtime.resolve_compiler(argv, sent, cwd)
+    if isinstance(found, Unresolved):
+        sent[UNRESOLVED_VARIABLE] = found.reason
+    elif found.path != argv[0]:
+        sent[COMPILER_VARIABLE] = found.path
+        sent = toolchain_environment((found.path, *argv[1:]), sent, cwd)
+    return sent

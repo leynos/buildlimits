@@ -21,6 +21,7 @@ from buildlimits.compiler_resolution import (
     locate_program,
 )
 from buildlimits.compiler_shim import MARKER_VARIABLE, ShimError, install_shim
+from buildlimits.proxy_notes import without_resolution_notes
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -148,21 +149,6 @@ def locate(program: str, env: cabc.Mapping[str, str], cwd: str) -> Path | None:
         return None
 
 
-def _without_internal_variables(env: cabc.Mapping[str, str]) -> dict[str, str]:
-    """Drop the variables only the supervisor may set, whatever the caller sent.
-
-    Returns
-    -------
-    dict[str, str]
-        A copy of ``env`` without the compiler and marker variables.
-    """
-    return {
-        name: value
-        for name, value in env.items()
-        if name not in {COMPILER_VARIABLE, MARKER_VARIABLE, UNRESOLVED_VARIABLE}
-    }
-
-
 class ShimComposer:
     """Wrap a concrete ``rustc`` in its shim, or leave the request as sent."""
 
@@ -247,7 +233,9 @@ class ShimComposer:
             :class:`Labelled` once the shim and marker exist, or
             :class:`Unlabelled` with the reason counted.
         """
-        clean = _without_internal_variables(env)
+        clean = without_resolution_notes(env)
+        clean.pop(COMPILER_VARIABLE, None)
+        clean.pop(MARKER_VARIABLE, None)
         original = tuple(argv)
         decision = self.inspect_request(original, env, cwd)
         if isinstance(decision, FallbackPlan):

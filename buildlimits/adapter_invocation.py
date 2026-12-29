@@ -1,11 +1,20 @@
-"""Bounded admission retries share one invocation deadline and metric summary."""
+"""Capture, encode and retry one adapter invocation.
+
+``capture_compile_request`` snapshots caller-owned inputs before the request
+crosses the process boundary. ``encode_compile_request`` keeps that snapshot
+unchanged when it drops optional proxy telemetry to fit the frame limit, while
+the retry helpers preserve one invocation deadline and metric summary.
+"""
 
 import dataclasses
 import os
 import typing as typ
+from pathlib import Path
 
+from buildlimits import attributes
 from buildlimits.adapter_connection import AdapterError
-from buildlimits.protocol import Refused
+from buildlimits.protocol import CompileRequest, ProtocolError, Refused, encode_request
+from buildlimits.proxy_notes import PROXY_ID_VARIABLE, PROXY_MS_VARIABLE
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -194,3 +203,59 @@ def refusal(reply: Refused, progress: Progress) -> AdapterError:
             return BusyError(message)
         case _:
             return AdapterError(reply.message)
+
+
+def capture_compile_request(
+    invocation: Invocation, label: str, fds: tuple[int, ...]
+) -> CompileRequest:
+    """Capture the caller state carried by one compile request.
+
+    Returns
+    -------
+    CompileRequest
+        The invocation plus its inheritable descriptors and optional telemetry.
+
+    Examples
+    --------
+    For a ``rustc --version`` invocation, the captured ``argv`` preserves both
+    arguments and ``fd_targets`` records the caller's inheritable descriptors.
+    """
+    return CompileRequest(
+        argv=tuple(invocation.argv),
+        cwd=str(Path.cwd()),
+        env=dict(invocation.env),
+        attributes=attributes.capture(),
+        fd_targets=fds,
+        label=label,
+        cacheable=invocation.cacheable,
+    )
+
+
+def encode_compile_request(request: CompileRequest) -> bytes:
+    """Encode a request, dropping optional proxy timing if it exceeds the cap.
+
+    Returns
+    -------
+    bytes
+        The encoded request frame.
+
+    Raises
+    ------
+    ProtocolError
+        If the request exceeds the frame cap even without optional timing.
+
+    Examples
+    --------
+    If proxy timing alone makes the frame too large, the retried frame omits
+    that field before the request can be refused.
+    """
+    try:
+        return encode_request(request)
+    except ProtocolError:
+        # Optional telemetry must never push a valid request over the frame cap.
+        reduced_env = dict(request.env)
+        identity = reduced_env.pop(PROXY_ID_VARIABLE, None)
+        elapsed = reduced_env.pop(PROXY_MS_VARIABLE, None)
+        if elapsed is None and identity is None:
+            raise
+        return encode_request(dataclasses.replace(request, env=reduced_env))

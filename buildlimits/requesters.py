@@ -39,7 +39,7 @@ from buildlimits.request_connections import check_peer as check_peer
 from buildlimits.request_connections import close_quietly as close_quietly
 from buildlimits.request_connections import listen as listen
 from buildlimits.request_connections import send_quietly as send_quietly
-from buildlimits.request_observation import RequestObservation
+from buildlimits.request_observation import RequestObservation, observe_proxy
 from buildlimits.request_validation import (
     CompileContext,
     CompileRefusal,
@@ -83,10 +83,9 @@ class Requests:
         self.selector = selector
         self.clock = clock
         self.lines = seen.lines if seen.lines is not None else RoutineLineWriter()
-        # Opening one cache-recovery transaction for a recovery request. The
-        # supervisor binds the operator trigger and its clock, so a supervisor
-        # without a cache answers the request with a refusal instead.
+        # Without a bound cache recovery callback, requests receive a refusal.
         self.recovery: cabc.Callable[[], dict[str, object]] | None = None
+        self.proxy = seen.proxy
         self.pending: dict[int, Pending] = {}
         self._next_request = 1
         self.failed_replies: set[int] = set()
@@ -163,7 +162,7 @@ class Requests:
             body, fds = frame
             request = decode_request(body)
         except DescriptorTruncationError as error:
-            refusal = truncation_refusal(error.body, self.descriptors.budget)
+            refusal = self._observe_truncated_refusal(error.body)
             self._rejected(refusal.reason)
             return refuse_unrecorded(conn, fds, refusal)
         except (ProtocolError, OSError) as error:
@@ -182,7 +181,21 @@ class Requests:
                     answer_recover(conn, fds, self.recovery)
                     return None
                 case CompileRequest():
+                    observe_proxy(self.proxy, self.metrics, request.env)
                     return self._admit(conn, request, fds)
+
+    def _observe_truncated_refusal(self, body: bytes | None) -> Refused:
+        """Observe a complete truncated declaration and return its refusal.
+
+        Returns
+        -------
+        Refused
+            A bounded refusal.
+        """
+        refusal, decoded = truncation_refusal(body, self.descriptors.budget)
+        if decoded is not None:
+            observe_proxy(self.proxy, self.metrics, decoded.env)
+        return refusal
 
     def _admit(
         self, conn: socket.socket, request: CompileRequest, fds: list[int]
@@ -362,7 +375,7 @@ class Requests:
     def _emit(self, **fields: object) -> None:
         """Isolate only transport failures so metrics cannot change admission."""
         with contextlib.suppress(Exception):
-            self.metrics.emit("request_finished", **fields)
+            self.metrics.emit("request_finished", warn_on_loss=True, **fields)
 
     def forget(self, request_id: int) -> None:
         """Release everything held for a request.
