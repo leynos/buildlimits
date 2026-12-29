@@ -68,7 +68,9 @@ class Scopes:
         )
 
     def population(self, group_id: str) -> Population:
-        """Probe the scope, propagating read failures for retry.
+        """Probe the scope and emit an ``empty_check`` metric.
+
+        Read failures propagate for retry.
 
         Returns
         -------

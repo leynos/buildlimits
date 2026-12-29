@@ -13,6 +13,7 @@ from buildlimits import (
     config_priority,
     effect_dispatch,
     group_recovery,
+    group_wiring,
     startup,
     status,
     supervisor_accept,
@@ -45,6 +46,7 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.admission import Effect
     from buildlimits.cache_backend import CacheBackend
+    from buildlimits.groups import Groups
     from buildlimits.tracing import JournalTracer
 TICK_SECONDS = 0.1
 
@@ -60,10 +62,7 @@ class SupervisorTelemetry:
     tracer : JournalTracer | None
         Operation spans; absent disables tracing for embedded use and tests.
     routine_lines : RoutineLineWriter | None
-        The journal writer, holding the resolved routine-line setting and the
-        stream it governs; absent writes no routine line. The service entry
-        point resolves it from the start-up environment and passes it here, so
-        nothing below it consults the environment.
+        Startup-resolved journal writer; absent disables routine lines.
     """
 
     metrics: MetricsPort | None = None
@@ -83,8 +82,7 @@ class Supervisor:
     clock : Callable[[], float] | Clock
         Monotonic time; a Clock also supplies control-fault retry sleep.
     telemetry : SupervisorTelemetry | None
-        Failure-isolated metrics, operation spans and the journal's
-        routine-line setting; defaults to no tracing and no routine lines.
+        Optional metrics, spans and startup-resolved routine journal writer.
     """
 
     def __init__(
@@ -127,9 +125,10 @@ class Supervisor:
                 metrics=self.metrics, lines=self.routine_lines
             ),
         )
-        wiring = self._cache_wiring(built)
-        self.groups = supervisor_wiring.compiler_groups(wiring, self.selector)
-        self.server, self.recovery = supervisor_wiring.watch_and_recovery(wiring)
+        self.groups = self._compiler_groups()
+        self.server, self.recovery = supervisor_wiring.watch_and_recovery(
+            self._cache_wiring(built)
+        )
         self.pool: TokenPool | None = None
         self.listener: socket.socket | None = None
         self.exit_status: int | None = None
@@ -157,18 +156,26 @@ class Supervisor:
         self.gauges = observers.gauges
         self._effect_handlers = effect_dispatch.effect_handlers(self)
 
+    def _compiler_groups(self) -> Groups:
+        """Bind compiler resources, e.g. sharing the event loop's selector.
+
+        Returns
+        -------
+        Groups
+            The configured resource owner.
+        """
+        inputs = group_wiring.CompilerInputs(
+            self.settings, self.manager, self.clock, self.backend
+        )
+        return group_wiring.compiler_groups(inputs, self.selector)
+
     def _cache_wiring(self, built: cache_backends.Backends) -> supervisor_wiring.Wiring:
-        """Share the selected backend pair between the watch and recovery.
+        """Share both backend instances, e.g. recovery drives ``built.managed``.
 
         Returns
         -------
         supervisor_wiring.Wiring
-            The existing supervisor ports and both adapters from one selection.
-
-        Examples
-        --------
-        ``self._cache_wiring(built).server`` is ``built.managed``, so recovery
-        always drives the very server the watch probes.
+            Ports sharing the selected backend pair.
         """
         return supervisor_wiring.Wiring(
             self.settings,
@@ -312,7 +319,7 @@ class Supervisor:
     _reap_leaders = supervisor_signals.reap_leaders
     _exec_outcome = supervisor_placement.exec_outcome
 
-    _launch = supervisor_wiring.launch_group
+    _launch = group_wiring.launch_group
 
     # The stop API is bound rather than defined, so the policy it shares lives
     # in ``supervisor_shutdown`` beside its sibling ``supervisor_polling``.
@@ -332,7 +339,7 @@ class Supervisor:
             self._reap_leaders()
         self.requests.prune_completed(self.admission.groups)
         group_recovery.retry_termination(self.groups, self.admission)
-        supervisor_wiring.empty_groups(self)
+        group_wiring.empty_groups(self)
         now = self.clock()
         supervisor_polling.poll_services(self, now)
         supervisor_observability.sample(self, now)

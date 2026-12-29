@@ -16,9 +16,9 @@ from buildlimits import (
     cgroups,
     group_drain,
     group_recovery,
+    group_wiring,
     launch,
     supervisor_placement,
-    supervisor_wiring,
 )
 from buildlimits.admission import Admission, Effect, Group, GroupState
 from buildlimits.config import SupervisorConfig
@@ -241,24 +241,14 @@ def test_placement_reply_release_exit_and_verified_empty(cached: bool) -> None:
             assert "g1" in lifecycle.admission.groups, "detached work retains its token"
 
 
-@pytest.mark.parametrize("failure", ["place", "reply", "release"])
-def test_failed_held_lifecycle_returns_ownership_once(
-    monkeypatch: pytest.MonkeyPatch, failure: str
-) -> None:
+@pytest.mark.parametrize("failure", ["place", "reply"])
+def test_failed_held_lifecycle_returns_ownership_once(failure: str) -> None:
     """No compiler is released after placement, reply or release failure."""
     control = Control()
     lifecycle = Lifecycle(control)
     if failure == "place":
         control.placed = None
 
-    def fail_release(receipt: Receipt) -> bool:
-        """Model the control contract's abandonment after release failure."""
-        control.order.append("release-failed")
-        control.abandon_held(receipt)
-        return False
-
-    if failure == "release":
-        monkeypatch.setattr(control, "release", fail_release)
     with _launched(
         lifecycle, control, cached=False, connected=failure != "reply"
     ) as pool:
@@ -281,10 +271,13 @@ class _PlacementChild:
     order: list[str]
     pid: int = 4_194_305
     errors: int | None = None
+    release_fails: bool = False
 
     def release(self) -> None:
         """Record the first point at which the compiler could run."""
         self.order.append("release")
+        if self.release_fails:
+            raise OSError("barrier release failed")
 
     def abandon(self) -> str | None:
         """Record cleanup of a child that never reached compiler execution."""
@@ -326,6 +319,7 @@ class _PlacementScenario:
     failure: bool
     connected: bool
     expected: tuple[str, ...]
+    release_fails: bool = False
 
 
 @pytest.mark.parametrize(
@@ -334,6 +328,7 @@ class _PlacementScenario:
         _PlacementScenario(False, True, ("place", "release")),
         _PlacementScenario(False, False, ("place", "abandon_held", "abandon")),
         _PlacementScenario(True, True, ("place", "abandon")),
+        _PlacementScenario(False, True, ("place", "release", "abandon"), True),
     ],
     ids=lambda scenario: (
         "abandon-failed-placement"
@@ -359,7 +354,7 @@ def test_real_groups_keep_placement_and_abandonment_order(
     )
     groups.slice_dir = Path("/scope")
     groups.oom_ranker = typ.cast("OomRanker", _NoopRanker())
-    child = _PlacementChild(order)
+    child = _PlacementChild(order, release_fails=scenario.release_fails)
     monkeypatch.setattr(launch, "spawn_held", lambda _spec: child)
     monkeypatch.setattr(cgroups, "wait_for_membership", lambda *_args: True)
     original_abandon = Groups.abandon_held
@@ -378,12 +373,13 @@ def test_real_groups_keep_placement_and_abandonment_order(
     client, connection = socket.socketpair()
     with client, connection:
         entry.conn = connection if scenario.connected else None
-        supervisor_wiring.launch_group(supervisor, 1, "g1", cached=False)
+        group_wiring.launch_group(supervisor, 1, "g1", cached=False)
 
     assert order == list(scenario.expected), (
         "the held child follows the selected lifecycle"
     )
-    if scenario.failure or not scenario.connected:
+    if any((scenario.failure, scenario.release_fails, not scenario.connected)):
         assert pool.returned == [b"a"], "failed ownership returns the direct token"
+        assert "g1" not in groups.running, "failed barrier removes the registry entry"
     else:
         assert not pool.returned, "a released group owns its token"

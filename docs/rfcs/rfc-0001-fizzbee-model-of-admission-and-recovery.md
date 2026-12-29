@@ -478,7 +478,8 @@ it was built to find has lost its discriminating power.
    means "no contradiction found", not refinement.
 
 **Update policy.** A pull request that changes `admission`, `admission_state`,
-`effects`, `groups`, `group_drain`, `server_watch`, `sccache`, `cache_recovery`,
+`effects`, `groups`, `group_control`, `group_scope`, `group_recovery`,
+`group_drain`, `server_watch`, `sccache`, `cache_recovery`,
 `recovery_starvation`, `recovery_barrier` or `supervisor_polling` must update
 the model and its correspondence comments, or state why the model is
 unaffected. Every model change runs the full check, known-bad configurations
