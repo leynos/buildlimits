@@ -86,7 +86,6 @@ class EmptyPorts:
     lookup: cabc.Callable[[str], Group]
     emptied: cabc.Callable[[str], list[Effect]]
     apply: cabc.Callable[[list[Effect]], None]
-    record: cabc.Callable[[supervisor_outcome_setup.GroupEnding], None]
     take_evidence: cabc.Callable[[str, Exit | None], RequestEvidence | None]
 
 
@@ -94,12 +93,17 @@ def empty_groups(
     draining: cabc.Set[str],
     control: DrainControl,
     ports: EmptyPorts,
-) -> None:
+) -> cabc.Iterator[supervisor_outcome_setup.GroupEnding]:
     """Remove verified empty scopes, then report their captured outcome facts.
 
     The frozen ending is read before ``group_emptied`` can delete its
-    admission entry. Outcome observation runs only after the admission effects
-    have returned any token, so it has no authority over the next launch.
+    admission entry. The caller records each yielded ending immediately,
+    before advancing the iterator to another group.
+
+    Yields
+    ------
+    GroupEnding
+        Facts captured before removal, after successful admission effects.
     """
     for group_id in control.signal_due_and_observe_empty(draining):
         group = ports.lookup(group_id)
@@ -111,4 +115,4 @@ def empty_groups(
         )
         control.remove(group_id)
         ports.apply(ports.emptied(group_id))
-        ports.record(ending)
+        yield ending

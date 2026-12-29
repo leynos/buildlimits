@@ -105,7 +105,7 @@ class Control:
         """Record termination separately from observations of emptiness."""
         self.order.append("kill" if force else "terminate")
 
-    def population(self, group_id: str) -> Population:
+    def observe_population(self, group_id: str) -> Population:
         """Return only the independently scripted containment observation."""
         assert isinstance(self.placed, Receipt), "probe requires placement"
         assert self.placed.group_id == group_id, "probe the admitted scope only"
@@ -156,7 +156,6 @@ class Lifecycle:
             self.admission.groups.__getitem__,
             self.admission.group_emptied,
             self.apply,
-            self.endings.append,
             lambda *_: None,
         )
         draining = {
@@ -164,7 +163,7 @@ class Lifecycle:
             for key, group in self.admission.groups.items()
             if group.state is GroupState.DRAINING
         }
-        group_recovery.empty_groups(draining, self.control, ports)
+        self.endings.extend(group_recovery.empty_groups(draining, self.control, ports))
 
 
 @contextlib.contextmanager

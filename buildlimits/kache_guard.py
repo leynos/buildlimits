@@ -31,7 +31,6 @@ from buildlimits.journal_priority import Priority
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.groups import Groups
 
 #: Names that identify a kache process outside an admitted compiler scope.
 #: The v2 client ``exec``s ``kache-engine`` in place, so a snapshot may see
@@ -126,24 +125,15 @@ class Strays:
                 )
 
 
-def guarded(groups: Groups) -> bool:
-    """Report whether this configuration can start a cache process in a scope.
-
-    Only an in-scope cache is composed from inside an admitted group, so only
-    it can leave a daemon behind there. ``direct`` caches nothing and the
-    detached backend's work lives in its own service, so both skip the read.
-
-    Parameters
-    ----------
-    groups : Groups
-        The group registry holding the settings and the composed backend.
+def guarded(cache_mode: str, *, in_scope_work: bool) -> bool:
+    """Identify in-scope cache work, e.g. direct mode never needs the guard.
 
     Returns
     -------
     bool
-        ``True`` when the slice must be read for stray cache processes.
+        Whether a configured cache can leave work in compiler scopes.
     """
-    return is_cache(groups.settings.cache_mode) and groups.backend.in_scope_work
+    return is_cache(cache_mode) and in_scope_work
 
 
 def refresh(
@@ -156,38 +146,6 @@ def refresh(
     """Refresh explicit guard inputs, e.g. disabled direct builds skip the read."""
     if enabled:
         guard.refresh(slice_dir, admitted)
-
-
-def refresh_guard(groups: Groups) -> None:
-    """Read the slice again when this configuration is guarded.
-
-    Parameters
-    ----------
-    groups : Groups
-        The group registry holding the settings, the backend and the reading.
-    """
-    refresh(
-        enabled=guarded(groups),
-        guard=groups.guard,
-        slice_dir=groups.slice_dir,
-        admitted=admitted_scopes(groups),
-    )
-
-
-def admitted_scopes(groups: Groups) -> list[Path]:
-    """List the scopes admission still holds, which the guard treats as covered.
-
-    Parameters
-    ----------
-    groups : Groups
-        The group registry.
-
-    Returns
-    -------
-    list[Path]
-        The scope directory of every group whose scope has not yet emptied.
-    """
-    return [running.scope_dir for running in groups.running.values()]
 
 
 def find(slice_dir: Path, admitted: cabc.Iterable[Path]) -> tuple[int, ...]:

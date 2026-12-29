@@ -315,8 +315,6 @@ def test_scope_query_preserves_signals_registry_and_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A direct scope query preserves its armed deadline and resource registry."""
-    from buildlimits import group_drain
-
     groups = supervisor.groups
     running = groups.running["g1"]
     running.kill_at = 0.0
@@ -325,10 +323,9 @@ def test_scope_query_preserves_signals_registry_and_deadline(
     signal = mock.Mock(side_effect=AssertionError("observation signalled"))
     monkeypatch.setattr(cgroups, "terminate", signal)
     monkeypatch.setattr(cgroups, "is_populated", lambda _path: False)
-    assert group_drain.observe_empty(
-        Scopes(groups.running, groups.drain_metrics),
-        running,
-        {"g1"},
+    assert (
+        Scopes(groups.running, groups.drain_metrics).population("g1")
+        is Population.EMPTY
     ), "verified emptiness is reported without escalation"
     signal.assert_not_called()
     assert groups.running == before, "observation preserves the resource registry"
@@ -354,8 +351,46 @@ def test_population_query_does_not_emit_metrics(
     with pytest.raises(KeyError):
         scopes.population("missing")
 
+    missing = KeyError("missing")
+    registry = mock.MagicMock(spec=dict)
+    registry.__getitem__.side_effect = missing
+    with pytest.raises(KeyError) as caught_missing:
+        Scopes(registry, supervisor.groups.drain_metrics).population("missing")
+    assert caught_missing.value is missing, "registry errors propagate unchanged"
+
     failure = OSError("population unavailable")
     monkeypatch.setattr(cgroups, "is_populated", mock.Mock(side_effect=failure))
-    with pytest.raises(OSError, match="population unavailable"):
+    with pytest.raises(OSError, match="population unavailable") as caught:
         scopes.population("g1")
+    assert caught.value is failure, "direct reads preserve the original exception"
     assert metric_sink.records == [], "query callers choose their observation policy"
+
+
+def test_observation_adapter_preserves_error_and_reports_recovery(
+    supervisor: Supervisor, metric_sink: RecordingSink, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The concrete command emits failure and recovery without owning tokens."""
+    from buildlimits.group_scope import ObservedScopes
+
+    groups = supervisor.groups
+    observation = ObservedScopes(groups.running, groups.drain_metrics)
+    failure = OSError("unavailable")
+    probe = mock.Mock(side_effect=[failure, False])
+    monkeypatch.setattr(cgroups, "is_populated", probe)
+    before = dict(groups.running)
+    held = supervisor.admission.tokens_held()
+    with pytest.raises(OSError, match="unavailable") as caught:
+        observation.observe_population("g1")
+    assert caught.value is failure, "the concrete adapter preserves the original error"
+    assert observation.observe_population("g1") is Population.EMPTY, (
+        "the retry observes an empty scope"
+    )
+    assert [record["BUILD_LIMITS_DRAIN_STATE"] for record in metric_sink.records] == [
+        "failed",
+        "recovered",
+    ], "verified emptiness reports recovery after the failed observation"
+    assert probe.call_args_list == [mock.call(before["g1"].scope_dir)] * 2, (
+        "both observations probe the same scope"
+    )
+    assert groups.running == before, "sampling preserves group registration"
+    assert supervisor.admission.tokens_held() == held, "sampling cannot release tokens"

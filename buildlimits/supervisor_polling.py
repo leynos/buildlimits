@@ -67,4 +67,13 @@ def _poll_cache(supervisor: Supervisor, now: float) -> None:
     if now >= supervisor._next_cache_poll:
         supervisor._next_cache_poll = now + CACHE_POLL_SECONDS
         supervisor.server.refresh_cache_mode()
-        kache_guard.refresh_guard(supervisor.groups)
+        groups = supervisor.groups
+        enabled = kache_guard.guarded(
+            groups.settings.cache_mode, in_scope_work=groups.backend.in_scope_work
+        )
+        kache_guard.refresh(
+            enabled=enabled,
+            guard=groups.guard,
+            slice_dir=groups.slice_dir,
+            admitted=[running.scope_dir for running in groups.running.values()],
+        )

@@ -175,8 +175,9 @@ def is_populated(group_dir: Path) -> bool:
     """
     try:
         events = (group_dir / "cgroup.events").read_text(encoding="ascii")
-    except FileNotFoundError:
-        # A missing events file inside an existing scope is no emptiness proof.
+    except OSError as error:
+        _raise_unless_gone(error)
+        # ENODEV can race scope removal. Only a missing directory proves it.
         try:
             group_dir.stat()
         except FileNotFoundError:

@@ -28,6 +28,7 @@ from buildlimits import (
 from buildlimits.admission import Admission
 from buildlimits.drain_loop import MAX_INTERNAL_FAILURES as MAX_INTERNAL_FAILURES
 from buildlimits.drain_loop import DrainLoop, LoopEffects
+from buildlimits.effects import Launch
 from buildlimits.journal import log
 from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
@@ -276,19 +277,8 @@ class Supervisor:
         )
         self._apply(effects)
 
-    def _failed_replies(self) -> None:
-        """Cancel disconnected requesters before any queued child can launch."""
-        while self.requests.failed_replies:
-            for request_id in tuple(self.requests.failed_replies):
-                self._cancel_pending(request_id)
-                self.requests.failed_replies.discard(request_id)
-
-    def _connection_ready(self, request_id: int) -> None:
-        """Cancel a request whose requester has gone away."""
-        entry = self.requests.disconnected(request_id)
-        if entry is None:
-            return
-        self._cancel_pending(request_id)
+    _failed_replies = supervisor_accept.failed_replies
+    _connection_ready = supervisor_accept.connection_ready
 
     def _cancel_pending(self, request_id: int) -> None:
         """Cancel admission before forgetting an ungrouped recorded requester."""
@@ -318,10 +308,21 @@ class Supervisor:
     _reap_leaders = supervisor_signals.reap_leaders
     _exec_outcome = supervisor_wiring.exec_outcome
 
-    _launch = supervisor_wiring.launch_group
+    def _launch(self, request_id: int, group_id: str, *, cached: bool) -> None:
+        """Bind stop and dispatch ports, e.g. observe signals during placement."""
+        supervisor_wiring.launch_group(
+            self,
+            Launch(request_id, group_id, cached),
+            supervisor_wiring.LaunchControl(
+                lambda: group_wiring.stop_mode(
+                    lambda: self._stop_requested,
+                    lambda: self._graceful_stop_requested or self.admission.closing,
+                ),
+                self._apply,
+            ),
+        )
 
-    # The stop API is bound rather than defined, so the policy it shares lives
-    # in ``supervisor_shutdown`` beside its sibling ``supervisor_polling``.
+    # Stop policy is shared with polling through supervisor_shutdown.
     request_stop = supervisor_shutdown.request_stop
     request_graceful_stop = supervisor_shutdown.request_graceful_stop
     stop = supervisor_shutdown.stop
@@ -338,7 +339,7 @@ class Supervisor:
             self._reap_leaders()
         self.requests.prune_completed(self.admission.groups)
         group_recovery.retry_termination(self.groups, self.admission)
-        supervisor_wiring.empty_groups(self)
+        supervisor_wiring.empty_groups(self, self._apply, self.groups.labels.take)
         now = self.clock()
         supervisor_polling.poll_services(self, now)
         supervisor_observability.sample(self, now)
