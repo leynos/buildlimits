@@ -2363,7 +2363,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `conftest.py`                             | `RecordingSink` (with `of_event`), `metric_sink`, `metrics`, `telemetry` and `socket_pair` fixtures                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `request_helpers.py`                      | `compile_request`, `connect_requester`, `crate_pending`, `recorded_request` and `refusal_from`                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `pool_helpers.py`                         | `FakePool` and `attach_pool`                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `pool_helpers.py`                         | `FakePool`, `attach_pool` and `collect_grant`; the shared delivery check waits on either concrete backend and returns the unchanged identity                                                                                                                                                                                                                                                                                                                                                           |
 | `descriptor_helpers.py`                   | `isolated` disposable-process runs, `open_fds`, `fill_table` and `still_open`                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `descriptor_guard.py`                     | `no_leaks`, the per-test leak guard, and `describe_descriptors`; see §11.5                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `skip_guard.py`                           | the `--fail-on-skip` option, which makes any skipped test fail the session; see §11.6                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -2617,11 +2617,15 @@ runs both models in their own subdirectories and returns the failing run.
 ### 11.4. Host acceptance
 
 Scenarios marked `systemd_user` run the real supervisor under the developer's
-own user manager, in uniquely named slices and units, and never open
-`/dev/guild`: `systemd_harness.Harness` primes a FIFO with tokens instead. They
-are opt-in. `make test-systemd-user` sets `BUILD_LIMITS_HOST_ACCEPTANCE=1`;
-without it, collection never contacts the manager and the scenarios skip. They
-also skip where no user manager runs.
+own user manager, in uniquely named slices and units. Most use
+`systemd_harness.Harness`, which primes a FIFO with tokens. The shared-pool
+reclamation scenarios instead require `BUILD_LIMITS_DEDICATED_GUILD` to name a
+dedicated one-slot Guildmaster character device. They reject the production
+`/dev/guild` device and skip unless that dedicated device is supplied.
+
+These scenarios are opt-in. `make test-systemd-user` sets
+`BUILD_LIMITS_HOST_ACCEPTANCE=1`; without it, collection never contacts the
+manager and the scenarios skip. They also skip where no user manager runs.
 
 `tests/test_sccache_real_binary.py` and `tests/test_kache_real_binary.py` are
 host checks of a different kind: each drives one real cache binary in a private

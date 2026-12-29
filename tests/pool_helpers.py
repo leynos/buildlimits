@@ -1,15 +1,16 @@
-"""Scripted token-pool double shared by supervisor pressure tests."""
+"""Shared token-pool doubles and concrete delivery checks for supervisor tests."""
 
 import dataclasses as dc
 import os
+import select
 import typing as typ
+
+import pytest
 
 from buildlimits import pool as pool_module
 
 if typ.TYPE_CHECKING:
     import threading
-
-    import pytest
 
     from buildlimits.pool_port import PoolEvent, PoolPort
 
@@ -169,3 +170,19 @@ def announce_reads(
         return real_read(fd, length)
 
     patch.setattr(pool_module.os, "read", announcing_read)
+
+
+def collect_grant(pool: PoolPort) -> bytes:
+    """Wait for a grant on either backend, failing on a read fault.
+
+    Returns
+    -------
+    bytes
+        The delivered grant identity for a later unchanged return.
+    """
+    if not select.select([pool.wake_fd], [], [], 5)[0]:
+        pytest.fail("the selector did not wake on delivery")
+    (event,) = pool.collect_grants()
+    if not isinstance(event, pool_module.Token):
+        pytest.fail(f"delivery failed: {event}")
+    return event.value

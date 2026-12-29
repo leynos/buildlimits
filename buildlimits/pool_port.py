@@ -56,7 +56,12 @@ class PoolPort(typ.Protocol):
         ...
 
     def collect_grants(self) -> list[PoolEvent]:
-        """Collect outstanding grants or terminal errors."""
+        """Consume outstanding demand and collect grants or terminal errors.
+
+        Collecting can reserve capacity for a delivered grant. The caller
+        owns every returned grant until it returns the unchanged identity,
+        including a grant collected after its request was cancelled.
+        """
         ...
 
     def give_back(self, token: bytes) -> None:

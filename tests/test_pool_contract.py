@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_local_pool import _grant
+from pool_helpers import collect_grant
 
 from buildlimits import supervisor_polling
 from buildlimits.admission import Admission, CachePermission
@@ -64,7 +64,7 @@ def test_grant_reuse_after_unlaunched_request(pool: PoolPort, ending: str) -> No
     admission = _request_grant(pool)
     if ending == "cancelled_before_delivery":
         admission.cancel(1)
-    grant = _grant(pool)
+    grant = collect_grant(pool)
     effects = admission.token_arrived(grant, cache_permitted=CachePermission.PERMITTED)
     if ending == "failed_launch":
         assert effects == [Launch(1, "g1", cached=False)], (
@@ -76,7 +76,7 @@ def test_grant_reuse_after_unlaunched_request(pool: PoolPort, ending: str) -> No
     ], "return the same grant exactly once"
     pool.give_back(grant)
     pool.request()
-    next_grant = _grant(pool)
+    next_grant = collect_grant(pool)
     assert not admission.groups, "no compiler owns the returned grant"
     pool.give_back(next_grant)
     assert pool.budget_is_valid(), "ordinary lifecycle preserves backend readiness"
@@ -150,7 +150,7 @@ def test_local_pool_refuses_empty_capacity(slots: int) -> None:
 def test_held_grant_drains_before_backend_closes(pool: PoolPort, ending: str) -> None:
     """Both pools retain work until verified emptiness authorizes its return."""
     admission = _request_grant(pool)
-    grant = _grant(pool)
+    grant = collect_grant(pool)
     admission.token_arrived(grant, cache_permitted=CachePermission.PERMITTED)
     effects = (
         admission.begin_closing() if ending == "shutdown" else admission.health_failed()

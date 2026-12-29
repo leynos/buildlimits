@@ -9,7 +9,7 @@ from unittest import mock
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from test_local_pool import _grant
+from pool_helpers import collect_grant
 
 from buildlimits.admission import Admission, CachePermission
 from buildlimits.config import SupervisorConfig
@@ -116,7 +116,7 @@ def test_generated_lifecycles_conserve_both_pools(
                         admission.begin_closing()
                     case "probe":
                         admission.health_failed()
-                token = _grant(selected)
+                token = collect_grant(selected)
                 effects = admission.token_arrived(
                     token,
                     cache_permitted=CachePermission.UNOBSERVED
