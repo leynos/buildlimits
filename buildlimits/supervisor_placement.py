@@ -11,7 +11,7 @@ import typing as typ
 from buildlimits import effect_dispatch, kache_guard, supervisor_shutdown
 from buildlimits.groups import PlacementFailure
 from buildlimits.journal import admitted_line
-from buildlimits.lease_custody_transport import CustodyRefusal
+from buildlimits.lease_custody import CustodyRefusal
 from buildlimits.protocol import Admitted
 
 if typ.TYPE_CHECKING:

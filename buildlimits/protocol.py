@@ -12,7 +12,7 @@ version rejects the message rather than guessing at its meaning.
 
 import dataclasses as dc
 
-from buildlimits import wire
+from buildlimits import lease_custody, wire
 from buildlimits.attributes import ProcessAttributes
 from buildlimits.framing import (
     MAX_FDS,
@@ -248,7 +248,9 @@ def _checked(request: CompileRequest) -> CompileRequest:
     if not request.argv:
         msg = "compile request has an empty argument vector"
         raise ProtocolError(msg)
-    if request.leased and request.cacheable:
+    if request.cacheable and not lease_custody.cache_permitted(
+        cacheable=request.cacheable, strict=request.leased
+    ):
         msg = "lease custody requires a direct compiler"
         raise ProtocolError(msg)
     targets = request.fd_targets

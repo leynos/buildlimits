@@ -18,7 +18,7 @@ from pathlib import Path
 
 from buildlimits import cgroups, launch, lease_custody
 from buildlimits.descriptors import close_all
-from buildlimits.lease_custody_transport import CustodyRefusal
+from buildlimits.lease_custody import CustodyRefusal
 from buildlimits.systemd import SystemdError
 
 if typ.TYPE_CHECKING:
@@ -331,9 +331,9 @@ def _place_scope_and_arm_custody(
     if scope_failure is not None:
         return PlacementFailure(scope_failure.message)
     refusal = lease_custody.arm_request_custody(
-        request.entry,
         request.scope_dir,
         control_fd,
+        strict=request.entry.request.leased,
         arm=ports.custody_arm,
     )
     if refusal is None:

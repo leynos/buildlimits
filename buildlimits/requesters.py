@@ -1,17 +1,15 @@
 """Own requester connections and received rights until the final reply.
 
-Requests accepts and validates framed protocol messages, tracks Pending
-records and releases their sockets and descriptor copies on refusal or
-completion. Pending.control_fd is the separate custody channel, alongside
-compiler-target fds. Placement takes these rights only through explicit
-pending updates; request_validation checks their roles before admission.
+Offer inspection checks roles in the adapter. Request validation checks counts,
+targets and budgets. Placement checks the control socket and takes descriptor
+rights through explicit pending updates. Pending retains the wire DTO.
 """
 
 import contextlib
 import os
 import typing as typ
 
-from buildlimits import attributes, protocol
+from buildlimits import attributes, lease_custody, protocol
 from buildlimits.descriptor_budget import DescriptorBudget
 from buildlimits.descriptors import close_all
 from buildlimits.framing import DescriptorTruncationError
@@ -98,7 +96,10 @@ class Requests:
             Descriptors retained by pending requests, independently of tokens.
         """
         return sum(
-            len(entry.fds) + (entry.control_fd is not None) + (entry.conn is not None)
+            lease_custody.descriptor_count(
+                len(entry.fds), strict=entry.control_fd is not None
+            )
+            + (entry.conn is not None)
             for entry in self.pending.values()
         )
 
@@ -212,10 +213,10 @@ class Requests:
             request_id,
             conn,
             request,
-            fds[:-1] if request.leased else fds,
+            fds[: len(request.fd_targets)],
             plan,
             arrived=self.clock(),
-            control_fd=fds[-1] if request.leased else None,
+            control_fd=fds[len(request.fd_targets)] if request.leased else None,
         )
         try:
             self._record(entry)

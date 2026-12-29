@@ -21,7 +21,7 @@ from buildlimits.cache_modes import is_cache
 from buildlimits.config import SupervisorConfig
 from buildlimits.groups import Groups, PlacementFailure, Running
 from buildlimits.kache import Kache
-from buildlimits.lease_custody_transport import CustodyRefusal
+from buildlimits.lease_custody import CustodyRefusal
 from buildlimits.sccache import ManagedSccache
 from buildlimits.systemd import SystemdError
 

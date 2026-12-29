@@ -808,7 +808,8 @@ preserving the category for metrics and applying shutdown state.
 which forks a child that waits on a barrier pipe. The supervisor starts a
 transient scope for the child's PID and waits until `/proc/PID/cgroup` names
 it, because `StartTransientUnit` returns before the move. For a strict request,
-after membership is confirmed, `lease_custody.arm_request_custody` asks the
+after membership is confirmed, placement supplies the strict flag, scope and
+control descriptor to `lease_custody.arm_request_custody`. That policy asks the
 producer custodian to watch the placed scope. `Groups.release` lets the child
 continue only after membership is confirmed and the custodian returns the exact
 `armed` acknowledgement. Ordinary requests need only confirmed membership. See
@@ -3176,3 +3177,17 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
+
+### Strict custody descriptor policy
+
+`lease_custody.descriptor_count` owns the extra control-right budget.
+Validation and truncated receipt use the target count. Request recording splits
+compiler descriptors at that target count after validation, and retention uses
+the same policy with the observed control-right presence. Connection
+descriptors remain a separate retention cost. `lease_custody.cache_permitted`
+owns the no-detached-cache rule, shared by adapter composition, wire
+compatibility validation and supervisor request validation. Wire validation
+preserves the existing refusal for an incompatible strict frame.
+`CustodyRefusal` belongs to the policy module. The transport maps socket and
+scope-file failures into that vocabulary and the composition root supplies the
+arming operation.

@@ -23,7 +23,8 @@ from buildlimits import adapter_invocation, lease_offer
 from buildlimits.adapter_connection import AdapterError
 from buildlimits.adapter_invocation import dispatch_admitted
 from buildlimits.descriptors import close_all
-from buildlimits.lease_custody_transport import CustodyRefusal, arm_custody
+from buildlimits.lease_custody import CustodyRefusal
+from buildlimits.lease_custody_transport import arm_custody
 from buildlimits.lease_fds import LEASE_FDS_VARIABLE
 from buildlimits.lease_offer import CONTROL, LEASES, inspect_descriptor_roles
 from buildlimits.protocol import encode_frame, recv_frame, send_frame

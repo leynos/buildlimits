@@ -1,0 +1,8 @@
+# serializer version: 1
+# name: test_refusal_tokens_and_operator_messages
+  '''
+  lease_custody_refused: lease custody refused
+  lease_custody_timeout: lease custody timed out
+  lease_custody_unavailable: lease custodian unavailable
+  '''
+# ---

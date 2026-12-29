@@ -2,37 +2,21 @@
 
 Transfer the scope's cgroup.events descriptor over the control socket and
 require the exact ``armed`` reply before release. Keep descriptor transfer and
-the ``CustodyRefusal`` vocabulary here so buildlimits.lease_custody can apply
+the domain refusal mapping here so buildlimits.lease_custody can apply
 request policy without parsing replies. The buildlimits.groups module selects
 ``arm_custody`` by default. The buildlimits.group_placement module
 uses the bounded refusal to abandon a held child and report the failure.
 """
 
-import enum
 import os
 import socket
 import stat
 import typing as typ
 
+from buildlimits.lease_custody import CustodyRefusal
+
 if typ.TYPE_CHECKING:
     from pathlib import Path
-
-
-class CustodyRefusal(enum.StrEnum):
-    """Bounded reasons why a producer did not accept strict custody."""
-
-    REFUSED = "lease_custody_refused"
-    TIMED_OUT = "lease_custody_timeout"
-    UNAVAILABLE = "lease_custody_unavailable"
-
-    @property
-    def message(self) -> str:
-        """Fixed operator diagnostic associated with this refusal."""
-        return {
-            CustodyRefusal.REFUSED: "lease custody refused",
-            CustodyRefusal.TIMED_OUT: "lease custody timed out",
-            CustodyRefusal.UNAVAILABLE: "lease custodian unavailable",
-        }[self]
 
 
 def arm_custody(

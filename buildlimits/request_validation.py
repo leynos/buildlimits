@@ -8,7 +8,7 @@ their existing owners.
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import attributes
+from buildlimits import attributes, lease_custody
 from buildlimits.attributes import AttributeRefusalError
 
 if typ.TYPE_CHECKING:
@@ -117,7 +117,9 @@ def prepare_compile(
         Validated attribute plan or bounded admission refusal. This query
         neither closes descriptors nor changes admission state.
     """
-    if received_count != len(request.fd_targets) + int(request.leased):
+    if received_count != lease_custody.descriptor_count(
+        len(request.fd_targets), strict=request.leased
+    ):
         return CompileRefusal("bad-request", "descriptor count mismatch")
     hard = context.current_limits["RLIMIT_NOFILE"][1]
     if hard != -1 and any(fd >= hard for fd in request.fd_targets):

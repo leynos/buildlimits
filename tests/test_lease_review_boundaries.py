@@ -1,6 +1,5 @@
 """Check failure containment and direct custody policy at the lease boundary."""
 
-import dataclasses as dc
 from pathlib import Path
 from unittest import mock
 
@@ -8,7 +7,7 @@ import pytest
 from request_helpers import launch_pending
 
 from buildlimits import adapter_invocation, adapter_metrics, lease_custody
-from buildlimits.lease_custody_transport import CustodyRefusal
+from buildlimits.lease_custody import CustodyRefusal
 
 
 def test_refusal_metrics_ignore_clock_failure() -> None:
@@ -33,10 +32,10 @@ def test_arming_requires_both_roles(
     tmp_path: Path, *, leased: bool, control: int | None
 ) -> None:
     """Only a strict request carrying control can call the custody transport."""
-    entry = launch_pending(("/bin/true",), {}, cacheable=False)
-    entry.request = dc.replace(entry.request, leased=leased)
     arm = mock.Mock(return_value=CustodyRefusal.TIMED_OUT)
-    result = lease_custody.arm_request_custody(entry, tmp_path, control, arm=arm)
+    result = lease_custody.arm_request_custody(
+        tmp_path, control, strict=leased, arm=arm
+    )
     if leased and control is not None:
         arm.assert_called_once_with(tmp_path, control)
         assert result is CustodyRefusal.TIMED_OUT, "propagate the transport refusal"

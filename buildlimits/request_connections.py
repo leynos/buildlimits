@@ -12,6 +12,7 @@ import socket
 import struct
 import typing as typ
 
+from buildlimits import lease_custody
 from buildlimits.descriptors import close_all
 from buildlimits.protocol import (
     CompileRequest,
@@ -296,7 +297,8 @@ def truncation_refusal(body: bytes | None, budget: int) -> Refused:
     if not isinstance(request, CompileRequest):
         return busy
     refusal = total_budget_refusal(
-        len(request.fd_targets) + int(request.leased), budget
+        lease_custody.descriptor_count(len(request.fd_targets), strict=request.leased),
+        budget,
     )
     return busy if refusal is None else Refused(refusal.reason, refusal.message)
 

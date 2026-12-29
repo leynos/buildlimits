@@ -17,6 +17,7 @@ import fcntl
 import os
 import typing as typ
 
+from buildlimits import lease_custody
 from buildlimits.adapter_connection import AdapterError, BusyError, RestartingError
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.compiler_argv import compiler_argv
@@ -269,7 +270,7 @@ def should_use_cache(*, cacheable: bool, has_lease: bool) -> bool:
 
         assert not should_use_cache(cacheable=True, has_lease=True)
     """
-    return cacheable and not has_lease
+    return lease_custody.cache_permitted(cacheable=cacheable, strict=has_lease)
 
 
 def record_exempt_query(
