@@ -10,7 +10,13 @@ import buildlimits.admission as admission_module
 _WIRE = frozenset({"protocol", "replies", "framing", "wire"})
 
 
-_RECOVERY = _WIRE | {"cache_recovery", "systemd", "journal"}
+_RECOVERY = _WIRE | {
+    "cache_recovery",
+    "systemd",
+    "journal",
+    "recovery_guidance",
+    "recovery_reporting",
+}
 
 
 @pytest.mark.parametrize(
@@ -24,6 +30,7 @@ _RECOVERY = _WIRE | {"cache_recovery", "systemd", "journal"}
         ("recovery_policy.py", _RECOVERY),
         ("recovery_outlook.py", _RECOVERY),
         ("recovery_roots.py", _RECOVERY),
+        ("recovery_guidance.py", _WIRE | {"journal", "metrics", "recovery_reporting"}),
         (
             "recovery_starvation.py",
             _WIRE | {"requesters", "recovery_barrier", "sccache", "systemd", "journal"},

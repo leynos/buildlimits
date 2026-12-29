@@ -52,3 +52,26 @@ def test_projection_has_no_effect_dependencies(tmp_path: Path) -> None:
     assert not effects.mock_calls, (
         "projection cannot write, stop, start, hold or release"
     )
+
+
+def test_command_response_owns_request_then_projection(tmp_path: Path) -> None:
+    """The request adapter commands first and observes the same instant second."""
+    from buildlimits import recovery_command
+    from buildlimits.cache_recovery import CacheRecovery, RequestOutcome
+
+    machine, _ = machine_for(tmp_path)
+    operations = mock.Mock()
+    operations.request.return_value = RequestOutcome(opened=False)
+    operations.describe.return_value = {"phase": "idle"}
+    with (
+        mock.patch.object(CacheRecovery, "request", operations.request),
+        mock.patch.object(RecoveryView, "describe", operations.describe),
+    ):
+        document = recovery_command.request_status(machine, 10.0)
+    assert operations.mock_calls == [
+        mock.call.request("manual", 10.0),
+        mock.call.describe(machine.view, 10.0),
+    ], "the adapter commands before observing the same instant"
+    assert document == {"phase": "idle", "blocked": ""}, (
+        "combine the observed phase and the command outcome"
+    )
