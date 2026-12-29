@@ -56,7 +56,14 @@ def script_adapter(
     monkeypatch.setattr(adapter.descriptors, "inheritable_descriptors", capture)
 
 
-def send_admitted_exit(server: socket.socket, code: int) -> None:
-    """Complete an uncached retry on its final supervisor connection."""
+def send_admitted_exit(server: socket.socket, code: int | None) -> None:
+    """Acknowledge an uncached fixture group, then optionally finish it.
+
+    For example, code=None leaves the reply stream active for a delayed result.
+    Existing integer codes complete the uncached retry immediately.
+    """
     server.sendall(protocol.encode_reply(protocol.Admitted("g1", cached=False)))
-    server.sendall(protocol.encode_reply(protocol.Finished(protocol.Exit(code=code))))
+    if code is not None:
+        server.sendall(
+            protocol.encode_reply(protocol.Finished(protocol.Exit(code=code)))
+        )

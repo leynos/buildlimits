@@ -47,6 +47,7 @@ from buildlimits.adapter_observation import (
 )
 from buildlimits.adapter_pacing import retry_pacing
 from buildlimits.adapter_replies import next_reply as _next_reply
+from buildlimits.adapter_reply_reader import ReplyReader
 from buildlimits.adapter_retry import retry_request as _retry_request
 from buildlimits.adapter_signals import _reproduce, observe_signals
 from buildlimits.compiler_argv import compiler_argv
@@ -246,15 +247,16 @@ def _await_result(
     RestartingError
         If the supervisor restarts before the compiler was admitted.
     """  # ruff: ignore[extraneous-docstring-exception] - raised via _refusal's result.
-    schedule = heartbeat.schedule
     progress = Progress()
+    reader = ReplyReader()
     while True:
         reply = _reply_or_restart(
             functools.partial(
                 _next_reply,
                 conn,
-                ReplyTiming(schedule.clock, schedule.timeout),
+                ReplyTiming(heartbeat.schedule.clock, heartbeat.schedule.timeout),
                 deadline=deadline,
+                reader=reader,
             ),
             progress,
             heartbeat.pulse,

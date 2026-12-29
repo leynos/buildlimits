@@ -1,8 +1,7 @@
 """Frames: the length-prefixed, versioned JSON units of the wire protocol.
 
-A frame is a four-byte big-endian length followed by that many bytes of
-UTF-8 JSON. Descriptors travel as ``SCM_RIGHTS`` ancillary data on the same
-``sendmsg`` call as the frame that names them.
+Frames carry a four-byte big-endian length and UTF-8 JSON. Descriptors travel
+as ``SCM_RIGHTS`` on the same ``sendmsg`` call as the frame naming them.
 """
 
 import array
@@ -15,12 +14,13 @@ import time
 import typing as typ
 
 from buildlimits.descriptors import close_all
-from buildlimits.frame_payload import _LENGTH, _frame_length
+from buildlimits.frame_payload import _LENGTH
 from buildlimits.frame_payload import MAX_FRAME_BYTES as MAX_FRAME_BYTES
 from buildlimits.frame_payload import PROTOCOL_VERSION as PROTOCOL_VERSION
 from buildlimits.frame_payload import ProtocolError as ProtocolError
 from buildlimits.frame_payload import decode_body as decode_body
 from buildlimits.frame_payload import encode_frame as encode_frame
+from buildlimits.frame_payload import frame_length as _frame_length
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -274,7 +274,7 @@ def _receive_bytes(
         if receipt.deadline is not None:
             sock.settimeout(_remaining_seconds(receipt.deadline, receipt.clock))
         ceiling = 0 if receipt.truncated else receipt.max_fds - len(receipt.fds)
-        data, new_fds, truncated = _receive_chunk(sock, size - received, ceiling)
+        data, new_fds, truncated = receive_chunk(sock, size - received, ceiling)
         receipt.collect(new_fds, truncated=truncated)
         if not data:
             break
@@ -346,10 +346,10 @@ def _received_rights(ancillary: list[tuple[int, int, bytes]]) -> list[int]:
     return fds
 
 
-def _receive_chunk(
+def receive_chunk(
     sock: socket.socket, size: int, max_fds: int
 ) -> tuple[bytes, list[int], bool]:
-    """Receive one Linux chunk within an exact ancillary descriptor ceiling.
+    """Receive a chunk, e.g. receive_chunk(sock, 4, 0) reads header bytes.
 
     Returns
     -------

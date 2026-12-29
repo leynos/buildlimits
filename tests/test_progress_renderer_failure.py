@@ -2,10 +2,11 @@
 
 import socket
 import typing as typ
-from threading import Event, Thread
+from threading import Event
 
 import pytest
-from test_adapter_metrics import _connected_adapter
+from adapter_doubles import send_admitted_exit
+from progress_test_helpers import run_progress_exchange
 
 from buildlimits import adapter
 from buildlimits.adapter_observation import (
@@ -16,7 +17,7 @@ from buildlimits.adapter_observation import (
 from buildlimits.heartbeat_writer import MAX_PENDING_NOTICES, Delivery, ProgressWriter
 from buildlimits.metrics import Metrics
 from buildlimits.progress_loss import LossCause
-from buildlimits.protocol import Admitted, Exit, Finished, Queued, encode_reply
+from buildlimits.protocol import Exit, Finished, Queued, encode_reply
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -56,7 +57,6 @@ def _run_framed_exchange(
     int
         The compiler result from the framed exchange.
     """
-    client, server = _connected_adapter(monkeypatch)
     writer = ProgressWriter(None)
     observed = {stage: Event() for stage in ("waiting", "queued", "admitted", "active")}
     failures = []
@@ -67,7 +67,7 @@ def _run_framed_exchange(
             observed[event.stage].set()
         return renderer(event)
 
-    def supervise() -> None:
+    def supervise(server: socket.socket) -> None:
         """Send completion while the selected callback can still be blocked."""
         try:
             assert observed["waiting"].wait(5), "initial transport wait observed"
@@ -75,7 +75,7 @@ def _run_framed_exchange(
             assert observed["queued"].wait(5), "queue callback reached"
             if stalled != "queued":
                 assert writer.wait(5), "queued callback drained"
-            server.sendall(encode_reply(Admitted("g", False)))
+            send_admitted_exit(server, code=None)
             if stalled != "queued":
                 assert observed["active"].wait(5), "compiler pulse reached"
             if stalled is None:
@@ -85,25 +85,13 @@ def _run_framed_exchange(
             failures.append(error)
             server.shutdown(socket.SHUT_WR)
 
-    peer = Thread(target=supervise)
-    with client, server:
-        peer.start()
-        try:
-            result = adapter.run(
-                adapter.Invocation(
-                    ["rustc"],
-                    cacheable=False,
-                    env={"BUILD_LIMITS_HEARTBEAT_SECS": "0.01"},
-                ),
-                observation=adapter.RunObservation(
-                    presentation=adapter.Presentation(renderer=render, writer=writer)
-                ),
-                metrics=metrics,
-            )
-        finally:
-            peer.join(6)
-        assert not peer.is_alive(), "supervisor exchange completed"
-        assert not failures, failures
+    result = run_progress_exchange(
+        monkeypatch,
+        adapter.Presentation(writer=writer, renderer=render),
+        supervise,
+        metrics,
+    )
+    assert not failures, failures
     return result
 
 
@@ -253,3 +241,35 @@ def test_finished_summary_counts_completed_rendered_output(
     record = metric_sink.records[0]
     assert record["BUILD_LIMITS_PROGRESS_DROPPED"] == "1", "one completed output lost"
     assert record["BUILD_LIMITS_PROGRESS_LOSS_CAUSE"] == "no_stream", "fixed cause"
+
+
+@pytest.mark.parametrize("cut", [2, 8], ids=["header", "body"])
+def test_partial_reply_keeps_active_pulses(
+    monkeypatch: pytest.MonkeyPatch, cut: int
+) -> None:
+    """A frame delayed beyond one interval preserves its bytes and active pulse."""
+    active = Event()
+    pulsed_before_completion = []
+    frame = encode_reply(Finished(Exit(7)))
+    writer = ProgressWriter(None)
+
+    def render(event: ProgressEvent) -> None:
+        """Observe the periodic active stage while the reply remains incomplete."""
+        if event.stage == "active":
+            active.set()
+
+    def supervise(server: socket.socket) -> None:
+        """Delay the rest until an active pulse, then always complete the frame."""
+        send_admitted_exit(server, code=None)
+        server.sendall(frame[:cut])
+        pulsed_before_completion.append(active.wait(1))
+        server.sendall(frame[cut:])
+
+    result = run_progress_exchange(
+        monkeypatch,
+        adapter.Presentation(writer=writer, renderer=render),
+        supervise,
+    )
+    assert result == 7, "decoded compiler result preserves the full frame"
+    assert pulsed_before_completion == [True], "pulse precedes the delayed remainder"
+    assert writer.wait(5), "callbacks complete before test teardown"

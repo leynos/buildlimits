@@ -102,13 +102,14 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
 
         def receive(
             conn: socket.socket,
-            timing: adapter.WaitTiming,
+            timing: adapter.ReplyTiming,
             *,
             deadline: float | None = None,
+            reader: adapter.ReplyReader | None = None,
         ) -> adapter.Reply | None:
             """Drain accepted observations before advancing the scripted reply."""
             assert progress_writer.wait(5), "preceding renderer callback completed"
-            return read_reply(conn, timing, deadline=deadline)
+            return read_reply(conn, timing, deadline=deadline, reader=reader)
 
         monkeypatch.setattr(adapter, "_next_reply", receive)
         status = adapter.run(

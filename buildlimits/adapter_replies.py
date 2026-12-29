@@ -22,13 +22,22 @@ from buildlimits.protocol import decode_reply, recv_frame
 if typ.TYPE_CHECKING:
     import socket
 
+    from buildlimits.adapter_reply_reader import ReplyReader
     from buildlimits.protocol import Reply
 
 
 def next_reply(
-    conn: socket.socket, timing: ReplyTiming, *, deadline: float | None = None
+    conn: socket.socket,
+    timing: ReplyTiming,
+    *,
+    deadline: float | None = None,
+    reader: ReplyReader | None = None,
 ) -> Reply | None:
     """Read a reply when ready, bounded by the next pulse deadline.
+
+    Supply the connection's reader to retain partial bytes across observation
+    deadlines. The admission loop always supplies it. Without a reader, the
+    established blocking complete-frame convenience path remains available.
 
     Returns
     -------
@@ -40,6 +49,9 @@ def next_reply(
     AdapterError
         If the supervisor closes the connection.
     """
+    if reader is not None:
+        body = reader.read(conn, timing, deadline)
+        return None if body is None else decode_reply(body)
     timeout = timing.timeout()
     if deadline is not None:
         remaining = deadline - timing.clock()

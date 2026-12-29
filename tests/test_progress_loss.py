@@ -11,7 +11,8 @@ from threading import Event, Thread
 from unittest import mock
 
 import pytest
-from progress_test_helpers import ProgressClock
+from adapter_doubles import send_admitted_exit
+from cache_unit_fake import FakeClock
 from test_adapter_metrics import _connected_adapter
 from test_adapter_progress import _blocked_writer
 
@@ -24,7 +25,7 @@ from buildlimits.metrics import Metrics
 from buildlimits.metrics_schema import VOCABULARIES
 from buildlimits.progress_loss import LossCause, LossLedger, LossSummary
 from buildlimits.protocol import Admitted, Exit, Finished, Queued, encode_reply
-from buildlimits.timing import Clock, RetryWait
+from buildlimits.timing import RetryWait
 
 if typ.TYPE_CHECKING:
     from conftest import RecordingSink
@@ -171,14 +172,21 @@ def test_adapter_finished_reports_pulse_busy_loss(
     tmp_path,
 ) -> None:
     """The adapter summary identifies a pulse rejected by a held writer."""
-    clock = ProgressClock(step=0.2)
+    now = FakeClock()
     monkeypatch.setattr(adapter, "heartbeat_seconds", lambda _env: 0.1)
-    _, server = connected_sockets
+    client, server = connected_sockets
+
+    def connect(*_args: object) -> socket.socket:
+        """Advance observation time at the public connection boundary."""
+        now.advance(1.0)
+        return client
+
+    monkeypatch.setattr(adapter, "connect", connect)
     for reply in (Queued(1), Admitted("g", False), Finished(Exit(0))):
         server.sendall(encode_reply(reply))
 
     retry = RetryWait(
-        Clock(clock, lambda _seconds: None),
+        now.timing(),
         lambda _low, high: high,
     )
     with _blocked_writer(tmp_path, first_line="held pulse", fails=False) as (
@@ -205,10 +213,8 @@ def test_adapter_finished_reports_pulse_busy_loss(
     )
 
 
-def _send_success(server: socket.socket) -> None:
-    """Complete an admission without adding any supervisor notices."""
-    server.sendall(encode_reply(Admitted("g", False)))
-    server.sendall(encode_reply(Finished(Exit(code=0))))
+# One shared supervisor fixture can acknowledge and finish the request at once.
+_send_success = partial(send_admitted_exit, code=0)
 
 
 def test_adapter_finished_reports_notice_queue_full_loss(

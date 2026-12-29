@@ -1,6 +1,17 @@
 """Shared schedule-offer recording and stepped clocks for progress tests."""
 
 import dataclasses
+import typing as typ
+
+import pytest
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    import socket
+
+    from buildlimits import adapter_observation
+    from buildlimits import metrics as metric_ports
+
 
 from buildlimits.heartbeat_writer import Delivery, ProgressWriter
 
@@ -47,3 +58,55 @@ class RecordingWriter(ProgressWriter):
             return Delivery.DROPPED
         self.lines.append(line)
         return Delivery.ACCEPTED
+
+
+def run_progress_exchange(
+    monkeypatch: pytest.MonkeyPatch,
+    presentation: adapter_observation.Presentation,
+    supervise: cabc.Callable[[socket.socket], None],
+    metrics: metric_ports.MetricsPort | None = None,
+) -> int:
+    """Drive one real adapter exchange with a bounded supervisor thread.
+
+    Returns
+    -------
+    int
+        The adapter's compiler result after supervisor teardown.
+    """
+    from threading import Thread
+
+    from test_adapter_metrics import _connected_adapter
+
+    from buildlimits import adapter
+
+    client, server = _connected_adapter(monkeypatch)
+    failures = []
+
+    def drive() -> None:
+        """Surface peer assertion failures to the test's owning thread."""
+        try:
+            supervise(server)
+        except (AssertionError, OSError) as error:
+            failures.append(error)
+            server.shutdown(1)
+
+    peer = Thread(target=drive)
+    with client, server:
+        peer.start()
+        try:
+            result = adapter.run(
+                adapter.Invocation(
+                    ["rustc"],
+                    cacheable=False,
+                    env={"BUILD_LIMITS_HEARTBEAT_SECS": "0.01"},
+                ),
+                observation=adapter.RunObservation(presentation=presentation),
+                metrics=metrics,
+            )
+        finally:
+            peer.join(6)
+    if peer.is_alive():
+        pytest.fail("supervisor exchange did not complete")
+    if failures:
+        pytest.fail(str(failures))
+    return result

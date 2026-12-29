@@ -3095,6 +3095,16 @@ Transport waits use the frozen `adapter_connection.WaitTiming` record with a
 clock, next-observation timeout and required pulse observer. Omitting the pulse
 is a construction error. `connect` calls that observer before each retry pause.
 The `Dialler` supplies only socket creation, sleeping and attempt accounting.
+The admission loop owns one `adapter_reply_reader.ReplyReader` across reply
+polls. It retains a bounded partial header or body when an observation deadline
+passes, so progress remains schedulable between chunks. The reader reuses the
+framing codec's length validation and ancillary receiver. Unsolicited rights
+close immediately, including before a partial-read yield. Admission deadlines,
+EOF and cancellation restore socket mode and preserve existing failure policy.
+Generic blocking framing remains available for other protocol consumers. The
+state belongs only to one adapter connection; it is never shared across retries
+or used by the supervisor.
+
 Reply readers receive a narrower `ReplyTiming` with only clock and timeout.
 Connection-only `WaitTiming` extends those values with its mandatory pulse. The
 adapter issues reply progress after the read, preserving event ordering. The
