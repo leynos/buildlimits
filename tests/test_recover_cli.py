@@ -306,3 +306,28 @@ def test_the_json_output_is_the_document_an_operator_scripts_against(
         "the JSON output is the document the supervisor reported"
     )
     assert captured.out == snapshot, "the JSON recovery document changed"
+
+
+@pytest.mark.parametrize("wait", [False, True])
+@pytest.mark.parametrize("structured", [False, True])
+def test_fault_output_escapes_only_the_human_boundary(
+    capsys: pytest.CaptureFixture[str], *, wait: bool, structured: bool
+) -> None:
+    """Ordinary and waiting commands preserve raw JSON and one terminal line."""
+    fault = "manager\nrefused\x1b[31m"
+    transaction: dict[str, object] = {"phase": "idle", "last_fault": fault}
+    options = (["--wait"] if wait else []) + (["--json"] if structured else [])
+    recover_cli.main(
+        options,
+        request=lambda: _IN_FLIGHT if wait else transaction,
+        query=lambda: {"cache_recovery": transaction},
+        waiting=recover_cli.Waiting(sleep=_sleep, monotonic=_frozen_clock),
+    )
+    output = capsys.readouterr().out
+    if structured:
+        assert json.loads(output)["last_fault"] == fault, "JSON retains original text"
+    else:
+        assert output.splitlines() == [
+            "cache recovery idle; last fault: manager\\nrefused\\x1b[31m"
+        ], "the human report escapes each control character exactly once"
+    assert transaction["last_fault"] == fault, "rendering never edits the input"

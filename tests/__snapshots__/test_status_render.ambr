@@ -77,6 +77,31 @@
   g3 running (cached): tokio in <project>, 40.0s
   '''
 # ---
+# name: test_the_summary_describes_each_state[guard-empty]
+  '''
+  capacity 2, held 0, healthy, caching through sccache
+  last kache guard poll: incomplete and potentially stale
+  no requests waiting
+  no compiler groups
+  '''
+# ---
+# name: test_the_summary_describes_each_state[guard-partial]
+  '''
+  capacity 2, held 0, healthy, caching through sccache
+  last kache guard poll: incomplete and potentially stale
+  observed outside admitted scopes at that poll: 4242
+  no requests waiting
+  no compiler groups
+  '''
+# ---
+# name: test_the_summary_describes_each_state[guard-unavailable]
+  '''
+  capacity 2, held 0, healthy, caching through sccache
+  kache guard observation unavailable
+  no requests waiting
+  no compiler groups
+  '''
+# ---
 # name: test_the_summary_describes_each_state[health-reason]
   '''
   capacity 4, held 1, UNHEALTHY, caching through sccache

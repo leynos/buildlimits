@@ -22,6 +22,9 @@ if typ.TYPE_CHECKING:
     [
         ("kache", False, "unavailable", 0),
         ("kache", True, "last_guard_poll", 0),
+        ("kache", True, "last_guard_poll", 511),
+        ("kache", True, "last_guard_poll", 512),
+        ("kache", True, "last_guard_poll", 513),
         ("kache", True, "last_guard_poll", 1000),
         ("direct", True, None, 1000),
     ],

@@ -1,5 +1,7 @@
 """Fixed status documents and their expected operator-facing summary lines."""
 
+from status_guard_states import GUARD_STATES
+
 _WAITING = {
     "request": 7,
     "label": "serde",
@@ -17,6 +19,7 @@ _RUNNING = {
 }
 
 STATES: dict[str, tuple[dict[str, object], str]] = {
+    **GUARD_STATES,
     "descriptors": (
         {
             "healthy": True,
