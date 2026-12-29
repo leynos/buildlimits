@@ -13,6 +13,11 @@ from pathlib import Path
 
 import pytest
 from harness_units import user_manager_available
+from test_setup_wheel_lifecycle_helpers import (
+    exercise_lifecycle,
+    lifecycle_requested,
+    require_disposable_guest,
+)
 
 from buildlimits.systemd import run
 
@@ -45,11 +50,16 @@ def _guest_inputs() -> tuple[Path, Path, str]:
 def test_apply_installed_wheel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The installed command writes verifiable units without checkout imports."""
     archive, root, verifier = _guest_inputs()
+    lifecycle = lifecycle_requested()
+    if lifecycle:
+        require_disposable_guest()
     monkeypatch.chdir(tmp_path.resolve(strict=True))
     if "PYTHONPATH" in os.environ:
         monkeypatch.delenv("PYTHONPATH")
     scripts = tmp_path / "installed" / "bin"
-    options = ["--sccache", "--history"] if shutil.which("sccache") else []
+    options = (
+        ["--sccache", "--history"] if shutil.which("sccache") and not lifecycle else []
+    )
     for command in (
         [sys.executable, "-m", "venv", str(scripts.parent)],
         [
@@ -62,10 +72,19 @@ def test_apply_installed_wheel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
             str(archive.parent),
             str(archive),
         ],
-        [str(scripts / "build-limits-setup"), "--apply", *options],
+        [str(scripts / "build-limits-setup"), "--render", "--slots", "1", *options],
     ):
         result = run(command)
         assert result.returncode == 0, (command, result.stdout, result.stderr)
+    assert not root.exists(), "installed preview must leave configuration absent"
+    result = run([
+        str(scripts / "build-limits-setup"),
+        "--apply",
+        "--slots",
+        "1",
+        *options,
+    ])
+    assert result.returncode == 0, (result.stdout, result.stderr)
     units = sorted((root / "systemd" / "user").glob("buildlimits*"))
     expected = {
         "buildlimits-compilers.slice",
@@ -81,3 +100,6 @@ def test_apply_installed_wheel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert {unit.name for unit in units} == expected, "install the selected units"
     result = run([verifier, "--user", "verify", *map(str, units)])
     assert result.returncode == 0, result.stderr
+
+    if lifecycle:
+        exercise_lifecycle(root, scripts, units)

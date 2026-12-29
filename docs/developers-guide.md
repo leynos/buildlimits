@@ -3288,7 +3288,26 @@ manager and `systemd-analyze`, the installed wheel case skips. It requires a
 Python interpreter with `venv` and `ensurepip`. It installs into a temporary
 environment, leaves the checkout, applies the selected mode and verifies all
 units together. With sccache on the path it includes the managed cache and
-history timer. Otherwise it exercises direct compilation. It does not activate
-them. Discard the guest afterwards because the installed unit files reference a
-temporary environment. The concurrent builds, optional backends, migration and
-rollback trials above remain manual qualification.
+history timer. Otherwise it exercises direct compilation.
+
+To exercise activation as well, create the following marker as root inside the
+disposable VM before starting the fresh test account. Set the additional flag
+only in that account's test shell.
+
+```sh
+# Guest root shell
+printf '%s\n' buildlimits-setup-acceptance > /run/buildlimits-disposable-guest
+# Fresh guest account test shell
+export BUILD_LIMITS_SETUP_GUEST_LIFECYCLE=1
+make test-systemd-user
+```
+
+This mode requires a virtual machine reported by `systemd-detect-virt --vm`. It
+previews without creating configuration, applies direct compilation with one
+slot, activates the unmodified installed units and checks installed status
+readiness. Removing configuration must refuse restart. Restoring its saved
+bytes must restore readiness. Finally it disables the supervisor and removes
+only the generated files, preserving an unrelated operator file. Ordinary wheel
+checks verify units without activation. Discard the guest afterwards because
+installed files reference a temporary environment. Concurrent builds, optional
+backends and migration between installations remain separate qualification.
