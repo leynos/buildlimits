@@ -1,0 +1,21 @@
+[Unit]
+Description=Buildlimits compile admission
+Wants=buildlimits-compilers.slice $cache_unit
+After=buildlimits-compilers.slice
+
+[Service]
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=180
+Slice=buildlimits.slice
+LimitNOFILE=65536:infinity
+ExecStart=$supervisor --require-config --config $config
+Restart=always
+RestartPreventExitStatus=2
+RestartSec=2
+TimeoutStopSec=infinity
+KillMode=mixed
+UMask=0077
+
+[Install]
+WantedBy=default.target

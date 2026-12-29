@@ -1,7 +1,10 @@
-"""Public user-bus fallback for manager load queries.
+"""User-bus queries for user-manager properties and manager identity.
 
-The fallback returns properties only after every requested value is validated;
-a transport failure or malformed response must never become an idle server.
+The systemd adapter uses service_properties and control_unit for supervisor and
+status operations, falling back from unavailable private transport. Setup
+activation is owned by setup_activation.
+BusCallError means command failure before a typed response. BusQueryError also
+covers malformed evidence. Neither becomes an idle server.
 """
 
 import json
@@ -21,6 +24,10 @@ ROOT = "/org/freedesktop/systemd1"
 
 class BusQueryError(Exception):
     """The public user bus cannot establish the unit's complete property set."""
+
+
+class BusCallError(BusQueryError):
+    """The bus command failed before delivering a typed response."""
 
 
 def busctl_argv(*arguments: str) -> list[str]:
@@ -56,7 +63,7 @@ def busctl_argv(*arguments: str) -> list[str]:
     ]
 
 
-def _value(runner: Runner, *arguments: str) -> dict[str, object]:
+def read_value(runner: Runner, *arguments: str) -> dict[str, object]:
     """Run a typed JSON bus query, retaining only bounded fault context.
 
     Returns
@@ -75,12 +82,12 @@ def _require_success(result: subprocess.CompletedProcess[str]) -> None:
 
     Raises
     ------
-    BusQueryError
+    BusCallError
         If the public manager command failed.
     """
     if result.returncode:
         msg = f"public user bus: {ascii(result.stderr.strip()[:240])[1:-1]}"
-        raise BusQueryError(msg)
+        raise BusCallError(msg)
 
 
 def _decoded_object(text: str) -> dict[str, object]:
@@ -119,8 +126,8 @@ def _snapshot(runner: Runner, path: str, interface: str) -> dict[str, object]:
     ------
     BusQueryError
         If the response has no typed property map.
-    """  # ruff: ignore[extraneous-docstring-exception] - _value and _single_typed raise it.
-    response = _value(
+    """  # ruff: ignore[extraneous-docstring-exception] - read_value and _single_typed raise it.
+    response = read_value(
         runner,
         "call",
         SERVICE,
@@ -148,7 +155,7 @@ def _unit_path(runner: Runner, unit: str) -> str:
     BusQueryError
         If the manager response has no valid unit object path.
     """
-    response = _value(
+    response = read_value(
         runner, "call", SERVICE, ROOT, SERVICE + ".Manager", "GetUnit", "s", unit
     )
     path = _single_path(response)
@@ -273,8 +280,8 @@ def control_unit(runner: Runner, verb: str, unit: str, mode: str = "replace") ->
     ------
     BusQueryError
         If the bus refuses the job or the response is not a job object path.
-    """  # ruff: ignore[extraneous-docstring-exception] - _value raises it indirectly.
-    response = _value(runner, *control_unit_argv(verb, unit, mode))
+    """  # ruff: ignore[extraneous-docstring-exception] - read_value raises it indirectly.
+    response = read_value(runner, *control_unit_argv(verb, unit, mode))
     _single_path(response)
 
 
@@ -347,3 +354,30 @@ def _single_typed[T](
     if not isinstance(entry, kind):
         raise BusQueryError(message)
     return entry
+
+
+def manager_identity(
+    owner: dict[str, object], paths: dict[str, object]
+) -> tuple[int, list[str]]:
+    """Decode the observed manager PID and ordered absolute unit paths.
+
+    Returns
+    -------
+    tuple[int, list[str]]
+        Validated evidence without making any bus calls.
+
+    Raises
+    ------
+    BusQueryError
+        If either response is malformed.
+    """
+    match owner, paths:
+        case {"type": "u", "data": [value]}, {"type": "as", "data": list() as roots}:
+            pid = nonnegative_integer(value)
+            absolute_paths = all(
+                isinstance(path, str) and path.startswith("/") for path in roots
+            )
+            if pid and absolute_paths:
+                return pid, roots
+    message = "Check user manager PID and UnitPath on the user bus"
+    raise BusQueryError(message)

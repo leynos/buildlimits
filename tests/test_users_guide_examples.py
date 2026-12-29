@@ -1,6 +1,10 @@
-"""The user's guide's tested examples must name what the code reads."""
+"""Check the executable and configuration contracts in docs/users-guide.md.
 
-import configparser
+Load its marked examples and compare their options, TOML and command ordering
+with the application interfaces. Setup and archive examples must use the named
+configuration and preserve activation and readiness before compilation.
+"""
+
 import datetime as dt
 import tomllib
 from pathlib import Path
@@ -36,7 +40,7 @@ RETENTION_EXAMPLE = "buildlimits-cache-outcomes-retention"
 RECOVERY_STATUS = "buildlimits-recovery-status"
 
 
-def _marked_example(identifier: str, language: str) -> str:
+def _marked_example(identifier: str, language: str, *, guide: Path = GUIDE) -> str:
     """Load one marked example from the shipped guide.
 
     Parameters
@@ -45,13 +49,15 @@ def _marked_example(identifier: str, language: str) -> str:
         The stable identifier in the example's marker comment.
     language : str
         The fence language the marker must be followed by.
+    guide : Path
+        The published guide containing the example.
 
     Returns
     -------
     str
         The example's body, without its fence lines.
     """
-    text = GUIDE.read_text(encoding="utf-8")
+    text = guide.read_text(encoding="utf-8")
     marker = f"<!-- tested-example: {identifier} -->"
     assert text.count(marker) == 1, (
         "each tested example is identified by exactly one marker, so a "
@@ -62,7 +68,8 @@ def _marked_example(identifier: str, language: str) -> str:
     assert text.startswith(opening, start), (
         "the marker is followed immediately by its fenced example"
     )
-    body, _fence, _rest = text[start + len(opening) :].partition("\n```")
+    body, fence, _rest = text[start + len(opening) :].partition("\n```")
+    assert fence and "<!-- tested-example:" not in body, "close the example fence"
     return body
 
 
@@ -316,16 +323,17 @@ def test_the_recovery_status_example_names_the_attribution_evidence() -> None:
 
 def test_local_pool_quick_start_uses_the_installed_commands() -> None:
     """Parse the standalone examples as the manager, Cargo and supervisor do."""
-    unit = configparser.ConfigParser(interpolation=None)
-    unit.read_string(_marked_example("buildlimits-local-service", "ini"))
-    command = unit["Service"]["ExecStart"].split()
-    assert Path(command[0]).name == "build-limits-supervisor", "installed entry point"
-    assert command[1:] == ["--config", "%h/.config/buildlimits/supervisor.toml"], (
-        "the unit loads the operator's configuration"
-    )
     actions = _marked_example("buildlimits-local-activate", "bash").splitlines()
-    assert "systemctl --user enable --now buildlimits-supervisor.service" in actions, (
-        "activate the installed unit"
+    preview = actions.index("build-limits-setup --render --slots 2")
+    install = actions.index("build-limits-setup --apply --slots 2")
+    reload_units = actions.index("systemctl --user daemon-reload")
+    assert preview < install < reload_units, "preview, install, then reload user units"
+    activate = actions.index(
+        "systemctl --user enable --now buildlimits-supervisor.service"
+    )
+    ready = actions.index("build-limits-status --ready")
+    assert reload_units < activate < ready < len(actions) - 1, (
+        "activate the loaded unit and confirm readiness before inspecting status"
     )
     assert actions[-1] == "build-limits-status --json", "check status before wrapping"
     cargo = tomllib.loads(_marked_example("buildlimits-local-cargo", "toml"))

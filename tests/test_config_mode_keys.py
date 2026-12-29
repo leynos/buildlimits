@@ -277,3 +277,19 @@ def test_a_retention_age_beyond_the_supported_span_is_rejected(
         f"cache_outcomes_max_age_days = {MAX_AGE_DAYS + 1}\n",
         f"cache_outcomes_max_age_days must be between 0 and {MAX_AGE_DAYS}",
     )
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_explicit_missing_config(tmp_path: Path, *, required: bool) -> None:
+    """Only an optional missing path can fall back to the default policy."""
+    path = tmp_path / "missing.toml"
+    if required:
+        with pytest.raises(config.ConfigError, match=re.escape(str(path))) as failure:
+            config.load(path, required=True)
+        assert isinstance(failure.value.__cause__, FileNotFoundError), (
+            "report the missing file as the cause"
+        )
+    else:
+        assert config.load(path, required=False) == config.load(None), (
+            "an optional missing file uses the same policy as no file"
+        )

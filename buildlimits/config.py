@@ -1,8 +1,8 @@
 """Supervisor configuration and the runtime paths the adapters share.
 
-The role writes optional settings to ``~/.config/buildlimits/supervisor.toml``.
-Adapters read only ``BUILD_LIMITS_SOCKET`` and ``BUILD_LIMITS_HEARTBEAT_SECS``.
-Sockets live under ``$XDG_RUNTIME_DIR`` to fit the Unix path limit.
+Optional settings live in ``~/.config/buildlimits/supervisor.toml``. Adapters
+read only ``BUILD_LIMITS_SOCKET`` and ``BUILD_LIMITS_HEARTBEAT_SECS``. Sockets
+use ``$XDG_RUNTIME_DIR`` to fit the Unix path limit.
 """
 
 import dataclasses as dc
@@ -108,16 +108,13 @@ class SupervisorConfig:
         How many times a request may be overtaken before it is protected;
         inert while ``admission_priority`` is ``off``.
     recovery_marker : Path
-        The restart barrier. The managed service refuses to start while this
-        path exists, so recovery cannot leave the cache running with its
-        detached work unaccounted.
+        The managed service refuses to start while this barrier exists,
+        preserving accounting for detached cache work during recovery.
     kache_executable : str
         The kache client, when ``cache_mode`` is ``kache``.
     kache_socket : Path or None
-        The separately managed kache daemon's socket, exported to every
-        admitted group as ``KACHE_SOCKET_PATH``. Validation requires it when
-        ``cache_mode`` is ``kache``; ``None`` is valid only in the other
-        modes, where the key is inert.
+        The external daemon socket, exported as ``KACHE_SOCKET_PATH``.
+        Required in kache mode, and inert in every other mode.
     compiler_oom_score_adj : int
         The ``oom_score_adj`` each admitted compile is raised to, so the
         kernel's OOM killer prefers it to the supervisor and the cache server.
@@ -168,32 +165,36 @@ class SupervisorConfig:
     pool_backend: str = "local"
 
 
-def load(path: Path | None, *, header_floor: int | None = None) -> SupervisorConfig:
+def load(
+    path: Path | None, *, header_floor: int | None = None, required: bool = False
+) -> SupervisorConfig:
     """Load the supervisor configuration.
 
     Parameters
     ----------
     path : Path | None
         The TOML file, or ``None`` for defaults only. A missing file also
-        yields the defaults.
+        yields the defaults unless required.
     header_floor : int | None
         The encoder's smallest replacement header, or None to omit its rule.
+    required : bool
+        Require a named file to be readable.
 
     Returns
     -------
     SupervisorConfig
-        The validated configuration. Invalid files raise ``ConfigError``.
+        Validated settings or defaults. Invalid files raise ``ConfigError``.
 
     Examples
     --------
     >>> load(None).cache_mode
     'sccache'
     """
-    return load_with_source(path, header_floor=header_floor)[0]
+    return load_with_source(path, header_floor=header_floor, required=required)[0]
 
 
 def load_with_source(
-    path: Path | None, *, header_floor: int | None = None
+    path: Path | None, *, header_floor: int | None = None, required: bool = False
 ) -> tuple[SupervisorConfig, Path | None]:
     """Load settings and identify the file actually used for this launch.
 
@@ -203,6 +204,8 @@ def load_with_source(
         Optional supervisor TOML file.
     header_floor : int | None
         Minimum replacement header required by the encoder.
+    required : bool
+        Require a named file to be readable.
 
     Returns
     -------
@@ -222,13 +225,12 @@ def load_with_source(
     if path is not None:
         try:
             raw = tomllib.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            pass
         except (OSError, tomllib.TOMLDecodeError) as error:
+            if isinstance(error, FileNotFoundError) and not required:
+                return validate(SupervisorConfig(), header_floor=header_floor), None
             msg = f"cannot read {path}: {error}"
             raise ConfigError(msg) from error
-        else:
-            return validate(from_mapping(raw), header_floor=header_floor), path
+        return validate(from_mapping(raw), header_floor=header_floor), path
     return validate(SupervisorConfig(), header_floor=header_floor), None
 
 

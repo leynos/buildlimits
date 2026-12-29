@@ -8,6 +8,8 @@ omitted file sits under one of the directories it shows.
 ```plaintext
 .
 ├── buildlimits/            the installable package; one module per decision
+│   ├── setup_*.py          standalone setup, from preview to publication
+│   └── units/              packaged systemd user units and supervisor configuration
 ├── modelcheck/             the model checker's own tool; pure domain plus adapters
 │   └── adapters/           the edge: the pinned checker, configuration files, the inventory
 ├── models/                 FizzBee specifications, grouped by question or workstream
@@ -51,6 +53,16 @@ _Figure 1: Simplified repository tree._
 | `pyproject.toml`          | Packaging, dependency groups and the policy of every tool: Ruff, Pylint, Skylos, Vulture, the duplication gate and pytest. Static-analysis exceptions carry their reasons here.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 _Table 1: Path responsibilities._
+
+The package owns the templates in `buildlimits/units/`. Edit those sources when
+changing the systemd user services, slices, archive timer or default supervisor
+configuration. The standalone command in `buildlimits/setup_cli.py` composes the
+`setup_*.py` modules. Options, executable discovery and rendering produce a
+preview without writing files. On explicit apply,
+`setup_cli.validate_prerequisites` checks prerequisites before activating the
+manager. `setup_host` then checks its descriptor ceiling and unit ownership.
+Only `setup_install` publishes the rendered files. See the
+[developers' guide](developers-guide.md) for the module boundaries.
 
 Generated and local-only paths stay out of version control: `.venv`,
 `.uv-cache`, `.uv-tools`, `.tools` (the pinned duplication detector and a link

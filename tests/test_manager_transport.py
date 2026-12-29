@@ -8,9 +8,11 @@ tests/test_manager_transport.py`` from the repository root.
 import json
 import subprocess
 import typing as typ
+from pathlib import Path
 
 import pytest
 
+from buildlimits import setup_cli, setup_manager
 from buildlimits.systemd import SystemdError, UserManager
 
 if typ.TYPE_CHECKING:
@@ -142,3 +144,41 @@ def test_invalid_unit_state_cannot_establish_a_stopped_proof(state: object) -> N
             "cache.service", "MainPID", "ControlGroup", "ActiveState"
         )
     assert len(calls) == 4, "invalid Unit state cannot fall back to Service state"
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_setup_waits_for_manager_registration(*, available: bool) -> None:
+    """A cold broker initially knows no owner for the user manager name."""
+    paths = 0
+    delays: list[float] = []
+
+    def query(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
+        """Simulate registration after the first request to the manager."""
+        nonlocal paths
+        if argv[-1] == "UnitPath":
+            paths += 1
+            if available and paths > 1:
+                return _reply(argv, {"type": "as", "data": ["/custom/user"]})
+        elif available and paths > 1:
+            return _reply(argv, {"type": "u", "data": [777]})
+        return subprocess.CompletedProcess(
+            list(argv), 1, "", "Call failed: The connection does not exist"
+        )
+
+    if available:
+        assert setup_cli.activate_manager(
+            runner=query, prlimit=lambda *_: (1024, 65536), sleep=delays.append
+        ) == (65536, [Path("/custom/user")]), (
+            "read both properties from the newly registered manager"
+        )
+    else:
+        with pytest.raises(
+            setup_manager.SetupError, match=r"3 attempts:.*connection does not exist"
+        ):
+            setup_cli.activate_manager(
+                runner=query, prlimit=lambda *_: (1024, 65536), sleep=delays.append
+            )
+        assert paths == 3, "stop after the bounded discovery attempts"
+    assert delays == ([0.1] if available else [0.1, 0.3]), (
+        "record only cold-registration delays"
+    )

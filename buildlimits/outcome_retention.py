@@ -26,6 +26,8 @@ LEGACY_MAX_BYTES = SEGMENT_BYTES
 """The legacy compaction target, retained as the default byte budget."""
 
 DEFAULT_MAX_AGE_DAYS = 30
+STANDALONE_MAX_BYTES = 1024**3
+"""Logical byte budget for explicit standalone history recording."""
 DEFAULT_HEADROOM_BYTES = 2 * SEGMENT_BYTES
 DAY_SECONDS = 86_400
 MAX_AGE_DAYS = 365_000
@@ -44,6 +46,7 @@ __all__ = [
     "MAX_XZ_PRESET",
     "MIN_XZ_PRESET",
     "SEGMENT_BYTES",
+    "STANDALONE_MAX_BYTES",
     "RetentionPolicy",
     "policy_from_settings",
     "validate_policy",

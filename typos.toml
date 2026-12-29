@@ -58,6 +58,7 @@ extend-ignore-re = [
     "\\bartifact-(?:name|server-path)\\b",
     "\\bcolor-(?:mix|contrast)\\b",
     "\\brust-analyzer\\b",
+    "\\bsystemd-analyze\\b",
     "\\{COLOR\\}",
     "\\{color\\}",
     "`[^`\\n]+`",

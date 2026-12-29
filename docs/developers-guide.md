@@ -29,9 +29,9 @@ These documents take precedence over this guide when they disagree with it:
   prose, and the [scripting standards](scripting-standards.md) govern helper
   scripts.
 
-The provisioning code — the `devhost.buildlimits` Ansible collection and its
-Molecule scenarios — stays in dev-env-rocky. This repository owns the Python
-package, its tests and the console scripts the collection installs.
+The `devhost.buildlimits` Ansible collection and its Molecule scenarios stay in
+dev-env-rocky. This repository owns the Python package, its tests, console
+scripts and standalone provisioning command.
 
 ## 2. Local workflow and quality gates
 
@@ -311,6 +311,11 @@ exist, so a rename cannot quietly skip the check.
 
 ## 3. Architecture overview
 
+The `setup_*` modules form a separate standalone command boundary and share no
+supervisor lifecycle state. Host inspection, manager activation and file
+publication run only through an explicit `build-limits-setup --apply` command.
+Preview composes and renders the plan without those effects.
+
 The supervisor is a functional core with an imperative shell. Decisions live in
 `admission`, which performs no input or output and returns a list of effects;
 the shell carries those effects out.
@@ -420,7 +425,19 @@ Each module owns one decision. This table is the single module inventory.
 | `server_drain`, `drain_ports`, `drain_status`, `drain_faults`, `server_release`    | The `SERVER_DRAIN` lifecycle, the narrow ports its command reads, the read-only guidance and root predicates, the fault report and its retry budget, and the attribution rule that selects the groups a visible-work reading releases                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `cache_recovery`, `recovery_*`                                                     | The recovery transaction, its barrier, reclamation, trigger and guidance                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `cache_quiesce`                                                                    | Start-up stop of a live managed cache under the barrier, before the strict accounting                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `bus_properties`, `systemd`                                                        | Validated public-bus fallback for unit queries; transient scopes and unit jobs through `busctl`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `bus_properties`, `systemd`                                                        | Validated unit queries and manager identity decoding, transient scopes and unit jobs through `busctl`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `setup_cli`                                                                        | Compose standalone preview and explicit application                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `setup_options`                                                                    | Parse choices and resolve configuration and cache paths                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `setup_contract`                                                                   | Define shared setup errors and packaged asset identities                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `setup_render`                                                                     | Render configuration and unit contents from supplied assets                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `setup_install`                                                                    | Validate destinations and exclusively publish complete files                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `setup_conflicts`                                                                  | Check unit fragments and inherited drop-ins                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `setup_manager`                                                                    | Compose read-only host observation dependencies                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `setup_prerequisites`                                                              | Classify missing installation prerequisites                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `setup_host`                                                                       | Validate descriptor ceilings and manager ownership                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `setup_scripts`                                                                    | Resolve installed console scripts through file queries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `setup_activation`                                                                 | Retry manager activation after transport failures                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `setup_limits`                                                                     | Query manager kernel descriptor limits                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `cgroups`, `startup`, `proc_trees`                                                 | Control-group reads, the restart barrier, diagnostic process trees and shared `/proc` identity parsing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `protocol`, `replies`, `framing`, `frame_payload`, `wire`                          | Versioned JSON frames with passed descriptors                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `adapter`, `adapter_*`, `heartbeat`, `rustdoc`, `timing`                           | Cargo-facing entry points, restart handling, signal handling, progress and rustdoc                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -1947,6 +1964,12 @@ argument instead of importing the serialization size itself:
 `retention_rules(header_floor)` inserts the header rule when a floor is
 supplied and omits it otherwise, and `config.load` and `config.validate` accept
 the same keyword-only `header_floor`.
+`config.load(path, *, header_floor=None, required=False)` loads defaults for a
+missing non-None path unless `required` is true. A required missing path
+follows the existing read-and-error handling. A `None` path always loads
+defaults. The supervisor maps `--require-config` to this flag.
+`outcome_archive_cli` requires an explicitly selected `--config` for
+maintenance, while its read-only `inspect` command remains exempt.
 
 The composition edge supplies the value. `buildlimits/service.py` and
 `buildlimits/outcome_archive_cli.py` both pass `header_floor_bytes()` from the
@@ -2518,11 +2541,11 @@ different deployment on every run.
 `systemctl --user restart` against an isolated supervisor under a running
 cached build, a waiting build, a live idle cache and a token that only a
 stopped cache can release, and checks that every build finishes with its own
-status. `tests/cached_unit_files.py` renders the fixture units from
-`supervisor_unit_text` and `cache_unit_text`, and
-`tests/test_unit_file_contract.py` pins the directives the restart relies on
-against both the fixture and the user's guide. The unit-file edits a role needs
-for a new behaviour must change the guide, the fixture and that test together.
+status. `tests/cached_unit_files.py` derives `supervisor_unit_text` and
+`cache_unit_text` from packaged templates in `buildlimits/units/` through
+`_adapt_unit`. Directive edits belong in the packaged units, with corresponding
+guide updates. `tests/test_unit_file_contract.py` pins the directives that
+restart relies on against both the adapted fixture and the user's guide.
 `tests/restart_world.py` holds the world these scenarios share (and the `world`
 fixture lives in `conftest.py`).
 `tests/test_restart_during_placement_systemd.py` restarts the supervisor while
@@ -3111,7 +3134,10 @@ The configuration boundary has two stages. `config.from_mapping` applies the
 legacy-file backend default and checks supplied types and conflicting keys.
 `config.validate` checks ranges after construction for every source. Fileless
 `config.load(None)` preserves the local default, so parsing a legacy file never
-silently divides its previously shared budget.
+silently divides its previously shared budget. The `required` keyword on
+`config.load` controls file presence independently of backend selection.
+Explicit supervisor policy and archive maintenance require readable files,
+while default-only loading and archive inspection remain available.
 
 A cache-permission observation failure emits `pool_failure` with the bounded
 `operation=cache_permission`, followed by the unhealthy journal diagnostic. The
@@ -3124,3 +3150,168 @@ operation label. The first fault per operation per supervisor also writes a
 warning naming the error class. Neither channel carries the exception text. The
 guard shares the request table's warning budget and metrics port. Keep control
 effects outside it so a failed observation cannot skip a grant return.
+
+## Standalone provisioning contract
+
+[ADR 026](adrs/adr-0026-standalone-provisioning.md) assigns unit ownership to
+the distribution. All `setup_*` modules live directly under `buildlimits/` as
+standalone command adapters. They share no supervisor lifecycle state.
+
+`setup_cli.system_inputs` selects production dependencies. `Inputs` carries the
+`Context` for environment, home and executable lookup, `Package` for the
+installed record, assets and executable reader. The read-only `probe` and
+manager `activate` command are independent injected dependencies.
+`compose_plan` returns a `Plan` carrying an explicit `apply` choice without
+publishing files or inspecting the host. `main` prints a preview or explicitly
+runs prerequisite validation, activation, manager validation and publication,
+in that order. It sends output to the supplied stream. Preview never invokes
+resource observations or the activation dependency.
+
+`setup_options.arguments` converts validated command-line arguments into a
+frozen `SetupOptions` value shared by planning, rendering and host checks. Only
+the parser handles the argument namespace. The `setup_limits` adapter
+interprets the kernel sentinel for unlimited descriptors. `setup_render`
+produces file contents from the supplied assets. `setup_contract` owns the
+shared error, asset directory and optional unit names.
+`setup_options.resolve_cache` resolves the selected cache executable through
+supplied lookup, while `cache_mode` selects direct, sccache or kache mode.
+`config_root` requires an absolute configuration path.
+`setup_render.asset_fields` builds template substitutions and `argument` quotes
+one systemd argument. `setup_contract.ASSETS` locates packaged templates,
+`CACHE_UNIT` names the managed cache unit, `ARCHIVE_UNIT` names archive units
+and `MIN_NOFILE` sets the minimum descriptor ceiling. These constants are
+internal setup conventions. `setup_manager.ProbeInputs` describes injected
+read-only resource queries. `setup_activation.activate_and_identify_manager`
+performs one activation attempt and returns manager identity evidence for the
+setup adapter.
+
+`setup_prerequisites.host_problem` returns a typed reason and resource path.
+`setup_cli.validate_prerequisites` formats that refusal at the command boundary.
+`setup_host.validate_ceiling` checks only a sampled descriptor ceiling, while
+`setup_host.inspect_manager` explicitly inspects unit ownership after that
+check. Neither activates a manager. `setup_install.validate_destinations`
+retains the set of destinations observed missing during validation. It checks
+all conflicts before exclusively linking complete files at those destinations.
+A competing creation after validation causes publication to fail rather than
+silently dropping the destination from the plan.
+
+`setup_conflicts.check_units` checks fragments and inherited drop-ins.
+`setup_prerequisites` classifies missing observations as typed problems.
+`setup_cli.validate_prerequisites` formats the actionable messages.
+`setup_manager.HostProbe` holds only read-only callables. Controller, manager
+socket, device and backend-socket observations are all deferred until invoked
+during explicit preflight. Constructing a probe reads no filesystem resource.
+The resource observations are independent of supervisor health checks. The host
+probe can raise `SetupError` when inspection fails. `host_problem` returns a
+typed refusal and does not format that exception. A missing resource returns
+false, while denied inspection preserves its cause. Console script checks use
+`Package.is_executable`, supplied by the command adapter. The setup-only
+`setup_scripts.FileQueries` groups path resolution and file inspection. Its
+default filesystem queries can be replaced when testing recorded commands.
+Publication validates all destinations before calculating the missing files,
+then uses an exclusive hard link so a racing writer is preserved.
+
+`buildlimits/setup_activation.py` owns cold-registration retry policy.
+`setup_cli.activate_manager` composes that command with the separate
+`setup_limits.manager_limits` kernel query. `activate_and_identify` runs
+`setup_activation.activate_and_identify_manager` once, then retries transport
+failures after the injected delays `(0.1, 0.3)`. The default therefore allows
+three complete attempts. Exhaustion names that count in the final diagnostic.
+`BusCallError(BusQueryError)` denotes a command failure before a typed reply
+and is the only retry signal. Malformed evidence raises `BusQueryError` without
+sleeping or retrying. Each activation attempt queries the manager's unit paths
+before asking the broker for its owner PID, preserving cold-bus registration.
+`bus_properties.manager_identity` is the pure decoder for observed manager
+identity. It validates response shapes without making bus calls.
+`setup_activation.retry_activation` receives the attempt callable, delays and
+sleep dependency separately from manager identity decoding. The bus module
+provides `read_value` for bounded typed response reading shared with existing
+service queries. It executes only the supplied bus operation and never selects
+activation policy. This is the existing decoder exposed to the command adapter,
+so no additional bus client or decoding policy is introduced.
+
+`buildlimits/setup_limits.py` owns the separate kernel query.
+`manager_limits(pid, roots, prlimit)` reads the process's `RLIMIT_NOFILE` hard
+limit and preserves unit path order. It accepts no bus runner, delay or retry
+policy, and performs no bus calls.
+
+`setup_scripts.installed_scripts` resolves commands from the injected installed
+distribution record. It validates status, rustc and rustdoc as well as the
+selected supervisor and optional archive executable. Only supervisor and
+archive paths are rendered into units. This keeps user-site units tied to the
+installation that supplied the command. The supervisor unit requires its
+configuration on every start to prevent an unintended backend switch.
+`outcome_retention.STANDALONE_MAX_BYTES = 1024**3` owns the standalone history
+budget. The archive timer names its configuration explicitly so that
+maintenance requires a readable policy even during a migration. Keep the timer
+service in the host user namespace. In a user service, `PrivateTmp=yes` can
+remap the root owner of `/home` to an unmapped ID, so archive path validation
+correctly refuses the resulting ownership. Setup shares no service lifecycle
+state with the supervisor. Keep optional backends out of the default path. The
+slice names express the parent relationship through systemd's dash hierarchy.
+The 180-second start bound allows 60 seconds beyond the configured 120-second
+drain. Preserve the unlimited graceful stop, notification and mixed kill mode.
+Managed cache ordering and the negative recovery-marker condition must survive
+a supervisor restart.
+
+Build an sdist and wheel with `uv build`. Install the wheel into a fresh
+environment, change out of the checkout, and exercise `build-limits-setup`. Run
+`systemd-analyze --user verify` on all generated units. The isolated cached
+manager harness uses the shipped templates, substituting private names,
+launchers, paths, and fixture timeouts. Run `make test-systemd-user` to
+exercise restart, blocked recovery, and readiness. Separately qualify the
+unmodified assets on a disposable account using the users' guide, including two
+concurrent Cargo builds with separate targets and one local slot. Verify one
+held slot and one waiter before restarting during compilation. Both builds must
+finish. Check that bad configuration leaves the service stopped with exit 2.
+Roll back, confirm readiness, and rehearse removal after drain. Repeat with a
+real managed cache and history timer, then with an independently provisioned
+Guildmaster device. Never qualify installation against a shared operator
+account.
+
+### Installed wheel acceptance
+
+Run the optional wheel check only in a disposable guest. Give a fresh account a
+user manager started with `XDG_CONFIG_HOME=$HOME/wheel-test`, expanding the
+absolute path before manager startup. Leave that directory absent and use the
+same setting in the test shell. The manager must search that configuration
+root. Changing the test process environment alone cannot change its unit path.
+
+Place the candidate wheel and its dependency wheels together in an offline
+wheelhouse. For example, with just one Buildlimits wheel in that directory, run
+the following from the checkout.
+
+```sh
+export XDG_CONFIG_HOME="$HOME/wheel-test"
+export BUILD_LIMITS_SETUP_WHEEL="$(echo /opt/wheels/buildlimits-*.whl)"
+make test-systemd-user
+```
+
+The target enables host acceptance. Without the wheel setting, a reachable
+manager and `systemd-analyze`, the installed wheel case skips. It requires a
+Python interpreter with `venv` and `ensurepip`. It installs into a temporary
+environment, leaves the checkout, applies the selected mode and verifies all
+units together. With sccache on the path it includes the managed cache and
+history timer. Otherwise it exercises direct compilation.
+
+To exercise activation as well, create the following marker as root inside the
+disposable VM before starting the fresh test account. Set the additional flag
+only in that account's test shell.
+
+```sh
+# Guest root shell
+printf '%s\n' buildlimits-setup-acceptance > /run/buildlimits-disposable-guest
+# Fresh guest account test shell
+export BUILD_LIMITS_SETUP_GUEST_LIFECYCLE=1
+make test-systemd-user
+```
+
+This mode requires a virtual machine reported by `systemd-detect-virt --vm`. It
+previews without creating configuration, applies direct compilation with one
+slot, activates the unmodified installed units and checks installed status
+readiness. Removing configuration must refuse restart. Restoring its saved
+bytes must restore readiness. Finally it disables the supervisor and removes
+only the generated files, preserving an unrelated operator file. Ordinary wheel
+checks verify units without activation. Discard the guest afterwards because
+installed files reference a temporary environment. Concurrent builds, optional
+backends and migration between installations remain separate qualification.

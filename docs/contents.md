@@ -22,7 +22,8 @@
 - [Migrating to periodic gauge snapshots](migrating-to-gauge-snapshots.md)
   gives the reader-before-writer upgrade order, the mixed-window reading rules
   and the rollback sequence for the new `gauges` event.
-- [Migrating to 0.3.0](migrating-to-0.3.0.md) covers local and shared budgets.
+- [Migrating to 0.3.0](migrating-to-0.3.0.md) covers local and shared budgets,
+  standalone installation and rollback.
 - [Migrating to 0.2.0](migrating-to-0.2.0.md) signposts the FizzBee model
   check, its prerequisites, the `make fizzbee`, `make model-fidelity` and
   `make model-check` targets, the `python -m modelcheck` command, the optional
@@ -95,6 +96,8 @@
   records why proc-macro and build-script compiles are admitted ahead of older
   ordinary compiles by bounded bypass, how they are classified, and why the
   behaviour ships behind a default-off switch for issue #109.
+- [ADR 026: standalone provisioning](adrs/adr-0026-standalone-provisioning.md)
+  records unit ownership and downstream migration.
 - [ADR 019: lease descriptors close on exec](adrs/adr-0019-lease-descriptors-close-on-exec.md)
   records why the adapters mark rust-cleanup lease descriptors close-on-exec,
   why they keep their own copies, and why they then remove

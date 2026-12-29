@@ -12,6 +12,10 @@ from pathlib import Path
 
 import pytest
 from cached_unit_files import cache_unit_text, supervisor_unit_text
+from hypothesis import example, given
+from hypothesis import strategies as st
+
+from buildlimits import attributes
 
 GUIDE = Path(__file__).parents[1] / "docs" / "users-guide.md"
 RUNTIME = Path("/run/user/1000")
@@ -59,7 +63,7 @@ def documented_units() -> list[Unit]:
     ]
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def supervisor() -> Unit:
     """Render the fixture supervisor unit as every scenario installs it."""
     return parse_unit(
@@ -139,3 +143,23 @@ def test_restarting_the_supervisor_never_restarts_the_cache_implicitly(
     assert key not in cache["Unit"], f"the cache must not carry {key}"
     assert key not in supervisor["Unit"], f"the supervisor must not carry {key}"
     assert supervisor["Unit"]["Wants"] == ["c.service"], "the supervisor only wants it"
+
+
+@given(
+    manager=st.integers(min_value=65536, max_value=2**31 - 1),
+    requested=st.integers(min_value=1, max_value=2**31 - 1),
+    ceiling=st.integers(min_value=1, max_value=2**31 - 1),
+)
+@example(manager=524288, requested=524288, ceiling=524288)
+def test_high_soft_limit_caller_can_launch(
+    supervisor: Unit, manager: int, requested: int, ceiling: int
+) -> None:
+    """Preserve every reachable soft limit and cap the hard limit if needed."""
+    (value,) = supervisor["Service"]["LimitNOFILE"]
+    soft, hard = value.split(":")
+    reachable = manager if hard == "infinity" else min(manager, int(hard))
+    caller = (min(requested, ceiling, manager), ceiling)
+    expected = (caller[0], min(manager, ceiling))
+    assert attributes.plan_limit(caller, (int(soft), reachable)) == expected, (
+        "the supervisor must retain access to the manager's hard limit"
+    )
