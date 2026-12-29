@@ -21,7 +21,9 @@ def check_units(paths: list[Path], units: Path, assets: Path) -> None:
     ------
     SetupError
         If setup cannot establish a single owner.
-    """
+    OSError
+        If filesystem or kernel inspection fails.
+    """  # ruff: ignore[extraneous-docstring-exception] - called readers raise these errors.
     if units not in paths:
         message = f"Reconcile XDG_CONFIG_HOME with user manager UnitPath: {units}"
         raise SetupError(message)
@@ -53,7 +55,9 @@ def _require_absent(path: Path) -> None:
     ------
     SetupError
         For a conflicting file or directory.
-    """
+    OSError
+        If filesystem or kernel inspection fails.
+    """  # ruff: ignore[extraneous-docstring-exception] - called readers raise these errors.
     try:
         mode = path.lstat().st_mode
     except FileNotFoundError:

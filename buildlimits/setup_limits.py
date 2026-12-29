@@ -21,7 +21,12 @@ def manager_limits(
     -------
     tuple[int, list[Path]]
         Hard ceiling and unit search paths in their original order.
-    """
+
+    Raises
+    ------
+    OSError
+        If filesystem or kernel inspection fails.
+    """  # ruff: ignore[extraneous-docstring-exception] - called readers raise these errors.
     return prlimit(pid, resource.RLIMIT_NOFILE)[1], [Path(root) for root in roots]
 
 

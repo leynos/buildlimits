@@ -39,9 +39,12 @@ def installation(tmp_path: Path) -> tuple[Path, setup_cli.Inputs]:
     distribution = importlib.metadata.PathDistribution(metadata)
     inputs = dc.replace(
         setup_cli.system_inputs(records=lambda _: distribution.files),
-        env={"XDG_CONFIG_HOME": str(tmp_path / "config")},
-        home=tmp_path,
-        which=lambda _: "/tools/sccache",
+        context=dc.replace(
+            setup_cli.system_inputs(records=lambda _: distribution.files).context,
+            env={"XDG_CONFIG_HOME": str(tmp_path / "config")},
+            home=tmp_path,
+            which=lambda _: "/tools/sccache",
+        ),
     )
     return scripts, inputs
 
@@ -62,7 +65,9 @@ def test_user_site_rendered_commands(
         assert str(scripts / f"build-limits-{name}") in output.getvalue(), (
             "render the selected recorded command"
         )
-    assert not (inputs.home / "config").exists(), "preview leaves no configuration"
+    assert not (inputs.context.home / "config").exists(), (
+        "preview leaves no configuration"
+    )
 
 
 @pytest.mark.parametrize("missing", COMMANDS)
@@ -80,6 +85,6 @@ def test_every_required_recorded_command_is_validated(
     assert f"build-limits-{missing}" in capsys.readouterr().err, (
         "identify the failing command"
     )
-    assert not (inputs.home / "config").exists(), (
+    assert not (inputs.context.home / "config").exists(), (
         "invalid metadata prevents publication"
     )

@@ -110,7 +110,12 @@ def render(
     -------
     dict[Path, str]
         Destination and text for each file, e.g. the parent slice.
-    """
+
+    Raises
+    ------
+    OSError
+        If filesystem or kernel inspection fails.
+    """  # ruff: ignore[extraneous-docstring-exception] - called readers raise these errors.
     config = root / "buildlimits/supervisor.toml"
     fields = {**fields, "config": argument(config)}
     files = {}

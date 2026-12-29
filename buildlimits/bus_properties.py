@@ -354,3 +354,30 @@ def _single_typed[T](
     if not isinstance(entry, kind):
         raise BusQueryError(message)
     return entry
+
+
+def manager_identity(
+    owner: dict[str, object], paths: dict[str, object]
+) -> tuple[int, list[str]]:
+    """Decode the observed manager PID and ordered absolute unit paths.
+
+    Returns
+    -------
+    tuple[int, list[str]]
+        Validated evidence without making any bus calls.
+
+    Raises
+    ------
+    BusQueryError
+        If either response is malformed.
+    """
+    match owner, paths:
+        case {"type": "u", "data": [value]}, {"type": "as", "data": list() as roots}:
+            pid = nonnegative_integer(value)
+            absolute_paths = all(
+                isinstance(path, str) and path.startswith("/") for path in roots
+            )
+            if pid and absolute_paths:
+                return pid, roots
+    message = "Check user manager PID and UnitPath on the user bus"
+    raise BusQueryError(message)

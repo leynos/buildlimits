@@ -10,29 +10,12 @@ import typing as typ
 from buildlimits.setup_conflicts import check_units
 from buildlimits.setup_contract import MIN_NOFILE, SetupError
 from buildlimits.setup_limits import supports_descriptors
-from buildlimits.setup_prerequisites import host_problem
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-    from buildlimits.setup_manager import HostProbe
-    from buildlimits.setup_options import SetupOptions
 
-
-def validate_prerequisites(options: SetupOptions, probe: HostProbe) -> None:
-    """Reject absent resource observations without activating a manager.
-
-    Raises
-    ------
-    SetupError
-        When a selected host resource is unavailable.
-    """
-    problem = host_problem(options, probe)
-    if problem:
-        raise SetupError(problem)
-
-
-def validate_manager(
+def inspect_manager(
     units: Path, identity: tuple[int, list[Path]], assets: Path
 ) -> None:
     """Validate an already observed ceiling and unit search path.
@@ -41,9 +24,20 @@ def validate_manager(
     ------
     SetupError
         If the ceiling or existing unit ownership prevents installation.
-    """
+    """  # ruff: ignore[extraneous-docstring-exception] - called readers raise these errors.
     hard, paths = identity
+    validate_ceiling(hard)
+    check_units(paths, units, assets)
+
+
+def validate_ceiling(hard: int) -> None:
+    """Check the sampled descriptor ceiling without inspecting the host.
+
+    Raises
+    ------
+    SetupError
+        If the sampled ceiling cannot grant the required limit.
+    """
     if not supports_descriptors(hard, MIN_NOFILE):
         message = f"Raise the user manager hard LimitNOFILE to {MIN_NOFILE}"
         raise SetupError(message)
-    check_units(paths, units, assets)

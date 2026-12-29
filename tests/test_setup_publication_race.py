@@ -37,3 +37,22 @@ def test_validation_checks_all_conflicts_before_publication(tmp_path: Path) -> N
         setup_install.install(tmp_path, {absent: "first", conflict: "replacement"})
     assert not absent.exists(), "validate the whole plan before publishing"
     assert conflict.read_text() == "existing", "preserve the conflict"
+
+
+def test_destination_created_after_validation_is_refused(tmp_path: Path) -> None:
+    """A competing creation before publication selection cannot become success."""
+    destination = tmp_path / "new.service"
+    validate = setup_install.validate_destinations
+
+    def race(files: dict[Path, str]) -> set[Path]:
+        """Create competing bytes after the plan has inspected every path."""
+        missing = validate(files)
+        destination.write_text("competing writer")
+        return missing
+
+    with (
+        mock.patch.object(setup_install, "validate_destinations", race),
+        pytest.raises(FileExistsError),
+    ):
+        setup_install.install(tmp_path, {destination: "proposed"})
+    assert destination.read_text() == "competing writer", "preserve racing bytes"

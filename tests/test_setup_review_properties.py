@@ -25,11 +25,11 @@ def test_descriptor_ceiling_matches_manager_validation(hard: int) -> None:
     )
     with mock.patch.object(setup_host, "check_units") as check:
         if accepted:
-            setup_host.validate_manager(Path("units"), (hard, []), Path("assets"))
+            setup_host.inspect_manager(Path("units"), (hard, []), Path("assets"))
             check.assert_called_once()
         else:
             with pytest.raises(SetupError, match="LimitNOFILE"):
-                setup_host.validate_manager(Path("units"), (hard, []), Path("assets"))
+                setup_host.inspect_manager(Path("units"), (hard, []), Path("assets"))
             check.assert_not_called()
 
 
@@ -63,3 +63,13 @@ def test_retry_schedule_stops_at_first_success(
     assert sleep.call_args_list == [mock.call(delay) for delay in delays[:failures]], (
         "wait after each failed nonfinal attempt in schedule order"
     )
+
+
+def test_pure_ceiling_validation_never_reads_units() -> None:
+    """The numeric ceiling rule needs no filesystem ownership observation."""
+    with mock.patch.object(
+        setup_host, "check_units", side_effect=AssertionError("unexpected inspection")
+    ):
+        setup_host.validate_ceiling(MIN_NOFILE)
+        with pytest.raises(SetupError, match="LimitNOFILE"):
+            setup_host.validate_ceiling(MIN_NOFILE - 1)

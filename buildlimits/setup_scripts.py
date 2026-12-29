@@ -67,7 +67,9 @@ def _command(
     ------
     SetupError
         If the selected command is missing, ambiguous or unusable.
-    """
+    OSError
+        If filesystem or kernel inspection fails.
+    """  # ruff: ignore[extraneous-docstring-exception] - called readers raise these errors.
     matches = [entry for entry in files if entry.name == f"build-limits-{name}"]
     if len(matches) != 1:
         reason = "ambiguous records" if matches else "missing record"

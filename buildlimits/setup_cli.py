@@ -22,6 +22,7 @@ from buildlimits import (
     setup_install,
     setup_manager,
     setup_options,
+    setup_prerequisites,
     setup_render,
     systemd,
 )
@@ -48,17 +49,38 @@ def activate_manager() -> tuple[int, list[Path]]:
 
 
 @dc.dataclass(frozen=True, slots=True)
-class Inputs:
-    """Invocation inputs, deferred observations and a separate activation command."""
+class Context:
+    """Environment, home and executable lookup for one command invocation."""
 
     env: cabc.Mapping[str, str]
     home: Path
     which: cabc.Callable[[str], str | None]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Package:
+    """Installed distribution evidence and the assets used for rendering."""
+
     records: cabc.Callable[[str], list[metadata.PackagePath] | None]
-    probe: cabc.Callable[[cabc.Mapping[str, str]], HostProbe]
     assets: Path = ASSETS
-    activate: cabc.Callable[[], tuple[int, list[Path]]] = activate_manager
     is_executable: cabc.Callable[[Path], bool] = lambda path: os.access(path, os.X_OK)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Host:
+    """Deferred host inspection and the explicit manager activation command."""
+
+    probe: cabc.Callable[[cabc.Mapping[str, str]], HostProbe]
+    activate: cabc.Callable[[], tuple[int, list[Path]]] = activate_manager
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Inputs:
+    """Purpose-shaped command context, package evidence and host operations."""
+
+    context: Context
+    package: Package
+    host: Host
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -79,9 +101,12 @@ def compose_plan(options: setup_options.SetupOptions, inputs: Inputs) -> Plan:
     Plan
         Files and optional deferred apply-only host observations.
     """
-    root = setup_options.config_root({**inputs.env, "HOME": str(inputs.home)})
+    root = setup_options.config_root({
+        **inputs.context.env,
+        "HOME": str(inputs.context.home),
+    })
     binary = setup_options.resolve_cache(
-        setup_options.cache_mode(options), inputs.which
+        setup_options.cache_mode(options), inputs.context.which
     )
     files = setup_render.render(
         options,
@@ -90,18 +115,18 @@ def compose_plan(options: setup_options.SetupOptions, inputs: Inputs) -> Plan:
             options,
             binary,
             installed_scripts(
-                inputs.records("buildlimits"),
+                inputs.package.records("buildlimits"),
                 history=options.history,
-                is_executable=inputs.is_executable,
+                is_executable=inputs.package.is_executable,
             ),
         ),
-        inputs.assets,
+        inputs.package.assets,
     )
     return Plan(
         files,
         root / "systemd/user",
-        inputs.probe(inputs.env) if options.apply else None,
-        inputs.assets,
+        inputs.host.probe(inputs.context.env) if options.apply else None,
+        inputs.package.assets,
     )
 
 
@@ -135,12 +160,9 @@ def system_inputs(
         Environment, home and readers for this invocation.
     """
     return Inputs(
-        os.environ,
-        Path.home(),
-        shutil.which,
-        records,
-        host_probe,
-        is_executable=lambda path: os.access(path, os.X_OK),
+        Context(os.environ, Path.home(), shutil.which),
+        Package(records, is_executable=lambda path: os.access(path, os.X_OK)),
+        Host(host_probe),
     )
 
 
@@ -164,9 +186,9 @@ def main(
         selected = system_inputs() if inputs is None else inputs
         plan = compose_plan(options, selected)
         if plan.probe is not None:
-            setup_host.validate_prerequisites(options, plan.probe)
-            identity = selected.activate()
-            setup_host.validate_manager(plan.units, identity, plan.assets)
+            validate_prerequisites(options, plan.probe)
+            identity = selected.host.activate()
+            setup_host.inspect_manager(plan.units, identity, plan.assets)
             setup_install.install(plan.units, plan.files)
             print(
                 "Run systemctl --user daemon-reload and verify units before enabling",
@@ -185,3 +207,28 @@ def main(
         print(f"build-limits-setup: {error}", file=sys.stderr)
         return 2
     return 0
+
+
+def validate_prerequisites(
+    options: setup_options.SetupOptions, probe: HostProbe
+) -> None:
+    """Format the first typed prerequisite refusal at the command boundary.
+
+    Raises
+    ------
+    SetupError
+        If a required host resource was observed unavailable.
+    """
+    problem = setup_prerequisites.host_problem(options, probe)
+    if problem is None:
+        return
+    match problem.reason:
+        case setup_prerequisites.Reason.CONTROLLERS:
+            message = "Enable cgroup v2 before installing Buildlimits"
+        case setup_prerequisites.Reason.MANAGER:
+            message = "Start the systemd user manager and check XDG_RUNTIME_DIR"
+        case setup_prerequisites.Reason.DEVICE:
+            message = f"Check Guildmaster device and access: {problem.path}"
+        case setup_prerequisites.Reason.DAEMON:
+            message = f"Start the external kache daemon at {problem.path}"
+    raise SetupError(message)

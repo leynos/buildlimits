@@ -3137,12 +3137,13 @@ the distribution. All `setup_*` modules live directly under `buildlimits/` as
 standalone command adapters. They share no supervisor lifecycle state.
 
 `setup_cli.system_inputs` selects production dependencies. `Inputs` carries the
-environment, home, executable lookup, distribution reader, resource probe,
-asset directory and a separate `activate` command. `compose_plan` returns a
-`Plan` without publishing files. `main` prints a preview or explicitly runs
-prerequisite validation, activation, manager validation and publication, in
-that order. It sends output to the supplied stream. Preview never invokes
-resource observations or the activation dependency.
+`Context` for environment, home and executable lookup, `Package` for the
+installed record, assets and executable reader, and `Host` for resource probes
+and the separate activation command. `compose_plan` returns a `Plan` without
+publishing files. `main` prints a preview or explicitly runs prerequisite
+validation, activation, manager validation and publication, in that order. It
+sends output to the supplied stream. Preview never invokes resource
+observations or the activation dependency.
 
 `setup_options.arguments` converts validated command-line arguments into a
 frozen `SetupOptions` value shared by planning, rendering and host checks. Only
@@ -3150,12 +3151,15 @@ the parser handles the argument namespace. The `setup_limits` adapter
 interprets the kernel sentinel for unlimited descriptors. `setup_render`
 produces file contents from the supplied assets. `setup_contract` owns the
 shared error, asset directory and optional unit names.
-`setup_host.validate_prerequisites` queries resource availability, and
-`setup_host.validate_manager` checks an already sampled descriptor ceiling and
-unit path. Neither activates a manager. `setup_install` owns publication, with
-`_requires_publication` validating a destination before deciding whether it
-needs a write. It refuses conflicts before writing and exclusively links
-complete files into place.
+`setup_prerequisites.host_problem` returns a typed reason and resource path.
+`setup_cli.validate_prerequisites` formats that refusal at the command boundary.
+`setup_host.validate_ceiling` checks only a sampled descriptor ceiling, while
+`setup_host.inspect_manager` explicitly inspects unit ownership after that
+check. Neither activates a manager. `setup_install.validate_destinations`
+retains the set of destinations observed missing during validation. It checks
+all conflicts before exclusively linking complete files at those destinations.
+A competing creation after validation causes publication to fail rather than
+silently dropping the destination from the plan.
 
 `setup_conflicts.check_units` checks fragments and inherited drop-ins.
 `setup_prerequisites` converts missing observations into actionable messages.
@@ -3165,7 +3169,7 @@ during explicit preflight. Constructing a probe reads no filesystem resource.
 The resource observations are independent of supervisor health checks. Every
 probe can raise `SetupError` when inspection fails. A missing resource returns
 false, while denied inspection preserves its cause. Console script checks use
-`Inputs.is_executable`, supplied by the command adapter. Publication validates
+`Package.is_executable`, supplied by the command adapter. Publication validates
 all destinations before calculating the missing files, then uses an exclusive
 hard link so a racing writer is preserved.
 
@@ -3179,6 +3183,8 @@ three complete attempts. Exhaustion names that count in the final diagnostic.
 and is the only retry signal. Malformed evidence raises `BusQueryError` without
 sleeping or retrying. Each activation attempt queries the manager's unit paths
 before asking the broker for its owner PID, preserving cold-bus registration.
+`bus_properties.manager_identity` is the pure decoder for observed manager
+identity. It validates response shapes without making bus calls.
 `setup_activation.retry_activation` receives the attempt callable, delays and
 sleep dependency separately from manager identity decoding. The bus module
 provides `read_value` for bounded typed response reading shared with existing

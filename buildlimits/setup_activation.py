@@ -8,7 +8,6 @@ separate kernel query, and actionable failures become SetupError.
 import typing as typ
 
 from buildlimits import bus_properties, systemd
-from buildlimits.json_values import nonnegative_integer
 from buildlimits.setup_contract import SetupError
 from buildlimits.setup_limits import manager_limits
 
@@ -111,7 +110,7 @@ def activate_and_identify_manager(runner: Runner) -> tuple[int, list[str]]:
     ------
     BusQueryError
         If either property is unavailable or malformed.
-    """
+    """  # ruff: ignore[extraneous-docstring-exception] - called readers raise these errors.
     # Address the manager first. A broker PID lookup alone cannot activate
     # a manager whose well-known name has not yet been registered.
     paths = bus_properties.read_value(
@@ -133,13 +132,4 @@ def activate_and_identify_manager(runner: Runner) -> tuple[int, list[str]]:
         "s",
         bus_properties.SERVICE,
     )
-    match owner, paths:
-        case {"type": "u", "data": [value]}, {"type": "as", "data": list() as roots}:
-            pid = nonnegative_integer(value)
-            absolute_paths = all(
-                isinstance(path, str) and path.startswith("/") for path in roots
-            )
-            if pid and absolute_paths:
-                return pid, roots
-    message = "Check user manager PID and UnitPath on the user bus"
-    raise bus_properties.BusQueryError(message)
+    return bus_properties.manager_identity(owner, paths)

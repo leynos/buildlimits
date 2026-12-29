@@ -97,3 +97,15 @@ def test_bus_query_only_runs_the_supplied_read() -> None:
         )
     )
     assert value == {"type": "as", "data": ["/units"]}, "retain the typed reply"
+
+
+def test_identity_decoder_is_pure() -> None:
+    """Decoding supplied evidence cannot activate or inspect the user bus."""
+    with mock.patch.object(
+        bus_properties, "read_value", side_effect=AssertionError("unexpected bus")
+    ):
+        assert bus_properties.manager_identity(
+            {"type": "u", "data": [123]}, {"type": "as", "data": ["/units"]}
+        ) == (123, ["/units"]), "decode the supplied observations"
+        with pytest.raises(bus_properties.BusQueryError):
+            bus_properties.manager_identity({}, {})

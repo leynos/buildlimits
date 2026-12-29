@@ -149,7 +149,12 @@ def check_unit_policy(name: str, text: str) -> None:
 
 def test_installed_policy(tmp_path: Path) -> None:
     """Check shipped and installed units before any manager fixture adaptations."""
-    inputs = dc.replace(_setup_inputs(tmp_path), which=lambda _: sys.executable)
+    inputs = dc.replace(
+        _setup_inputs(tmp_path),
+        context=dc.replace(
+            _setup_inputs(tmp_path).context, which=lambda _: sys.executable
+        ),
+    )
     assert (
         setup_cli.main(
             ["--apply", "--sccache", "--history"], inputs=inputs, output=io.StringIO()

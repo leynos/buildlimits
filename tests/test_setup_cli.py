@@ -54,16 +54,16 @@ def _setup_inputs(root: Path, problem: str = "") -> setup_cli.Inputs:
         device_ready=lambda _: problem != "device",
         is_socket=lambda _: problem != "daemon",
     )
-    return dc.replace(
-        setup_cli.system_inputs(),
-        env={"HOME": str(root.parent), "XDG_CONFIG_HOME": str(root)},
-        home=root.parent,
+    inputs = setup_cli.system_inputs()
+    env = {"HOME": str(root.parent), "XDG_CONFIG_HOME": str(root)}
+    limit = 1024 if problem == "limit" else 65536
+    host = dc.replace(
+        inputs.host,
         probe=lambda _: probe,
-        activate=lambda: (
-            1024 if problem == "limit" else 65536,
-            [root / "systemd/user"],
-        ),
+        activate=lambda: (limit, [root / "systemd/user"]),
     )
+    context = dc.replace(inputs.context, env=env, home=root.parent)
+    return dc.replace(inputs, context=context, host=host)
 
 
 def _expect_setup(
@@ -236,10 +236,14 @@ def test_manager_preflight(
         )
         return 1024, 1024 if problem == "limit" else 65536
 
+    inputs = _setup_inputs(root)
     inputs = dc.replace(
-        _setup_inputs(root),
-        activate=lambda: setup_activation.activate_and_read_limits(
-            runner=query, prlimit=limits, sleep=lambda _: None
+        inputs,
+        host=dc.replace(
+            inputs.host,
+            activate=lambda: setup_activation.activate_and_read_limits(
+                runner=query, prlimit=limits, sleep=lambda _: None
+            ),
         ),
     )
     if problem == "usable":

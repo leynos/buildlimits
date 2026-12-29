@@ -29,9 +29,12 @@ def test_preview_uses_injected_environment_and_output(tmp_path: Path) -> None:
             ["--render"],
             inputs=dc.replace(
                 setup_cli.system_inputs(),
-                env={"XDG_CONFIG_HOME": str(root)},
-                home=tmp_path,
-                which=lambda _: None,
+                context=dc.replace(
+                    setup_cli.system_inputs().context,
+                    env={"XDG_CONFIG_HOME": str(root)},
+                    home=tmp_path,
+                    which=lambda _: None,
+                ),
             ),
             output=output,
         )
@@ -50,7 +53,9 @@ def test_plan_uses_selected_assets_without_host_observation(tmp_path: Path) -> N
     (assets / "buildlimits.slice").write_text("[Slice]\n")
     probe = mock.Mock(side_effect=AssertionError("preview inspected the host"))
     inputs = setup_cli.Inputs(
-        {}, tmp_path, lambda _: None, setup_cli.metadata.files, probe, assets
+        setup_cli.Context({}, tmp_path, lambda _: None),
+        setup_cli.Package(setup_cli.metadata.files, assets=assets),
+        setup_cli.Host(probe),
     )
     plan = setup_cli.compose_plan(setup_options.arguments(["--render"]), inputs)
     assert list(plan.files.values()) == ["[Slice]\n"], "render only supplied assets"
@@ -62,37 +67,44 @@ def test_preview_and_host_validation_do_not_activate(tmp_path: Path) -> None:
     """Read-only validation has no path to the separately supplied command."""
     activate = mock.Mock(side_effect=AssertionError("unexpected activation"))
     inputs = dc.replace(
-        setup_cli.system_inputs(), home=tmp_path, env={}, activate=activate
+        setup_cli.system_inputs(),
+        context=dc.replace(setup_cli.system_inputs().context, home=tmp_path, env={}),
+        host=dc.replace(setup_cli.system_inputs().host, activate=activate),
     )
     assert setup_cli.main(["--render"], inputs=inputs, output=io.StringIO()) == 0, (
         "preview remains inert"
     )
     probe = _available_host()
-    setup_host.validate_prerequisites(setup_options.arguments([]), probe)
+    setup_cli.validate_prerequisites(setup_options.arguments([]), probe)
     units = tmp_path / "units"
-    setup_host.validate_manager(units, (65536, [units]), inputs.assets)
+    setup_host.inspect_manager(units, (65536, [units]), inputs.package.assets)
     activate.assert_not_called()
 
 
 def test_plan_without_cli_parser(tmp_path: Path) -> None:
     """Planning, rendering and validation accept the same typed choices."""
     options = setup_options.SetupOptions(slots=4)
-    inputs = dc.replace(setup_cli.system_inputs(), home=tmp_path, env={})
+    inputs = dc.replace(
+        setup_cli.system_inputs(),
+        context=dc.replace(setup_cli.system_inputs().context, home=tmp_path, env={}),
+    )
     plan = setup_cli.compose_plan(options, inputs)
     fields = setup_render.asset_fields(
         options,
         None,
-        setup_cli.installed_scripts(inputs.records("buildlimits"), history=False),
+        setup_cli.installed_scripts(
+            inputs.package.records("buildlimits"), history=False
+        ),
     )
     assert plan.files == setup_render.render(
-        options, tmp_path / ".config", fields, inputs.assets
+        options, tmp_path / ".config", fields, inputs.package.assets
     ), "direct rendering agrees with the composed plan"
     probe = _available_host()
     assert setup_prerequisites.host_problem(options, probe) is None, (
         "direct mode needs no cache"
     )
-    setup_host.validate_manager(
-        plan.units, (resource.RLIM_INFINITY, [plan.units]), inputs.assets
+    setup_host.inspect_manager(
+        plan.units, (resource.RLIM_INFINITY, [plan.units]), inputs.package.assets
     )
 
 
