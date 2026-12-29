@@ -16,6 +16,7 @@ whose path this configuration owns. Tests can inject the FileReader port to
 exercise unavailable or changing files without changing attribution policy.
 """
 
+import time
 import typing as typ
 
 from buildlimits.kache_file import OSFileReader
@@ -23,11 +24,20 @@ from buildlimits.kache_labels import EVENTS_FILE, KacheLabels
 from buildlimits.request_labels import NO_LABELS, RequestLabels
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from buildlimits.config import SupervisorConfig
+    from buildlimits.kache_file import FileReader
     from buildlimits.request_labels import LabelSource
 
 
-def label_source(settings: SupervisorConfig, process_id: int) -> LabelSource:
+def label_source(
+    settings: SupervisorConfig,
+    process_id: int,
+    *,
+    reader: FileReader | None = None,
+    clock: cabc.Callable[[], float] | None = None,
+) -> LabelSource:
     """Choose how this mode's cached requests are labelled per request.
 
     sccache runs its compiler through a shim; kache is labelled from the event
@@ -40,6 +50,11 @@ def label_source(settings: SupervisorConfig, process_id: int) -> LabelSource:
 
     process_id : int
         Supervisor process identifier for marker ownership.
+
+    reader : FileReader | None
+        Optional kache event reader, defaulting to OSFileReader.
+    clock : Callable[[], float] | None
+        Optional kache epoch clock, defaulting to time.time.
 
     Returns
     -------
@@ -56,6 +71,8 @@ def label_source(settings: SupervisorConfig, process_id: int) -> LabelSource:
         return RequestLabels(settings.socket_path.parent, process_id)
     if settings.cache_mode == "kache" and settings.kache_cache_dir is not None:
         return KacheLabels(
-            settings.kache_cache_dir / EVENTS_FILE, reader=OSFileReader()
+            settings.kache_cache_dir / EVENTS_FILE,
+            reader=OSFileReader() if reader is None else reader,
+            clock=time.time if clock is None else clock,
         )
     return NO_LABELS

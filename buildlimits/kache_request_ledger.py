@@ -4,6 +4,8 @@ import dataclasses as dc
 import typing as typ
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from buildlimits.kache_join import AdmittedRequest
 
 MAX_REMEMBERED = 1024
@@ -46,13 +48,11 @@ class RequestLedger:
             if ended is not None:
                 self.lost_until = max(self.lost_until, ended + self.slack)
 
-    def expire(self, now: float) -> float:
-        """Expire old requests and return the event retention floor.
+    def expire(self, now: float, prune_events: cabc.Callable[[float], None]) -> None:
+        """Expire old requests, then prune events before the same horizon.
 
-        Returns
-        -------
-        float
-            Events older than this instant can be discarded.
+        For example, an ended writer beyond the horizon is forgotten before
+        the event-buffer command removes evidence that no live request needs.
         """
         live = [
             item.request.started
@@ -65,4 +65,4 @@ class RequestLedger:
             ended = item.request.ended
             if ended is not None and ended + self.slack < cutoff:
                 del self.requests[group]
-        return cutoff
+        prune_events(cutoff)

@@ -62,7 +62,7 @@ def test_event_queries_do_not_mutate_tail(tmp_path: Path) -> None:
     """Repeated reads preserve buffered evidence and its counters."""
     path = tmp_path / "events.jsonl"
     tail = fixtures._tail_with_lines(path, fixtures._event_line())
-    before = (tail.events, tail.counts.copy(), tail.offset, tail.last_gap)
+    before = (tail.events, dict(tail.counts), tail.offset, tail.last_gap)
     queried = tail.events
     assert (queried, tail.counts, tail.offset, tail.last_gap) == before, (
         "queries preserve state"

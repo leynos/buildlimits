@@ -10,6 +10,8 @@ a read error leaves the buffer as it was.
 """
 
 import dataclasses as dc
+import enum
+import types
 import typing as typ
 
 from buildlimits.kache_event_buffer import EventBuffer
@@ -17,6 +19,7 @@ from buildlimits.kache_tail_counts import TailCounts
 from buildlimits.kache_tail_cursor import TailCursor
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import os
     from pathlib import Path
 
@@ -31,6 +34,14 @@ MAX_LINE_BYTES = 1 << 16
 
 MAX_EVENTS = 4096
 """The most unclaimed events kept; the oldest is dropped past it."""
+
+
+class AnchorOutcome(enum.Enum):
+    """Whether startup found a boundary, a future log or an unavailable log."""
+
+    ANCHORED = "anchored"
+    MISSING = "missing"
+    UNAVAILABLE = "unavailable"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -65,30 +76,53 @@ class EventTail:
         self._is_skipping_line = False
         self._max_line = limits.max_line
         self._counter_record = TailCounts()
-        self.counts = self._counter_record.values
-        self._cursor = TailCursor(path, reader, self.counts)
+        self._counts = self._counter_record.values
+        self._count_view = types.MappingProxyType(self._counts)
+        self.record_read_error = self._counter_record.record_read_error
+        self._cursor = TailCursor(path, reader, self._counts)
         self._cursor.max_read = limits.max_read
-        self._buffer = EventBuffer(limits.max_events, limits.max_line, self.counts)
+        self._buffer = EventBuffer(limits.max_events, limits.max_line, self._counts)
         # Expose the buffer's commands directly, preserving its ownership.
         self.claim = self._buffer.claim
         self.prune_before = self._buffer.prune_before
         self._initial_boundary_unknown = False
-        self.is_caught_up = True
-        self.last_gap = float("-inf")
+        self._is_caught_up = True
+        self._last_gap = float("-inf")
 
-    def start(self) -> None:
+    def start(self) -> AnchorOutcome:
         """Anchor the existing log before requests are admitted.
 
-        Call this once before admitting requests.
+        Call this once before admitting requests. The caller records a returned
+        unavailable outcome through record_read_error.
+
+        Returns
+        -------
+        AnchorOutcome
+            Anchored, missing until first write, or unavailable after read failure.
         """
         try:
             self._cursor.anchor()
         except FileNotFoundError:
-            return
+            return AnchorOutcome.MISSING
         except OSError:
-            self.counts["read_errors"] += 1
             self._initial_boundary_unknown = True
-            return
+            return AnchorOutcome.UNAVAILABLE
+        return AnchorOutcome.ANCHORED
+
+    @property
+    def counts(self) -> cabc.Mapping[str, int]:
+        """The live evidence counters through an immutable view."""
+        return self._count_view
+
+    @property
+    def is_caught_up(self) -> bool:
+        """Whether the latest refresh consumed a complete visible boundary."""
+        return self._is_caught_up
+
+    @property
+    def last_gap(self) -> float:
+        """The latest sample whose evidence history was incomplete."""
+        return self._last_gap
 
     @property
     def events(self) -> tuple[KacheEvent, ...]:
@@ -103,17 +137,17 @@ class EventTail:
         RefreshResult
             Caught-up state and whether this command encountered a read failure.
         """
-        previous = self.counts.copy()
-        self.is_caught_up = False
+        previous = self._counts.copy()
+        self._is_caught_up = False
         self._refresh(seen_at)
         # A lost event can belong to any request spanning this refresh.
         if not self.is_caught_up or any(
             self.counts[key] != previous[key]
             for key in ("malformed", "overflow", "resyncs", "read_errors")
         ):
-            self.last_gap = seen_at
+            self._last_gap = seen_at
         if self._initial_boundary_unknown and self.is_caught_up:
-            self.last_gap = seen_at
+            self._last_gap = seen_at
             self._initial_boundary_unknown = False
 
         return RefreshResult(
@@ -129,10 +163,10 @@ class EventTail:
         except FileNotFoundError:
             return
         except OSError:
-            self.counts["read_errors"] += 1
+            self.record_read_error()
             return
         if snapshot is None:
-            self.counts["read_errors"] += 1
+            self.record_read_error()
             return
         status, path_status, chunk = snapshot
         self._cursor.follow(status)
@@ -146,7 +180,7 @@ class EventTail:
                 self._is_skipping_line = False
             return
         has_partial_line = self._consume(chunk, seen_at)
-        self.is_caught_up = self.offset >= path_status.st_size and not has_partial_line
+        self._is_caught_up = self.offset >= path_status.st_size and not has_partial_line
 
     def _snapshot_was_invalidated(
         self, opened: os.stat_result, current: os.stat_result
@@ -179,14 +213,14 @@ class EventTail:
         end = chunk.rfind(b"\n") + 1
         if end == 0:
             if not self._is_skipping_line and len(chunk) > self._max_line:
-                self.counts["malformed"] += 1
+                self._counts["malformed"] += 1
                 self._is_skipping_line = True
             if self._is_skipping_line:
-                self.offset += len(chunk)
+                self._cursor.advance(len(chunk))
             return bool(chunk)
         start = chunk.find(b"\n") + 1 if self._is_skipping_line else 0
         self._is_skipping_line = False
-        self.offset += end
+        self._cursor.advance(end)
         for raw in chunk[start:end].splitlines():
             self._buffer.append(raw, seen_at)
         return end < len(chunk)
@@ -195,8 +229,3 @@ class EventTail:
     def offset(self) -> int:
         """The consumed position of the filesystem cursor."""
         return self._cursor.offset
-
-    @offset.setter
-    def offset(self, value: int) -> None:
-        """Apply consumed bytes to the filesystem cursor."""
-        self._cursor.offset = value

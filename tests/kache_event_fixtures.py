@@ -3,7 +3,7 @@
 import json
 import typing as typ
 
-from buildlimits.kache_events import EventTail, TailLimits
+from buildlimits.kache_events import AnchorOutcome, EventTail, TailLimits
 from buildlimits.kache_file import OSFileReader
 
 if typ.TYPE_CHECKING:
@@ -46,7 +46,8 @@ def _started_tail(path: Path, limits: TailLimits | None = None) -> EventTail:
     tail = EventTail(
         path, reader=OSFileReader(), limits=TailLimits() if limits is None else limits
     )
-    tail.start()
+    if tail.start() is AnchorOutcome.UNAVAILABLE:
+        tail.record_read_error()
     return tail
 
 

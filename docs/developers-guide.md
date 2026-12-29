@@ -690,12 +690,14 @@ pure join tests, keeping path interpretation in test adapters.
 The kache tail separates filesystem position in `kache_tail_cursor.TailCursor`,
 bounded evidence retention in `kache_event_buffer.EventBuffer` and cumulative
 counts in `kache_tail_counts.TailCounts`. Reader injection happens at
-construction. Only `start` anchors existing history. `KacheLabels` exposes the
-tail anchoring command directly, and `EventTail` exposes its buffer claim and
-pruning commands directly. Snapshot reads leave cursor state unchanged, and
-refresh_events explicitly applies identity and position changes. `TailLimits`
-carries read, line and buffer bounds. `KacheLabels` computes a pure join
-decision before applying claims and retention commands.
+construction. Only `start` anchors existing history. `EventTail.start` returns
+a typed `AnchorOutcome`. `KacheLabels.start` consumes an unavailable outcome by
+recording one read error while preserving the tail's unknown-boundary handling.
+Its public label-source command still returns no value. `EventTail` exposes its
+buffer claim and pruning commands directly. Snapshot reads leave cursor state
+unchanged, and refresh_events explicitly applies identity and position changes.
+`TailLimits` carries read, line and buffer bounds. `KacheLabels` computes a
+pure join decision before applying claims and retention commands.
 
 Kache metric report projection skips non-integer evidence fields and reports
 their bounded field count as `kache_evidence.invalid_fields`. This diagnostic
@@ -734,6 +736,18 @@ OutcomeShell retains its injected label source for counter-window policy.
 OutcomeTelemetry.record_evidence records cumulative-source deltas. Both that
 command and metrics_report_kache use the immutable KACHE_EVIDENCE_FIELDS
 mapping in metrics_schema. No metric field or wire value changes.
+
+The event tail exposes counters, caught-up state and gap time as read-only
+views. The cursor owns consumed-byte changes through its commands. The
+collection command receives its epoch time explicitly, and the request ledger
+owns expiry and the pruning callback for the same retention horizon. Query
+operations do not sample the clock or filesystem or consume requests and events.
+
+The label-source factory accepts keyword-only reader and clock overrides for
+kache, using `OSFileReader` and `time.time` by default. These dependencies
+remain explicit at composition. An unavailable anchor withholds the affected
+request, then later safe windows can recover without changing the build exit
+result.
 
 The responsibilities follow the I/O boundary. `kache_event_parser` owns pure
 line and timestamp parsing. `kache_file` defines the `FileReader` port and
@@ -2363,6 +2377,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `host_check_marks.py`                     | `HostCheck`, `host_check_marks`, `decoded_document` and `end_process`: the collection and teardown rule both host checks share                                                                                                                                                                                                                                                                                                                                                                         |
 | `sccache_host.py`                         | `sccache_host_marks` and private-server helpers for the opt-in real-binary check                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `kache_host.py`                           | `kache_host_marks`, a private daemon and the event and counter readers for the opt-in real-kache check                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `cache_outcome_systemd_support.py`        | `OutcomeWorld(is_kache=...)`, an owned systemd acceptance fixture for recorded sccache or kache outcomes, completed requests, store and metric assertions, and cache-restart generation checks                                                                                                                                                                                                                                                                                                         |
 | `sccache_stats.py`                        | Test-only sccache 0.14.0 counter validation and redacted replay-window fixtures                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `systemd_harness.py`                      | Host acceptance `Harness`; `compile` and arbitrary-argv `invoke` share session and pipe handling                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `cache_outcome_harness.py`                | Cacheable fake-rustc requests, scripted statistics and outcome-store observations                                                                                                                                                                                                                                                                                                                                                                                                                      |

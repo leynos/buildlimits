@@ -16,7 +16,7 @@ import time
 import types
 import typing as typ
 
-from buildlimits.kache_events import EventTail, RefreshResult
+from buildlimits.kache_events import AnchorOutcome, EventTail, RefreshResult
 from buildlimits.kache_fallbacks import FallbackPolicy
 from buildlimits.kache_join import (
     AdmittedRequest,
@@ -49,8 +49,6 @@ SLACK_SECONDS = 1.0
 class KacheLabels:
     """Per-request evidence for kache groups, joined from its event log."""
 
-    start: cabc.Callable[[], None]
-
     def __init__(
         self,
         events_path: Path,
@@ -75,8 +73,6 @@ class KacheLabels:
             Seconds widening both boundaries of each request's event window.
         """
         self._tail = EventTail(events_path, reader=reader)
-        # LabelSource.start is the owned tail's anchoring command.
-        self.start = self._tail.start
         self._clock = clock
         self._slack = slack
         self._ledger = RequestLedger(slack)
@@ -89,6 +85,16 @@ class KacheLabels:
         self.evidence: cabc.Mapping[str, int] = types.MappingProxyType(
             self._tail.counts
         )
+
+    def start(self) -> None:
+        """Anchor the tail and account for an explicit unavailable outcome.
+
+        The tail retains the existing unknown-boundary flag, so the first
+        complete refresh still withholds requests spanning that uncertainty.
+        """
+        outcome = self._tail.start()
+        if outcome is AnchorOutcome.UNAVAILABLE:
+            self._tail.record_read_error()
 
     @property
     def is_windowed(self) -> bool:
@@ -168,12 +174,26 @@ class KacheLabels:
         item = self._requests.get(group_id)
         if item is None or item.is_collected:
             return None
-        now = self._clock()
+        return self._collect(item, exit_, self._clock())
+
+    def _collect(
+        self, item: RememberedRequest, exit_: Exit | None, now: float
+    ) -> KacheEvidence:
+        """Refresh, decide, claim and expire one request at an explicit time.
+
+        Returns
+        -------
+        KacheEvidence
+            The collected exit and verdict after applying retention commands.
+        """
         item.is_collected = True
         item.request = dc.replace(item.request, ended=now)
-        read_result = self._tail.refresh_events(seen_at=now)
-        resolution = self._join(item, read_result, self._tail.events)
-        return self._apply(item, resolution, exit_, now)
+        reading = self._tail.refresh_events(seen_at=now)
+        resolution = self._join(item, reading, self._tail.events)
+        self._tail.claim(resolution.claimed)
+        item.request = dc.replace(item.request, is_awaiting=resolution.is_awaiting)
+        self._ledger.expire(now, self._tail.prune_before)
+        return KacheEvidence(exit_evidence(exit_), resolution.verdict)
 
     def _join(
         self,
@@ -198,25 +218,6 @@ class KacheLabels:
             if not reading.has_read_error and self._can_resolve(item, reading)
             else unavailable_evidence()
         )
-
-    def _apply(
-        self,
-        item: RememberedRequest,
-        resolution: Resolution,
-        exit_: Exit | None,
-        now: float,
-    ) -> KacheEvidence:
-        """Apply claims and retention effects after the join decision.
-
-        Returns
-        -------
-        KacheEvidence
-            Exit evidence together with the resolved cache verdict.
-        """
-        self._tail.claim(resolution.claimed)
-        item.request = dc.replace(item.request, is_awaiting=resolution.is_awaiting)
-        self._tail.prune_before(self._ledger.expire(now))
-        return KacheEvidence(exit_evidence(exit_), resolution.verdict)
 
     def discard(self, group_id: str) -> None:
         """Forget a group that never ran."""
