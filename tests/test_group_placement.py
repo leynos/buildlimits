@@ -1,4 +1,10 @@
-"""Tests for scope placement and custody failure boundaries."""
+"""Exercise held-child scope placement and custody refusal boundaries.
+
+Tests call group_placement through Groups.place with controlled children and
+membership observations. Scope errors and typed custody refusals must abandon
+the held child before release, retain the refusal identity and avoid recording
+a successful running group.
+"""
 
 import dataclasses as dc
 import os
@@ -81,8 +87,8 @@ def test_groups_abandons_a_child_that_does_not_join_its_scope(
 @pytest.mark.parametrize(
     "case",
     [
-        (CustodyRefusal.TIMED_OUT, "lease_custody_timeout"),
-        (CustodyRefusal.UNAVAILABLE, "lease_custody_unavailable"),
+        CustodyRefusal.TIMED_OUT,
+        CustodyRefusal.UNAVAILABLE,
     ],
     ids=["timed-out", "unavailable"],
 )
@@ -90,10 +96,10 @@ def test_groups_preserves_custody_failure_and_abandons_injected_child(
     monkeypatch: pytest.MonkeyPatch,
     selector: selectors.BaseSelector,
     tmp_path: Path,
-    case: tuple[CustodyRefusal, str],
+    case: CustodyRefusal,
 ) -> None:
     """A typed custody refusal crosses the placement boundary unchanged."""
-    refusal, failure_category = case
+    refusal = case
     child = _HeldChild()
     monkeypatch.setattr(launch, "spawn_held", lambda _spec: child)
     monkeypatch.setattr(cgroups, "wait_for_membership", lambda *_args: True)
@@ -113,9 +119,7 @@ def test_groups_preserves_custody_failure_and_abandons_injected_child(
         result = groups.place(entry, "g1", cached=False)
 
     assert isinstance(result, PlacementFailure), "custody refusal returns a failure"
-    assert result.failure_category == failure_category, (
-        "the typed refusal category is preserved"
-    )
+    assert result.refusal is refusal, "the typed refusal category is preserved"
     assert child.abandoned, "an unacknowledged scope stays behind its barrier"
     assert child.abandon_calls == 1, "the injected child receives one abandon call"
     assert not groups.running, "a refused scope is not tracked as running"

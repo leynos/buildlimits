@@ -1,4 +1,10 @@
-"""Generated checks for the bounded RFC 0004 lease-offer grammar."""
+"""Generate canonical RFC 0004 descriptor offers and reject invalid budgets.
+
+Properties compare lease_offer.parse_descriptor_offer with generated decimal
+rights, duplicate entries and malformed syntax. MAX_LOCKS bounds the offered
+hold-only lock count while descriptor bounds remain shared with lease_fds.
+The parser tests require no open kernel descriptors.
+"""
 
 import pytest
 from hypothesis import example, given

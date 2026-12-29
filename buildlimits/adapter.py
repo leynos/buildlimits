@@ -36,13 +36,14 @@ from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import (
     Invocation,
     LeasePreflightFailure,
+    consume_handoff_environment,
     dispatch_admitted,
     exec_exempt_query,
     record_exempt_query,
     should_use_cache,
 )
 from buildlimits.adapter_invocation import RestartingError as RestartingError
-from buildlimits.adapter_invocation import preflight_handoff as _preflight_handoff
+from buildlimits.adapter_invocation import prepare_handoff as _prepare_handoff
 from buildlimits.adapter_metrics import (
     note_nested_lease_refusal,
     record_rejection,
@@ -52,7 +53,6 @@ from buildlimits.adapter_signals import _reproduce as _reproduce
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.compiler_resolution import prepare_request_environment
 from buildlimits.heartbeat import write_line as _stderr
-from buildlimits.lease_custody import CONTROL, LEASES
 from buildlimits.lease_fds import release_and_warn as _release_leases
 from buildlimits.protocol import (
     ProtocolError,
@@ -324,14 +324,12 @@ def _entry(*, rustdoc: bool) -> int:
     int
         Adapter exit status.
     """
-    handoff = _preflight_handoff(os.environ)
+    handoff = _prepare_handoff(os.environ)
     if isinstance(handoff, LeasePreflightFailure):
         record_rejection(SYSTEM_RETRY_WAIT.clock.now, handoff.value)
         _stderr(f"build-limits: {handoff.message}")
         return FAILURE_STATUS
-    if handoff is not None:
-        os.environ.pop(LEASES, None)
-        os.environ.pop(CONTROL, None)
+    consume_handoff_environment(os.environ, handoff)
     _release_leases()
     control = None if handoff is None else handoff.control
     if not rustdoc:

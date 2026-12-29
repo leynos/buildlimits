@@ -18,7 +18,7 @@ from buildlimits import (
     protocol,
 )
 from buildlimits.adapter_metrics import AdapterMetrics
-from buildlimits.lease_custody import CONTROL, LEASES
+from buildlimits.lease_offer import CONTROL, LEASES
 from buildlimits.metrics import Metrics
 
 if typ.TYPE_CHECKING:

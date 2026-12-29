@@ -1,4 +1,10 @@
-"""Product boundaries for strict lease descriptor ownership."""
+"""Check received custody rights across requester validation and placement.
+
+Drive requesters and request_validation to verify compiler-target and control
+descriptor separation, ownership transfer, rejection cleanup and validation
+refusals. The contracts ensure placement never treats custody as an inherited
+compiler target or closes a descriptor owned by another request.
+"""
 
 import dataclasses as dc
 import errno

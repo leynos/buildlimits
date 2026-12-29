@@ -20,7 +20,7 @@ import typing as typ
 
 import pytest
 
-from buildlimits import adapter, protocol, timing
+from buildlimits import adapter, lease_offer, protocol, timing
 from buildlimits.descriptors import close_all
 from buildlimits.protocol import CompileRequest, decode_request
 
@@ -151,9 +151,9 @@ def _assert_consumed_handoff_flags(exchange: StrictEntryExchange) -> None:
 
 def _assert_nested_environment(exchange: StrictEntryExchange) -> None:
     """Require a child environment that cannot reuse consumed lease rights."""
-    if adapter.CONTROL in exchange.source_environment:
+    if lease_offer.CONTROL in exchange.source_environment:
         pytest.fail("nested adapters cannot reuse the consumed control number")
-    if adapter.LEASES in exchange.source_environment:
+    if lease_offer.LEASES in exchange.source_environment:
         pytest.fail("nested adapters cannot reuse the consumed lock numbers")
     if not os.get_inheritable(exchange.target_fd):
         pytest.fail("unrelated descriptor flags are preserved")
@@ -237,8 +237,8 @@ def _configure_strict_entry(
     os.set_inheritable(resources.target_fd, should_inherit_target)
     os.set_inheritable(resources.lock_fd, should_inherit_target)
     resources.control.set_inheritable(should_inherit_target)
-    monkeypatch.setenv(adapter.CONTROL, f"v1:{resources.control.fileno()}")
-    monkeypatch.setenv(adapter.LEASES, f"v1:{resources.lock_fd}")
+    monkeypatch.setenv(lease_offer.CONTROL, f"v1:{resources.control.fileno()}")
+    monkeypatch.setenv(lease_offer.LEASES, f"v1:{resources.lock_fd}")
     monkeypatch.delitem(os.environ, "RUST_CLEANUP_LEASE_FDS", raising=False)
     monkeypatch.setattr(adapter.sys, "argv", list(argv))
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: False)

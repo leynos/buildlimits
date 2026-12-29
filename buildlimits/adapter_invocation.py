@@ -2,8 +2,9 @@
 
 ``dispatch_admitted`` executes a compiler already inside an admitted scope
 and rejects nested lease handoffs. ``should_use_cache`` keeps strict requests
-out of shared caches. ``preflight_handoff`` validates and marks offered lease
-descriptors before the entry point changes its environment.
+out of shared caches. ``prepare_handoff`` validates and marks offered lease
+descriptors. ``consume_handoff_environment`` removes their offer variables
+before the entry point resolves or executes a compiler.
 ``record_exempt_query`` records one classified toolchain query.
 ``exec_exempt_query`` then replaces the adapter with that query.
 ``adapter_connection`` defines the connection errors that reach this boundary.
@@ -12,6 +13,7 @@ descriptors before the entry point changes its environment.
 
 import dataclasses
 import enum
+import fcntl
 import os
 import typing as typ
 
@@ -19,19 +21,14 @@ from buildlimits.adapter_connection import AdapterError, BusyError, RestartingEr
 from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.heartbeat import Heartbeat, crate_label, heartbeat_seconds
-from buildlimits.lease_custody import (
-    LeaseHandoff,
-    mark_handoff_close_on_exec,
-    read_handoff,
-)
+from buildlimits.lease_offer import CONTROL, LEASES, read_handoff
 from buildlimits.protocol import Refused
 from buildlimits.timing import SYSTEM_CLOCK
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.metrics import MetricsPort
-    from buildlimits.tracing import JournalTracer, _OtelSpan
+    from buildlimits import lease_handoff, metrics, tracing
 
 
 class LeasePreflightFailure(enum.StrEnum):
@@ -56,16 +53,16 @@ _LEASE_PREFLIGHT_MESSAGES = {
 }
 
 
-def preflight_handoff(
+def prepare_handoff(
     env: cabc.Mapping[str, str],
-) -> LeaseHandoff | LeasePreflightFailure | None:
+) -> lease_handoff.LeaseHandoff | LeasePreflightFailure | None:
     """Validate a lease offer and mark accepted descriptors close-on-exec.
 
     The caller owns environment mutation and metrics for a returned failure.
 
     Returns
     -------
-    LeaseHandoff | LeasePreflightFailure | None
+    lease_handoff.LeaseHandoff | LeasePreflightFailure | None
         Validated handoff, typed failure or no lease offer.
     """
     try:
@@ -167,15 +164,15 @@ class AdmissionAttempt:
         Only a restart moves it, to a fresh unavailability window.
     summary : AdapterMetrics
         One terminal observer shared by every physical admission attempt.
-    tracer : JournalTracer | None
+    tracer : tracing.JournalTracer | None
         Optional tracer, initialized lazily from the first restart otherwise.
     """
 
     deadline: float
     summary: AdapterMetrics
     restart_announced: bool = False
-    tracer: JournalTracer | None = None
-    restart_span: _OtelSpan | None = None
+    tracer: tracing.JournalTracer | None = None
+    restart_span: tracing._OtelSpan | None = None
     restart_attempts: int = 0
     restart_failure_category: str = "unknown"
     restart_stop_mode: str = "unknown"
@@ -279,7 +276,7 @@ def record_exempt_query(
     argv: list[str],
     env: dict[str, str],
     *,
-    metrics: MetricsPort | None = None,
+    metrics: metrics.MetricsPort | None = None,
     clock: cabc.Callable[[], float] = SYSTEM_CLOCK.now,
 ) -> None:
     """Record one toolchain query after its caller has classified it as safe.
@@ -290,7 +287,7 @@ def record_exempt_query(
         The compiler argv used to label the exemption.
     env : dict[str, str]
         The effective toolchain environment for heartbeat settings.
-    metrics : MetricsPort | None
+    metrics : metrics.MetricsPort | None
         Optional output for the adapter's bounded terminal record.
     clock : Callable[[], float]
         Monotonic clock used by the exempt-query heartbeat and summary.
@@ -317,3 +314,38 @@ def exec_exempt_query(argv: list[str], env: dict[str, str]) -> typ.NoReturn:
     """  # ruff: ignore[extraneous-docstring-exception] - os.execvpe propagates OSError.
     compiler = compiler_argv(tuple(argv))
     os.execvpe(compiler[0], compiler, env)  # ruff: ignore[start-process-with-no-shell] - query is proven not to compile; become rustc directly.
+
+
+def mark_handoff_close_on_exec(handoff: lease_handoff.LeaseHandoff) -> None:
+    """Mark every accepted hold-only descriptor close-on-exec.
+
+    Raises
+    ------
+    OSError
+        A descriptor could not be marked close-on-exec.
+    """  # ruff: ignore[extraneous-docstring-exception] - fcntl can fail for a stale descriptor.
+    for fd in (*handoff.locks, handoff.control):
+        flags = fcntl.fcntl(fd, fcntl.F_GETFD)
+        fcntl.fcntl(fd, fcntl.F_SETFD, flags | fcntl.FD_CLOEXEC)
+
+
+def consume_handoff_environment(
+    env: cabc.MutableMapping[str, str], handoff: lease_handoff.LeaseHandoff | None
+) -> None:
+    """Remove a consumed strict offer from the caller-owned environment.
+
+    Parameters
+    ----------
+    env : MutableMapping[str, str]
+        Adapter environment changed before compiler resolution or execution.
+    handoff : lease_handoff.LeaseHandoff | None
+        Successfully prepared offer, or no strict handoff to consume.
+
+    Examples
+    --------
+    Given a prepared offer, remove its two strict variables while preserving
+    the jobserver and ordinary configuration used by the compiler.
+    """
+    if handoff is not None:
+        env.pop(LEASES, None)
+        env.pop(CONTROL, None)

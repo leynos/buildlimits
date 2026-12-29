@@ -7,6 +7,13 @@ the custody adapter changes inheritance flags or sends the scope for arming.
 import os
 import socket
 import stat
+import typing as typ
+
+from buildlimits.lease_fds import LEASE_FDS_VARIABLE
+from buildlimits.lease_handoff import LeaseHandoff
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 from buildlimits.lease_fds import FIRST_LEASE_DESCRIPTOR, LAST_DESCRIPTOR
 
@@ -99,14 +106,28 @@ def _validate_lock_descriptors(locks: tuple[int, ...]) -> None:
     OSError
         A descriptor could not be inspected.
     """  # ruff: ignore[extraneous-docstring-exception] - fstat propagates kernel OSError.
-    identities = set()
-    for fd in locks:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError
-        identities.add((info.st_dev, info.st_ino))
+    identities = {_lock_identity(fd) for fd in locks}
     if len(identities) != len(locks):
         raise ValueError
+
+
+def _lock_identity(fd: int) -> tuple[int, int]:
+    """Identify a regular lock file so duplicated descriptors compare equal.
+
+    Returns
+    -------
+    tuple[int, int]
+        Device and inode, shared by hard links to the same lock.
+
+    Raises
+    ------
+    ValueError
+        The offered descriptor is not a regular file.
+    """
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError
+    return info.st_dev, info.st_ino
 
 
 def _validate_control_socket(control: int) -> None:
@@ -125,3 +146,35 @@ def _validate_control_socket(control: int) -> None:
         if channel.family != socket.AF_UNIX or channel.type != socket.SOCK_SEQPACKET:
             raise ValueError
         channel.getpeername()
+
+
+def read_handoff(
+    env: cabc.Mapping[str, str],
+    *,
+    inspector: cabc.Callable[[tuple[int, ...], int], None] = inspect_descriptor_roles,
+) -> LeaseHandoff | None:
+    """Parse and inspect an offer without changing flags or the environment.
+
+    For example, ``read_handoff({})`` leaves legacy handling unchanged.
+    Invalid offers fail before any compiler helpers run.
+
+    Returns
+    -------
+    LeaseHandoff | None
+        Validated lock and control rights, or no strict offer.
+
+    Raises
+    ------
+    ValueError
+        Malformed or mixed offer.
+    OSError
+        A descriptor could not be inspected.
+    """  # ruff: ignore[extraneous-docstring-exception] - descriptor inspection propagates kernel OSError.
+    if env.keys().isdisjoint((LEASES, CONTROL)):
+        return None
+    if LEASE_FDS_VARIABLE in env:
+        raise ValueError
+    locks = parse_descriptor_offer(env.get(LEASES, ""))
+    (control,) = parse_descriptor_offer(env.get(CONTROL, ""))
+    inspector(locks, control)
+    return LeaseHandoff(locks, control)

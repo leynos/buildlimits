@@ -1,5 +1,7 @@
-"""Recorded requester state; resource ownership remains with Requests.
+"""Adapter-side requester state; resource ownership remains with Requests.
 
+This adapter-side record intentionally carries the wire DTO and connection
+socket. Domain admission uses its request identifier and value projections.
 The record carries the existing request and launch metadata across admission
 effects. It introduces no independent cleanup or token-accounting authority.
 """

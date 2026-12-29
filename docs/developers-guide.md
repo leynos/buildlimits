@@ -429,7 +429,7 @@ Each module owns one decision. This table is the single module inventory.
 | `adapter`, `adapter_connection`, `adapter_invocation`, `adapter_replies`, `adapter_retry`, `heartbeat`, `rustdoc`, `timing` | Cargo-facing entry points; `send_compile_request` handles admission, `BusyError` and `RestartingError`; `await_result` reads replies; progress, signals and rustdoc                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `adapter_execution`, `adapter_invocation`, `adapter_retry`                                                                  | Per-attempt request context and explicit ordinary-retry or strict one-shot execution policies; invocation state, direct dispatch and deadline-preserving retries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `lease_fds`                                                                                                                 | Marks rust-cleanup lease descriptors close-on-exec at adapter start-up                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `lease_offer`, `lease_custody`, `lease_custody_transport`                                                                   | Validates lease descriptors and close-on-exec flags; delegates producer custody wire exchange and scope arming to the transport module                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `lease_handoff`, `lease_offer`, `lease_custody`, `lease_custody_transport`                                                  | Validates lease descriptors and close-on-exec flags; delegates producer custody wire exchange and scope arming to the transport module                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `metrics_schema`                                                                                                            | Define FAILURE_CATEGORIES, TRACE_OPERATIONS, TRACE_OUTCOMES and TRACE_STOP_MODES; supply tracing_export with its operation vocabulary.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `adapter_metrics`                                                                                                           | Emit bounded refusal summaries with record_rejection and note_nested_lease_refusal; finish adapter summaries with AdapterMetrics.finish(failure_category=…).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `tracing`, `tracing_export`, `tracing_sdk_export`                                                                           | Bounded spans, the fixed journal schema and synchronous native-journal export                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -798,8 +798,8 @@ the failed placement can emit `Shutdown`: `SIGINT` refuses queued requests as
 ## 7. Launching a compiler
 
 `Groups.place` returns `Running | PlacementFailure`. `Running` carries the
-placed group. `PlacementFailure` carries a bounded `message` and a fixed
-`failure_category`, defaulting to `scope_placement`. A refusal has already
+placed group. `PlacementFailure` carries a bounded `message` and a fixed a
+domain `refusal`, defaulting to `ScopeRefusal.FAILED`. A refusal has already
 abandoned any held child and released its launch resources. The caller passes
 the refusal to `supervisor_shutdown.fail_placement`, which consumes it while
 preserving the category for metrics and applying shutdown state.
@@ -2083,7 +2083,7 @@ the compiler may have run. `adapter_replies` reads one reply and reports a
 closed or reset connection, or a reply cut off mid-frame
 (`framing.TruncatedFrameError`), as `SupervisorClosedError`.
 
-Both compiler entry points call `adapter_invocation.preflight_handoff` before
+Both compiler entry points call `adapter_invocation.prepare_handoff` before
 resolving the compiler. It returns `None` for an ordinary invocation, a
 `LeaseHandoff` after marking accepted descriptors close-on-exec, or a
 `LeasePreflightFailure` for an invalid or unavailable offer. The entry point
@@ -2171,11 +2171,12 @@ custody failure.
 strict handoff. The adapter receives `BUILD_RESOURCE_LEASE_FDS=v1:7,9` with one
 to sixteen distinct lock descriptors, and `BUILD_RESOURCE_LEASE_CONTROL=v1:10`
 with one connected Unix `SOCK_SEQPACKET` control socket.
-`lease_offer.parse_descriptor_offer` checks the version, canonical decimal
-syntax and descriptor bounds; `lease_offer.inspect_descriptor_roles` performs
-read-only kernel queries for regular-file locks, distinct inodes and the
-control socket type. `lease_custody.read_handoff` returns a typed handoff
-without changing descriptor flags or the caller's environment. A legacy
+`lease_offer.parse_descriptor_offer` checks only text, including the version,
+canonical decimal syntax and descriptor bounds;
+`lease_offer.inspect_descriptor_roles` performs read-only kernel queries
+through an injectable inspector for regular-file locks, distinct inodes and the
+control socket type. `lease_offer.read_handoff` returns a typed handoff without
+changing descriptor flags or the caller's environment. A legacy
 `RUST_CLEANUP_LEASE_FDS` value cannot accompany a strict offer. Invalid or
 mixed offers fail before any inheritance flags change.
 
@@ -2184,23 +2185,28 @@ The protocol carries the control right last, after compiler-target rights.
 the ordinary `Pending.fds` list contains compiler targets only. Both roles
 count against descriptor receipt and retention budgets, but the control socket
 never reaches the compiler. The adapter explicitly calls
-`lease_custody.mark_handoff_close_on_exec`, then removes both strict variables.
+`adapter_invocation.mark_handoff_close_on_exec`, then calls
+`adapter_invocation.consume_handoff_environment` to remove both strict
+variables from the caller-owned environment.
 
 `Groups.place` returns `Running | PlacementFailure` and delegates the held
-launch to `group_placement.place`. `PlacementFailure` carries `message` and
-`failure_category`; the current categories include scope placement and the
-bounded strict-custody refusals `lease_custody_refused`,
+launch to `group_placement.place`. `PlacementFailure` carries `message` and a
+typed domain `refusal`; `supervisor_placement` maps this to scope placement or
+the bounded strict-custody refusals `lease_custody_refused`,
 `lease_custody_timeout` and `lease_custody_unavailable`. A refused placement
 has already abandoned the held child. `fail_placement` consumes that refusal.
 Placement applies returned descriptor changes to the pending request and waits
 up to five seconds for cgroup membership. Only after membership is confirmed
 does `lease_custody.arm_request_custody` invoke the injected
-`Groups.custody_arm` operation for a strict request. Its default implementation,
-`lease_custody_transport.arm_custody`, returns a typed `CustodyRefusal` on
-failure. The transport opens the placed scope's `cgroup.events` descriptor,
-sends the arming packet with that descriptor, and accepts only the exact
-`armed` acknowledgement before barrier release. `lease_custody` retains offer
-parsing, descriptor-role checks and close-on-exec marking, while
+`Groups.custody_arm` operation for a strict request. Supply scope membership
+through `Groups.membership_wait` and held-child creation through
+`PlacementPorts.spawn`, so placement can be exercised without host calls. Its
+default implementation, `lease_custody_transport.arm_custody`, returns a typed
+`CustodyRefusal` on failure. The transport opens the placed scope's
+`cgroup.events` descriptor, sends the arming packet with that descriptor, and
+accepts only the exact `armed` acknowledgement before barrier release.
+`lease_custody` retains offer parsing, descriptor-role checks and close-on-exec
+marking, while
 `lease_custody.arm_request_custody(entry, scope, control_fd, *, arm=...)`
 preserves the caller-facing handoff contract. Product-bound descriptor tests
 exercise failed duplication through `lease_offer.inspect_descriptor_roles`. The

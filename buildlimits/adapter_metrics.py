@@ -1,4 +1,11 @@
-"""One silent, identifier-free summary for a non-nested adapter invocation."""
+"""Summarize one adapter invocation with silent, bounded journal metrics.
+
+AdapterMetrics.finish accepts failure_category to classify the terminal event.
+record_rejection contains preflight failures, including clock errors, within
+the best-effort metric boundary. note_nested_lease_refusal reports only nested
+entries carrying strict custody. adapter and adapter_invocation call these
+helpers while metrics_schema owns their fixed vocabulary.
+"""
 
 import contextlib
 import typing as typ

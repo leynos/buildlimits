@@ -1,4 +1,10 @@
-"""Export bounded tracing records to the native journal transport."""
+"""Adapt bounded internal trace observations to journal and OpenTelemetry spans.
+
+The tracer binds operation, outcome and stop-mode vocabularies from
+metrics_schema instead of defining separate wire tokens. It emits fixed
+categories through journal observation and the optional OpenTelemetry adapter;
+tracing supplies the application-facing entry points.
+"""
 
 import typing as typ
 

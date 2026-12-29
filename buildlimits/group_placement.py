@@ -1,20 +1,18 @@
 """Place held children for ``Groups.place`` and report typed outcomes.
 
-This module implements the held-child operations delegated by ``Groups.place``:
-spawning, systemd scope placement, parent-side descriptor closure, child
-abandonment and OOM ranking. It requests strict custody through
+Groups.place delegates spawning, scope placement, descriptor closure,
+child abandonment and OOM ranking here. It requests strict custody through
 ``lease_custody.arm_request_custody``, which delegates the control-frame exchange
 to :mod:`buildlimits.lease_custody_transport`. ``Groups`` retains label, logging
-and registry updates, and applies the explicit ``PendingPlacementUpdates``
-returned here.
+and registry updates through explicit ``PendingPlacementUpdates``.
 
-Scope membership is checked for at most five seconds after the user manager
-accepts a transient scope. The launch child's barrier stays closed until that
-check and any strict lease-custody acknowledgement succeed.
+Wait at most five seconds for scope membership before acknowledging custody
+and allowing the held child to execute.
 """
 
 import collections.abc as cabc
 import dataclasses as dc
+import enum
 import typing as typ
 from pathlib import Path
 
@@ -61,12 +59,18 @@ class Running:
     exec_error: str | None = None
 
 
+class ScopeRefusal(enum.Enum):
+    """The manager could not place the held child in its compiler scope."""
+
+    FAILED = enum.auto()
+
+
 @dc.dataclass(frozen=True, slots=True)
 class PlacementFailure:
     """A bounded refusal returned when a group could not be placed."""
 
     message: str
-    failure_category: str = "scope_placement"
+    refusal: ScopeRefusal | CustodyRefusal = ScopeRefusal.FAILED
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -127,6 +131,8 @@ class PlacementPorts:
         Raises the held child's score before releasing its barrier.
     compiler_oom_score_adj : int
         Requested child score.
+    spawn : Callable[[LaunchSpec], HeldChild]
+        Held-child creation supplied by the group adapter.
     """
 
     manager: UserManager
@@ -135,6 +141,7 @@ class PlacementPorts:
     custody_arm: CustodyArm
     oom_ranker: OomRanker
     compiler_oom_score_adj: int
+    spawn: cabc.Callable[[launch.LaunchSpec], launch.HeldChild]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -224,7 +231,7 @@ def place(request: PlacementRequest, ports: PlacementPorts) -> PlacementResult:
         assert isinstance(result.outcome, Running)
     """
     try:
-        child = launch.spawn_held(request.spec)
+        child = ports.spawn(request.spec)
     except OSError as error:
         return _spawn_failure_result(request, error)
     return _place_spawned(request, ports, child)
@@ -331,7 +338,7 @@ def _place_scope_and_arm_custody(
     )
     if refusal is None:
         return None
-    return PlacementFailure(refusal.message, refusal.value)
+    return PlacementFailure(refusal.message, refusal)
 
 
 def _abandoned_result(

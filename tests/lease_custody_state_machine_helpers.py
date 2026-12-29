@@ -1,4 +1,10 @@
-"""Small product-boundary doubles for the lease lifecycle state machine."""
+"""Supply product doubles for test_lease_custody_state_machine.
+
+HeldChild models the launch barrier and process exit. ScopeManager models
+scope creation and membership. ProducerCustodian acknowledges transferred
+scope custody. NoopRanker isolates OOM ranking so the generated lifecycle can
+exercise adapter and Groups ownership without a real manager.
+"""
 
 import contextlib
 import os

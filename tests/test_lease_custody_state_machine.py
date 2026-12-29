@@ -1,4 +1,11 @@
-"""Generate strict-lease lifecycle orderings through adapter and Groups APIs."""
+"""Generate strict-lease lifetimes through adapter and Groups APIs.
+
+LeaseCustodyLifecycle drives a real buildlimits.adapter exchange through
+queued placement, custody acknowledgement, child release, reap and scope
+drain. Hypothesis transitions vary completion order while invariants preserve
+the held barrier, descriptor ownership and custody before child execution.
+lease_custody_state_machine_helpers provides isolated product doubles.
+"""
 
 import contextlib
 import selectors

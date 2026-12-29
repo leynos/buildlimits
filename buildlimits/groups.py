@@ -91,6 +91,8 @@ class Groups:
         Per-request shim and marker state, or a source that never labels.
     process_id : int
         The supervisor's process identifier, which names its scopes and markers.
+    membership_wait : Callable[[int, str, float], bool]
+        Confirm the held child joined the selected scope before custody arming.
     custody_arm : Callable[[Path, int], CustodyRefusal | None]
         Narrow port for acknowledging strict custody after scope placement.
     """
@@ -109,6 +111,7 @@ class Groups:
     labels: LabelSource = NO_LABELS
     process_id: int = dc.field(default_factory=os.getpid)
     custody_arm: group_placement.CustodyArm = arm_custody
+    membership_wait: group_placement.MembershipWait | None = None
 
     def place(
         self, entry: Pending, group_id: str, *, cached: bool
@@ -153,10 +156,11 @@ class Groups:
             PlacementPorts(
                 self.manager,
                 self.settings.compilers_slice,
-                cgroups.wait_for_membership,
+                self.membership_wait or cgroups.wait_for_membership,
                 self.custody_arm,
                 self.oom_ranker,
                 self.settings.compiler_oom_score_adj,
+                launch.spawn_held,
             ),
         )
         _apply_placement_updates(entry, result)

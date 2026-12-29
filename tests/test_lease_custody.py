@@ -1,4 +1,10 @@
-"""Probe RFC 0004's hold-only handoff independently of any admission token."""
+"""Probe RFC 0004 hold-only rights independently of admission tokens.
+
+Exercise descriptor syntax, kernel roles, inode aliasing, mixed legacy offers,
+close-on-exec ownership and custodian arming. lease_offer reads typed offers,
+adapter_invocation marks accepted rights and lease_custody selects placement
+policy before lease_custody_transport transfers the scope.
+"""
 
 import contextlib
 import fcntl
@@ -13,14 +19,13 @@ from descriptor_helpers import open_fds
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from buildlimits import lease_custody
+from buildlimits import adapter_invocation, lease_offer
 from buildlimits.adapter_connection import AdapterError
 from buildlimits.adapter_invocation import dispatch_admitted
 from buildlimits.descriptors import close_all
-from buildlimits.lease_custody import CONTROL, LEASES
 from buildlimits.lease_custody_transport import CustodyRefusal, arm_custody
 from buildlimits.lease_fds import LEASE_FDS_VARIABLE
-from buildlimits.lease_offer import inspect_descriptor_roles
+from buildlimits.lease_offer import CONTROL, LEASES, inspect_descriptor_roles
 from buildlimits.protocol import encode_frame, recv_frame, send_frame
 
 if typ.TYPE_CHECKING:
@@ -109,7 +114,7 @@ def test_offer_parse_is_read_only_until_inheritance_is_marked(
         for fd in (adapter.fileno(), producer.fileno(), lease.fileno()):
             os.set_inheritable(fd, True)
         env = {CONTROL: f"v1:{adapter.fileno()}", LEASES: f"v1:{lease.fileno()}"}
-        handoff = lease_custody.read_handoff(env)
+        handoff = lease_offer.read_handoff(env)
         assert handoff is not None, "one typed hold-only handoff is returned"
         assert handoff.control == adapter.fileno(), "the control role is explicit"
         assert handoff.locks == (lease.fileno(),), "lock roles stay separate"
@@ -120,7 +125,7 @@ def test_offer_parse_is_read_only_until_inheritance_is_marked(
         assert adapter.get_inheritable(), "parsing does not change control flags"
         assert os.get_inheritable(lease.fileno()), "parsing does not change lock flags"
 
-        lease_custody.mark_handoff_close_on_exec(handoff)
+        adapter_invocation.mark_handoff_close_on_exec(handoff)
 
         assert not adapter.get_inheritable(), "control channel is private"
         assert not os.get_inheritable(lease.fileno()), "no lock leaks"
@@ -173,7 +178,7 @@ def test_offer_rejects_mixed_legacy_variables_without_changing_flags(
         }
 
         with pytest.raises(ValueError, match=r"^$"):
-            lease_custody.read_handoff(env)
+            lease_offer.read_handoff(env)
 
         assert control.get_inheritable(), "the control right was not changed"
         assert os.get_inheritable(lease.fileno()), "the lock right was not changed"
@@ -190,7 +195,7 @@ def test_offer_requires_both_roles(missing: str, tmp_path: Path) -> None:
         del env[missing]
 
         with pytest.raises(ValueError, match=r"^$"):
-            lease_custody.read_handoff(env)
+            lease_offer.read_handoff(env)
 
 
 @pytest.mark.parametrize(
@@ -257,7 +262,7 @@ def test_bad_offer_changes_no_flags(case: str, tmp_path: Path) -> None:
             os.set_inheritable(fd, True)
         env = {CONTROL: f"v1:{adapter.fileno()}", LEASES: offers[case]}
         with pytest.raises((ValueError, OSError)):
-            lease_custody.read_handoff(env)
+            lease_offer.read_handoff(env)
         assert all(os.get_inheritable(fd) for fd in inspected_fds), (
             "rejection leaves every lease and control flag unchanged"
         )

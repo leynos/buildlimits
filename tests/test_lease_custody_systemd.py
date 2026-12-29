@@ -1,4 +1,11 @@
-"""Exercise a matching producer against a private supervisor and real scopes."""
+"""Qualify RFC 0004 custody against real compiler scopes and a pinned launcher.
+
+BUILD_LIMITS_LEASE_LAUNCHER selects the clean rust-cleanup checkout pinned to
+e66fd3910074bc60c924b91fbb99b1c890362c27. Tests also require a public user
+manager and explicit host acceptance. The suite probes launcher identity,
+producer death, supervisor loss, surviving compiler locks and final drain
+against the buildlimits adapter and group custody boundaries.
+"""
 
 import contextlib
 import fcntl

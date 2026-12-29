@@ -21,6 +21,7 @@ from buildlimits.cache_modes import is_cache
 from buildlimits.config import SupervisorConfig
 from buildlimits.groups import Groups, PlacementFailure, Running
 from buildlimits.kache import Kache
+from buildlimits.lease_custody_transport import CustodyRefusal
 from buildlimits.sccache import ManagedSccache
 from buildlimits.systemd import SystemdError
 
@@ -268,7 +269,7 @@ def test_strict_placement_without_control_returns_a_custody_refusal(
     assert isinstance(result, PlacementFailure), (
         "missing custody returns a typed refusal"
     )
-    assert result.failure_category == "lease_custody_refused", (
+    assert result.refusal is CustodyRefusal.REFUSED, (
         "the refusal keeps its bounded custody category"
     )
     assert child.abandoned, "the held child is abandoned before placement returns"
