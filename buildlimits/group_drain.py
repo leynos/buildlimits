@@ -33,10 +33,10 @@ def escalate(control: ScopeControl, running: Deadline, now: float) -> None:
         running.kill_at = None
 
 
-def observe_empty_and_record_metric(
+def observe_empty(
     control: ScopeControl, running: Deadline, draining: cabc.Container[str]
 ) -> bool:
-    """Observe only draining scopes, emitting the control's empty-check metric.
+    """Read only draining scopes, e.g. a running scope is never probed.
 
     Returns
     -------
@@ -51,10 +51,7 @@ def observe_empty_and_record_metric(
     """
     return (
         running.group_id in draining
-        and control.record_population_check(
-            lambda: control.population(running.group_id)
-        )
-        is Population.EMPTY
+        and control.population(running.group_id) is Population.EMPTY
     )
 
 
@@ -80,6 +77,6 @@ def signal_due_and_observe_empty(
     emptied = []
     for running in records:
         escalate(control, running, now)
-        if observe_empty_and_record_metric(control, running, draining):
+        if observe_empty(control, running, draining):
             emptied.append(running.group_id)
     return emptied

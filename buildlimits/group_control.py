@@ -99,12 +99,6 @@ class ScopeControl(typ.Protocol):
         """
         ...
 
-    def record_population_check(
-        self, query: cabc.Callable[[], Population]
-    ) -> Population:
-        """Emit a metric for one query, preserving its result and exceptions."""
-        ...
-
 
 class LeaderControl(typ.Protocol):
     """Group operations required to recover lost admission effects."""

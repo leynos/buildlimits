@@ -146,6 +146,18 @@ def guarded(groups: Groups) -> bool:
     return is_cache(groups.settings.cache_mode) and groups.backend.in_scope_work
 
 
+def refresh(
+    *,
+    enabled: bool,
+    guard: Strays,
+    slice_dir: Path | None,
+    admitted: cabc.Iterable[Path],
+) -> None:
+    """Refresh explicit guard inputs, e.g. disabled direct builds skip the read."""
+    if enabled:
+        guard.refresh(slice_dir, admitted)
+
+
 def refresh_guard(groups: Groups) -> None:
     """Read the slice again when this configuration is guarded.
 
@@ -154,8 +166,12 @@ def refresh_guard(groups: Groups) -> None:
     groups : Groups
         The group registry holding the settings, the backend and the reading.
     """
-    if guarded(groups):
-        groups.guard.refresh(groups.slice_dir, admitted_scopes(groups))
+    refresh(
+        enabled=guarded(groups),
+        guard=groups.guard,
+        slice_dir=groups.slice_dir,
+        admitted=admitted_scopes(groups),
+    )
 
 
 def admitted_scopes(groups: Groups) -> list[Path]:
