@@ -17,7 +17,7 @@ from cache_recovery_model import MAX_GROUPS, Model
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 
-from buildlimits import cache_recovery
+from buildlimits import cache_recovery, recovery_command
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -83,7 +83,7 @@ class RecoveryMachine(RuleBasedStateMachine):
             The phase the transaction reports, so a rule can branch on it
             without re-reading the document it took a moment from.
         """
-        return str(self.machine.view.describe(self.clock)["phase"])
+        return str(recovery_command.describe(self.machine.view, self.clock)["phase"])
 
     def _moment(self) -> Moment:
         """Take the phase and verb counts a rule is about to change.
@@ -162,7 +162,8 @@ class RecoveryMachine(RuleBasedStateMachine):
         """
         if before != "restarting" or self._phase() != "idle":
             return
-        kept = self.machine.view.describe(self.clock)["last_fault"] is not None
+        status = recovery_command.describe(self.machine.view, self.clock)
+        kept = status["last_fault"] is not None
         if self.state.refuse == "start":
             assert kept, "a restart that gave up keeps the reason it gave up"
         else:
@@ -180,7 +181,8 @@ class RecoveryMachine(RuleBasedStateMachine):
         )
         retained = phase == "stopping" and self.model.server_drain > 0
         # A poll during backoff can break a run but cannot start a new one.
-        due = self.machine.view.describe(self.clock + delay)["retry_in"] == _NO_RETRY
+        status = recovery_command.describe(self.machine.view, self.clock + delay)
+        due = status["retry_in"] == _NO_RETRY
         self._calm.record_run(
             is_running=retained and visible and (due or self._calm.since is not None),
             now=self.clock + delay,
@@ -390,7 +392,7 @@ class RecoveryMachine(RuleBasedStateMachine):
 
         Every idle moment in the run is judged, not the first alone.
         """
-        document = self.machine.view.describe(self.clock)
+        document = recovery_command.describe(self.machine.view, self.clock)
         if document["phase"] != "idle":
             return
         assert document["attempts"] == 0, "an idle transaction counted no failures"

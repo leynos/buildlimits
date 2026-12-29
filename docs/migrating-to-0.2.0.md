@@ -33,6 +33,11 @@ less. A new variable, `BUILD_LIMITS_ROUTINE_LINES`, restores the routine lines.
 An operator who only runs the supervisor and never reads its journal by hand
 still has nothing to do.
 
+Recovery status bounds `cache_recovery.last_fault` in JSON to the first 400
+characters of diagnostic text. The human `cache recovery last fault:` line
+escapes control characters and non-ASCII text once, so it can display escape
+sequences. See the [users' guide](users-guide.md) for operator guidance.
+
 Supervisor stop reporting is additive. Slow and blocked stops add status,
 metrics, and journal details. The supervisor continues waiting until running
 work is accounted for, regardless of report stage. See
@@ -116,6 +121,12 @@ than on the free text. The decision and its residual risks are recorded in
 [ADR 012](adrs/adr-0012-attributed-server-drain-release.md), with the operator
 procedure in the
 [users' guide](users-guide.md#recover-a-retained-managed-cache).
+
+When the kache guard is enabled, status adds `stray_kache_observation_source`
+and `stray_kache_observation_complete`. The first distinguishes an unavailable
+reading from the last guard poll. The second is false because the cached
+reading can be stale or incomplete. The list of process IDs stops at 512
+entries.
 
 The source distribution includes `modelcheck/` and `models/`. That is
 deliberate: the model is verification apparatus that a maintainer reads, and

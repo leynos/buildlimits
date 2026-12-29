@@ -461,7 +461,10 @@ Each module owns one decision. This table is the single module inventory.
 | `config_mode_keys`                                                                 | `foreign_key_error(values)`: the written-key rule for settings that only mean something under one cache mode or recording state; `config.from_mapping` runs it before range validation and raises `ConfigError` with the message it returns                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `config_retention`                                                                 | Retention settings, the `RetentionRule` alias and `retention_rules(header_floor)`; the old module-level `RETENTION_RULES` tuple is gone                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `config_values`                                                                    | Type coercion from parsed TOML values to supervisor field types                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `status`, `status_client`, `status_render`, `status_cli`                           | The status document, its transport, rendering and command                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `status`, `supervisor_status`                                                      | Compose the status query and bind its observation source                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `status_sampling`, `status_readiness`                                              | Sample process state through injected probes and classify readiness                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `status_snapshot`, `recovery_projection`                                           | Project typed observations and share recovery mapping                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `status_client`, `status_render`, `status_cli`                                     | Transport, render and display the status document                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `status_sections`                                                                  | Reading an optional nested status section, treating an absent or malformed one as empty                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `status_render_retention`                                                          | The retention line of the rendered status, naming the same bounds as the archive report                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `status_render_outcomes`                                                           | The optional cache-outcome section of the status summary: bounded counts and closed reasons only, with no attempt, generation, path or cache key                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -774,9 +777,9 @@ visibility. The probe's `DrainState.recovery_observation` returns immutable
 zero-root proof together from that value. The watch uses the current
 transaction snapshot and one `StarvationReading` to call
 `recovery_outlook.project`, then reads the pending flag without calling the
-driver or rendering status. The read-only `RecoveryView` owns status projection
-over a transaction snapshot, shared inputs and an explicit monotonic reading;
-production status and command paths use `CacheRecovery.view`.
+driver or rendering status. The read-only `RecoveryView` supplies typed
+observations over a transaction snapshot, shared inputs and an explicit
+monotonic reading; production status and command paths use `CacheRecovery.view`.
 `CacheRecovery.request` returns a typed acceptance outcome, and
 `recovery_command.request_status` projects the wire response afterwards. Fault
 text stays raw in internal projections and is escaped once by the status
@@ -1140,14 +1143,89 @@ and the connection always closes.
 
 ## 9. Status, recovery and metrics interfaces
 
-`status.describe` builds the status document from the supervisor's own state:
-capacity, held tokens, the queue, groups, health, whether the supervisor is
-`restarting` (closing for a graceful stop), the last `drain_fault` and its
-`drain_fault_kind` (`live_work`, `stopped_populated` or `manager`), the
-`descriptors` gauges, the `stop_stage` field and the `cache_recovery`
-transaction document. `stop_stage` is `none` outside a stop, then `draining`,
-`slow` or `blocked` as the stop progresses. `status._stop_stage` derives the
-value from the stop watch, and `status.describe` includes it in the document.
+The composition adapter `supervisor_status.bind` supplies a status-only
+`status_sampling.Source`. Its reader captures requests, groups, cache,
+lifecycle and outcome observations from the supervisor at the supplied instant.
+`status.collect` calls that reader exactly once, then samples the resulting
+`Inputs` with injected `DescriptorProbes`. Only the composition adapter
+receives the supervisor. The probes supply descriptor limits and open
+descriptors. Tests can supply fixed readings or enumeration errors. Sampling
+shares those readings with the request descriptor budget without refreshing the
+guard.
+
+`status.describe` explicitly calls `status_readiness.classify` after
+collection, then supplies its result to `status_snapshot.project`. Snapshot
+construction and dataclass replacement only hold observations. Projection never
+invokes admission classification. Callers replacing observations must
+explicitly classify the changed snapshot before presenting its readiness.
+`recovery_projection` owns the shared recovery mapping for status and operator
+commands. These helpers serve this observation boundary and are not policy
+inputs or general supervisor access ports.
+
+The supervisor takes one monotonic reading for `status.collect` per request.
+The resulting `status_snapshot.Snapshot` holds admission counts, the pool
+configuration, cache health, waiting requests and groups in ledger order.
+Recovery contributes its immutable state and typed outlook for that instant,
+using the same frozen admission-count sample as the projection. The status
+adapter and projection consume these read models. Admission and recovery remain
+authoritative and never consume the rendered document.
+
+`recovery_outlook.RecoverySnapshot` holds `now`, the immutable
+`recovery_policy.State`, its typed `Outlook` and the transaction's adapter-owned
+`diagnostic_text`. The policy state carries a fault category, while the
+diagnostic field retains the raw observation. Keep the snapshot free of JSON
+keys and presentation rounding. `recovery_projection.recovery_document` owns
+that mapping and is used by `recovery_command.describe`, so the status and
+operator reply keep the same recovery fields. Both cap the raw diagnostic text
+at 400 characters and leave it unescaped in structured output. The
+`status_render` and `recover_cli` human output boundaries escape control
+characters and non-ASCII text once for their single-line reports.
+`RecoveryView.describe` returns the typed `RecoverySnapshot` to the command
+adapter. `RecoveryView.outlook(now, counts=...)` accepts the already sampled
+admission counts so eligibility and status use the same observation.
+
+`status_snapshot.Pool.backend` is an explicitly supplied value. Its default is
+`None`, which omits `pool_backend`, `pool_scope` and `capacity_source`. A
+supplied `local` backend projects supervisor scope and enforced capacity. A
+supplied `guildmaster` backend projects shared scope and configured capacity.
+The live sampler currently leaves this value unknown. Integration with #169
+must supply it before live status can report those fields.
+
+`kache_guard.Strays.observed` records whether a guard poll had a slice path. It
+distinguishes an unavailable observation from the last guard poll, including an
+empty reading. It provides no completeness or freshness guarantee.
+
+The sampler converts retained group labels and directories to `str | None`
+before constructing `Compiler` read models.
+
+The event loop samples the ledger in one turn. Descriptor enumeration and
+optional outcome diagnostics can finish later. These observations do not
+constitute an atomic host snapshot. The sampler performs no pool read, manager
+query, retry or history scan. It retains only the existing bounded diagnostic
+sections and the current queue and groups. Status reuses the latest cache-guard
+reading and copies at most 512 process identifiers. It never initiates a slice
+scan. Guarded configurations expose `stray_kache_observation_complete=false`
+because the existing guard may skip unreadable paths and has no proof of
+completeness or freshness. The source is `unavailable` before a guard reading
+and `last_guard_poll` afterwards. Empty and partial readings therefore never
+promise the slice is clear. Unguarded configurations retain their existing
+fields. The guard remains diagnostic and does not participate in readiness or
+accounting.
+
+Missing requester metadata leaves the ledger count intact. Unknown start times
+and descriptor usage stay null, and failed descriptor enumeration retains its
+error number. Disabled outcome sections stay absent. Projection allocates fresh
+JSON containers so a consumer cannot edit the next report.
+
+`status.describe` calls `status.collect` and `status_snapshot.project` to build
+the status document from the supervisor's own state: capacity, held tokens, the
+queue, groups, health, whether the supervisor is `restarting` (closing for a
+graceful stop), the last `drain_fault` and its `drain_fault_kind` (`live_work`,
+`stopped_populated` or `manager`), the `descriptors` gauges, the `stop_stage`
+field and the `cache_recovery` transaction document. `stop_stage` is `none`
+outside a stop, then `draining`, `slow` or `blocked` as the stop progresses.
+`supervisor_status._stop_stage` derives the value from the stop watch, and
+`status.describe` includes it in the document.
 
 A live reading that leaves a token held records a `live_work` fault naming the
 visible roots and the cached groups that could own them; attribution has
@@ -1162,7 +1240,8 @@ The status and recovery document commands share `document_cli.document_parser`
 for their program name and raw `--json` option. Each command adds its own
 operational flags after that common setup.
 
-Admission readiness is a separate, pure classification. `status.describe`
+Admission readiness is a separate, pure classification. `status.describe` calls
+`status_readiness.classify` before projecting the snapshot. This function
 passes the supervisor health and closing flags, one frozen `Counts` ledger
 snapshot, the immediate `drain_fault_kind`, and the recovery outlook fields
 `automatic`, `phase`, `attempts` and `pending` to
@@ -1183,6 +1262,12 @@ the path is guaranteed to finish. The classifier is read-only: it never
 releases or reassigns a token. A retained server-drain token returns either
 from the drain probe's attribution of a live reading or from the transaction's
 verified stopped-and-empty accounting; the classifier does neither.
+
+`status_snapshot` is the only owner of the JSON status shape. Its recovery
+helper rounds retry, cooldown and opening durations to three decimal places,
+clamps elapsed deadlines to zero and preserves a missing opening as `None`.
+Keep those presentation details out of `recovery_outlook`, which owns typed
+recovery values and timing policy.
 
 The `devhost.buildlimits` provisioning collection and its role live in
 dev-env-rocky, which owns host provisioning. That external consumer must use
@@ -1276,19 +1361,19 @@ otherwise the later of the cooldown and the stale remainder. `starvation` and
 trigger would not perform; `blocked` gates the stop, not the opening, and so
 has no part in it. `RetainedDrainAge.elapsed(now)` reads the drain's start
 without recording it, so describing the machine between ticks moves nothing.
-`RecoveryView.outlook(now)` and `RecoveryView.describe(now)` project the
-transaction and the same reading without running host effects or changing state.
-`recovery_outlook.project` derives eligibility, and
-`recovery_outlook.describe` assembles status fields from that immutable result.
-`status_render` prints the idle line from `opens_in`, honouring an explicit
-`null`, and falls back to `cooling_for` only for a document without the key.
-`status.describe` calls `drain_status.recovery_action` with the watch's
-`DrainState` and its `automatic_recovery_pending` callback; the predicate reads
-the guidance live from `drain_guidance`: the mandatory text, or the fallback
-text for a live-work fault while recovery is pending. A readable live retention
-is not a failed check: it sets `drain_fault`, `drain_fault_kind` and the
-live-work action but not `drain_attempts`. The action reads as the fallback
-while automatic recovery is pending and as the operator command otherwise, so a
+`recovery_command.describe` adds `automatic`, `opens_in` and `pending` from
+`recovery_outlook.outlook`, and `status_render` prints the idle line from
+`opens_in`, honouring an explicit `null`, and falls back to `cooling_for` only
+for a document without the key. `supervisor_status.capture` calls
+`drain_status.recovery_action` and `drain_status.recovery_action_is_fallback`
+with the watch's `DrainState` and predicates over the captured
+`recovery.outlook.pending` value. Both helpers therefore use the same recovery
+observation as the rest of the document. The action helper reads the guidance
+from `drain_guidance`, returning the mandatory text or the fallback text for a
+live-work fault while recovery is pending. A readable live retention is not a
+failed check: it sets `drain_fault`, `drain_fault_kind` and the live-work
+action but not `drain_attempts`. The action reads as the fallback while
+automatic recovery is pending and as the operator command otherwise, so a
 manual policy or an exhausted outlook still names who must act. Guidance also
 appears for a live count that cannot be read, and for the stopped-populated and
 manager faults. `recovery_stop.request_stop(cache, fault_kind)` owns the one

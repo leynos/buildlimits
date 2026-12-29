@@ -275,7 +275,7 @@ def _summary(document: cabc.Mapping[str, object]) -> str:
             f"next attempt in {document.get('retry_in', 0)}s"
         )
     if fault := document.get("last_fault"):
-        line += f"; last fault: {fault}"
+        line += f"; last fault: {ascii(fault)[1:-1]}"
     if document.get("retained"):
         line += "; tokens stay held until attribution or the cache proves empty"
     return line

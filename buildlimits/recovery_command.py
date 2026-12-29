@@ -6,10 +6,11 @@ command acceptance independently of read-only status.
 
 import typing as typ
 
-from buildlimits.recovery_view import RecoveryView
+from buildlimits import recovery_projection
 
 if typ.TYPE_CHECKING:
     from buildlimits.cache_recovery import CacheRecovery
+    from buildlimits.recovery_view import RecoveryView
 
 
 def request_status(recovery: CacheRecovery, now: float) -> dict[str, object]:
@@ -21,4 +22,15 @@ def request_status(recovery: CacheRecovery, now: float) -> dict[str, object]:
         Status and refusal, e.g. blocked names an unavailable manager.
     """
     outcome = recovery.request("manual", now)
-    return RecoveryView.describe(recovery.view, now) | {"blocked": outcome.blocked}
+    return describe(recovery.view, now) | {"blocked": outcome.blocked}
+
+
+def describe(view: RecoveryView, now: float) -> dict[str, object]:
+    """Project a typed recovery observation into the operator response.
+
+    Returns
+    -------
+    dict[str, object]
+        Recovery fields with original fault text, e.g. phase is idle.
+    """
+    return recovery_projection.recovery_document(view.describe(now))

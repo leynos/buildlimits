@@ -43,8 +43,8 @@ STRAY_EXECUTABLES = frozenset({"kache", "kache-engine"})
 class Strays:
     """The kache processes last found outside every admitted scope.
 
-    The reading is taken at admission, on the cache poll and whenever status is
-    asked for, and kept here so that status can report it. Only a *change* is
+    Admission and cache polls refresh the reading. Status projects the last
+    observation without scanning the slice again. Only a *change* is
     journalled, so a daemon that stays behind is named once rather than on
     every poll.
 
@@ -57,6 +57,7 @@ class Strays:
 
     pids: tuple[int, ...] = ()
     _journaled: tuple[int, ...] = ()
+    observed: bool = False
 
     def describe(self) -> list[int]:
         """Return the last reading as a JSON-compatible list.
@@ -80,10 +81,9 @@ class Strays:
     ) -> tuple[int, ...]:
         """Take a reading and keep it, without journalling anything.
 
-        Status calls this so that an operator asking for the document gets a
-        current answer. It deliberately leaves the journalled baseline alone:
-        a reading taken to answer one status query must not silence the
-        journal line the next poll owes for the same stray.
+        Keep the journalled baseline separate so that refresh can report
+        changes after sampling. Status reads the stored observation and
+        never calls this method.
 
         Parameters
         ----------
@@ -100,6 +100,7 @@ class Strays:
         """
         found = () if slice_dir is None else find(slice_dir, admitted)
         self.pids = found
+        self.observed = slice_dir is not None
         return found
 
     def refresh(self, slice_dir: Path | None, admitted: cabc.Iterable[Path]) -> None:
@@ -225,9 +226,8 @@ def _or_nothing[T](read: cabc.Callable[[Path], list[T]], path: Path) -> list[T]:
     The slice and its scopes can both disappear between the check that they
     exist and the read that follows, which raises ``OSError``. This guard only
     reports, so an unreadable directory is treated exactly as a missing one:
-    as nothing found. Raising would turn a diagnostic into a poll fault and,
-    on the status path, into a failed status query, for a reading that can
-    only ever add a line to the journal.
+    as nothing found. Raising would turn a diagnostic into a poll fault.
+    Status therefore describes the stored observation as potentially incomplete.
 
     Parameters
     ----------

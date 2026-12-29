@@ -10,6 +10,7 @@ import dataclasses as dc
 from buildlimits import (
     recovery_guidance,
     recovery_outlook,
+    recovery_projection,
     status_render,
 )
 from buildlimits.admission_state import Counts
@@ -56,13 +57,14 @@ def test_stale_warning_decision_is_pure_and_returns_announcement_state() -> None
 def test_recovery_fault_stays_raw_until_rendering_escapes_one_line() -> None:
     """Structured status keeps the fault; the human line escapes it once."""
     fault = "cache\n\x1b[31mfailed \u2603"
-    document = recovery_outlook.describe(
+    snapshot = recovery_outlook.RecoverySnapshot(
+        0.0,
         State(phase="stopping"),
         recovery_outlook.Outlook(automatic=False, opens_in=None, pending=False),
-        now=0.0,
         diagnostic_text=fault,
     )
 
+    document = recovery_projection.recovery_document(snapshot)
     assert document["last_fault"] == fault, "the structured projection stays raw"
 
     lines = status_render.render({"cache_recovery": document}).splitlines()

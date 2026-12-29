@@ -7,8 +7,8 @@ import pytest
 from cache_recovery_helpers import gauges
 from cache_recovery_machines import scripted_machine
 
+from buildlimits import recovery_command, recovery_reporting
 from buildlimits import recovery_policy as policy
-from buildlimits import recovery_reporting
 
 
 @pytest.mark.parametrize("feedback", [policy.Failed, policy.Pending])
@@ -28,13 +28,13 @@ def test_diagnostic_text_is_capped_only_at_projection(
     assert machine.transaction.diagnostic_text == reason, (
         "the adapter owns the raw text"
     )
-    assert machine.view.describe(0.0)["last_fault"] == reason[:400], (
+    assert recovery_command.describe(machine.view, 0.0)["last_fault"] == reason[:400], (
         "status caps raw text"
     )
     machine._apply(policy.Plan(machine.state, "account"), policy.Accepted(), 1.0)
     assert machine.state.last_fault is None, "accepted progress clears the category"
     assert machine.transaction.diagnostic_text is None, "accepted progress clears text"
-    assert machine.view.describe(1.0)["last_fault"] is None, (
+    assert recovery_command.describe(machine.view, 1.0)["last_fault"] is None, (
         "no stale public diagnostic"
     )
 

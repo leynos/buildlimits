@@ -8,7 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from buildlimits import descriptor_budget, status, status_cli
+from buildlimits import (
+    descriptor_budget,
+    status,
+    status_cli,
+    status_readiness,
+    supervisor_status,
+)
 from buildlimits.config import SupervisorConfig
 from buildlimits.framing import encode_frame
 from buildlimits.protocol import (
@@ -278,15 +284,18 @@ def test_an_idle_supervisor_describes_itself(
         descriptor_budget.resource, "getrlimit", lambda _kind: (64, 128)
     )
     monkeypatch.setattr(descriptor_budget, "open_count", lambda: 12)
-    monkeypatch.setattr(
-        status.descriptors, "open_descriptors_except", lambda _: list(range(12))
-    )
+    probes = status.DescriptorProbes(lambda: (64, 128), lambda: range(12))
     supervisor = Supervisor(
         SupervisorConfig(slots=3), typ.cast("UserManager", object()), clock=lambda: 0.0
     )
     supervisor.requests.descriptors.configure(slots=3)
     with supervisor.selector:
-        document = status.describe(supervisor)
+        captured = status.collect(
+            supervisor_status.bind(supervisor), 0.0, probes=probes
+        )
+        document = status.project(
+            captured, readiness=status_readiness.classify(captured)
+        )
         assert json.loads(json.dumps(document)) == document, "the document is JSON"
         assert document["device"] == str(supervisor.settings.device), "device reported"
         assert (document["capacity"], document["held"]) == (3, 0), "nothing is held"

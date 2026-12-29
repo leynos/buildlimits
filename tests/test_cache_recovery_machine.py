@@ -11,7 +11,7 @@ import pytest
 from cache_recovery_helpers import DrainReading, TriggerCase, gauges
 from cache_recovery_machines import machine_for, scripted_machine
 
-from buildlimits import cache_recovery, recovery_starvation
+from buildlimits import cache_recovery, recovery_command, recovery_starvation
 from buildlimits.admission import Counts
 from buildlimits.systemd import SystemdError
 
@@ -87,7 +87,7 @@ def test_only_starvation_by_live_cache_work_starts_recovery(
         tmp_path, mode=case.mode, snapshot=case.counts, reading=case.reading
     )
     machine.tick(0.0)
-    busy = machine.view.describe(0.0)["phase"] != "idle"
+    busy = recovery_command.describe(machine.view, 0.0)["phase"] != "idle"
     assert busy is case.starts, "the trigger policy decides"
 
     # The transaction advances one step per tick, so the barrier and the stop
@@ -104,7 +104,7 @@ def test_only_starvation_by_live_cache_work_starts_recovery(
     state.active = False
     for second in range(1, 3):
         machine.tick(float(second) * cache_recovery.RECOVERY_MAX_RETRY_SECONDS)
-    phase = machine.view.describe(1_000.0)["phase"]
+    phase = recovery_command.describe(machine.view, 1_000.0)["phase"]
     assert (phase != "idle") is case.starts, "no elapsed time completes the transaction"
     if case.starts:
         assert phase == "accounting", "the transaction waits on token accounting"
@@ -118,9 +118,9 @@ def test_accounting_waits_for_every_server_drained_group(tmp_path: Path) -> None
     cache.machine.tick(1.0)
     cache.snapshot[0] = gauges(queued=1, server_drain=1)
     cache.machine.tick(2.0)
-    assert cache.machine.view.describe(2.0)["phase"] == "accounting", (
-        "one released token cannot finish the account"
-    )
+    assert (
+        recovery_command.describe(cache.machine.view, 2.0)["phase"] == "accounting"
+    ), "one released token cannot finish the account"
     cache.snapshot[0] = gauges(queued=0)
     cache.cache.active = False
     # One tick to observe the accounting proof, one to issue the restart.
@@ -139,9 +139,9 @@ def test_accounting_still_requires_the_stopped_empty_proof(tmp_path: Path) -> No
     # is still live; the barrier must stay until the stop is verified.
     cache.snapshot[0] = gauges(queued=0)
     cache.machine.tick(2.0)
-    assert cache.machine.view.describe(2.0)["phase"] == "accounting", (
-        "a live service cannot complete the accounting phase"
-    )
+    assert (
+        recovery_command.describe(cache.machine.view, 2.0)["phase"] == "accounting"
+    ), "a live service cannot complete the accounting phase"
     assert "start" not in cache.cache.verbs, "no restart is issued behind a live cache"
 
     cache.cache.active = False
@@ -168,7 +168,7 @@ def test_a_clean_recovery_rests_only_briefly(tmp_path: Path) -> None:
     # One tick to observe the accounting proof, one to issue the restart.
     cache.machine.tick(2.0)
     cache.machine.tick(3.0)
-    document = cache.machine.view.describe(3.0)
+    document = recovery_command.describe(cache.machine.view, 3.0)
     assert document["phase"] == "idle", "the transaction has ended"
     assert not document["last_fault"], "the restart was accepted"
     assert document["cooling_for"] == pytest.approx(60.0), (
@@ -191,9 +191,9 @@ def test_a_draining_group_holds_the_stop_with_its_own_reason(tmp_path: Path) -> 
     cache.machine.tick(0.0)
     cache.machine.tick(1.0)
 
-    assert "moving" in str(cache.machine.view.describe(1.0)["last_fault"]), (
-        "the waiting stop names the draining group as live work"
-    )
+    assert "moving" in str(
+        recovery_command.describe(cache.machine.view, 1.0)["last_fault"]
+    ), "the waiting stop names the draining group as live work"
     assert "stop" not in cache.cache.verbs, "no stop is issued under it"
 
 
@@ -220,7 +220,7 @@ def test_only_cached_groups_hold_the_stop(tmp_path: Path) -> None:
     cached.machine.tick(0.0)
     cached.machine.tick(1.0)
     assert "1 cached compiler group(s) are still moving" in str(
-        cached.machine.view.describe(1.0)["last_fault"]
+        recovery_command.describe(cached.machine.view, 1.0)["last_fault"]
     ), "a cached running group still holds the stop"
     assert "stop" not in cached.cache.verbs, "no stop is issued under it"
 
@@ -246,7 +246,7 @@ def test_a_lapsed_root_proof_holds_the_automatic_stop(tmp_path: Path) -> None:
     assert "stop" not in cache.cache.verbs, (
         "a stop must not follow a root proof that has lapsed"
     )
-    assert cache.machine.view.describe(2.0)["last_fault"], (
+    assert recovery_command.describe(cache.machine.view, 2.0)["last_fault"], (
         "the lapsed proof is reported rather than silently retried"
     )
     assert cache.cache.marker.exists(), "the barrier still holds the cache down"
@@ -294,7 +294,7 @@ def test_a_group_admitted_during_quiescing_keeps_the_cache_running(
     assert "stop" not in cache.cache.verbs, (
         "an admitted compiler group must not be interrupted by the stop"
     )
-    assert cache.machine.view.describe(1.0)["last_fault"], (
+    assert recovery_command.describe(cache.machine.view, 1.0)["last_fault"], (
         "the refusal is reported rather than silently retried"
     )
     assert cache.cache.marker.exists(), "the barrier still holds the cache down"
@@ -339,21 +339,21 @@ def test_a_failed_restart_reports_guidance_without_latching_recovery(
     state.active = False
     for second in range(4):
         machine.tick(float(second))
-    document = machine.view.describe(3.0)
+    document = recovery_command.describe(machine.view, 3.0)
     assert "start" in state.verbs, "the restart was attempted"
     assert document["last_fault"], "the failed restart is kept for the operator"
     ended = None
     for step in range(cache_recovery.RECOVERY_FAILURE_LIMIT + 2):
         now = 1_000.0 + float(step) * cache_recovery.RECOVERY_MAX_RETRY_SECONDS
         machine.tick(now)
-        if machine.view.describe(now)["phase"] == "idle":
+        if recovery_command.describe(machine.view, now)["phase"] == "idle":
             ended = now
             break
     assert ended is not None, "the refused restart exhausts its attempts"
-    assert machine.view.describe(ended)["cooling_for"] == pytest.approx(900.0), (
-        "a faulted ending rests for the whole long cooldown"
-    )
-    assert machine.view.describe(9_999.0)["phase"] == "idle", (
+    assert recovery_command.describe(machine.view, ended)[
+        "cooling_for"
+    ] == pytest.approx(900.0), "a faulted ending rests for the whole long cooldown"
+    assert recovery_command.describe(machine.view, 9_999.0)["phase"] == "idle", (
         "a stalled restart cannot latch an accounting that already proved stopped"
     )
     assert not state.marker.exists(), "the barrier is not restored after accounting"
@@ -369,13 +369,13 @@ def test_a_manager_fault_cannot_be_answered_by_stopping_the_cache(
         reading=DrainReading(kind="manager"),
     )
     machine.tick(0.0)
-    assert machine.view.describe(0.0)["phase"] == "idle", (
+    assert recovery_command.describe(machine.view, 0.0)["phase"] == "idle", (
         "the manager fault blocks the trigger"
     )
     assert not state.marker.exists(), "no barrier is written for a transport fault"
     with pytest.raises(SystemdError):
         machine.request_stop()
-    assert machine.view.describe(0.0)["phase"] == "idle", (
+    assert recovery_command.describe(machine.view, 0.0)["phase"] == "idle", (
         "a raised stop leaves the machine idle"
     )
 
@@ -393,7 +393,7 @@ def test_a_manual_request_is_refused_while_the_manager_transport_is_faulted(
     assert "user manager transport is faulted" in str(document.blocked), (
         "the operator is told why recovery cannot open"
     )
-    assert machine.view.describe(0.0)["phase"] == "idle", (
+    assert recovery_command.describe(machine.view, 0.0)["phase"] == "idle", (
         "no transaction opens on a faulted transport"
     )
     assert not state.marker.exists(), "no barrier is written for a transport fault"

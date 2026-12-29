@@ -20,7 +20,7 @@ from cache_recovery_helpers import (
 from pool_helpers import FakePool
 from request_helpers import crate_pending
 
-from buildlimits import cache_recovery, sccache, sccache_cgroup
+from buildlimits import cache_recovery, recovery_command, sccache, sccache_cgroup
 from buildlimits.admission import Group, GroupState
 from buildlimits.config import SupervisorConfig
 from buildlimits.supervisor import Supervisor
@@ -116,7 +116,7 @@ class Harness:
         dict[str, object]
             The operator-facing phase, attempts and fault text.
         """
-        return self.supervisor.recovery.view.describe(self.now)
+        return recovery_command.describe(self.supervisor.recovery.view, self.now)
 
     @property
     def pool(self) -> FakePool:

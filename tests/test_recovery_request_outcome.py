@@ -7,8 +7,10 @@ scripted machine fixture, asserting command outcomes without a status query.
 from pathlib import Path
 from unittest import mock
 
+import pytest
 from cache_recovery_machines import machine_for
 
+from buildlimits import recovery_command
 from buildlimits.cache_recovery import Transaction
 from buildlimits.recovery_policy import State
 from buildlimits.recovery_view import RecoveryView
@@ -47,7 +49,7 @@ def test_projection_has_no_effect_dependencies(tmp_path: Path) -> None:
         hold_cache=effects.hold,
         release_cache=effects.release,
     )
-    machine.view.describe(0.0)
+    recovery_command.describe(machine.view, 0.0)
     RecoveryView.outlook(machine.view, 0.0)
     assert not effects.mock_calls, (
         "projection cannot write, stop, start, hold or release"
@@ -56,7 +58,6 @@ def test_projection_has_no_effect_dependencies(tmp_path: Path) -> None:
 
 def test_command_response_owns_request_then_projection(tmp_path: Path) -> None:
     """The request adapter commands first and observes the same instant second."""
-    from buildlimits import recovery_command
     from buildlimits.cache_recovery import CacheRecovery, RequestOutcome
 
     machine, _ = machine_for(tmp_path)
@@ -65,7 +66,7 @@ def test_command_response_owns_request_then_projection(tmp_path: Path) -> None:
     operations.describe.return_value = {"phase": "idle"}
     with (
         mock.patch.object(CacheRecovery, "request", operations.request),
-        mock.patch.object(RecoveryView, "describe", operations.describe),
+        mock.patch.object(recovery_command, "describe", operations.describe),
     ):
         document = recovery_command.request_status(machine, 10.0)
     assert operations.mock_calls == [
@@ -75,3 +76,21 @@ def test_command_response_owns_request_then_projection(tmp_path: Path) -> None:
     assert document == {"phase": "idle", "blocked": ""}, (
         "combine the observed phase and the command outcome"
     )
+
+
+def test_read_view_returns_typed_snapshot_before_command_projection(
+    tmp_path: Path,
+) -> None:
+    """The observation boundary retains transaction identity and raw fault text."""
+    from buildlimits.recovery_outlook import RecoverySnapshot
+
+    machine, _ = machine_for(tmp_path)
+    observed = machine.view.describe(4.0)
+    assert isinstance(observed, RecoverySnapshot), (
+        "the view returns a typed observation"
+    )
+    assert observed.state is machine.transaction.state, "retain the immutable state"
+    assert observed.now == pytest.approx(4.0), "retain the observation instant"
+    assert (
+        recovery_command.describe(machine.view, 4.0)["phase"] == observed.state.phase
+    ), "the command adapter owns dictionary projection"

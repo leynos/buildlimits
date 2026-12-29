@@ -777,3 +777,15 @@ accounting phase. The kache lifecycle in this record is unchanged.
 
 [issue-27]: https://github.com/leynos/buildlimits/issues/27
 [issue-30]: https://github.com/leynos/buildlimits/issues/30
+
+## Addendum on cached guard observations (2026-12-27)
+
+Status reads the last guard observation. An empty `stray_kache_processes` list
+cannot establish that no stray processes exist. The list includes at most 512
+process identifiers. Status truncates longer lists without reporting the total.
+
+When guarding is enabled, `stray_kache_observation_source` is `unavailable`
+before the first poll and `last_guard_poll` afterwards.
+`stray_kache_observation_complete` is false because the reading can be
+incomplete or stale. Unguarded modes omit both observation fields and retain
+the list for compatibility.
