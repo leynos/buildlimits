@@ -11,6 +11,7 @@ import contextlib
 import dataclasses as dc
 import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from cache_unit_fake import FakeClock
@@ -341,8 +342,12 @@ def _recover_retained(
         "a second poll cannot duplicate the grant"
     )
     remote.simulate_watchdog_restart()
-    recovery.tick(63.0)
-    assert remote.accounted and marker.exists(), "proof precedes barrier retirement"
+    with mock.patch.object(
+        remote, "accounted_drain", wraps=remote.accounted_drain
+    ) as proof:
+        recovery.tick(63.0)
+        proof.assert_called_once_with()
+    assert marker.exists(), "proof precedes barrier retirement"
     remote.simulate_watchdog_restart()
     recovery.tick(64.0)
     assert remote.restarts == 1 and not marker.exists(), "restart after accounting"
