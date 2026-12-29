@@ -18,17 +18,34 @@ if typ.TYPE_CHECKING:
     from buildlimits.groups import Groups
 
 
+class ReadContainment(typ.Protocol):
+    """Query membership without updating observer or journal state."""
+
+    def __call__(self, identifiers: cabc.Iterable[str], /) -> tuple[int, ...]:
+        """Return uncovered processes or raise CacheError on unreadable membership."""
+        ...
+
+
+class RefreshContainment(typ.Protocol):
+    """Record an observation and report changes or unavailable membership."""
+
+    def __call__(self, identifiers: cabc.Iterable[str], /) -> None:
+        """Update the adapter's observation and journal baseline."""
+        ...
+
+
 @dc.dataclass(frozen=True, slots=True)
 class ContainmentObserver:
     """Observe uncovered processes without authorizing any token return.
 
-    Both callbacks share the selected adapter's observation state. Only
-    refresh may update the journal baseline. The status key identifies the
-    adapter's public observation field.
+    The read port observe raises CacheError if membership is unavailable and
+    never records state. The command refresh alone records observations and
+    the journal baseline. Its adapter reports failures while retaining the
+    last observation. The status key identifies its public observation field.
     """
 
-    observe: cabc.Callable[[cabc.Iterable[str]], tuple[int, ...]]
-    refresh: cabc.Callable[[cabc.Iterable[str]], None]
+    observe: ReadContainment
+    refresh: RefreshContainment
     status_key: str = "stray_cache_processes"
 
 

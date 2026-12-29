@@ -11,7 +11,7 @@ import typing as typ
 from pathlib import Path
 
 from groups_helpers import FakeGroups
-from kache_guard_helpers import journalled_lines
+from kache_guard_helpers import cache_processes, observed_stray
 from pool_helpers import attach_pool
 from request_helpers import crate_pending
 from supervisor_helpers import supervisor
@@ -27,11 +27,12 @@ if typ.TYPE_CHECKING:
     from buildlimits.groups import Groups
     from buildlimits.supervisor import Supervisor
 
-__all__ = ["supervisor"]  # Re-exported so pytest finds the fixture here.
+__all__ = ["cache_processes", "supervisor"]  # Re-export the pytest fixtures.
 
 
 def test_admission_reads_the_slice_for_strays_before_placing_the_group(
     supervisor: Supervisor,
+    cache_processes: set[int],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -44,12 +45,7 @@ def test_admission_reads_the_slice_for_strays_before_placing_the_group(
     admitted into, not one that already includes its own processes.
     """
     slice_dir = tmp_path / "buildlimits-compilers.slice"
-    slice_dir.mkdir()
-    stale = slice_dir / "buildlimits-old.scope"
-    stale.mkdir()
-    (stale / "cgroup.procs").write_text("4242\n", encoding="ascii")
-    monkeypatch.setattr(kache_guard, "_is_kache", lambda pid: pid == 4242)
-    lines = journalled_lines(monkeypatch)
+    strays, lines = observed_stray(monkeypatch, slice_dir, cache_processes)
 
     groups = FakeGroups(
         order=[],
@@ -59,15 +55,19 @@ def test_admission_reads_the_slice_for_strays_before_placing_the_group(
         slice_dir=slice_dir,
     )
     supervisor.groups = typ.cast("Groups", groups)
-    strays = kache_guard.Strays()
     groups.guard = kache_guard.bind_observer(strays, supervisor.groups)
+    entry = crate_pending(1, group_id="g1")
+    supervisor.requests.pending[entry.request_id] = entry
     supervisor.admission.groups["g1"] = Group(
-        "g1", request_id=1, token=b"a", cached=True, state=GroupState.RUNNING
+        "g1",
+        request_id=entry.request_id,
+        token=b"a",
+        cached=True,
+        state=GroupState.RUNNING,
     )
-    supervisor.requests.pending[1] = crate_pending(1)
     attach_pool(supervisor)
 
-    supervisor._launch(1, "g1", cached=True)
+    supervisor._launch(entry.request_id, "g1", cached=True)
 
     assert strays.pids == (4242,), (
         "the launch itself took the reading; the poll never had to run"

@@ -35,7 +35,7 @@ def test_missing_control_leaves_recovery_idle(tmp_path: Path) -> None:
         "refusal leaves the transaction idle"
     )
     hold.assert_not_called()
-    for action in (lambda: machine.control, machine.request_stop):
+    for action in (machine.require_control, machine.request_stop):
         with pytest.raises(CacheError, match="no detached cache"):
             action()
     assert not state.marker.exists(), "missing control never writes exclusion"

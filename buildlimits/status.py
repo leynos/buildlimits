@@ -13,6 +13,7 @@ import resource
 import typing as typ
 
 from buildlimits import admission_readiness, cache_guard, descriptors, drain_status
+from buildlimits.cache_backend import CacheError
 from buildlimits.priority_policy import PriorityClass
 
 if typ.TYPE_CHECKING:
@@ -226,7 +227,7 @@ def _group_documents(supervisor: Supervisor, now: float) -> list[dict[str, objec
     return groups
 
 
-def _stray_status(supervisor: Supervisor) -> dict[str, list[int]]:
+def _stray_status(supervisor: Supervisor) -> dict[str, object]:
     """Sample uncovered processes without changing token accounting.
 
     A status request needs a fresh observation, independent of the last
@@ -235,16 +236,21 @@ def _stray_status(supervisor: Supervisor) -> dict[str, list[int]]:
 
     Returns
     -------
-    dict[str, list[int]]
-        The legacy list and, for other observers, a neutral process list.
+    dict[str, object]
+        Legacy process lists and additive provenance for unavailable readings.
     """
     groups = supervisor.groups
     guard = groups.guard
-    fields: dict[str, list[int]] = {"stray_kache_processes": []}
+    fields: dict[str, object] = {"stray_kache_processes": []}
     if guard is not None:
-        fields[guard.status_key] = list(
-            guard.observe(cache_guard.admitted_scopes(groups))
-        )
+        try:
+            fields[guard.status_key] = list(
+                guard.observe(cache_guard.admitted_scopes(groups))
+            )
+        except CacheError:
+            fields[guard.status_key] = []
+            fields["stray_kache_observation_complete"] = False
+            fields["stray_kache_observation_source"] = "unavailable"
     return fields
 
 

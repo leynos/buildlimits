@@ -1442,6 +1442,14 @@ the guard also writes a plain line to the journal, beginning
 kills. In kache mode no such process ever holds a token, because no second
 admission layer exists to account for.
 
+If containment cannot be read, status reports the observation as unknown. The
+existing process list stays a list, and the document additionally reports
+`stray_kache_observation_complete: false` and
+`stray_kache_observation_source: "unavailable"`. An empty list in this case
+cannot certify that no uncovered processes exist. Status queries do not update
+the observer's state or consume its next journal message. A failed poll retains
+its last successful observation and reports the read failure.
+
 ### What recovery means in each mode
 
 In `sccache` mode, recovery stops the managed server, waits until no live work

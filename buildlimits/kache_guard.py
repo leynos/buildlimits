@@ -19,15 +19,16 @@ Other backends can supply their own observer at composition.
 import contextlib
 import dataclasses as dc
 import typing as typ
-from pathlib import Path
 
-from buildlimits import cgroups
+from buildlimits import cgroups, kache_observation
+from buildlimits.cache_backend import CacheError
 from buildlimits.cache_guard import ContainmentObserver
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    from pathlib import Path
 
     from buildlimits.groups import Groups
 
@@ -56,6 +57,7 @@ class Strays:
 
     pids: tuple[int, ...] = ()
     _journaled: tuple[int, ...] = ()
+    _unreadable: bool = False
 
     def describe(self) -> list[int]:
         """Return the last reading as a JSON-compatible list.
@@ -74,8 +76,9 @@ class Strays:
         """
         return list(self.pids)
 
+    @staticmethod
     def observe(
-        self, slice_dir: Path | None, admitted: cabc.Iterable[Path]
+        slice_dir: Path | None, admitted: cabc.Iterable[Path]
     ) -> tuple[int, ...]:
         """Take a reading and keep it, without journalling anything.
 
@@ -96,10 +99,23 @@ class Strays:
         -------
         tuple[int, ...]
             The uncovered kache process identifiers, in scope-name order.
+
+        Raises
+        ------
+        CacheError
+            When containment membership is unavailable.
         """
-        found = () if slice_dir is None else find(slice_dir, admitted)
-        self.pids = found
-        return found
+        if slice_dir is None:
+            message = "cache containment is not initialized"
+            raise CacheError(message)
+        members, covered = kache_observation.membership(slice_dir, admitted)
+        return stray_processes(
+            members,
+            admitted=covered,
+            is_kache=lambda pid: kache_observation.is_cache_process(
+                pid, STRAY_EXECUTABLES
+            ),
+        )
 
     def refresh(self, slice_dir: Path | None, admitted: cabc.Iterable[Path]) -> None:
         """Take a reading and journal a stray appearing or clearing.
@@ -112,7 +128,16 @@ class Strays:
         admitted : Iterable[Path]
             The scope directories of the groups admission currently holds.
         """
-        found = self.observe(slice_dir, admitted)
+        try:
+            found = self.observe(slice_dir, admitted)
+        except CacheError as error:
+            if not self._unreadable:
+                with contextlib.suppress(OSError):
+                    log(str(error), priority=Priority.WARNING)
+            self._unreadable = True
+            return
+        self._unreadable = False
+        self.pids = found
         if found == self._journaled:
             return
         previously = self._journaled
@@ -176,9 +201,9 @@ def _or_nothing[T](read: cabc.Callable[[Path], list[T]], path: Path) -> list[T]:
     The slice and its scopes can both disappear between the check that they
     exist and the read that follows, which raises ``OSError``. This guard only
     reports, so an unreadable directory is treated exactly as a missing one:
-    as nothing found. Raising would turn a diagnostic into a poll fault and,
-    on the status path, into a failed status query, for a reading that can
-    only ever add a line to the journal.
+    as nothing found. This helper serves the tolerant standalone ``find``
+    report only. The observer read port uses strict membership and exposes
+    unavailable evidence explicitly to status and the refresh command.
 
     Parameters
     ----------
@@ -318,12 +343,9 @@ def _is_kache(pid: int) -> bool:
         entry is not evidence of one.
     """
     try:
-        target = Path(f"/proc/{pid}/exe").readlink()
-    except OSError:
+        return kache_observation.is_cache_process(pid, STRAY_EXECUTABLES)
+    except CacheError:
         return False
-    # A replaced binary still has a live process holding the deleted inode,
-    # which the kernel marks in the link text rather than the file name.
-    return target.name.removesuffix(" (deleted)") in STRAY_EXECUTABLES
 
 
 def bind_observer(strays: Strays, registry: Groups) -> ContainmentObserver:
