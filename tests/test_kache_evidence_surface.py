@@ -33,11 +33,11 @@ def test_each_summary_carries_only_the_change_since_the_last() -> None:
     metrics = RecordingMetrics()
     telemetry = OutcomeTelemetry(metrics)
     counts = {"unclaimed": 2, "malformed": 0, "resyncs": 1}
-    telemetry.evidence(counts)
+    telemetry.record_evidence(counts)
     telemetry.flush(0.0)
     telemetry.flush(READING_SUMMARY_SECONDS)
     counts.update(unclaimed=5, resyncs=1)
-    telemetry.evidence(counts)
+    telemetry.record_evidence(counts)
     telemetry.flush(2 * READING_SUMMARY_SECONDS)
     first, second = (f for e, f in metrics.events if e == "outcome_reading")
     assert first == {"kache_events_unclaimed": 2, "kache_log_resyncs": 1}, (
@@ -52,7 +52,7 @@ def test_an_unchanged_tail_adds_no_summary() -> None:
     """A quiet log costs no journal events."""
     metrics = RecordingMetrics()
     telemetry = OutcomeTelemetry(metrics)
-    telemetry.evidence({"unclaimed": 0})
+    telemetry.record_evidence({"unclaimed": 0})
     telemetry.flush(0.0, force=True)
     assert not metrics.events, "A quiet log costs no journal events"
 

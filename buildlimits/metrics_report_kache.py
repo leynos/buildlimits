@@ -8,19 +8,12 @@ errors from ``outcome_reading`` records; it does not interpret cache outcomes.
 
 import typing as typ
 
+from buildlimits.metrics_schema import KACHE_EVIDENCE_FIELDS as _FIELDS
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.metrics_query import Record
-
-_FIELDS = {
-    "unclaimed": "kache_events_unclaimed",
-    "malformed": "kache_events_malformed",
-    "resyncs": "kache_log_resyncs",
-    "overflow": "kache_events_overflow",
-    "read_errors": "kache_log_read_errors",
-}
-"""Each report key and the closed ``outcome_reading`` field that feeds it."""
 
 
 def kache_section(reading_records: cabc.Sequence[Record]) -> dict[str, object]:

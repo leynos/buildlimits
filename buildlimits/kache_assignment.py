@@ -149,7 +149,7 @@ def candidate_owners(
     --------
     >>> from buildlimits.kache_join import AdmittedRequest, KacheEvent
     >>> request = AdmittedRequest("g", "c", "/out", 10.0, 12.0)
-    >>> event = KacheEvent("c", "hit", 11.0, (), None)
+    >>> event = KacheEvent("c", "hit", 11.0)
     >>> candidate_owners(request, (), (event,), 1.0)
     ([(0,)], set(), 0)
     """

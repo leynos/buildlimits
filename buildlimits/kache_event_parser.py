@@ -52,7 +52,7 @@ def _unmapped_without_name(
     if "ts" not in document and "result" not in document:
         return None
     moment = _epoch(document.get("ts"))
-    return KacheEvent("", _UNMAPPED, seen_at if moment is None else moment, (), None)
+    return KacheEvent("", _UNMAPPED, seen_at if moment is None else moment)
 
 
 def _result_kind(value: object) -> EventKind:
@@ -76,6 +76,8 @@ def parse_event(line: str, *, seen_at: float = 0.0) -> KacheEvent | None:
     An event without a crate name, or one that lacks a readable result or time,
     is kept with the result ``unmapped``. The join can then withhold a result
     without silently treating an observed event as if no event had arrived.
+    Rebuilt file paths are translated to parent directories here, and kache's
+    vendor-specific cache key is not retained in the domain event.
 
     Parameters
     ----------
@@ -109,15 +111,10 @@ def parse_event(line: str, *, seen_at: float = 0.0) -> KacheEvent | None:
     result = document.get("result")
     moment = _epoch(document.get("ts"))
     paths = document.get("rebuilt_paths")
-    key = document.get("cache_key")
     return KacheEvent(
         name,
         _result_kind(result) if moment is not None else _UNMAPPED,
         seen_at if moment is None else moment,
-        tuple(p for p in paths if isinstance(p, str))
-        if isinstance(paths, list)
-        else (),
-        key if isinstance(key, str) else None,
         tuple(
             output_directory(path, is_file=True)
             for path in paths

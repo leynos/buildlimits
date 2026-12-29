@@ -18,6 +18,7 @@ exercise unavailable or changing files without changing attribution policy.
 
 import typing as typ
 
+from buildlimits.kache_file import OSFileReader
 from buildlimits.kache_labels import EVENTS_FILE, KacheLabels
 from buildlimits.request_labels import NO_LABELS, RequestLabels
 
@@ -54,5 +55,7 @@ def label_source(settings: SupervisorConfig, process_id: int) -> LabelSource:
     if settings.cache_mode == "sccache":
         return RequestLabels(settings.socket_path.parent, process_id)
     if settings.cache_mode == "kache" and settings.kache_cache_dir is not None:
-        return KacheLabels(settings.kache_cache_dir / EVENTS_FILE)
+        return KacheLabels(
+            settings.kache_cache_dir / EVENTS_FILE, reader=OSFileReader()
+        )
     return NO_LABELS

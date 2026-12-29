@@ -8,6 +8,7 @@ import pytest
 from kache_event_fixtures import _append, _event_line, _started_tail
 from kache_label_fixtures import format_event_time, make_entry
 
+from buildlimits.kache_file import OSFileReader
 from buildlimits.kache_labels import KacheLabels
 
 if typ.TYPE_CHECKING:
@@ -57,7 +58,7 @@ def test_a_rotation_before_open_rewinds_and_withholds_affected_labels(
     first = _event_line(ts=format_event_time(now + 0.25), cache_key=None).encode()
     later = _event_line(ts=format_event_time(now + 0.5), cache_key=None).encode()
     log.write_bytes(b"x" * len(first))
-    labels = KacheLabels(log, clock=lambda: now, slack=1.0)
+    labels = KacheLabels(log, reader=OSFileReader(), clock=lambda: now, slack=1.0)
     labels.start()
     entry = make_entry("g1", "/out/1", "fixture", "/work")
     labels.compose_and_reserve(

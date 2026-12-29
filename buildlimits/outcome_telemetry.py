@@ -2,6 +2,7 @@
 
 import typing as typ
 
+from buildlimits.metrics_schema import KACHE_EVIDENCE_FIELDS as _EVIDENCE_FIELDS
 from buildlimits.outcome_recorder_types import QueryFinished, QueryStarted
 
 if typ.TYPE_CHECKING:
@@ -20,21 +21,8 @@ _READING_COUNTERS = (
     "readings_failed",
     "child_samples_taken",
     "child_sample_failures",
-    "kache_events_unclaimed",
-    "kache_events_malformed",
-    "kache_log_resyncs",
-    "kache_events_overflow",
-    "kache_log_read_errors",
+    *_EVIDENCE_FIELDS.values(),
 )
-
-_EVIDENCE_FIELDS = {
-    "unclaimed": "kache_events_unclaimed",
-    "malformed": "kache_events_malformed",
-    "resyncs": "kache_log_resyncs",
-    "overflow": "kache_events_overflow",
-    "read_errors": "kache_log_read_errors",
-}
-"""The event-log tail's cumulative counts and the summary field of each."""
 
 
 class _QuerySpanPort(typ.Protocol):
@@ -119,7 +107,7 @@ class OutcomeTelemetry:
         self._pending["readings_skipped"] += 1
         self._transition("gate_reason", reason)
 
-    def evidence(self, counts: cabc.Mapping[str, int]) -> None:
+    def record_evidence(self, counts: cabc.Mapping[str, int]) -> None:
         """Add what the event-log tail counted since the last call.
 
         The tail's counts are cumulative; the summary event carries each

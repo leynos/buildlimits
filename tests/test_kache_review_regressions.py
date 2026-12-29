@@ -20,11 +20,11 @@ def test_parser_translates_rebuilt_paths_to_normalized_directories() -> None:
         '"rebuilt_paths":["/libx.rlib","/o1//libx.rlib"]}'
     )
     assert event is not None, "the event can be parsed"
-    assert event.out_paths == ("/libx.rlib", "/o1//libx.rlib"), (
-        "raw paths remain available"
-    )
     assert event.out_directories == ("/", "/o1"), (
         "parents are normalized at the boundary"
+    )
+    assert not hasattr(event, "out_paths") and not hasattr(event, "cache_key"), (
+        "wire paths and keys stay outside the domain event"
     )
 
 
@@ -34,12 +34,8 @@ def test_translated_directories_drive_pure_assignment() -> None:
     from buildlimits.kache_join import AdmittedRequest, KacheEvent
 
     request = AdmittedRequest("g", "fixture", output_directory("/o1"), 1.0, 2.0)
-    matching = KacheEvent(
-        "fixture", "miss", 1.5, ("/o1//lib.rlib",), None, (output_directory("/o1"),)
-    )
-    other = KacheEvent(
-        "fixture", "miss", 1.5, ("/else/lib.rlib",), None, (output_directory("/else"),)
-    )
+    matching = KacheEvent("fixture", "miss", 1.5, (output_directory("/o1"),))
+    other = KacheEvent("fixture", "miss", 1.5, (output_directory("/else"),))
     assert is_ours(request, matching), "translated matching parent is accepted"
     assert not is_ours(request, other), "different translated parent is rejected"
 

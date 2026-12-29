@@ -39,6 +39,7 @@ class RefreshResult:
 
     is_caught_up: bool
     has_read_error: bool
+    last_gap: float
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -116,7 +117,9 @@ class EventTail:
             self._initial_boundary_unknown = False
 
         return RefreshResult(
-            self.is_caught_up, self.counts["read_errors"] != previous["read_errors"]
+            self.is_caught_up,
+            self.counts["read_errors"] != previous["read_errors"],
+            self.last_gap,
         )
 
     def _refresh(self, seen_at: float) -> None:

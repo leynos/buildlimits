@@ -2,10 +2,11 @@
 
 kache publishes one event per request in ``events.jsonl`` but gives a hit no
 identity of its own: the event names a crate and a time, nothing that ties it
-to the client that made it. The supervisor therefore never *finds* a request's
-event; it only accepts one when the log and the requests it admitted agree
-one to one. Anything else is withheld under a closed reason, because a label
-that could belong to another writer is worse than none.
+to the client that made it. The join checks event counts against admitted
+requests. That count can establish ownership of an unnamed hit only when every
+kache writer was admitted; an unadmitted writer could otherwise account for
+the event. Anything uncertain is withheld under a closed reason, because a
+label that could belong to another writer is worse than none.
 
 The module is pure. The caller supplies the requests, the unclaimed events and
 the slack, and receives a verdict and the events it consumed.
@@ -30,7 +31,7 @@ if typ.TYPE_CHECKING:
 
 @dc.dataclass(frozen=True, slots=True)
 class KacheEvent:
-    """The three fields of one kache event the join needs.
+    """The domain facts from one kache event that the join needs.
 
     Attributes
     ----------
@@ -40,19 +41,14 @@ class KacheEvent:
         The closed domain classification ``hit``, ``miss`` or ``unmapped``.
     at : float
         When kache wrote the event, in seconds since the epoch.
-    out_paths : tuple[str, ...]
-        The files a miss rebuilt. A hit carries none.
-    cache_key : str | None
-        kache's key, kept as a diagnostic and never as an identity.
     out_directories : tuple[OutputDirectory, ...]
-        Normalized parent values from kache_directory.output_directory.
+        Normalized parent directories of reported rebuilt files. An empty
+        tuple means the event reported no usable rebuilt paths.
     """
 
     crate_name: str
     result: EventKind
     at: float
-    out_paths: tuple[str, ...]
-    cache_key: str | None
     out_directories: tuple[OutputDirectory, ...] = ()
 
 
@@ -200,12 +196,13 @@ def resolve(
 
     Overlapping requests of the same crate are peers for named events. An
     unnamed event can belong to any overlapping request, regardless of crate.
-    Together the peers are the only writers the supervisor admitted, so the
-    events in the window may number at most one per request; more means a
-    writer the supervisor did not admit, and every such request is withheld. A
-    miss is matched by the directory it rebuilt into. A hit has no such
-    identity, so it is accepted only when this request has no peer and exactly
-    one event.
+    The peers and request are the writers the supervisor admitted. Under the
+    assumption that every kache writer was admitted, events in the window may
+    number at most one per request; more makes attribution ambiguous. If an
+    unadmitted writer exists, event counts alone cannot establish ownership of
+    an unnamed hit. A miss is matched by the directory it rebuilt into. A hit
+    has no such identity, so it is accepted only when this request has no peer
+    and exactly one event.
 
     Parameters
     ----------
@@ -227,7 +224,7 @@ def resolve(
     --------
     >>> from buildlimits.kache_values import OutputDirectory
     >>> request = AdmittedRequest("g", "c", OutputDirectory("/o"), 10.0, 12.0)
-    >>> hit = KacheEvent("c", "hit", 11.0, (), None)
+    >>> hit = KacheEvent("c", "hit", 11.0)
     >>> resolve(request, (), (hit,), 1.0).verdict
     'hit'
     >>> resolve(request, (), (), 1.0).verdict
@@ -291,6 +288,6 @@ def _anonymous(window: tuple[KacheEvent, ...], *, has_rivals: bool) -> Resolutio
     if has_rivals:
         return Resolution("kache_ambiguous", (), is_awaiting=True)
     (only,) = window
-    if only.out_paths:
+    if only.out_directories:
         return Resolution("kache_ambiguous", (), is_awaiting=True)
     return Resolution(_verdict_of(only, is_directory_match=False), window)

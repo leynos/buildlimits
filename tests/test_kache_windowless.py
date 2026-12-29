@@ -11,6 +11,7 @@ from outcome_shell_test_support import (
     make_outcome_world,
 )
 
+from buildlimits.kache_file import OSFileReader
 from buildlimits.kache_labels import EVENTS_FILE, KacheLabels
 from buildlimits.outcome_request_label import KacheEvidence
 
@@ -25,7 +26,7 @@ def _kache_world(tmp_path: Path, statistics: PendingStatistics) -> typ.Any:  # r
         OutcomeWorldOptions(
             statistics_port=statistics,
             cache_mode="kache",
-            labels=KacheLabels(tmp_path / EVENTS_FILE),
+            labels=KacheLabels(tmp_path / EVENTS_FILE, reader=OSFileReader()),
         ),
     )
 
@@ -50,3 +51,18 @@ def test_a_request_with_no_event_is_withheld_not_windowed(tmp_path: Path) -> Non
     assert [(r.outcome, r.outcome_reason) for r in rows] == [
         ("unattributed", "kache_evidence_missing")
     ], "it is withheld under the closed reason"
+
+
+def test_tick_uses_the_injected_source_after_supervisor_view_changes(
+    tmp_path: Path,
+) -> None:
+    """The shell's sampling policy comes from its injected label dependency."""
+    from buildlimits.request_labels import NO_LABELS
+
+    statistics = PendingStatistics()
+    world = _kache_world(tmp_path, statistics)
+    world.supervisor.groups.labels = NO_LABELS
+    shell = typ.cast("OutcomeShell", world.shell)
+    for second in range(0, 60, 5):
+        shell.on_tick(float(second))
+    assert not statistics.starts, "an unrelated supervisor view cannot enable sampling"

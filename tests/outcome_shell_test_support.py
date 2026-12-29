@@ -313,8 +313,7 @@ def _world_settings(tmp_path: Path, options: OutcomeWorldOptions) -> SimpleNames
         ),
         cache_outcomes="record" if options.recording else "off",
         cache_mode=options.cache_mode,
-        # The status retention section derives its limits from these fields,
-        # so the fake settings must carry a complete policy.
+        # The fake carries every field used by the status retention policy.
         cache_outcomes_max_age_days=_policy_value(
             policy_settings, "cache_outcomes_max_age_days", DEFAULT_MAX_AGE_DAYS
         ),
@@ -376,6 +375,7 @@ def make_outcome_world(
             typ.cast("Supervisor", supervisor),
             dependencies=OutcomeDependencies(
                 environment={"HOME": str(tmp_path)},
+                labels=options.labels,
                 writer=shell_writer,
                 statistics=selected_statistics,
                 server=(

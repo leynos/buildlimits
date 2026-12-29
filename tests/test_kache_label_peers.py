@@ -59,11 +59,9 @@ def test_awaiting_peer_outside_the_event_window_is_not_an_allowance() -> None:
             "fixture",
             "miss",
             101.5,
-            ("/current/lib.rlib",),
-            None,
-            (output_directory("/current/lib.rlib", is_file=True),),
+            (output_directory("/current"),),
         ),
-        KacheEvent("fixture", "hit", 102.0, (), None),
+        KacheEvent("fixture", "hit", 102.0),
     )
 
     resolution = resolve(current, (awaiting,), events, 1.0)
@@ -118,15 +116,13 @@ def test_generated_peer_windows_cannot_reuse_one_early_hit(
         for index, offset in enumerate(end_offsets)
     )
     events = (
-        KacheEvent("fixture", "hit", 100.5, (), "early"),
-        KacheEvent("fixture", "hit", 105.0, (), "current-hit"),
+        KacheEvent("fixture", "hit", 100.5),
+        KacheEvent("fixture", "hit", 105.0),
         KacheEvent(
             "fixture",
             "miss",
             106.0,
-            ("/out/current/lib.rlib",),
-            "miss",
-            (output_directory("/out/current/lib.rlib", is_file=True),),
+            (output_directory("/out/current"),),
         ),
     )
 

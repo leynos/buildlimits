@@ -16,18 +16,17 @@ def _event(
     name: str = "fixture",
     out: str | None = None,
 ) -> KacheEvent:
-    """Build one kache event, with output paths only for a miss.
+    """Build one kache event with an optional translated output directory.
 
     Returns
     -------
     KacheEvent
-        Raw paths and translated directories for the pure assignment rule.
+        Domain event facts for the pure assignment rule.
     """
-    paths = () if out is None else (f"{out}/libfixture.rlib", f"{out}/fixture.d")
-    directories: tuple[OutputDirectory, ...] = tuple(
-        output_directory(path, is_file=True) for path in paths
+    directories: tuple[OutputDirectory, ...] = (
+        () if out is None else (output_directory(out),)
     )
-    return KacheEvent(name, result, at, paths, "k", directories)
+    return KacheEvent(name, result, at, directories)
 
 
 def _request(

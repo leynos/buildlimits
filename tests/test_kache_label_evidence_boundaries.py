@@ -8,6 +8,7 @@ import pytest
 from kache_label_fixtures import KacheLabelWorld, format_event_time
 
 from buildlimits.effects import Exit
+from buildlimits.kache_file import OSFileReader
 from buildlimits.kache_labels import KacheLabels
 
 
@@ -115,7 +116,7 @@ def test_initial_log_status_failure_withholds_old_event_evidence(
         return original_stat(path, follow_symlinks=follow_symlinks)
 
     monkeypatch.setattr(Path, "stat", fail_initial_stat)
-    labels = KacheLabels(log, clock=lambda: now, slack=1.0)
+    labels = KacheLabels(log, reader=OSFileReader(), clock=lambda: now, slack=1.0)
     labels.start()
     labels.compose_and_reserve(
         ("rustc", "--crate-name", "fixture", "--out-dir", "/out", "lib.rs"),

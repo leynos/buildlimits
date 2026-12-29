@@ -13,6 +13,7 @@ from pathlib import Path
 from request_helpers import launch_pending
 
 from buildlimits.effects import Exit
+from buildlimits.kache_file import OSFileReader
 from buildlimits.kache_labels import KacheLabels
 from buildlimits.outcome_request_label import KacheEvidence
 
@@ -65,7 +66,9 @@ class KacheLabelWorld:
         """Start the clock at a fixed time over an absent log."""
         self.now = _BASE
         self.log = tmp_path / "events.jsonl"
-        self.labels = KacheLabels(self.log, clock=lambda: self.now, slack=1.0)
+        self.labels = KacheLabels(
+            self.log, reader=OSFileReader(), clock=lambda: self.now, slack=1.0
+        )
         self.labels.start()
 
     def admit(

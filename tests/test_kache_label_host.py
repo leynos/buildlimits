@@ -26,6 +26,7 @@ from supervisor_helpers import _empty_runner
 from test_kache_real_binary import _argv, _compile, _installation
 
 from buildlimits.effects import Exit
+from buildlimits.kache_file import OSFileReader
 from buildlimits.kache_labels import KacheLabels
 from buildlimits.outcome_request_label import KacheEvidence
 from buildlimits.supervisor import Supervisor
@@ -54,7 +55,9 @@ class _Deployment:
         self.environment = environment
         self.source = source
         self.root = root
-        self.labels = KacheLabels(Path(environment["KACHE_CACHE_DIR"]) / "events.jsonl")
+        self.labels = KacheLabels(
+            Path(environment["KACHE_CACHE_DIR"]) / "events.jsonl", reader=OSFileReader()
+        )
         self.labels.start()
         supervisor.groups.labels = self.labels
 

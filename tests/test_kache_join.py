@@ -275,15 +275,12 @@ _outs = st.sampled_from([
 def _events(draw: st.DrawFn) -> KacheEvent:
     """Draw one arbitrary event, foreign or not."""
     out = draw(_outs)
-    paths = () if out is None else (f"{out}/libfixture.rlib",)
     directories = () if out is None else (output_directory(out),)
     result = draw(_results)
     return KacheEvent(
         draw(_names),
         result,
         draw(_times),
-        paths,
-        draw(st.sampled_from(["k", "j"])),
         directories,
     )
 
@@ -345,10 +342,8 @@ def test_sequential_claims_never_reuse_an_event(
         )
         for index, (name, start, duration) in enumerate(request_specs)
     ]
-    remaining = tuple(
-        dc.replace(event, cache_key=str(index)) for index, event in enumerate(events)
-    )
-    claimed_keys: list[str] = []
+    remaining = tuple(events)
+    claimed_event_ids: list[int] = []
     settled: dict[int, AdmittedRequest] = {}
 
     for index, request in enumerate(remembered):
@@ -363,17 +358,16 @@ def test_sequential_claims_never_reuse_an_event(
                 "A hit or miss has exactly one owned event"
             )
         for event in resolution.claimed:
-            assert event.cache_key is not None, (
-                "generated events have stable identities"
-            )
-            assert event.cache_key not in claimed_keys, "An event is not claimed twice"
-            claimed_keys.append(event.cache_key)
+            event_id = id(event)
+            assert event_id not in claimed_event_ids, "An event is not claimed twice"
+            claimed_event_ids.append(event_id)
         settled[index] = dc.replace(request, is_awaiting=resolution.is_awaiting)
-        remaining = tuple(
-            event for event in remaining if event not in resolution.claimed
-        )
+        claimed_ids = {id(event) for event in resolution.claimed}
+        remaining = tuple(event for event in remaining if id(event) not in claimed_ids)
 
-    assert len(claimed_keys) == len(set(claimed_keys)), "No event has two owners"
+    assert len(claimed_event_ids) == len(set(claimed_event_ids)), (
+        "No event has two owners"
+    )
 
 
 def test_the_slack_is_symmetric_around_the_request() -> None:

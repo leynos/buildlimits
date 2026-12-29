@@ -26,13 +26,14 @@ def test_an_event_line_is_read_as_name_result_and_time() -> None:
     assert event is not None, (
         "A well-formed line becomes one event with an epoch time (check 1)"
     )
-    assert (event.crate_name, event.result, event.cache_key) == (
-        "fixture",
-        "hit",
-        "abc",
-    ), "A well-formed line becomes one event with an epoch time (check 2)"
-    assert event.out_paths == ("/o/libx.rlib",), (
-        "A well-formed line becomes one event with an epoch time (check 3)"
+    assert (event.crate_name, event.result) == ("fixture", "hit"), (
+        "A well-formed line becomes one event with an epoch time (check 2)"
+    )
+    assert event.out_directories == ("/o",), (
+        "rebuilt paths are translated before entering the domain (check 3)"
+    )
+    assert not hasattr(event, "out_paths") and not hasattr(event, "cache_key"), (
+        "wire paths and keys stay outside the domain event"
     )
     assert event.at == pytest.approx(1796990416.1429, abs=1e-3), (
         "A well-formed line becomes one event with an epoch time (check 4)"

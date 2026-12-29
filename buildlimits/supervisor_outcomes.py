@@ -90,6 +90,7 @@ class OutcomeShell:
             os.environ if dependencies.environment is None else dependencies.environment
         )
         self._supervisor = supervisor
+        self._labels = dependencies.labels
         if dependencies.wall_clock is None:
             self._wall_clock = lambda: dt.datetime.now(dt.UTC)
         else:
@@ -270,15 +271,13 @@ class OutcomeShell:
         self._drain_writer()
         # A source reports whether its requests can still rely on the counter
         # window, so recording does not need to branch on a cache mode name.
-        if self._supervisor.groups.labels.is_windowed and not isinstance(
-            self._recorder.state, Disabled
-        ):
+        if self._labels.is_windowed and not isinstance(self._recorder.state, Disabled):
             self._sample_children(now)
             if supervisor_outcome_setup.is_gate_due(
                 self._recorder.state.progress, now, self._next_gate_at
             ):
                 self._open_gate(now)
-        self._telemetry.evidence(self._counters.label_evidence)
+        self._telemetry.record_evidence(self._counters.label_evidence)
         self._telemetry.flush(now)
 
     def _advance_helper(self, now: float) -> None:
@@ -388,7 +387,7 @@ class OutcomeShell:
     def _close_resources(self, timeout: float) -> None:
         """Publish the last reading summary, then release owned resources."""
         with contextlib.suppress(Exception):
-            self._telemetry.evidence(self._counters.label_evidence)
+            self._telemetry.record_evidence(self._counters.label_evidence)
             self._telemetry.flush(self._supervisor.clock(), force=True)
         self._resources.close(timeout)
         self._closed = True

@@ -15,6 +15,7 @@ from buildlimits import (
     cache_modes,
     config_mode_keys,
     config_priority,
+    config_recording_rules,
     config_retention,
     config_values,
     oom_rank,
@@ -367,7 +368,7 @@ def _range_rules(
             lambda config: config.cache_outcomes in CACHE_OUTCOMES,
             f"cache_outcomes must be one of {', '.join(CACHE_OUTCOMES)}",
         ),
-        (config_values.can_record, config_values.RECORDING_ERROR),
+        (config_recording_rules.can_record, config_recording_rules.RECORDING_ERROR),
         *config_retention.retention_rules(header_floor),
         *config_priority.priority_rules(),
         (

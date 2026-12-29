@@ -1,46 +1,32 @@
 """Read-only label views and malformed report input boundaries."""
 
-import typing as typ
 from pathlib import Path
 
 from kache_label_fixtures import KacheLabelWorld
 
-if typ.TYPE_CHECKING:
-    from buildlimits.kache_labels import KacheLabels
 from buildlimits.metrics_records import Record
 from buildlimits.metrics_report_kache import kache_section
 
 
-def _label_state(labels: KacheLabels) -> tuple[object, ...]:
-    """Capture immutable request and evidence state for query assertions.
-
-    Returns
-    -------
-    tuple[object, ...]
-        A detached record of cursor, counters, events and remembered requests.
-    """
-    tail = labels._tail
-    return (
-        tail.offset,
-        tail.events,
-        tail.counts.copy(),
-        tuple(
-            (key, item.request, item.can_join, item.is_collected)
-            for key, item in labels._requests.items()
-        ),
-    )
-
-
 def test_label_views_preserve_request_and_tail_state(tmp_path: Path) -> None:
-    """Reading diagnostic mappings cannot collect or expire requests."""
+    """Diagnostic queries preserve evidence collection through the public source."""
+    from buildlimits.effects import Exit
+
     world = KacheLabelWorld(tmp_path)
     world.admit("g1", "/out/1")
+    world.write("local_hit")
     labels = world.labels
-    before = _label_state(labels)
-    dict(labels.evidence)
-    dict(labels.fallbacks)
-    after = _label_state(labels)
-    assert after == before, "diagnostic queries preserve admission and evidence state"
+    evidence = dict(labels.evidence)
+    fallbacks = dict(labels.fallbacks)
+    for _ in range(3):
+        assert dict(labels.evidence) == evidence, "evidence reads leave counters stable"
+        assert dict(labels.fallbacks) == fallbacks, (
+            "fallback reads leave counters stable"
+        )
+    assert world.end("g1") == "hit", "queries preserve the planned request and event"
+    assert labels.take("g1", Exit(code=0, signal=None)) is None, (
+        "collection remains once-only"
+    )
 
 
 def test_invalid_report_counts_are_visible_without_losing_valid_fields() -> None:

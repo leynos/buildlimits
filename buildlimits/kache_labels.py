@@ -15,18 +15,16 @@ import dataclasses as dc
 import time
 import types
 import typing as typ
-from pathlib import Path
 
-from buildlimits.kache_directory import output_directory
-from buildlimits.kache_events import EventTail
+from buildlimits.kache_events import EventTail, RefreshResult
 from buildlimits.kache_fallbacks import FallbackPolicy
-from buildlimits.kache_file import OSFileReader
 from buildlimits.kache_join import (
     AdmittedRequest,
     Resolution,
     resolve,
     unavailable_evidence,
 )
+from buildlimits.kache_request_args import ParsedRequest, parse_request
 from buildlimits.kache_request_ledger import RememberedRequest, RequestLedger
 from buildlimits.outcome_request_label import KacheEvidence
 from buildlimits.request_collector import exit_evidence
@@ -34,9 +32,11 @@ from buildlimits.request_composer import ComposedLaunch, EventLabelled, Unlabell
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    from pathlib import Path
 
     from buildlimits.effects import Exit
     from buildlimits.kache_file import FileReader
+    from buildlimits.kache_join import KacheEvent
 
 
 EVENTS_FILE = "events.jsonl"
@@ -44,23 +44,6 @@ EVENTS_FILE = "events.jsonl"
 
 SLACK_SECONDS = 1.0
 """How far either side of a request's life an event may fall."""
-
-
-def _option(argv: cabc.Sequence[str], name: str) -> str | None:
-    """Return the value of ``--name VALUE`` or ``--name=VALUE``, if present.
-
-    Returns
-    -------
-    str | None
-        The last such value, or ``None``.
-    """
-    found = None
-    for index, item in enumerate(argv):
-        if item == name and index + 1 < len(argv):
-            found = argv[index + 1]
-        elif item.startswith(f"{name}="):
-            found = item.partition("=")[2]
-    return found
 
 
 class KacheLabels:
@@ -72,7 +55,7 @@ class KacheLabels:
         self,
         events_path: Path,
         *,
-        reader: FileReader | None = None,
+        reader: FileReader,
         clock: cabc.Callable[[], float] = time.time,
         slack: float = SLACK_SECONDS,
     ) -> None:
@@ -84,16 +67,14 @@ class KacheLabels:
         ----------
         events_path : Path
             Configured local event log, anchored only when start is called.
-        reader : FileReader | None
-            Filesystem operations, defaulting to OSFileReader at composition.
+        reader : FileReader
+            Explicit filesystem operations supplied by the composition edge.
         clock : Callable[[], float]
             Epoch seconds, defaulting to wall time to match kache timestamps.
         slack : float
             Seconds widening both boundaries of each request's event window.
         """
-        self._tail = EventTail(
-            events_path, reader=reader if reader is not None else OSFileReader()
-        )
+        self._tail = EventTail(events_path, reader=reader)
         # LabelSource.start is the owned tail's anchoring command.
         self.start = self._tail.start
         self._clock = clock
@@ -134,24 +115,33 @@ class KacheLabels:
         unchanged = Unlabelled(tuple(argv), dict(env))
         if group_id is None:
             return unchanged
-        name = _option(argv, "--crate-name") or ""
-        out_dir = _option(argv, "--out-dir")
-        absolute = output_directory(str(Path(cwd) / out_dir)) if out_dir else None
-        request = AdmittedRequest(group_id, name, absolute, self._clock(), None)
+        self._remember_request(parse_request(argv, cwd), env, group_id)
+        return EventLabelled(unchanged.argv, unchanged.env)
+
+    def _remember_request(
+        self, parsed: ParsedRequest, env: cabc.Mapping[str, str], group_id: str
+    ) -> None:
+        """Apply fallback and ledger commands to a parsed request identity.
+
+        For example, a request without an output directory remains a possible
+        writer while its own evidence is withheld.
+        """
+        request = AdmittedRequest(
+            group_id, parsed.crate_name, parsed.out_dir, self._clock(), None
+        )
         item = RememberedRequest(request)
         if self._policy.runtime_overridden(env):
             self._fallback(item, "events_unavailable")
-        elif not name or not out_dir:
+        elif not parsed.crate_name or parsed.out_dir is None:
             self._fallback(item, "request_unparsed")
         self._ledger.remember(item)
-        return EventLabelled(unchanged.argv, unchanged.env)
 
     def _fallback(self, item: RememberedRequest, reason: str) -> None:
         """Keep a possible writer even when its own evidence is unusable."""
         self._policy.record(reason)
         item.can_join = False
 
-    def _can_resolve(self, item: RememberedRequest) -> bool:
+    def _can_resolve(self, item: RememberedRequest, reading: RefreshResult) -> bool:
         """Check that the request has complete writer and event histories.
 
         Returns
@@ -162,8 +152,8 @@ class KacheLabels:
         floor = item.request.started - self._slack
         return all((
             item.can_join,
-            self._tail.is_caught_up,
-            floor > max(self._tail.last_gap, self._ledger.lost_until),
+            reading.is_caught_up,
+            floor > max(reading.last_gap, self._ledger.lost_until),
         ))
 
     def take(self, group_id: str, exit_: Exit | None) -> KacheEvidence | None:
@@ -182,10 +172,15 @@ class KacheLabels:
         item.is_collected = True
         item.request = dc.replace(item.request, ended=now)
         read_result = self._tail.refresh_events(seen_at=now)
-        resolution = self._join(item, has_read_error=read_result.has_read_error)
+        resolution = self._join(item, read_result, self._tail.events)
         return self._apply(item, resolution, exit_, now)
 
-    def _join(self, item: RememberedRequest, *, has_read_error: bool) -> Resolution:
+    def _join(
+        self,
+        item: RememberedRequest,
+        reading: RefreshResult,
+        events: tuple[KacheEvent, ...],
+    ) -> Resolution:
         """Compute a verdict without changing requests, events or counters.
 
         Returns
@@ -199,8 +194,8 @@ class KacheLabels:
             if key != item.request.group_id
         )
         return (
-            resolve(item.request, peers, self._tail.events, self._slack)
-            if not has_read_error and self._can_resolve(item)
+            resolve(item.request, peers, events, self._slack)
+            if not reading.has_read_error and self._can_resolve(item, reading)
             else unavailable_evidence()
         )
 
