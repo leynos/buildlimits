@@ -63,3 +63,45 @@ def test_cleanup_yields_before_advancing_to_another_group() -> None:
     # Recording runs at the caller between yields. A caller that stops here models
     # a failed recorder and must leave the next group's ownership untouched.
     control.remove.assert_called_once_with("one")
+
+
+def test_launch_guard_projects_only_current_held_scope_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Launch composition excludes a removed group from the next guard reading."""
+    from pathlib import Path
+    from unittest import mock
+
+    from buildlimits import group_wiring, kache_guard
+    from buildlimits.config import SupervisorConfig
+    from buildlimits.group_scope import Running
+    from buildlimits.supervisor import Supervisor
+
+    supervisor = Supervisor(
+        SupervisorConfig(cache_mode="kache", kache_socket=Path("/run/kache.sock"))
+    )
+    refresh = mock.Mock()
+    monkeypatch.setattr(kache_guard, "refresh", refresh)
+    workflow = mock.Mock(
+        side_effect=lambda _ports, placement, _effect: placement.inputs.refresh_guard()
+    )
+    monkeypatch.setattr(group_wiring, "launch_group", workflow)
+    first = Running("one", 1, Path("/slice/one.scope"), mock.Mock())
+    second = Running("two", 2, Path("/slice/two.scope"), mock.Mock())
+    supervisor.groups.running.update(one=first, two=second)
+    supervisor.groups.slice_dir = Path("/slice")
+    try:
+        supervisor._launch(1, "one", cached=True)
+        refresh.assert_called_once_with(
+            enabled=True,
+            guard=supervisor.groups.guard,
+            slice_dir=Path("/slice"),
+            admitted=[first.scope_dir, second.scope_dir],
+        )
+        del supervisor.groups.running["one"]
+        supervisor._launch(2, "two", cached=True)
+        assert refresh.call_args.kwargs["admitted"] == [second.scope_dir], (
+            "the next launch projects the current registry without stale coverage"
+        )
+    finally:
+        supervisor.selector.close()

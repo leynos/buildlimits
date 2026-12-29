@@ -676,16 +676,18 @@ establishes emptiness.
 The lifecycle port reports leader exits separately from empty draining scopes.
 `group_recovery.empty_groups` accepts the draining identifiers and a
 `DrainControl`. Its `EmptyPorts` contains admission lookup, empty-transition
-and effect callbacks, outcome recording and evidence collection. The
-composition root supplies these collaborators. Tests can therefore drive the
-lifecycle with admission and deterministic fakes, without a supervisor or
-selector. `tests/group_drain_helpers.py` delegates to the production drain
-sequence for these deterministic tests. Evidence collection is supplied
-separately to the recovery workflow, so it does not reach through the resource
-owner into its label collector. Only after a verified empty observation does
-the supervisor remove the group and report it to admission. Admission alone
-decides whether to return the token or retain it for detached work. Shutdown
-closes remaining child handles without making an empty observation.
+and effect callbacks plus evidence collection. The composition root supplies
+these collaborators. The caller records each yielded ending immediately after
+its cleanup and admission effects, before advancing to the next group. Tests
+can therefore drive the lifecycle with admission and deterministic fakes,
+without a supervisor or selector. `tests/group_drain_helpers.py` delegates to
+the production drain sequence for these deterministic tests. Evidence
+collection is supplied separately to the recovery workflow, so it does not
+reach through the resource owner into its label collector. Only after a
+verified empty observation does the supervisor remove the group and report it
+to admission. Admission alone decides whether to return the token or retain it
+for detached work. Shutdown closes remaining child handles without making an
+empty observation.
 
 ## 5. Admission core
 
