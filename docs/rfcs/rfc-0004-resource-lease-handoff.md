@@ -145,7 +145,7 @@ prevented reclamation until verified manual recovery.
 The current systemd fixture selects its launcher through
 `BUILD_LIMITS_LEASE_LAUNCHER` and verifies a clean, editable rust-cleanup
 checkout at revision
-[`e66fd391`](https://github.com/leynos/rust-cleanup/tree/e66fd3910074bc60c924b91fbb99b1c890362c27).
+[`b54ee6f1`](https://github.com/leynos/rust-cleanup/tree/b54ee6f150494f8460f8dbd89ff5b300d9b14305).
 Repeat the trials whenever either pin changes.
 
 Rust-cleanup reports unresolved post-arm custody as `lease-custody-pending` and
