@@ -129,9 +129,10 @@ def test_adapter_failure_summaries(
     monkeypatch: pytest.MonkeyPatch,
     metric_sink: RecordingSink,
     ending: str,
-    progress_events,
+    progress_capture,
 ) -> None:
     """Refusal, loss after admission and interruption each emit one summary."""
+    progress_events, progress_writer = progress_capture
     client, server = _connected_adapter(monkeypatch)
     match ending:
         case "refused":
@@ -152,13 +153,17 @@ def test_adapter_failure_summaries(
         with pytest.raises(error):
             adapter.run(
                 adapter.Invocation(
-                    ["rustc"], cacheable=True, renderer=progress_events.render
+                    ["rustc"],
+                    cacheable=True,
+                    renderer=progress_events.render,
+                    writer=progress_writer,
                 ),
                 metrics=Metrics(metric_sink, source="adapter"),
             )
     finally:
         server.close()
         client.close()
+    assert progress_writer.wait(5), "terminal renderer callback completed"
     expected = "cancelled" if ending == "interrupted" else "failed"
     assert progress_events[-1].stage == expected, "observe the local ending"
     assert len(metric_sink.records) == 1, "one terminal record on failure"

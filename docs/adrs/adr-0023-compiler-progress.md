@@ -2,9 +2,11 @@
 
 ## Status
 
-Accepted on 2026-12-26. Use one reporter per invocation and measure elapsed
-time with a monotonic clock. Joint adoption for #139 remains subject to review
-and integration checks. The companion adoption is tracked in
+The original progress decision was accepted on 2026-12-26. The sampled
+launch-time estimate was accepted separately on 2026-12-27. Use one reporter
+per invocation and measure elapsed time with a monotonic clock. Joint adoption
+for #139 remains subject to review and integration checks. The companion
+adoption is tracked in
 [agent-helper-scripts #347](https://github.com/leynos/agent-helper-scripts/issues/347).
 
 ## Date
@@ -73,9 +75,13 @@ write to borrowed standard error on a daemon thread. While that write is
 pending, retain at most three one-time notices for delivery after it. Drop
 additional pulses and notices over the bound. A stopped reader can still lose
 diagnostics, including a final notice at shutdown. The writer owns no compiler,
-token, lease or admission socket. All stderr writes use the same worker. No
-observer callback, journal record or subprocess is registered. Keep errors and
-ordinary compiler streams on their original paths.
+token, lease or admission socket. All stderr writes use the same worker.
+Caller-supplied renderers run on that worker using the same bounded queue, so a
+stalled formatter cannot hold admission or compiler-result handling open.
+Accepted formatting can remain pending at exit. The built-in bounded renderer
+stays on the observation path. No additional observer, journal record or
+subprocess is registered. Keep errors and ordinary compiler streams on their
+original paths.
 
 Include `progress_dropped` in the existing `adapter_finished` summary for
 admission attempts. Count rejected progress lines, short writes and write

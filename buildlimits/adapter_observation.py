@@ -5,7 +5,6 @@ the logical invocation. The adapter passes its writer here and supplies the
 same clock to the scheduler and the retry loop.
 """
 
-import contextlib
 import functools
 import time
 import typing as typ
@@ -47,15 +46,14 @@ class ProgressPresenter:
 
     def present(self, event: ProgressEvent, *, notice: bool = False) -> None:
         """Deliver a pulse or one-time transition without changing the schedule."""
-        # A caller-supplied diagnostic callback must not change admission.
-        line = None
-        with contextlib.suppress(Exception):
-            line = self.renderer(event)
-        if line is None:
-            return
         if event.stage in _DEDUPLICATED_NOTICE_STAGES and event.stage in self.announced:
             return
-        result = self.writer.report(line, notice=notice)
+        if self.renderer is render:
+            result = self.writer.report(render(event), notice=notice)
+        else:
+            result = self.writer.render(
+                functools.partial(self.renderer, event), notice=notice
+            )
         if result is Delivery.ACCEPTED and event.stage in _DEDUPLICATED_NOTICE_STAGES:
             self.announced.add(event.stage)
 

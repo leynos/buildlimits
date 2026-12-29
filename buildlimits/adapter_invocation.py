@@ -79,7 +79,8 @@ class Invocation:
         Convert admission errors to CLI diagnostics before summary emission.
     renderer : Callable
         Convert observations into optional diagnostic lines for this invocation.
-        Callback failures are ignored so diagnostics cannot abort the compiler.
+        Callback failures are ignored and callbacks run on the bounded output
+        worker so diagnostics cannot abort or hold the compiler.
     """
 
     argv: cabc.Sequence[str]

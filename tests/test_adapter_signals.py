@@ -75,7 +75,7 @@ def test_observe_signals_restores_handlers(
     ],
 )
 def test_progress_lifecycle_leaves_signal_handlers_unchanged(
-    error, stage, known_handler, progress_events
+    error, stage, known_handler, progress_capture
 ) -> None:
     """Lifecycle handling leaves signal installation to the adapter boundary."""
     from functools import partial
@@ -88,11 +88,14 @@ def test_progress_lifecycle_leaves_signal_handlers_unchanged(
         report_transition,
     )
 
+    progress_events, progress_writer = progress_capture
     summary = mock.Mock()
     observe = partial(
         report_transition,
         AdmissionProgress(
-            "probe", 1.0, presenter=ProgressPresenter(renderer=progress_events.render)
+            "probe",
+            1.0,
+            presenter=ProgressPresenter(progress_writer, progress_events.render),
         ),
     )
 
@@ -106,6 +109,7 @@ def test_progress_lifecycle_leaves_signal_handlers_unchanged(
 
     with pytest.raises(error):
         fail_during_observation()
+    assert progress_writer.wait(5), "terminal renderer callback completed"
     assert [event.stage for event in progress_events] == [stage], "one terminal event"
     assert all(signal.getsignal(number) is known_handler for number in SIGNALS), (
         "handlers restored"

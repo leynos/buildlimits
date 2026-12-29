@@ -98,6 +98,19 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
         retry = RetryWait(
             Clock(lambda: sum(delays, 0.0), delays.append), lambda _lo, hi: hi
         )
+        read_reply = adapter._next_reply
+
+        def receive(
+            conn: socket.socket,
+            timing: adapter.WaitTiming,
+            *,
+            deadline: float | None = None,
+        ) -> adapter.Reply | None:
+            """Drain accepted observations before advancing the scripted reply."""
+            assert progress_writer.wait(5), "preceding renderer callback completed"
+            return read_reply(conn, timing, deadline=deadline)
+
+        monkeypatch.setattr(adapter, "_next_reply", receive)
         status = adapter.run(
             adapter.Invocation(
                 ["rustc"],
@@ -107,11 +120,11 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
             ),
             retry=retry,
         )
+    assert progress_writer.wait(5), "all accepted observations completed"
     assert [event.stage for event in progress_events] == [
         "queued",
         "restarting",
         "queued",
-        "restarting",
         "queued",
         "admitted",
         "finished",
@@ -119,9 +132,11 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
     assert [event.ahead for event in progress_events[:3]] == [1, None, 0], (
         "a position belongs to a single supervisor"
     )
-    assert [event.seconds for event in progress_events[:5]] == [0, 0, 0, 0, 1], (
-        "the second restart carries a full second back into the queue"
-    )
+    assert [event.seconds for event in progress_events if event.stage == "queued"] == [
+        0,
+        0,
+        1,
+    ], "the second restart carries a full second back into the queue"
     assert status == 3, "the compiler's own status passes through after the restart"
     assert progress_writer.wait(5), "notice delivered"
     assert capfd.readouterr().err.count("the supervisor is restarting") == 1, (

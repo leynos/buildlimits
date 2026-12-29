@@ -6,6 +6,7 @@ and can be lost when the process exits, so they never hold admission open.
 """
 
 import collections
+import contextlib
 import enum
 import os
 import time
@@ -20,6 +21,24 @@ if typ.TYPE_CHECKING:
     from buildlimits.progress_loss import LossRecorder, LossSummary
 
 MAX_PENDING_NOTICES = 3
+
+type RenderJob = cabc.Callable[[], str | None]
+type Payload = bytes | RenderJob
+
+
+def _render_payload(job: RenderJob) -> bytes | None:
+    """Contain formatter failures on the output worker.
+
+    Returns
+    -------
+    bytes | None
+        Encoded output, or no payload when formatting fails or stays silent.
+    """
+    with contextlib.suppress(Exception):
+        line = job()
+        if line is not None:
+            return (line + "\n").encode("utf-8", "replace")
+    return None
 
 
 class Delivery(enum.Enum):
@@ -92,7 +111,9 @@ class ProgressWriter:
         self._write = write
         self._thread_starter = thread_starter
         self._thread: Thread | None = None
-        self._pending: collections.deque[tuple[typ.TextIO, bytes]] = collections.deque()
+        self._pending: collections.deque[tuple[typ.TextIO | None, Payload]] = (
+            collections.deque()
+        )
         self._lock = Lock()
         self._losses: LossRecorder = losses if losses is not None else LossLedger()
 
@@ -112,7 +133,7 @@ class ProgressWriter:
         return self._losses.summary
 
     def _offer(
-        self, stream: typ.TextIO, payload: bytes, *, notice: bool = False
+        self, stream: typ.TextIO | None, payload: Payload, *, notice: bool = False
     ) -> bool:
         """Keep a notice behind one blocked pulse, while dropping extra pulses.
 
@@ -142,17 +163,15 @@ class ProgressWriter:
             self._thread = thread
             return True
 
-    def _drain(self, stream: typ.TextIO, payload: bytes) -> None:
+    def _drain(self, stream: typ.TextIO | None, payload: Payload) -> None:
         """Write queued notices after the current line, then release the slot."""
         worker = current_thread()
         while True:
-            try:
-                written = self._write(stream.fileno(), payload)
-            except OSError, ValueError, RuntimeError, AttributeError:
-                self._losses.record(LossCause.WRITE_EXCEPTION)
-            else:
-                if written != len(payload):
-                    self._losses.record(LossCause.SHORT_WRITE)
+            output = payload if isinstance(payload, bytes) else None
+            if not isinstance(payload, bytes):
+                output = _render_payload(payload)
+            if output is not None and stream is not None:
+                self._write_payload(stream, output)
             with self._lock:
                 if self._pending:
                     stream, payload = self._pending.popleft()
@@ -160,6 +179,31 @@ class ProgressWriter:
                 if self._thread is worker:
                     self._thread = None
                 return
+
+    def _write_payload(self, stream: typ.TextIO, payload: bytes) -> None:
+        """Record output failures without terminating the queue worker."""
+        try:
+            written = self._write(stream.fileno(), payload)
+        except OSError, ValueError, RuntimeError, AttributeError:
+            self._losses.record(LossCause.WRITE_EXCEPTION)
+        else:
+            if written != len(payload):
+                self._losses.record(LossCause.SHORT_WRITE)
+
+    def render(self, job: RenderJob, *, notice: bool = False) -> Delivery:
+        """Offer a formatter on the existing bounded output worker.
+
+        Returns
+        -------
+        Delivery
+            Whether the job was accepted, independently of its eventual output.
+        """
+        try:
+            accepted = self._offer(self.stream, job, notice=notice)
+        except OSError, ValueError, RuntimeError, AttributeError:
+            self._losses.record(LossCause.OFFER_FAILURE)
+            return Delivery.DROPPED
+        return Delivery.ACCEPTED if accepted else Delivery.DROPPED
 
     def report(self, line: str | None, *, notice: bool = False) -> Delivery:
         """Offer a line without waiting for stderr.

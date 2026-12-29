@@ -2122,15 +2122,16 @@ Keep these rules when changing it:
   closed descriptor is skipped silently.
 - The report is a stderr warning, not a journal record: the adapter runs in
   Cargo's process tree, not under the supervisor's journal stream.
-- `lease_fds.release_and_warn()` is what the adapters call, on `os.environ`;
-  it warns about unusable entries and runs `release(env)`, which runs
-  `close_on_exec` and then removes the variable from `os.environ`. The
-  descriptors are close-on-exec in every descendant, so the numbers are stale
-  there, and a descendant that reused one for a jobserver would otherwise have
-  it marked close-on-exec. rust-cleanup's nested launcher reads the variable
-  through `lease_handoff.inherited_lease_descriptors`, which checks each number
-  with `fstat` against the registry's lock files, so it loses nothing it could
-  have used.
+- `lease_fds.release_and_warn(diagnostic)` is what the adapters call, on
+  `os.environ`. The supplied sink receives each warning line; it warns about
+  unusable entries and runs `release(env)`, which runs `close_on_exec` and then
+  removes the variable from `os.environ`. The descriptors are close-on-exec in
+  every descendant, so the numbers are stale there, and a descendant that
+  reused one for a jobserver would otherwise have it marked close-on-exec.
+  rust-cleanup's nested launcher reads the variable through
+  `lease_handoff.inherited_lease_descriptors`, which checks each number with
+  `fstat` against the registry's lock files, so it loses nothing it could have
+  used.
 - [ADR 019](adrs/adr-0019-lease-descriptors-close-on-exec.md) records the
   decision.
 
@@ -3047,7 +3048,14 @@ while the writer holds its lock. `AdapterMetrics.interrupted_by_keyboard`
 leaves finalization to the caller while the exception unwinds.
 
 `adapter_observation.AdmissionProgress` pairs one `Heartbeat` schedule with one
-`ProgressPresenter`. The schedule returns events without writing. Call
+`ProgressPresenter`. The schedule returns events without writing. The default
+renderer is bounded. An injected renderer runs on the existing output worker
+using its bounded notice queue. Its immutable event describes observation time,
+so callbacks must not inspect live scheduling state to recover that time. A
+stalled formatter cannot delay admission or result handling. Accepted jobs can
+remain pending at exit. Formatter exceptions and silent results do not submit a
+line and are omitted from `progress_dropped`; that counter describes output
+offers and writes rather than the completeness of observer callbacks. Call
 `Heartbeat.record_queue_event` to update the position and return its event. The
 retry callback `AdmissionProgress.report_queue` uses that operation to record
 queue positions or clear stale position on a refusal before presentation.

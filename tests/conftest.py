@@ -328,3 +328,17 @@ def progress_writer() -> cabc.Iterator[ProgressWriter]:
     # Pytest changes sys.stderr between fixture setup and test execution.
     with os.fdopen(2, "w", closefd=False) as stream:
         yield ProgressWriter(stream)
+
+
+@pytest.fixture
+def progress_capture(
+    progress_events: RecordedProgress, progress_writer: ProgressWriter
+) -> tuple[RecordedProgress, ProgressWriter]:
+    """Pair a renderer history with the worker that must drain before assertions.
+
+    Returns
+    -------
+    tuple[RecordedProgress, ProgressWriter]
+        The event log and writer for one invocation.
+    """
+    return progress_events, progress_writer
