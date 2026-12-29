@@ -51,7 +51,7 @@ def prepare_settlement(
     elapsed = max((now - previous[key] for key in completed), default=0.0)
     started = len(waiting.keys() - previous.keys())
     interrupted = max((now - previous[key] for key in reset), default=0.0)
-    restart_reason = "failed" if selection is None else "unselected"
+    restart_reason = reason if selection is None else "unselected"
     transitions = (
         SettleTransition("settle_started", started, 0.0, "selected"),
         SettleTransition("settle_restarted", len(reset), interrupted, restart_reason),

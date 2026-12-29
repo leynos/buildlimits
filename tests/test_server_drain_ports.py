@@ -170,27 +170,27 @@ def _drained(group_id: str, token: bytes) -> Group:
     return Group(group_id, 1, token, True, state=GroupState.SERVER_DRAIN)
 
 
-def _settled(ledger: FakeLedger, now: float) -> server_drain.DrainState:
-    """Set a deliberate precondition for tests of one injected command action.
+def _warm_interval(ledger: FakeLedger, now: float) -> server_drain.DrainState:
+    """Start a public reading one settle period before the observed command.
 
-    These port tests count one probe, observer and gauge read. Some inject a
-    permanently failing probe, so warmup cannot establish its interval through
-    that same seam. A reading sequence would also mix setup transitions into
-    the very sink observations each test isolates. Public reading sequences
-    are exercised in test_server_drain_settle and transaction regressions.
+    Independent warmup ports preserve the one-action observer and gauge window
+    of these seam tests. The copied fake ledger retains the same group identities.
 
     Returns
     -------
     DrainState
-        A mature interval for each waiting identity at the command boundary.
+        The interval created by the real command from its first live reading.
     """
-    began = now - server_release.RELEASE_SETTLE_SECONDS
-    drained = [
-        key
-        for key, group in ledger.held.items()
-        if group.state is GroupState.SERVER_DRAIN
-    ]
-    return server_drain.DrainState(settling_since=dict.fromkeys(drained, began))
+    warm = Fakes(now=[now - server_release.RELEASE_SETTLE_SECONDS])
+    ports = warm.ports(
+        FakeProbe(DrainObservation(0, is_verified_empty=False)),
+        FakeLedger(dict(ledger.held)),
+    )
+    state = server_drain.DrainState()
+    assert not server_drain.release_drained_tokens(
+        state, dc.replace(ports, clock=lambda: 0.0)
+    ), "first reading starts the interval"
+    return state
 
 
 def _release(
@@ -218,7 +218,7 @@ def _release(
     if ledger is None:
         ledger = FakeLedger({"g1": _drained("g1", b"a")})
     return server_drain.release_drained_tokens(
-        _settled(ledger, fakes.now[0]), fakes.ports(probe, ledger)
+        _warm_interval(ledger, fakes.now[0]), fakes.ports(probe, ledger)
     )
 
 

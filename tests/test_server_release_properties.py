@@ -175,3 +175,23 @@ def test_a_reading_alone_never_returns_a_token(
         previous = {group.group_id for group in selected}
         held = [group for group in held if group.group_id not in released]
         since = settlement.since
+
+
+@given(spec=LEDGERS, verified=st.booleans())
+def test_first_sample_requires_an_explicit_empty_proof(
+    spec: LedgerSpec, *, verified: bool
+) -> None:
+    """Only a verified-empty proof can release an eligible group on its first sample."""
+    _ledger, selected = _groups(spec)
+    proof = server_release.release_proof(verified_empty=verified)
+    result = server_release.settled_from_proof(selected, {}, now=10.0, proof=proof)
+    if verified:
+        assert result.releases == tuple(selected), (
+            "empty proof releases the eligible set in order"
+        )
+        assert not result.since, "the proof leaves no interval waiting"
+    else:
+        assert not result.releases, "a first live sample cannot mature a selection"
+        assert set(result.since) == {group.group_id for group in selected}, (
+            "the live sample starts every eligible interval"
+        )
