@@ -59,8 +59,9 @@ def test_recovery_fault_stays_raw_until_rendering_escapes_one_line() -> None:
     fault = "cache\n\x1b[31mfailed \u2603"
     snapshot = recovery_outlook.RecoverySnapshot(
         0.0,
-        State(phase="stopping", last_fault=fault),
+        State(phase="stopping"),
         recovery_outlook.Outlook(automatic=False, opens_in=None, pending=False),
+        diagnostic_text=fault,
     )
 
     document = status_snapshot.recovery_document(snapshot)

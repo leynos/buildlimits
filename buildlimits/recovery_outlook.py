@@ -132,3 +132,4 @@ class RecoverySnapshot:
     now: float
     state: recovery_policy.State
     outlook: Outlook
+    diagnostic_text: str | None = None

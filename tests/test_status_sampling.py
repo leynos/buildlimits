@@ -143,3 +143,19 @@ def test_retained_compiler_metadata_preserves_unknown_values(
         assert compiler.metadata_available is bool(metadata), "retain provenance"
     finally:
         supervisor.selector.close()
+
+
+def test_status_sample_keeps_transaction_diagnostics(tmp_path: Path) -> None:
+    """Live status carries raw transaction text to the bounded projection."""
+    supervisor, _groups = build_running(tmp_path, lambda: 10.0)
+    fault = "cache\n\x1b[31mfailed" + "x" * 500
+    supervisor.recovery.view.transaction.diagnostic_text = fault
+    try:
+        snapshot = status.sample(supervisor, 10.0)
+        assert snapshot.recovery.diagnostic_text == fault, "sampling preserves evidence"
+        document = status_snapshot.project(snapshot)
+        recovery = document["cache_recovery"]
+        assert isinstance(recovery, dict), "the recovery projection is a mapping"
+        assert recovery["last_fault"] == fault[:400], "the wire projection owns the cap"
+    finally:
+        supervisor.selector.close()

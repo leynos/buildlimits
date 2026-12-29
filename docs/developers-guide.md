@@ -1145,14 +1145,17 @@ adapter and projection consume these read models. Admission and recovery remain
 authoritative and never consume the rendered document.
 
 `recovery_outlook.RecoverySnapshot` holds `now`, the immutable
-`recovery_policy.State` and its typed `Outlook`. Keep it free of JSON keys and
-presentation rounding. `status_snapshot.recovery_document` owns that mapping
-and is used by `recovery_command.describe`, so the status and operator reply
-keep the same recovery fields. Both preserve the original fault text. Only
-`status_render` escapes control characters for the single-line human report.
-`RecoveryView.describe` returns the typed `RecoverySnapshot` to the command
-adapter. `RecoveryView.outlook(now, counts=...)` accepts the already sampled
-admission counts so eligibility and status use the same observation.
+`recovery_policy.State`, its typed `Outlook` and the transaction's adapter-owned
+`diagnostic_text`. The policy state carries a fault category, while the
+diagnostic field retains the raw observation. Keep the snapshot free of JSON
+keys and presentation rounding. `status_snapshot.recovery_document` owns that
+mapping and is used by `recovery_command.describe`, so the status and operator
+reply keep the same recovery fields. Both cap the raw diagnostic text at 400
+characters. Only `status_render` escapes control characters for the single-line
+human report. `RecoveryView.describe` returns the typed `RecoverySnapshot` to
+the command adapter. `RecoveryView.outlook(now, counts=...)` accepts the
+already sampled admission counts so eligibility and status use the same
+observation.
 
 `status_snapshot.Pool.backend` is an explicitly supplied value. Its default is
 `None`, which omits `pool_backend`, `pool_scope` and `capacity_source`. A
