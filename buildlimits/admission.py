@@ -13,7 +13,7 @@ import collections
 import collections.abc as cabc
 import dataclasses as dc
 
-from buildlimits.admission_cancellation import cancel_many
+from buildlimits.admission_cancellation import cancellation_effects
 from buildlimits.admission_selection import Priority
 from buildlimits.admission_state import Counts, Gauges, Group, GroupState
 from buildlimits.effects import (
@@ -111,17 +111,6 @@ class Admission(Gauges):
     ) -> list[Effect]:
         """Queue a new request.
 
-        Parameters
-        ----------
-        request_id : RequestId
-            A request identifier unique for the supervisor's lifetime.
-        cacheable : bool
-            Whether the request may run through the configured cache.
-            Rustdoc invocations are not cacheable.
-        preferred : bool
-            Whether the request may be admitted ahead of older ones, within
-            ``priority.max_bypass``; it changes the order of admission only.
-
         Returns
         -------
         list[Effect]
@@ -143,11 +132,6 @@ class Admission(Gauges):
 
         That is the head, or a preferred request promoted past older ones
         within the bypass bound.
-
-        Parameters
-        ----------
-        token : bytes
-            The single-byte token the pool supplied.
 
         Returns
         -------
@@ -205,7 +189,7 @@ class Admission(Gauges):
         ]
 
     def remove_requests(self, request_ids: set[int]) -> set[int]:
-        """Remove queued requests and their ledgers, e.g. disconnected waiters.
+        """Remove queued requests and their ledgers through the sole removal path.
 
         Returns
         -------
@@ -228,17 +212,29 @@ class Admission(Gauges):
             Surviving waiters receive updated positions. A running group
             receives termination and retains its token until it drains.
         """
-        return cancel_many(self, {request_id})
+        return self.cancel_many({request_id})
+
+    def cancel_many(self, request_ids: set[int]) -> list[Effect]:
+        """Cancel a cohort and return one update of the surviving queue.
+
+        Returns
+        -------
+        list[Effect]
+            Terminations preserve group tokens until ordinary collection.
+        """
+        queued = self.remove_requests(request_ids)
+        owned = [
+            group
+            for group in self.groups.values()
+            if group.request_id in request_ids and not group.cancelled
+        ]
+        effects = cancellation_effects(owned, self.queue if queued else ())
+        for group in owned:
+            group.cancelled = True
+        return effects
 
     def leader_exited(self, group_id: GroupId, exit_: Exit) -> list[Effect]:
         """Record that a group's leading process ended.
-
-        Parameters
-        ----------
-        group_id : GroupId
-            The group whose leader ended.
-        exit_ : Exit
-            How it ended.
 
         Returns
         -------

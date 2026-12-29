@@ -82,7 +82,9 @@ def graceful_stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> 
         return
     supervisor._stopping = True
     stop_report_wiring.start(
-        supervisor._report_port(), journal, supervisor.metrics.emit, _GRACEFUL_STOP
+        supervisor._report_port(),
+        stop_report_wiring.sinks(supervisor, journal),
+        _GRACEFUL_STOP,
     )
     notify_status(_STATUS)
     supervisor.emit_metric("health_changed", health="restarting")
@@ -164,7 +166,7 @@ def stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
     """
     supervisor._stopping = True
     stop_report_wiring.start(
-        supervisor._report_port(), journal, supervisor.metrics.emit
+        supervisor._report_port(), stop_report_wiring.sinks(supervisor, journal)
     )
     if supervisor.admission.healthy:
         journal("stopping: draining every compiler group before exit")

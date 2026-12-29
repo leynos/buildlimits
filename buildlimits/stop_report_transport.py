@@ -6,7 +6,7 @@ and returns failure classes for the scheduler to publish through its sinks.
 
 import typing as typ
 
-from buildlimits import stop_report_publication
+from buildlimits.failure_boundary import FailureBoundary
 from buildlimits.replies import queued_reply
 
 if typ.TYPE_CHECKING:
@@ -28,10 +28,10 @@ def notify_waiters(
         Failure classes in occurrence order, including a failed queue traversal.
     """
     failures: list[type[Exception]] = []
-    traversal = stop_report_publication.FailureBoundary()
+    traversal = FailureBoundary()
     with traversal:
         for position, request_id in enumerate(queue):
-            boundary = stop_report_publication.FailureBoundary()
+            boundary = FailureBoundary()
             with boundary:
                 notify(request_id, queued_reply(position, stage))
             if boundary.error_type is not None:

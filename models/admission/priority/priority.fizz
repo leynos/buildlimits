@@ -149,7 +149,12 @@ atomic fair action TokenArrives:  # fairness: F5
   # `_demand` asks again if anything still waits.
   token_requested = len(remaining) > 0
 
+# Admission.cancel delegates to cancel_many with a singleton request set.
+# These actions map only that singleton specialization. They do not prove
+# atomic cohort cancellation or notification coalescing for larger batches.
+# tests/test_cancel_many_properties.py checks those production contracts.
 atomic action CancelHead:  # maps: buildlimits.admission.Admission.cancel
+  # maps: buildlimits.admission.Admission.cancel_many
   # maps: buildlimits.effects.NotifyQueued
   # A requester that disconnects while waiting. Cancelling the oldest and the
   # newest waiting request covers both ends of the order; the counts of those
@@ -161,6 +166,7 @@ atomic action CancelHead:  # maps: buildlimits.admission.Admission.cancel
   cancels_used = cancels_used + 1
 
 atomic action CancelTail:  # maps: buildlimits.admission.Admission.cancel
+  # maps: buildlimits.admission.Admission.cancel_many
   # maps: buildlimits.effects.NotifyQueued
   require cancels_used < CANCEL_LIMIT and len(queue) > 1
   if queue[len(queue) - 1].tracked:

@@ -5,8 +5,6 @@ One batch updates queue positions once while retaining running group ownership.
 
 import typing as typ
 
-from buildlimits.admission_cancellation import cancel_many
-
 if typ.TYPE_CHECKING:
     from buildlimits import admission, effects, requesters
 
@@ -27,7 +25,7 @@ def cancel_and_retire_failed(
     ``cancel_and_retire_failed(requests, state)`` returns an empty list when idle.
     """
     failed = requests.failed_replies.copy()
-    effects = cancel_many(state, failed.intersection(requests.pending))
+    effects = state.cancel_many(failed.intersection(requests.pending))
     retire_failed(requests, failed)
     return effects
 

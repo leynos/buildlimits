@@ -8,7 +8,6 @@ from hypothesis import strategies as st
 from request_helpers import compile_request
 
 from buildlimits.admission import Admission
-from buildlimits.admission_cancellation import cancel_many
 from buildlimits.admission_state import Group, GroupState
 from buildlimits.attributes import AttributePlan
 from buildlimits.effects import NotifyQueued, Terminate
@@ -79,7 +78,7 @@ def test_batch_preserves_order_and_terminates_once(
         )
         for group_id, group in admission.groups.items()
     }
-    effects = cancel_many(admission, failed)
+    effects = admission.cancel_many(failed)
     assert list(admission.queue) == survivors, "survivors retain their relative order"
     assert set(admission.cacheable) == set(survivors), (
         "only waiters retain cache policy"
@@ -94,7 +93,7 @@ def test_batch_preserves_order_and_terminates_once(
     assert admission.groups == expected_groups, (
         "only cancellation flags may change, preserving group identity, tokens and state"
     )
-    assert not cancel_many(admission, failed), "repeated batches produce no effects"
+    assert not admission.cancel_many(failed), "repeated batches produce no effects"
 
 
 @given(batch=_batches())

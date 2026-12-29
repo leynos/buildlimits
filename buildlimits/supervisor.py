@@ -14,7 +14,6 @@ from buildlimits import (
     group_recovery,
     startup,
     status,
-    stop_report_publication,
     stop_report_wiring,
     supervisor_accept,
     supervisor_observability,
@@ -309,9 +308,9 @@ class Supervisor:
     def _tick(self) -> None:
         """Run accounting and stop progress under the shutdown fault policy."""
         stop_report_wiring.tick(
-            self._report_port(),
-            stop_report_publication.ReportSinks(
-                log, self.metrics.emit, self.admission.counts
+            self._report_port,
+            stop_report_wiring.OutputBinding(
+                lambda: stop_report_wiring.sinks(self, log), log
             ),
             lambda: self.exit_status,
             self._advance_tick,
@@ -373,7 +372,7 @@ class Supervisor:
             self.emit_metric("pool_failure", operation="return")
             self._unhealthy(f"returning a token failed: {error}")
 
-    _report_port = supervisor_observability.report_port
+    _report_port = stop_report_wiring.report_port
 
     def emit_metric(self, key: str, **fields: object) -> bool:
         """Attach the current gauge snapshot and expose the sink acceptance.

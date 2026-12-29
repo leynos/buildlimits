@@ -95,8 +95,13 @@ def test_progress_fault_is_recorded_without_masking_accounting(
     def tick() -> None:
         """Run one accounting turn with the failing progress writer."""
         stop_report_wiring.tick(
-            world.supervisor._report_port(),
-            stop_report_publication.ReportSinks(journal, world.supervisor.metrics.emit),
+            world.supervisor._report_port,
+            stop_report_wiring.OutputBinding(
+                lambda: stop_report_publication.ReportSinks(
+                    journal, world.supervisor.metrics.emit
+                ),
+                journal,
+            ),
             lambda: world.supervisor.exit_status,
             advance,
         )
@@ -127,17 +132,21 @@ def test_status_document_cannot_claim_a_due_report(
     world = report_world
     world.now[0] = seconds
     before = dc.replace(world.supervisor.stop_watch)
+    lines = list(world.lines)
+    metrics = list(world.progress_records())
     document = status.describe(world.supervisor)
     expected = StopStage.SLOW if seconds == reports.DRAIN else StopStage.BLOCKED
     assert document["stop_stage"] == expected.value, "show the observed stage"
     assert world.supervisor.stop_watch == before, "leave the entire watch unchanged"
+    assert world.lines == lines, "status writes no journal records"
+    assert world.progress_records() == metrics, "status emits no metrics"
 
 
 def test_progress_metric_uses_the_rendered_count_snapshot() -> None:
     """The line and metric describe the same single observation."""
     counts = mock.Mock(return_value=snapshot([], queued=2, capacity=3))
     journal, metric = mock.Mock(), mock.Mock()
-    stop_report_publication.render_and_publish(
+    supervisor_stop_report.render_and_publish(
         counts,
         stop_report_publication.ReportSinks(journal, metric),
         StopStage.SLOW,

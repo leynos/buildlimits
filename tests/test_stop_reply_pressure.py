@@ -1,18 +1,15 @@
 """Failed queue replies cannot multiply stop-report work per cancellation."""
 
-import typing as typ
 from pathlib import Path
 from unittest import mock
 
+import pytest
 from graceful_stop_helpers import build_running
 from request_helpers import crate_pending
 
 from buildlimits import supervisor as supervisor_app
 from buildlimits.replies import Queued
 from buildlimits.requesters import Requests
-
-if typ.TYPE_CHECKING:
-    import pytest
 
 
 def test_mixed_failed_queue_batches_position_updates(
@@ -39,9 +36,9 @@ def test_mixed_failed_queue_batches_position_updates(
             supervisor.admission.submit(number)
         failed = set(range(2, 1002))
         supervisor.requests.failed_replies.update(failed)
-        supervisor._failed_replies()
-        assert len(replies) == 1000, (
-            "responsive waiters receive one position update each"
+        supervisor._tick()
+        assert len(replies) == 2000, (
+            "responsive waiters receive an accounting update and a progress update"
         )
         assert not failed.intersection(supervisor.requests.pending), (
             "failed requests are forgotten"
@@ -50,7 +47,9 @@ def test_mixed_failed_queue_batches_position_updates(
             "responsive waiters retain their requests"
         )
         assert not groups.terminated, "queued cleanup cancels no running compiler"
-        supervisor._tick()
+        assert [reply.position for _, reply in replies[-1000:]] == list(range(1000)), (
+            "reports retain current queue positions"
+        )
         assert line.call_count == 1, "the same turn reaches the blocked report"
         assert all(
             isinstance(reply, Queued) and reply.stop_stage == "blocked"
@@ -98,5 +97,39 @@ def test_cascading_failures_preserve_running_ownership(
         supervisor.requests.failed_replies.add(1)
         supervisor._failed_replies()
         assert groups.terminated == ["g1"], "repeated failure cannot terminate twice"
+    finally:
+        supervisor.selector.close()
+
+
+@pytest.mark.parametrize("binding", ["port", "sinks"])
+@pytest.mark.parametrize("accounting_fails", [False, True])
+def test_report_binding_failure_preserves_accounting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    binding: str,
+    accounting_fails: bool,
+) -> None:
+    """A broken report binding leaves accounting and compiler ownership intact."""
+    supervisor, groups = build_running(tmp_path, lambda: 0.0)
+    fault = OSError("accounting")
+    accounting = mock.Mock(side_effect=fault if accounting_fails else None)
+    monkeypatch.setattr(supervisor, "_advance_tick", accounting)
+    owner, name = (
+        (supervisor, "_report_port")
+        if binding == "port"
+        else (supervisor_app.stop_report_wiring, "sinks")
+    )
+    monkeypatch.setattr(owner, name, mock.Mock(side_effect=ValueError("private")))
+    monkeypatch.setattr(supervisor_app, "log", mock.Mock())
+    try:
+        if accounting_fails:
+            with pytest.raises(OSError, match="accounting") as raised:
+                supervisor._tick()
+            assert raised.value is fault, "retain the original accounting exception"
+        else:
+            supervisor._tick()
+        accounting.assert_called_once_with()
+        assert supervisor.exit_status is None, "retain supervisor ownership"
+        assert not groups.terminated, "reporting cannot cancel the compiler"
     finally:
         supervisor.selector.close()

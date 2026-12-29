@@ -1,16 +1,22 @@
 """Claim the stop schedule and dispatch each due report.
 
 The supervisor binds a watch, clock, counts reader, queue and notifier for
-one event-loop turn. The publication adapter owns rendering, writer errors
-and bounded diagnostics. This unit broadcasts the claimed stage and records
-collected failures.
+one event-loop turn. This unit renders and broadcasts the claimed stage
+and records failures. The publication adapter owns independent sink writes.
 """
 
 import collections.abc as cabc
 import dataclasses as dc
+import functools as ft
 import typing as typ
 
-from buildlimits import stop_report_publication, stop_report_transport
+from buildlimits import (
+    stop_report_policy,
+    stop_report_publication,
+    stop_report_transport,
+)
+from buildlimits.failure_boundary import FailureBoundary
+from buildlimits.metrics import gauge_fields
 from buildlimits.stop_watch import StopBounds, StopStage, StopWatch
 
 if typ.TYPE_CHECKING:
@@ -73,7 +79,7 @@ def report_due(
     if due is None:
         return
     stage, seconds = due
-    stop_report_publication.render_and_publish(port.counts, sinks, stage, seconds)
+    render_and_publish(port.counts, sinks, stage, seconds)
     notify_stage(port, sinks, stage)
 
 
@@ -88,7 +94,7 @@ def _claim_due(
         The due stage and elapsed duration, or no report after a quiet tick
         or a contained fault.
     """
-    boundary = stop_report_publication.FailureBoundary()
+    boundary = FailureBoundary()
     due = None
     with boundary:
         due = claim(port.watch, port.clock())
@@ -127,3 +133,34 @@ def publish_start(port: ReportPort, sinks: stop_report_publication.ReportSinks) 
     stage = port.watch.stage(port.clock())
     if stage is not None:
         notify_stage(port, sinks, stage)
+
+
+def render_and_publish(
+    counts: cabc.Callable[[], Counts],
+    sinks: stop_report_publication.ReportSinks,
+    stage: StopStage,
+    seconds: float,
+) -> None:
+    """Render aggregate counts and report independent sink failures."""
+    boundary = FailureBoundary()
+    line = ""
+    with boundary:
+        snapshot = counts()
+        line = stop_report_policy.waiting_line(stage, seconds, snapshot)
+    if boundary.error_type is not None:
+        stop_report_publication.record_failure(sinks, "render", boundary.error_type)
+        return
+
+    publication_failures: tuple[type[Exception], ...] = ()
+    boundary = FailureBoundary()
+    with boundary:
+        publication_failures = stop_report_publication.publish(
+            stop_report_publication.RenderedReport(stage, seconds, line),
+            sinks.journal_writer,
+            ft.partial(sinks.metric, **gauge_fields(snapshot)),
+        )
+    if boundary.error_type is not None:
+        stop_report_publication.record_failure(sinks, "publish", boundary.error_type)
+    else:
+        for error_type in publication_failures:
+            stop_report_publication.record_failure(sinks, "publish", error_type)

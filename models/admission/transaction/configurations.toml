@@ -144,6 +144,7 @@ max_concurrent_actions = 1
 # path is accounted for instead.
 [exclusions]
 "buildlimits.admission.Admission.cancel" = "cancellation is part of the coupling model's queue"
+"buildlimits.admission.Admission.cancel_many" = "the singleton specialization used by Admission.cancel is mapped by the coupling and priority queue models; larger cancellation cohorts are covered by production properties, not W1"
 "buildlimits.admission.Admission.group_emptied" = "group emptying is part of the coupling model's tick"
 "buildlimits.admission.Admission.begin_closing" = "closing is outside W1's scope (RFC 0001 §1)"
 "buildlimits.admission.Admission.health_failed" = "health is outside W1's scope (RFC 0001 §1)"
