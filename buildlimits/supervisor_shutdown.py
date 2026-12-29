@@ -81,9 +81,11 @@ def graceful_stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> 
     if supervisor.admission.closing or not supervisor.admission.healthy:
         return
     supervisor._stopping = True
-    stop_report_wiring.start(
-        supervisor._report_port(),
-        stop_report_wiring.sinks(supervisor, journal),
+    stop_report_wiring.begin(
+        supervisor._report_port,
+        stop_report_wiring.OutputBinding(
+            lambda: stop_report_wiring.sinks(supervisor, journal), journal
+        ),
         _GRACEFUL_STOP,
     )
     notify_status(_STATUS)
@@ -165,8 +167,11 @@ def stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
         The supervisor to drain.
     """
     supervisor._stopping = True
-    stop_report_wiring.start(
-        supervisor._report_port(), stop_report_wiring.sinks(supervisor, journal)
+    stop_report_wiring.begin(
+        supervisor._report_port,
+        stop_report_wiring.OutputBinding(
+            lambda: stop_report_wiring.sinks(supervisor, journal), journal
+        ),
     )
     if supervisor.admission.healthy:
         journal("stopping: draining every compiler group before exit")

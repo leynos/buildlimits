@@ -37,15 +37,41 @@ def _attempt_progress(
         bound = port()
         if supervisor_stop_report.can_report(bound.watch, exit_status()):
             supervisor_stop_report.report_due(bound, bound_sinks)
-    if boundary.error_type is not None:
-        if bound_sinks is None:
-            stop_report_publication.record_journal_failure(
-                outputs.journal, "publish", boundary.error_type
-            )
-        else:
-            stop_report_publication.record_failure(
-                bound_sinks, "publish", boundary.error_type
-            )
+    _record_failure(bound_sinks, outputs, boundary.error_type)
+
+
+def _record_failure(
+    sinks: stop_report_publication.ReportSinks | None,
+    outputs: OutputBinding,
+    error_type: type[Exception] | None,
+) -> None:
+    """Record an ordinary reporting fault using the available safe outputs."""
+    if error_type is None:
+        return
+    if sinks is None:
+        stop_report_publication.record_journal_failure(
+            outputs.journal, "publish", error_type
+        )
+    else:
+        stop_report_publication.record_failure(sinks, "publish", error_type)
+
+
+def begin(
+    port: cabc.Callable[[], supervisor_stop_report.ReportPort],
+    outputs: OutputBinding,
+    announcement: str | None = None,
+) -> None:
+    """Attempt initial reporting without interrupting shutdown control.
+
+    For example, a broken port binding records a bounded diagnostic and leaves
+    the caller free to close admission or terminate groups as requested.
+    """
+    boundary = FailureBoundary()
+    bound_sinks = None
+    with boundary:
+        bound_sinks = outputs.bind()
+        start(port(), bound_sinks, announcement)
+    _record_failure(bound_sinks, outputs, boundary.error_type)
 
 
 def tick(

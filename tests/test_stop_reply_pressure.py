@@ -1,10 +1,11 @@
 """Failed queue replies cannot multiply stop-report work per cancellation."""
 
+import collections.abc as cabc
 from pathlib import Path
 from unittest import mock
 
 import pytest
-from graceful_stop_helpers import build_running
+from graceful_stop_helpers import RecordingGroups, build_running
 from request_helpers import crate_pending
 
 from buildlimits import supervisor as supervisor_app
@@ -101,35 +102,69 @@ def test_cascading_failures_preserve_running_ownership(
         supervisor.selector.close()
 
 
-@pytest.mark.parametrize("binding", ["port", "sinks"])
-@pytest.mark.parametrize("accounting_fails", [False, True])
-def test_report_binding_failure_preserves_accounting(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    binding: str,
-    accounting_fails: bool,
-) -> None:
-    """A broken report binding leaves accounting and compiler ownership intact."""
+@pytest.fixture
+def broken_reporting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, binding: str
+) -> cabc.Iterator[tuple[supervisor_app.Supervisor, RecordingGroups]]:
+    """Fail one reporting operation while a compiler holds the admission token."""
     supervisor, groups = build_running(tmp_path, lambda: 0.0)
-    fault = OSError("accounting")
-    accounting = mock.Mock(side_effect=fault if accounting_fails else None)
-    monkeypatch.setattr(supervisor, "_advance_tick", accounting)
     owner, name = (
         (supervisor, "_report_port")
         if binding == "port"
-        else (supervisor_app.stop_report_wiring, "sinks")
+        else (supervisor_app.stop_report_wiring, binding)
     )
     monkeypatch.setattr(owner, name, mock.Mock(side_effect=ValueError("private")))
     monkeypatch.setattr(supervisor_app, "log", mock.Mock())
     try:
-        if accounting_fails:
-            with pytest.raises(OSError, match="accounting") as raised:
-                supervisor._tick()
-            assert raised.value is fault, "retain the original accounting exception"
-        else:
-            supervisor._tick()
-        accounting.assert_called_once_with()
-        assert supervisor.exit_status is None, "retain supervisor ownership"
-        assert not groups.terminated, "reporting cannot cancel the compiler"
+        yield supervisor, groups
     finally:
         supervisor.selector.close()
+
+
+@pytest.mark.parametrize("binding", ["port", "sinks"])
+@pytest.mark.parametrize("accounting_fails", [False, True])
+def test_report_binding_failure_preserves_accounting(
+    broken_reporting: tuple[supervisor_app.Supervisor, RecordingGroups],
+    monkeypatch: pytest.MonkeyPatch,
+    accounting_fails: bool,
+) -> None:
+    """A broken report binding leaves accounting and compiler ownership intact."""
+    supervisor, groups = broken_reporting
+    fault = OSError("accounting")
+    accounting = mock.Mock(side_effect=fault if accounting_fails else None)
+    monkeypatch.setattr(supervisor, "_advance_tick", accounting)
+    if accounting_fails:
+        with pytest.raises(OSError, match="accounting") as raised:
+            supervisor._tick()
+        assert raised.value is fault, "retain the original accounting exception"
+    else:
+        supervisor._tick()
+    accounting.assert_called_once_with()
+    assert supervisor.exit_status is None, "retain supervisor ownership"
+    assert not groups.terminated, "reporting cannot cancel the compiler"
+
+
+@pytest.mark.parametrize("binding", ["port", "sinks", "start"])
+@pytest.mark.parametrize("immediate", [False, True])
+def test_stop_start_failure_preserves_shutdown_control(
+    broken_reporting: tuple[supervisor_app.Supervisor, RecordingGroups],
+    immediate: bool,
+) -> None:
+    """Report setup failure cannot change the requested compiler disposition."""
+    supervisor, groups = broken_reporting
+    if immediate:
+        supervisor.request_stop()
+    else:
+        supervisor.request_graceful_stop()
+    supervisor._tick()
+    assert supervisor.exit_status is None, "retain ownership until groups drain"
+    assert groups.terminated == (["g1"] if immediate else []), (
+        "only an immediate stop terminates the running compiler"
+    )
+    assert supervisor.admission.counts().held == 1, "retain the compiler token"
+    assert supervisor.admission.winding_down is not immediate, (
+        "graceful stops close admission while immediate stops fail health"
+    )
+    assert supervisor.admission.healthy is not immediate, (
+        "a reporting failure must not change the requested stop mode"
+    )

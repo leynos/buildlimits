@@ -384,6 +384,7 @@ Each module owns one decision. This table is the single module inventory.
 | `supervisor_polling`                                                               | Poll cadence and ordered server, pool and cache checks; no token-release decisions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `supervisor_signals`, `supervisor_shutdown`                                        | `SIGCHLD` self-pipe wake-up; graceful and immediate stop sequencing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `stop_report_wiring`, `supervisor_stop_report`, `stop_watch`, `stop_bounds`        | `ReportPort`, stage scheduling and report orchestration                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `stop_report_transport`                                                            | Broadcasts staged queue positions and collects delivery failure classes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `stop_report_policy`                                                               | `waiting_line`: counts-only stop wording                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `stop_report_publication`                                                          | `ReportSinks`, independent journal and metric writes, and bounded failure records                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `supervisor_requests`                                                              | Admission cancellation and connection retirement in one `cancel_and_retire_failed` batch                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -817,7 +818,9 @@ faults. Process-level interrupts propagate.
 `ReportPort` for one event-loop turn. Use this port only for staged broadcasts
 and stop reporting. It supplies the watch, clock, admission counts reader,
 queue and notification callable. Bind it inside the protected reporting attempt
-after accounting, so a report sees the current queue.
+after accounting, so a report sees the current queue. Shutdown initiation uses
+`stop_report_wiring.begin` to protect both bindings and watch start-up before
+continuing the requested admission transition, even if reporting fails.
 `stop_report_wiring.sinks` supplies one shared sink binding for stop start-up
 and each tick. The port cannot release tokens or terminate groups. The separate
 `ReportSinks` supply journal and metric writers. `OutputBinding` defers sink
@@ -833,8 +836,9 @@ construct its sinks.
 dispatches the due stage to two adapters. `stop_report_policy.waiting_line`
 formats the line. For each reportable stage,
 `stop_report_publication.priority_for` looks up the `stop_progress` rule in
-`journal_priority` so the line and metric use the same priority. The
-publication adapter calls that formatter, attempts both sinks and records
+`journal_priority` so the line and metric use the same priority.
+`supervisor_stop_report.render_and_publish` calls that formatter and passes the
+rendered line to the publication adapter, which attempts both sinks and records
 bounded failures. Then `supervisor_stop_report.notify_stage` broadcasts the
 stage and counts delivery failures by exception class. The existing exception
 capture lives in the neutral `failure_boundary` module for report, publication
@@ -849,11 +853,11 @@ terminates a group or sets an exit status.
 `stop_report_transport.notify_waiters` sends `Queued(position, stage)` to each
 queued adapter. It returns each ordinary exception class after all reachable
 waiters have had a turn. The stop-report unit records those classes through its
-explicit sinks. The publication adapter appends the status command hint to the
-domain wording. `Requests.notify` uses `timeout=0.0` for these replies so a
-stalled adapter cannot delay reporting or other queue progress.
-`Heartbeat.queued(position, stage)` refreshes the position and names the stop
-in heartbeat lines. The adapter passes the reason explicitly to
+explicit sinks. The domain formatter `stop_report_policy.waiting_line` includes
+the status command hint in its wording. `Requests.notify` uses `timeout=0.0`
+for these replies so a stalled adapter cannot delay reporting or other queue
+progress. `Heartbeat.queued(position, stage)` refreshes the position and names
+the stop in heartbeat lines. The adapter passes the reason explicitly to
 `Heartbeat.tick(waiting_for=...)`. An ordinary frame clears the previous stop
 reason ([ADR 018](adrs/adr-0018-bounded-supervisor-stop-reporting.md)).
 
