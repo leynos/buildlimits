@@ -54,6 +54,8 @@ class Hosts:
         self.draft = False
         self.published = False
         self.delay = 0
+        self.draft_lookup_delay = 0
+        self.commands: list[list[str]] = []
         self.authorized = True
         self.uploads: list[str] = []
         self.edits: list[list[str]] = []
@@ -107,6 +109,7 @@ class Hosts:
         """Execute only the expected client operations."""
         assert timeout > 0, "client deadline must be positive"
         assert "--clobber" not in args, "immutable assets cannot be overwritten"
+        self.commands.append(args.copy())
         match args:
             case ["curl", *rest] if "--write-out" in rest:
                 return self._index(Path(rest[rest.index("--output") + 1]))
@@ -115,6 +118,10 @@ class Hosts:
                 path.write_bytes(
                     self.pypi_downloads.get(path.name, self.pypi[path.name])
                 )
+            case ["gh", "api" | "release", *_] if not self.authorized:
+                return Result(1, "", "repository 404 authentication failed")
+            case ["gh", "api", *_]:
+                return self._inventory(args)
             case ["gh", "attestation", "verify", *_]:
                 return self._verify(args)
             case ["gh", "release", op, *rest]:
@@ -123,10 +130,20 @@ class Hosts:
                 pytest.fail(f"unexpected client {args}")
         return SUCCESS
 
+    def _inventory(self, args: list[str]) -> Result:
+        """Model complete authenticated inventories and delayed draft visibility."""
+        assert args[-1] == "repos/leynos/buildlimits/releases?per_page=100", (
+            "release discovery must bind its repository"
+        )
+        if self.draft_lookup_delay:
+            self.draft_lookup_delay -= 1
+            return Result(0, "[[]]", "")
+        release = {"tag_name": "v1.0.0", "draft": not self.published}
+        inventory = [[release]] if self.draft else [[]]
+        return Result(0, json.dumps(inventory), "")
+
     def _release(self, op: str, args: list[str]) -> Result:
         """Expose create, download, upload and publish as separate effects."""
-        if not self.authorized:
-            return Result(1, "", "authentication failed")
         if op == "view":
             if not self.draft:
                 return Result(1, "", "release not found")
@@ -139,6 +156,9 @@ class Hosts:
             )
         match op:
             case "create":
+                assert args[args.index("--repo") + 1] == "leynos/buildlimits", (
+                    "creation must use the same repository as discovery"
+                )
                 assert "--draft" in args, "release must begin private"
                 self.draft = True
             case "upload" | "download":
@@ -252,7 +272,12 @@ def test_preflight_refuses_untrusted_bytes(hosts: Hosts, cause: str) -> None:
     hosts.pypi[WHEEL] = b"other"
     if cause == "conflict":
         hosts.assets[WHEEL] = b"unrelated"
-    with pytest.raises(ReleaseAssetError):
+    messages = {
+        "auth": "gh release inventory failed",
+        "conflict": "GitHub and PyPI disagree",
+        "unverified": "no matching verified provenance",
+    }
+    with pytest.raises(ReleaseAssetError, match=messages[cause]):
         recover()
     assert not hosts.uploads, "refuse uploads on preflight failure"
     assert not hosts.published, "failed preflight must not publish"

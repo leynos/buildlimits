@@ -17,9 +17,7 @@ from scripts.release_assets import ReleaseAssetError
 from scripts.release_gateway import ReleaseAdapter
 
 
-def test_planning_has_no_external_effects(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_planning_has_no_external_effects(monkeypatch: pytest.MonkeyPatch) -> None:
     """Plan absent files without creating or downloading them."""
     runner = mock.Mock(
         side_effect=AssertionError("planning invoked an external client")
@@ -32,7 +30,6 @@ def test_planning_has_no_external_effects(
     assets.clear()
     assert plan.sources == {files[0]: "GitHub"}, "select from supplied metadata"
     assert plan.assets, "snapshot inventory before external mutation"
-    assert not list(tmp_path.iterdir()), "planning creates no files"
 
 
 def test_timeout_diagnostic_is_labelled_and_private(

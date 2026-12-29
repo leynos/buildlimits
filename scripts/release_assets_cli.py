@@ -28,6 +28,7 @@ from scripts.release_commands import run_command
 from scripts.release_digests import (
     require_github_release_digests,
     require_local_distribution_digests,
+    require_matching_digests,
 )
 from scripts.release_draft import DraftPolicy, create_draft_if_absent
 from scripts.release_environment import (
@@ -174,7 +175,7 @@ def _ensure_draft(*, sleep: cabc.Callable[[float], None] | None = None) -> None:
     """Compose the draft adapter with workflow identity and bounded retries."""
     create_draft_if_absent(
         _required("RELEASE_TAG"),
-        ReleaseAdapter(run_command, print),
+        ReleaseAdapter(run_command, print, repository=_required("GITHUB_REPOSITORY")),
         DraftPolicy(
             _DRAFT_LOOKUP_ATTEMPTS,
             _DRAFT_LOOKUP_DELAY_SECONDS,
@@ -204,10 +205,6 @@ def _recover_release() -> dict[str, str]:
     dict[str, str]
         Selected proof digests for the command adapter to persist.
 
-    Raises
-    ------
-    ReleaseAssetError
-        If the input violates the release contract.
     """
     tag = _required("RELEASE_TAG")
     files = collect_distributions(Path(_required("DIST_DIR")))
@@ -238,9 +235,7 @@ def _recover_release() -> dict[str, str]:
     )
     assets = _release_assets(tag, names)
     require_bundles(selected, assets)
-    if any(assets.get(path.name) != sha256_file(path) for path in files):
-        msg = "GitHub draft differs from verified release"
-        raise ReleaseAssetError(msg)
+    require_matching_digests({path.name: sha256_file(path) for path in files}, assets)
     return selected
 
 
@@ -264,7 +259,7 @@ def _publish_release() -> None:
     for bundle_name in selected:
         require_github_release_digests(names, index, assets, bundle_name)
     prerelease = _prerelease_flag()
-    ReleaseAdapter(run_command, print).publish(tag, prerelease)
+    ReleaseAdapter(run_command, print).publish(tag, prerelease=prerelease == "true")
     print(f"Published release {tag} with PyPI's distribution bytes.")
 
 

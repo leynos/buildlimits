@@ -1,8 +1,9 @@
 """Apply release identity policy to parsed wheel and source archive values.
 
-`qualify` asks release_archive to read local archives. This module owns only
-filename, metadata, provisioning, wheel and entry-point policy so those rules
-can be tested with plain values and no archive construction.
+`qualify` asks release_archive to read local archives. Its qualification entry
+point also reads project metadata and asks the file adapter for the build pair.
+Filename, metadata, provisioning, wheel and
+entry-point rules are pure and can be tested without constructing archives.
 """
 
 import tomllib

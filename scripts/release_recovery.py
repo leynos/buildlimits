@@ -1,9 +1,8 @@
 """Plan and execute recovery of immutable release bytes and provenance.
 
 `plan_recovery` snapshots the PyPI and GitHub inventories, local files, and
-source choices without external effects. `execute_recovery` uses
-`release_commands` to download or upload only when needed and
-`release_provenance` to verify exact file subjects against workflow identity.
+source choices without external effects. `execute_recovery` uses the
+injected ReleaseOperations port to download, verify and upload as required.
 `release_assets_cli` supplies that identity and invokes the plan and executor
 while reconciling the draft.
 """
@@ -13,6 +12,7 @@ import re
 import typing as typ
 
 from scripts.release_assets import ReleaseAssetError
+from scripts.release_digests import require_matching_digests
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -23,7 +23,10 @@ if typ.TYPE_CHECKING:
 
 @dc.dataclass(frozen=True, slots=True)
 class RecoveryPlan:
-    """Immutable inventory decisions made before any recovery writes.
+    """Snapshot inventory decisions made before any recovery writes.
+
+    Dictionaries are copied at construction by plan_recovery. The frozen
+    record prevents rebinding, while its copied mappings remain mutable.
 
     Examples
     --------
@@ -324,21 +327,14 @@ def execute_recovery(
 def require_bundles(selected: dict[str, str], assets: dict[str, str | None]) -> None:
     """Refuse a missing or changed proof on final readback.
 
-    Raises
-    ------
-    ReleaseAssetError
-        If the selected provenance is absent from GitHub or has changed.
-
     Examples
     --------
     >>> require_bundles({"123-456.sigstore.json": "abc"},
     ...                 {"123-456.sigstore.json": "abc"})
     """
-    if not selected or any(
-        assets.get(name) != digest for name, digest in selected.items()
-    ):
-        msg = "verified provenance missing or changed on GitHub"
-        raise ReleaseAssetError(msg)
+    require_matching_digests(
+        selected, assets, "verified provenance missing or changed on GitHub"
+    )
 
 
 PROVENANCE_NAME_PATTERN = re.compile(r"[0-9]+-[0-9]+\.sigstore\.json")

@@ -6,10 +6,18 @@ from CLI composition to verification without reading workflow environment.
 """
 
 import dataclasses as dc
+import enum
 import typing as typ
 
 if typ.TYPE_CHECKING:
     from scripts.release_assets import PypiFile
+
+
+class DraftState(enum.Enum):
+    """Typed lookup presence, e.g. ABSENT permits draft creation."""
+
+    FOUND = "found"
+    ABSENT = "absent"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -43,6 +51,14 @@ class ReleaseOperations(typ.Protocol):
     altered local archive is removed and fetched only after its advertised
     digest is available.
     """
+
+    def draft_exists(self, tag: str, /) -> DraftState:
+        """Read presence, e.g. an authenticated empty inventory is ABSENT."""
+        ...
+
+    def create_draft(self, tag: str, /) -> None:
+        """Create a private draft, e.g. create_draft("v3") verifies the tag."""
+        ...
 
     def verify(self, name: str, bundle: str, identity: ProvenancePolicy, /) -> bool:
         """Verify source and exact subject, e.g. altered bytes return False."""

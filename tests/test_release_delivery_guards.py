@@ -15,7 +15,7 @@ from scripts.release_assets import ReleaseAssetError
 from scripts.release_commands import Result
 
 
-@pytest.mark.parametrize("prerelease", ["true", "false"])
+@pytest.mark.parametrize("prerelease", ["true", "false", "maybe", "", "  "])
 def test_publish_release_uses_requested_prerelease_flag(
     hosts: Hosts,
     monkeypatch: pytest.MonkeyPatch,
@@ -27,6 +27,13 @@ def test_publish_release_uses_requested_prerelease_flag(
         cli.app([command], result_action="return_value")
     hosts.pypi.update(PAIR)
 
+    if prerelease not in {"true", "false"}:
+        with pytest.raises(
+            ReleaseAssetError, match="PRERELEASE must be either true or false"
+        ):
+            cli._publish_release()
+        assert not hosts.edits, "invalid flags cannot reach a publication command"
+        return
     cli._publish_release()
 
     assert hosts.edits == [["v1.0.0", "--draft=false", f"--prerelease={prerelease}"]], (

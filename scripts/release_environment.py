@@ -52,7 +52,8 @@ def _prerelease_flag() -> str:
     ReleaseAssetError
         If the input violates the release contract.
     """
-    prerelease = _required("PRERELEASE").lower()
+    value = os.environ.get("PRERELEASE")
+    prerelease = _required("PRERELEASE").lower() if value is None else value.lower()
     if prerelease not in {"true", "false"}:
         msg = "PRERELEASE must be either true or false"
         raise ReleaseAssetError(msg)

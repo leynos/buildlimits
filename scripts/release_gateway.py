@@ -15,13 +15,14 @@ from scripts.release_assets import ReleaseAssetError
 from scripts.release_commands import download_pypi_file, require_success
 from scripts.release_files import sha256_file
 from scripts.release_provenance import has_matching_subject
+from scripts.release_queries import lookup_draft
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from scripts.release_assets import PypiFile
     from scripts.release_commands import Result
-    from scripts.release_ports import ProvenancePolicy
+    from scripts.release_ports import DraftState, ProvenancePolicy
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -47,6 +48,7 @@ class ReleaseAdapter:
     report: cabc.Callable[[str], None] = lambda _line: None
     distribution_directory: Path = Path()
     evidence_directory: Path = Path()
+    repository: str = ""
 
     def _path(self, name: str) -> Path:
         """Resolve identity, e.g. a sigstore name uses the evidence directory.
@@ -122,6 +124,16 @@ class ReleaseAdapter:
             "gh release download",
         )
 
+    def draft_exists(self, tag: str) -> DraftState:
+        """Read presence, e.g. an invisible repository raises an error.
+
+        Returns
+        -------
+        DraftState
+            Presence from the explicitly bound repository inventory.
+        """
+        return lookup_draft(tag, self.repository, self.runner)
+
     def create_draft(self, tag: str) -> None:
         """Create a private draft, e.g. create_draft("v1.0.0") verifies its tag."""
         require_success(
@@ -135,12 +147,14 @@ class ReleaseAdapter:
                 "--generate-notes",
                 "--title",
                 tag,
+                "--repo",
+                self.repository,
             ]),
             "gh release create",
         )
 
-    def publish(self, tag: str, prerelease: str) -> None:
-        """Publish the verified draft, e.g. publish("v1.0.0", "false").
+    def publish(self, tag: str, *, prerelease: bool) -> None:
+        """Publish the verified draft, e.g. publish("v1.0.0", prerelease=False).
 
         Client refusal propagates as a release error.
         """
@@ -151,7 +165,7 @@ class ReleaseAdapter:
                 "edit",
                 tag,
                 "--draft=false",
-                f"--prerelease={prerelease}",
+                f"--prerelease={str(prerelease).lower()}",
             ]),
             "gh release edit",
         )
@@ -181,26 +195,27 @@ class ReleaseAdapter:
     def remove(self, path: str) -> None:
         """Remove a replaceable local candidate before its canonical download.
 
-        For example, a stale wheel is removed before restoring the verified
-        PyPI bytes::
-
-                    from tempfile import TemporaryDirectory
-            from scripts.release_commands import Result
-
-            with TemporaryDirectory() as directory:
-                candidate = Path(directory) / "buildlimits-0.1.0.whl"
-                candidate.write_bytes(b"stale candidate")
-                adapter = ReleaseAdapter(
-                    lambda _: Result(0, "", ""),
-                    distribution_directory=Path(directory),
-                )
-                adapter.remove(candidate.name)
-                assert not candidate.exists()
-
         Raises
         ------
         ReleaseAssetError
             If the local candidate cannot be removed.
+
+        Examples
+        --------
+        >>> from pathlib import Path
+        >>> from tempfile import TemporaryDirectory
+        >>> from scripts.release_commands import Result
+        >>> with TemporaryDirectory() as directory:
+        ...     candidate = Path(directory) / "buildlimits-0.1.0.whl"
+        ...     _ = candidate.write_bytes(b"stale candidate")
+        ...     adapter = ReleaseAdapter(
+        ...         lambda _: Result(0, "", ""),
+        ...         distribution_directory=Path(directory),
+        ...     )
+        ...     adapter.remove(candidate.name)
+        ...     candidate.exists()
+        False
+
         """
         try:
             self._path(path).unlink()

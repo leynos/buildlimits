@@ -1,8 +1,8 @@
 """Compare candidate release digests with PyPI's canonical inventory.
 
-`digest_mismatches` compares named digest mappings. The two `require_*`
-functions reject local files or GitHub assets that differ from that inventory.
-They use `release_assets.PypiFile`, `ReleaseAssetError`, and `sha256_file`;
+`digest_mismatches` compares named digest mappings. The require functions
+reject local, draft and published digest mismatches.
+They consume mappings of digest values and release_assets.PypiFile records;
 `release_assets_cli` uses the checks before upload and final publication.
 """
 
@@ -153,3 +153,21 @@ def require_github_release_digests(
     if bundle_name not in assets:
         msg = f"the GitHub Release is missing {bundle_name}"
         raise ReleaseAssetError(msg)
+
+
+def require_matching_digests(
+    expected: cabc.Mapping[str, str],
+    candidate: cabc.Mapping[str, str | None],
+    message: str = "GitHub draft differs from verified release",
+) -> None:
+    """Require exact identities, e.g. a missing wheel digest refuses recovery.
+
+    Raises
+    ------
+    ReleaseAssetError
+        If empty or any expected digest is different or absent.
+    """
+    if not expected or any(
+        candidate.get(name) != digest for name, digest in expected.items()
+    ):
+        raise ReleaseAssetError(message)

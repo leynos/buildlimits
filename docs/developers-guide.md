@@ -3065,6 +3065,18 @@ queries and perform no client reads. `release_archive` reads ZIP, tar, email
 and CSV formats. `release_inventory` applies pure qualification rules to those
 decoded values before attestation.
 
+Draft discovery reads the complete paginated GitHub releases inventory for the
+repository bound by CLI composition. Successful inventories include visible
+unpublished drafts. Only validated inventories establish absence. Access
+failures, transport errors and malformed records abort before creation,
+including responses whose diagnostic text contains 404. Same-tag workflow
+concurrency serializes the presence check and draft creation.
+
+Draft policy consumes the named presence and creation operations on
+ReleaseOperations. The gateway translates those operations into GitHub calls.
+The CLI collects local digests and applies the pure draft digest comparison.
+The gateway receives a boolean prerelease flag and renders the client value.
+
 The local `pure-python-wheel` action builds both archive formats with
 `uv build`. `release_inventory.qualify` checks their metadata and assets before
 the workflow attests them. The action installs each archive in its own virtual

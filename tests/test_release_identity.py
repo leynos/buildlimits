@@ -1,14 +1,16 @@
 """Guard the complete verifier identity mapping and explicit draft writes."""
 
+import json
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
+from scripts.release_assets import ReleaseAssetError
 from scripts.release_commands import Result
 from scripts.release_draft import DraftPolicy, create_draft_if_absent
 from scripts.release_gateway import ReleaseAdapter
-from scripts.release_ports import ProvenancePolicy
+from scripts.release_ports import ProvenancePolicy, ReleaseOperations
 from scripts.release_queries import DraftState, lookup_draft, release_assets
 
 
@@ -67,13 +69,22 @@ def test_query_paths_never_create_releases(*, found: bool) -> None:
     def run(arguments: list[str]) -> Result:
         """Refuse any mutation and supply one bounded lookup result."""
         commands.append(arguments)
+        if arguments[1] == "api":
+            assert arguments[-1] == "repos/owner/project/releases?per_page=100", (
+                "bind repository"
+            )
+            assert "--paginate" in arguments and "--slurp" in arguments, (
+                "read every page"
+            )
+            pages = [[], [{"tag_name": "v3", "draft": True}]] if found else [[]]
+            return Result(0, json.dumps(pages), "")
         assert arguments[1:3] == ["release", "view"], "queries must remain read-only"
-        if arguments[-1] == "assets,isDraft":
-            return Result(0, '{"assets": [], "isDraft": true}', "")
-        return Result(0, "{}", "") if found else Result(1, "", "404 not found")
+        return Result(0, '{"assets": [], "isDraft": true}', "")
 
     expected_state = DraftState.FOUND if found else DraftState.ABSENT
-    assert lookup_draft("v3", run) is expected_state, "lookup preserves presence"
+    assert lookup_draft("v3", "owner/project", run) is expected_state, (
+        "lookup preserves presence"
+    )
     assert release_assets("v3", run) == ({}, True), "asset read preserves draft state"
     assert len(commands) == 2, "each query performs exactly one read"
 
@@ -81,37 +92,53 @@ def test_query_paths_never_create_releases(*, found: bool) -> None:
 @pytest.mark.parametrize("found", [True, False])
 def test_draft_command_writes_only_after_absent_reads(*, found: bool) -> None:
     """The injected budget governs reads before one explicit creation."""
-    commands: list[list[str]] = []
     sleeps: list[float] = []
     reports: list[str] = []
-
-    def run(arguments: list[str]) -> Result:
-        """Capture reads and the sole permitted draft creation."""
-        commands.append(arguments)
-        if arguments[2] == "view" and not found:
-            return Result(1, "", "404")
-        return Result(0, "{}", "")
-
+    adapter = mock.create_autospec(ReleaseOperations, instance=True, spec_set=True)
+    adapter.draft_exists.return_value = DraftState.FOUND if found else DraftState.ABSENT
     create_draft_if_absent(
-        "v3", ReleaseAdapter(run), DraftPolicy(2, 0.5, sleeps.append, reports.append)
+        "v3", adapter, DraftPolicy(2, 0.5, sleeps.append, reports.append)
     )
-    expected = [["gh", "release", "view", "v3", "--json", "tagName"]]
-    if not found:
-        expected = expected * 2 + [
-            [
-                "gh",
-                "release",
-                "create",
-                "v3",
-                "--draft",
-                "--verify-tag",
-                "--generate-notes",
-                "--title",
-                "v3",
-            ]
-        ]
-    assert commands == expected, "creation follows only the exhausted absent reads"
+    expected_reads = 1 if found else 2
+    assert adapter.draft_exists.call_args_list == [mock.call("v3")] * expected_reads, (
+        "presence reads use the injected retry budget"
+    )
+    if found:
+        adapter.create_draft.assert_not_called()
+    else:
+        adapter.create_draft.assert_called_once_with("v3")
     assert sleeps == ([] if found else [0.5]), "delay occurs only between reads"
     assert reports[-1].startswith("Reusing" if found else "Created"), (
         "terminal report identifies the actual draft decision"
     )
+
+
+def test_unknown_draft_failure_with_404_text_never_creates() -> None:
+    """An inaccessible repository cannot authorize creating a draft."""
+    fail = mock.Mock(
+        return_value=Result(1, "", "proxy 404: repository authentication failed")
+    )
+    with pytest.raises(ReleaseAssetError, match="failed"):
+        create_draft_if_absent(
+            "v3",
+            ReleaseAdapter(fail, repository="owner/project"),
+            DraftPolicy(2, 0, lambda _: None, lambda _: None),
+        )
+    assert all("create" not in call.args[0] for call in fail.call_args_list), (
+        "unknown presence forbids writes"
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    ['{"message": "404"}', "[{}]", "[[{}]]", "[]", '[[{"tag_name": ""}]]', "not-json"],
+)
+def test_malformed_successful_inventory_cannot_create(body: str) -> None:
+    """Successful status without a complete release inventory is insufficient."""
+    runner = mock.Mock(return_value=Result(0, body, ""))
+    adapter = ReleaseAdapter(runner, repository="owner/project")
+    with pytest.raises(ReleaseAssetError, match="invalid GitHub release inventory"):
+        create_draft_if_absent(
+            "v3", adapter, DraftPolicy(2, 0, lambda _: None, lambda _: None)
+        )
+    assert runner.call_count == 1, "invalid inventory aborts before retry or write"

@@ -1,10 +1,11 @@
-"""Static curl arguments for HTTPS-only release file operations.
+"""Static curl arguments for HTTPS-only release reads.
 
-Distribution downloads treat every URL from the Simple index as one literal
-HTTPS location: ``--globoff`` stops curl expanding bracket ranges or brace
-lists into further transfers. Curl still bounds each attempt and its retry
-window, and the caller adds an overall Python-side deadline on the whole
-subprocess.
+SIMPLE_INDEX_CURL_ARGUMENTS lets release_queries fetch the PyPI Simple index,
+including its HTTP status for typed decoding. PYPI_DOWNLOAD_CURL_ARGUMENTS
+lets release_commands.download_pypi_file obtain canonical distribution bytes.
+The caller supplies the output path and an overall Python-side deadline.
+Both tuples bound attempts and retries. The download tuple uses --globoff so
+bracket ranges and brace lists in a URL remain one literal HTTPS location.
 """
 
 SIMPLE_INDEX_CURL_ARGUMENTS = (
