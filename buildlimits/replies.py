@@ -10,6 +10,7 @@ import dataclasses as dc
 from buildlimits import wire
 from buildlimits.effects import Exit
 from buildlimits.framing import ProtocolError, decode_body, encode_frame
+from buildlimits.stop_watch import StopStage
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -20,9 +21,23 @@ class Queued:
     ----------
     position : int
         Requests ahead of this one, counted from zero.
+    stop_stage : str
+        Optional stop progress; ``none`` represents normal admission.
     """
 
     position: int
+    stop_stage: str = "none"
+
+
+def queued_reply(position: int, stage: StopStage | None) -> Queued:
+    """Build a queue reply, e.g. queued_reply(0, None) omits stop progress.
+
+    Returns
+    -------
+    Queued
+        Position with the selected stop-stage vocabulary.
+    """
+    return Queued(position, "none" if stage is None else stage.value)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -121,11 +136,13 @@ def encode_reply(reply: Reply) -> bytes:
     Examples
     --------
     >>> decode_reply(encode_reply(Queued(position=2))[4:])
-    Queued(position=2)
+    Queued(position=2, stop_stage='none')
     """
     match reply:
-        case Queued(position=position):
+        case Queued(position=position, stop_stage=stage):
             payload: dict[str, object] = {"type": "queued", "position": position}
+            if stage != "none":
+                payload["stop_stage"] = stage
         case Admitted(group=group, cached=cached, notice=notice):
             payload = {
                 "type": "admitted",
@@ -166,7 +183,10 @@ def decode_reply(body: bytes) -> Reply:
     try:
         match message.get("type"):
             case "queued":
-                return Queued(position=wire.as_int(message["position"]))
+                return Queued(
+                    position=wire.as_int(message["position"]),
+                    stop_stage=_decode_stop_stage(message),
+                )
             case "admitted":
                 return Admitted(
                     group=wire.as_str(message["group"]),
@@ -195,3 +215,23 @@ def decode_reply(body: bytes) -> Reply:
     except KeyError as error:
         msg = f"reply lacks {error.args[0]!r}"
         raise ProtocolError(msg) from error
+
+
+def _decode_stop_stage(message: dict[str, object]) -> str:
+    """Validate the optional stop stage before exposing it to callers.
+
+    Returns
+    -------
+    str
+        A known stage or ``none`` for an omitted legacy stage.
+
+    Raises
+    ------
+    ProtocolError
+        When the supplied stage is unknown.
+    """
+    value = wire.as_str(message.get("stop_stage", ""))
+    if value not in {"", "none"} and value not in {stage.value for stage in StopStage}:
+        reason = "unknown stop stage"
+        raise ProtocolError(reason)
+    return value or "none"

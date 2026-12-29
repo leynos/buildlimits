@@ -108,6 +108,21 @@ def heartbeat_seconds(env: cabc.Mapping[str, str]) -> float:
     )
 
 
+def waiting_reason(stage: str) -> str:
+    """Translate a validated stage, e.g. slow to the supervisor stop reason.
+
+    Returns
+    -------
+    str
+        Bounded wording, falling back to an ordinary compile slot.
+    """
+    return (
+        f"the supervisor stop ({stage})"
+        if stage in {"draining", "slow", "blocked"}
+        else "a compile slot"
+    )
+
+
 class Heartbeat:
     """Writes progress lines to standard error at a fixed interval.
 
@@ -128,6 +143,7 @@ class Heartbeat:
         clock: cabc.Callable[[], float] = time.monotonic,
     ) -> None:
         """Start the waiting phase at the current time."""
+        self.waiting_for = "a compile slot"
         self.label = label
         self.interval = interval
         self.clock = clock
@@ -135,6 +151,15 @@ class Heartbeat:
         self.next_due = self.phase_started + interval
         self.running = False
         self.ahead = 0
+
+    def queued(self, position: int, stage: str) -> None:
+        """Refresh queue progress without echoing arbitrary wire data.
+
+        For example, an ordinary queue update after a restart clears the
+        previous supervisor's stop reason.
+        """
+        self.ahead = position
+        self.waiting_for = waiting_reason(stage)
 
     def admitted(self) -> None:
         """Switch from waiting lines to compiling lines."""

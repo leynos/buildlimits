@@ -1,7 +1,6 @@
-"""Feed OS events to Admission on one selector thread; pool reads use another."""
+"""Feed OS events to Admission on one selector thread; select a PoolPort."""
 
 import contextlib
-import dataclasses
 import selectors
 import time
 import typing as typ
@@ -15,14 +14,17 @@ from buildlimits import (
     group_recovery,
     startup,
     status,
+    stop_report_wiring,
     supervisor_accept,
     supervisor_observability,
     supervisor_outcome_setup,
     supervisor_outcomes,
     supervisor_placement,
     supervisor_polling,
+    supervisor_requests,
     supervisor_shutdown,
     supervisor_signals,
+    supervisor_stop_report,
     supervisor_wiring,
 )
 from buildlimits.admission import Admission
@@ -32,10 +34,11 @@ from buildlimits.groups import Groups
 from buildlimits.journal import log
 from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
-from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
+from buildlimits.metrics import Metrics, gauge_fields
 from buildlimits.pool import PoolFailure, Token, TokenPool
 from buildlimits.requesters import RequestObservation, Requests, listen
 from buildlimits.service_readiness import notify_ready
+from buildlimits.supervisor_telemetry import SupervisorTelemetry as SupervisorTelemetry
 from buildlimits.systemd import UserManager
 from buildlimits.timing import Clock, as_clock
 
@@ -46,30 +49,7 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.admission import Effect
     from buildlimits.cache_backend import CacheBackend
-    from buildlimits.tracing import JournalTracer
 TICK_SECONDS = 0.1
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class SupervisorTelemetry:
-    """Observation ports shared by one supervisor instance.
-
-    Attributes
-    ----------
-    metrics : MetricsPort | None
-        Event metrics; absent selects the no-op-safe default transport.
-    tracer : JournalTracer | None
-        Operation spans; absent disables tracing for embedded use and tests.
-    routine_lines : RoutineLineWriter | None
-        The journal writer, holding the resolved routine-line setting and the
-        stream it governs; absent writes no routine line. The service entry
-        point resolves it from the start-up environment and passes it here, so
-        nothing below it consults the environment.
-    """
-
-    metrics: MetricsPort | None = None
-    tracer: JournalTracer | None = None
-    routine_lines: RoutineLineWriter | None = None
 
 
 class Supervisor:
@@ -84,8 +64,7 @@ class Supervisor:
     clock : Callable[[], float] | Clock
         Monotonic time; a Clock also supplies control-fault retry sleep.
     telemetry : SupervisorTelemetry | None
-        Failure-isolated metrics, operation spans and the journal's
-        routine-line setting; defaults to no tracing and no routine lines.
+        Failure-isolated metrics, spans and routine lines; both latter default off.
     """
 
     def __init__(
@@ -111,9 +90,7 @@ class Supervisor:
             if observations.routine_lines is not None
             else RoutineLineWriter()
         )
-
         built = cache_backends.select(settings, self.manager)
-        # Composition sites ask this object for argv, environment and capability.
         self.backend: CacheBackend = built.composition
         self.admission = Admission(
             cache_detached=not self.backend.in_scope_work,
@@ -136,15 +113,15 @@ class Supervisor:
         self.pool: TokenPool | None = None
         self.listener: socket.socket | None = None
         self.exit_status: int | None = None
+        self.stop_watch = supervisor_stop_report.new_watch(settings)
         self._stopping = False
         self._stop_requested = False
         self._graceful_stop_requested = False
-        self._signals_read = -1
-        self._signals_write = -1
+        self._signals_read = self._signals_write = -1
         self._signals_previous: tuple[int, object] = (-1, None)  # restored on close
         self.loop = DrainLoop(
             sleep=self.timing.sleep,
-            failure_observer=lambda failures: self._metric(
+            failure_observer=lambda failures: self.emit_metric(
                 "internal_error", failures=failures
             ),
         )
@@ -152,9 +129,7 @@ class Supervisor:
         self.outcomes: supervisor_outcome_setup.OutcomeShellPort = (
             supervisor_outcomes.NullOutcomeShell()
         )
-        self._next_server_poll = 0.0
-        self._next_health_poll = 0.0
-        self._next_cache_poll = 0.0
+        self._next_server_poll = self._next_health_poll = self._next_cache_poll = 0.0
         observers = supervisor_observability.configure(self)
         self.pressure = observers.pressure
         self.gauges = observers.gauges
@@ -170,8 +145,7 @@ class Supervisor:
 
         Examples
         --------
-        ``self._cache_wiring(built).server`` is ``built.managed``, so recovery
-        always drives the very server the watch probes.
+        ``self._cache_wiring(built).server is built.managed``: recovery and watch agree.
         """
         return supervisor_wiring.Wiring(
             self.settings,
@@ -209,7 +183,6 @@ class Supervisor:
         self.server.refresh_cache_mode()
         self.outcomes, self.groups.labels = supervisor_outcomes.build_shell(self)
         supervisor_outcomes.start_labels(self)
-        # Only a backend that owns a detached service may run a recovery.
         if not self.backend.in_scope_work:
             self.requests.recovery = lambda: self.recovery.request(
                 "manual", self.clock()
@@ -220,7 +193,7 @@ class Supervisor:
             f"{self.settings.device}; cache mode {self.settings.cache_mode}"
         )
         notify_ready()
-        self._metric("supervisor_started", health="healthy")
+        self.emit_metric("supervisor_started", health="healthy")
 
     @property
     def _failures(self) -> int:
@@ -246,7 +219,7 @@ class Supervisor:
 
     def _dispatch(self, tag: object) -> None:
         """Route one ready descriptor to its handler."""
-        supervisor_shutdown.honour_stop_request(self)
+        supervisor_shutdown.honour_stop_request(self, log)
         match tag:
             case "listener":
                 self._accept()
@@ -276,16 +249,15 @@ class Supervisor:
     def _failed_replies(self) -> None:
         """Cancel disconnected requesters before any queued child can launch."""
         while self.requests.failed_replies:
-            for request_id in tuple(self.requests.failed_replies):
-                self._cancel_pending(request_id)
-                self.requests.failed_replies.discard(request_id)
+            effects = supervisor_requests.cancel_and_retire_failed(
+                self.requests, self.admission
+            )
+            self._apply(effects)
 
     def _connection_ready(self, request_id: int) -> None:
         """Cancel a request whose requester has gone away."""
-        entry = self.requests.disconnected(request_id)
-        if entry is None:
-            return
-        self._cancel_pending(request_id)
+        if self.requests.disconnected(request_id) is not None:
+            self._cancel_pending(request_id)
 
     def _cancel_pending(self, request_id: int) -> None:
         """Cancel admission before forgetting an ungrouped recorded requester."""
@@ -305,7 +277,7 @@ class Supervisor:
                 case Token(value=value):
                     self._apply(self.admission.token_arrived(value))
                 case PoolFailure(reason=reason):
-                    self._metric("pool_failure", operation="read")
+                    self.emit_metric("pool_failure", operation="read")
                     self._unhealthy(reason)
 
     def _watch_signals(self) -> None:
@@ -319,17 +291,34 @@ class Supervisor:
         """Delegate scope placement to its focused workflow module."""
         supervisor_placement.launch(self, request_id, group_id, cached=cached)
 
-    # The stop API is bound rather than defined, so the policy it shares lives
-    # in ``supervisor_shutdown`` beside its sibling ``supervisor_polling``.
     request_stop = supervisor_shutdown.request_stop
     request_graceful_stop = supervisor_shutdown.request_graceful_stop
-    stop = supervisor_shutdown.stop
+
+    def stop(self) -> None:
+        """Begin shutdown with the supervisor journal boundary."""
+        supervisor_shutdown.stop(self, log)
+
+    def _honour_stop_request(self) -> None:
+        """Serve signal intent with the supervisor journal boundary."""
+        supervisor_shutdown.honour_stop_request(self, log)
+
     _shutdown = supervisor_shutdown.shutdown
     close = supervisor_shutdown.close
 
     def _tick(self) -> None:
+        """Run accounting and stop progress under the shutdown fault policy."""
+        stop_report_wiring.tick(
+            self._report_port,
+            stop_report_wiring.OutputBinding(
+                lambda: stop_report_wiring.sinks(self, log), log
+            ),
+            lambda: self.exit_status,
+            self._advance_tick,
+        )
+
+    def _advance_tick(self) -> None:
         """Advance draining groups, escalations and periodic checks."""
-        supervisor_shutdown.honour_stop_request(self)
+        supervisor_shutdown.honour_stop_request(self, log)
         supervisor_shutdown.settle_graceful_stop(self)
         self.pressure.resume(self.listener)
         self._failed_replies()
@@ -354,7 +343,7 @@ class Supervisor:
         effects = self.admission.health_failed()
         with contextlib.suppress(OSError):
             log(f"unhealthy: {reason}; draining before exit", priority=Priority.WARNING)
-        self._metric("health_changed", health="unhealthy")
+        self.emit_metric("health_changed", health="unhealthy")
         self._apply(effects)
 
     def _apply(self, effects: list[Effect]) -> None:
@@ -380,19 +369,27 @@ class Supervisor:
         try:
             self.pool.give_back(token)
         except OSError as error:
-            self._metric("pool_failure", operation="return")
+            self.emit_metric("pool_failure", operation="return")
             self._unhealthy(f"returning a token failed: {error}")
 
-    def _metric(self, event: str, **fields: object) -> None:
-        """Attach the current gauge snapshot to one dispatch observation."""
-        self.metrics.emit(event, **gauge_fields(self.admission.counts()), **fields)
+    _report_port = stop_report_wiring.report_port
+
+    def emit_metric(self, key: str, **fields: object) -> bool:
+        """Attach the current gauge snapshot and expose the sink acceptance.
+
+        Returns
+        -------
+        bool
+            Sink acceptance.
+        """
+        return self.metrics.emit(key, **gauge_fields(self.admission.counts()), **fields)
 
     def status(self) -> dict[str, object]:
-        """Describe the supervisor's current state.
+        """Return a JSON-compatible supervisor status document.
 
         Returns
         -------
         dict[str, object]
-            A JSON-compatible status document; see :func:`status.describe`.
+            Current status without changing observations.
         """
         return status.describe(self)

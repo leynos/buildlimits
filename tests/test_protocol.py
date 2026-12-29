@@ -88,6 +88,21 @@ def test_replies_round_trip(reply: Reply) -> None:
     )
 
 
+@pytest.mark.parametrize("stage", ["none", "draining", "slow", "blocked"])
+def test_queued_reply_preserves_stop_stage(stage: str) -> None:
+    """A queue reply carries stop progress through the wire frame."""
+    reply = Queued(position=2, stop_stage=stage)
+    assert decode_reply(encode_reply(reply)[4:]) == reply, (
+        "the queue reply preserves its stop stage"
+    )
+
+
+def test_an_unstaged_queued_reply_omits_stop_stage_from_its_wire_payload() -> None:
+    """Ordinary queue frames omit the optional stop-stage field."""
+    payload = json.loads(encode_reply(Queued(position=2))[4:])
+    assert "stop_stage" not in payload, "an unstaged queue has no wire field"
+
+
 def test_status_request_round_trips() -> None:
     """A status request carries no payload."""
     assert decode_request(encode_request(StatusRequest())[4:]) == StatusRequest(), (
@@ -213,3 +228,27 @@ def test_end_of_stream_inside_a_frame_is_an_error() -> None:
         left.close()
         with pytest.raises(ProtocolError, match="inside a frame"):
             recv_frame(right)
+
+
+@pytest.mark.parametrize("stage", ["unknown", "stopping", "SLOW"])
+def test_unknown_stop_stage_is_rejected(stage: str) -> None:
+    """Unknown progress cannot enter the adapter's closed state vocabulary."""
+    import json
+
+    from buildlimits.framing import ProtocolError
+    from buildlimits.replies import decode_reply
+
+    payload = json.loads(encode_reply(Queued(0))[4:])
+    payload["stop_stage"] = stage
+    with pytest.raises(ProtocolError, match="unknown stop stage"):
+        decode_reply(json.dumps(payload).encode())
+
+
+@pytest.mark.parametrize("legacy", ["", "none"])
+def test_legacy_absent_stop_stage_normalizes(legacy: str) -> None:
+    """Saved peers with an explicit absent stage retain ordinary queue behaviour."""
+    payload = json.loads(encode_reply(Queued(0))[4:])
+    payload["stop_stage"] = legacy
+    assert decode_reply(json.dumps(payload).encode()) == Queued(0), (
+        "both legacy absent encodings normalize to the current absence value"
+    )

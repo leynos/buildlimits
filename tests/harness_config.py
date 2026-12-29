@@ -59,7 +59,7 @@ def write_config(harness: Harness) -> None:
         "lock_path": str(harness.runtime / "supervisor.lock"),
         "compilers_slice": harness.compilers_slice,
         "cancel_grace_seconds": 2.0,
-        "drain_timeout_seconds": 20.0,
+        "drain_timeout_seconds": harness.drain_timeout_seconds,
         # A scenario that drives the operator's own command pins the policy to
         # "manual", so only that command can open the transaction.
         "cache_recovery": harness.cache_recovery,

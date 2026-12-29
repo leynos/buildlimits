@@ -5,7 +5,7 @@ never opens resources or changes admission, launch or shutdown decisions. The
 gauge write is named at each call site --- :func:`sample` folds a reading,
 :func:`publish_due` writes when the cadence permits, and :func:`publish_final`
 writes the last interval before shutdown --- so a reader can see where records
-come from.
+come from. Stop reports remain independent of drain accounting failures.
 """
 
 import contextlib
@@ -77,7 +77,7 @@ def configure(supervisor: Supervisor) -> ObservationPorts:
     # The running count rides on each record; the priority table warns on the
     # first and once per OOM_REFUSAL_WARNING_EVERY, so a storm stays quiet.
     supervisor.groups.oom_ranker.failure_observer = lambda reason, count: (
-        supervisor._metric(
+        supervisor.emit_metric(
             "oom_rank_failure", oom_rank_reason=reason, oom_rank_refusals=count
         )
     )

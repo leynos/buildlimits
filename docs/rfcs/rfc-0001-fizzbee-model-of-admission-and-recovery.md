@@ -428,6 +428,16 @@ one event-loop callback or one ordered tick sub-step.
 
 _Table 5: Model actions and the code they transcribe._
 
+`Admission.cancel(request_id)` delegates to
+`Admission.cancel_many({request_id})`. The cancellation actions map that
+singleton specialization of both entry points. Their transitions and
+cancellation bounds are unchanged. These mappings do not establish atomic
+cancellation of a larger cohort or the coalescing of its queue notifications.
+Production properties in `tests/test_cancel_many_properties.py` separately
+check surviving queue order, priority ledgers, retained group tokens and state,
+one final position update, termination of each newly cancelled running group
+once, and idempotent retries.
+
 **Mechanical drift check.** Each supervisor action carries a
 `# maps: <dotted path>` comment. A pytest parses the model and fails if any
 public event method of `Admission`, any `Effect` subclass, any `Phase` literal

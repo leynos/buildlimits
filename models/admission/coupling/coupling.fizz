@@ -199,7 +199,12 @@ atomic fair action TokenArrivesUncached:  # fairness: F5
     tracked_ahead = tracked_ahead - 1
   token_requested = q_cacheable + q_uncached > 0
 
+# Admission.cancel delegates to cancel_many with a singleton request set.
+# These actions map only that singleton specialization. They do not prove
+# atomic cohort cancellation or notification coalescing for larger batches.
+# tests/test_cancel_many_properties.py checks those production contracts.
 atomic action CancelCacheable:  # maps: buildlimits.admission.Admission.cancel
+  # maps: buildlimits.admission.Admission.cancel_many
   # maps: buildlimits.effects.NotifyQueued
   # The counts cannot say which same-class request is ahead of the tracked one,
   # so the environment cancels an obstacle first; the choice cannot change any
@@ -221,6 +226,7 @@ atomic action CancelCacheable:  # maps: buildlimits.admission.Admission.cancel
       tracked_ahead = tracked_ahead - 1
 
 atomic action CancelUncached:  # maps: buildlimits.admission.Admission.cancel
+  # maps: buildlimits.admission.Admission.cancel_many
   # maps: buildlimits.effects.NotifyQueued
   require cancels_used < CANCEL_LIMIT
   if (tracked_request == "waiting" and q_cacheable + q_uncached == 1

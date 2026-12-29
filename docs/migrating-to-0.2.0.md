@@ -33,6 +33,11 @@ less. A new variable, `BUILD_LIMITS_ROUTINE_LINES`, restores the routine lines.
 An operator who only runs the supervisor and never reads its journal by hand
 still has nothing to do.
 
+Supervisor stop reporting is additive. Slow and blocked stops add status,
+metrics, and journal details. The supervisor continues waiting until running
+work is accounted for, regardless of report stage. See
+[A stop that takes long](users-guide.md#a-stop-that-takes-long).
+
 A compile now ranks above the control plane for the kernel's OOM killer. The
 supervisor raises each admitted compile's `oom_score_adj` to
 `compiler_oom_score_adj`, which defaults to 800, before the compiler is
@@ -53,28 +58,36 @@ behaviour is described under
 
 ## What changes
 
-| Area               | In 0.1.0                                          | In 0.2.0                                                                                                                             |
-| ------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Wheel contents     | `buildlimits`                                     | `buildlimits` (unchanged)                                                                                                            |
-| Source tree        | `buildlimits/`, `tests/`                          | Adds `modelcheck/` and `models/`                                                                                                     |
-| Make targets       | Build, test, lint, release                        | Adds `fizzbee`, `model-fidelity`, `model-check` and `outcome-archive-bench`                                                          |
-| Command line       | `build-limits-*` scripts                          | Adds `python -m modelcheck check` and `drift`, and `build-limits-outcome-archive` with its `run`, `retain` and `inspect` subcommands |
-| Configuration      | Supervisor keys as documented                     | Adds optional `cache_outcomes_max_*` and `cache_outcomes_archive_*` keys                                                             |
-| Store layout       | One active `cache-outcomes.jsonl`                 | Adds sealed and archive segments when archiving is enabled                                                                           |
-| Dependencies       | Runtime and development set                       | Unchanged; the checker is an external pinned binary                                                                                  |
-| CI                 | Pull-request and release                          | Adds a fidelity job per pull request and a nightly run                                                                               |
-| Journal lines      | One line per admission and per finish             | Routine lines only when requested                                                                                                    |
-| Drain release      | A token after verified stopped-and-empty only     | Attribution from the live compiler-tree count, with the stop proof kept for start-up and recovery                                    |
-| Drain progress     | One `drain_progress` record per drain success     | Repeated successes summarized                                                                                                        |
-| Journal priority   | Every record and line at priority 6               | Fault, recovery and archive states at warning, error or notice; see [Journal priorities](users-guide.md#journal-priorities)          |
-| Status units       | Supervisor state only                             | Adds failed `buildlimits-*` units and pending jobs (`units` in `--json`)                                                             |
-| Journal switch     | None                                              | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                                                                    |
-| Prediction         | None                                              | Adds opt-in `predict-dataset` and `predict-benchmark`                                                                                |
-| OOM ranking        | A compile inherits its launcher's `oom_score_adj` | Raised to `compiler_oom_score_adj` (default 800) before release                                                                      |
-| Priority admission | FIFO admission only                               | Adds optional `admission_priority` (`off` by default, or `gating`) and `priority_max_bypass` (default 4, range 1 to 1000)            |
-| Cache labels       | Counter-window labels only                        | Adds per-request labels, store format version 6 and the `labelled` and `label_rate` fields                                           |
+| Area               | In 0.1.0                                          | In 0.2.0                                                                                                                                                   |
+| ------------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Wheel contents     | `buildlimits`                                     | `buildlimits` (unchanged)                                                                                                                                  |
+| Source tree        | `buildlimits/`, `tests/`                          | Adds `modelcheck/` and `models/`                                                                                                                           |
+| Make targets       | Build, test, lint, release                        | Adds `fizzbee`, `model-fidelity`, `model-check` and `outcome-archive-bench`                                                                                |
+| Command line       | `build-limits-*` scripts                          | Adds `python -m modelcheck check` and `drift`, and `build-limits-outcome-archive` with its `run`, `retain` and `inspect` subcommands                       |
+| Status command API | `buildlimits.status_cli.main()` without arguments | `units` is required and keyword-only; pass `units=unit_faults.read_units` or `units=None`. The console script targets `buildlimits.status_cli:entry_point` |
+| Configuration      | Supervisor keys as documented                     | Adds optional `cache_outcomes_max_*` and `cache_outcomes_archive_*` keys                                                                                   |
+| Store layout       | One active `cache-outcomes.jsonl`                 | Adds sealed and archive segments when archiving is enabled                                                                                                 |
+| Dependencies       | Runtime and development set                       | Unchanged; the checker is an external pinned binary                                                                                                        |
+| CI                 | Pull-request and release                          | Adds a fidelity job per pull request and a nightly run                                                                                                     |
+| Journal lines      | One line per admission and per finish             | Routine lines only when requested                                                                                                                          |
+| Drain release      | A token after verified stopped-and-empty only     | Attribution from the live compiler-tree count, with the stop proof kept for start-up and recovery                                                          |
+| Drain progress     | One `drain_progress` record per drain success     | Repeated successes summarized                                                                                                                              |
+| Journal priority   | Every record and line at priority 6               | Fault, recovery and archive states at warning, error or notice; see [Journal priorities](users-guide.md#journal-priorities)                                |
+| Status units       | Supervisor state only                             | Adds failed `buildlimits-*` units and pending jobs (`units` in `--json`)                                                                                   |
+| Journal switch     | None                                              | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                                                                                          |
+| Prediction         | None                                              | Adds opt-in `predict-dataset` and `predict-benchmark`                                                                                                      |
+| OOM ranking        | A compile inherits its launcher's `oom_score_adj` | Raised to `compiler_oom_score_adj` (default 800) before release                                                                                            |
+| Priority admission | FIFO admission only                               | Adds optional `admission_priority` (`off` by default, or `gating`) and `priority_max_bypass` (default 4, range 1 to 1000)                                  |
+| Cache labels       | Counter-window labels only                        | Adds per-request labels, store format version 6 and the `labelled` and `label_rate` fields                                                                 |
+| Stop reporting     | No staged stop progress                           | Adds `stop_stage`, `stop_progress` and staged status, metrics and journal reporting; slow and blocked stops do not cancel work                             |
 
 _Table 1: What 0.2.0 adds._
+
+Direct callers of `buildlimits.status_cli.main()` must now pass the required
+keyword-only `units` argument. Pass `units=unit_faults.read_units` to read
+systemd unit faults, or `units=None` to omit them. The `build-limits-status`
+script targets `buildlimits.status_cli:entry_point`. See the
+[status command entry point](developers-guide.md#status-cli-entry-point).
 
 ### Priority admission
 

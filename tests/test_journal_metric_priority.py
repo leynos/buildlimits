@@ -6,11 +6,12 @@ from pathlib import Path
 import pytest
 from journal_fixtures import journal_fields, journal_receiver, priority_cases
 
-from buildlimits import journal_priority
+from buildlimits import journal_priority, stop_report_publication
 from buildlimits.journal_native import MAX_DATAGRAM_BYTES, JournalSink
 from buildlimits.metric_priority import metric_facts, record_priority
 from buildlimits.metrics import Metrics
 from buildlimits.metrics_schema import EVENTS
+from buildlimits.stop_watch import StopStage
 
 if typ.TYPE_CHECKING:
     from conftest import RecordingSink
@@ -42,6 +43,10 @@ def test_a_record_carries_the_priority_of_its_meaning(
     """The existing record gains a PRIORITY, with no new line or identifier."""
     sent = _priority_sent(tmp_path, event, fields)
     assert sent["PRIORITY"] == expected, f"{event} {fields} -> {sent['PRIORITY']}"
+    if event == "stop_progress":
+        assert float(sent["BUILD_LIMITS_STOP_SECONDS"]) == pytest.approx(
+            fields["stop_seconds"]
+        ), "the journal preserves elapsed stop time in seconds"
 
 
 def test_the_priority_never_changes_the_record_fields(
@@ -169,3 +174,32 @@ def test_the_users_guide_documents_every_rule() -> None:
     for rule in journal_priority.RULES:
         row = (rule.event, _condition(rule), rule.priority.name.lower())
         assert row in documented, f"the users' guide lacks {row}"
+
+
+@pytest.mark.parametrize("stage", [StopStage.SLOW, StopStage.BLOCKED])
+def test_stop_line_follows_journal_priority_changes(
+    stage: StopStage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Changing the journal rule changes both outputs together."""
+    rule = journal_priority.Rule(
+        "stop_progress",
+        journal_priority.Priority.NOTICE,
+        "stop_stage",
+        frozenset({stage.value}),
+    )
+    monkeypatch.setattr(journal_priority, "RULES", (rule,))
+    metric = journal_priority.metric_priority(
+        "stop_progress", {"stop_stage": stage.value}
+    )
+    assert metric is journal_priority.Priority.NOTICE, (
+        "the replacement rule applies to this stage"
+    )
+    assert stop_report_publication.priority_for(stage) is metric, (
+        "the stop line must follow the same rule as the metric"
+    )
+
+
+def test_draining_has_no_stop_line_priority() -> None:
+    """A routine draining metric does not make a stop report due."""
+    with pytest.raises(KeyError):
+        stop_report_publication.priority_for(StopStage.DRAINING)

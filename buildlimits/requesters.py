@@ -1,4 +1,8 @@
-"""Own requester connections and descriptors until the final reply."""
+"""Own requester connections and descriptors until the final reply.
+
+Requests.observe() guards finish, terminal-reply and metric work with the
+RequestObservation and ObservationGuard collaborators.
+"""
 
 import contextlib
 import os
@@ -17,6 +21,7 @@ from buildlimits.protocol import (
     Exit,
     Finished,
     ProtocolError,
+    Queued,
     RecoverRequest,
     Refused,
     Reply,
@@ -275,7 +280,11 @@ class Requests:
             The reply.
         """
         if (entry := self.pending.get(request_id)) is not None:
-            self._reply(entry, reply)
+            self._reply(
+                entry,
+                reply,
+                timeout=0.0 if isinstance(reply, Queued) else REQUEST_READ_TIMEOUT,
+            )
 
     def finish(self, request_id: int, exit_: Exit) -> None:
         """Report a group's result and forget its request.
@@ -380,8 +389,10 @@ class Requests:
         fds, entry.fds = entry.fds, []
         close_all(fds)
 
-    def _reply(self, entry: Pending, reply: Reply) -> None:
+    def _reply(
+        self, entry: Pending, reply: Reply, *, timeout: float = REQUEST_READ_TIMEOUT
+    ) -> None:
         """Send a recorded reply and reclaim failed connections."""
-        if not send_recorded(entry, reply, REQUEST_READ_TIMEOUT):
+        if not send_recorded(entry, reply, timeout):
             drop_recorded(self.selector, entry)
             self.failed_replies.add(entry.request_id)

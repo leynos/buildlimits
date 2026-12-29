@@ -6,11 +6,13 @@ This module defines the priorities the supervisor writes, and holds the table
 that says which metric record is written at which priority
 (:func:`metric_priority`, which becomes journald's ``PRIORITY`` field).
 
-The diagnostic lines the supervisor writes to standard error do not consult the
-table: each call site names its :class:`Priority`, and
-:func:`buildlimits.journal_stream.line_prefix` renders it as a leading ``<N>``
-that systemd parses when standard error is its journal stream. The tests in
-``tests/test_journal_line_priority.py`` pin those call sites.
+Stop-progress diagnostics use the same table as their metric records through
+:func:`buildlimits.stop_report_publication.priority_for`. Other diagnostic call sites
+name their :class:`Priority` directly. For standard error connected to the
+journal, :func:`buildlimits.journal_stream.line_prefix` renders the priority as
+a leading ``<N>`` that systemd parses. The tests in
+``tests/test_journal_line_priority.py`` and ``tests/test_journal_metric_priority.py``
+check the call sites and shared stop rules.
 
 This module is pure policy: it reads no environment and touches no stream.
 Deciding whether a stream is the journal's belongs to
@@ -120,6 +122,11 @@ RULES: tuple[Rule, ...] = (
     Rule("server_drain_released", Priority.NOTICE),
     # Admission and the control loop.
     Rule("health_changed", Priority.WARNING, "health", _tokens("unhealthy")),
+    # A stop that outlasts the drain timeout is slow; at five timeouts it is
+    # blocked and needs an operator (ADR 018).
+    Rule("stop_progress", Priority.WARNING, "stop_stage", _tokens("slow")),
+    Rule("stop_progress", Priority.ERR, "stop_stage", _tokens("blocked")),
+    Rule("stop_progress_failed", Priority.WARNING),
     Rule("cache_reachability", Priority.WARNING, "reachable", _tokens("0")),
     Rule("pool_failure", Priority.WARNING),
     Rule(

@@ -2,7 +2,10 @@
 
 import json
 import subprocess
+import sys
 import typing as typ
+from pathlib import Path
+from unittest import mock
 
 import pytest
 from unit_manager_double import ARCHIVE, SUPERVISOR, job_row, manager, reply, unit_row
@@ -136,16 +139,14 @@ def test_an_unreachable_supervisor_still_reports_failed_units(
     assert f"failed unit {SUPERVISOR}" in capsys.readouterr().err, "named on stderr"
 
 
-def test_the_command_defaults_are_the_real_query_and_the_real_reader() -> None:
-    """The signature shows what runs; nothing is chosen from what was injected."""
-    # Defaults rather than ``inspect.signature``: the annotations name types that
-    # are only imported for the type checker.
-    defaults = status_cli.main.__defaults__
-    assert defaults is not None, "the command has defaults"
-    argv, query, units = defaults
-    assert argv is None, "the arguments default to the process's own"
-    assert query is status_cli.status_client.query, "the real query is the default"
-    assert units is unit_faults.read_units, "the real reader is the default"
+def test_the_entry_point_supplies_the_real_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The installed command wires the real manager reader and forwards exit status."""
+    command = mock.Mock(return_value=3)
+    monkeypatch.setattr(status_cli, "main", command)
+    assert status_cli.entry_point() == 3, "the command's exit status survives"
+    command.assert_called_once_with(units=unit_faults.read_units)
 
 
 def test_an_injected_query_reads_units_only_when_a_reader_is_injected(
@@ -154,3 +155,25 @@ def test_an_injected_query_reads_units_only_when_a_reader_is_injected(
     """A test double for the supervisor never reaches the machine's own manager."""
     status_cli.main(["--json"], query=lambda: dict(HEALTHY), units=None)
     assert "units" not in json.loads(capsys.readouterr().out), "document unchanged"
+
+
+def test_installed_status_reports_both_unreachable_services(tmp_path: Path) -> None:
+    """The installed command consults the unit reader even when status fails."""
+    command = Path(sys.executable).with_name("build-limits-status")
+    # Keep both the supervisor socket and busctl lookup away from the host.
+    result = subprocess.run(
+        [str(command)],
+        cwd=tmp_path,
+        env={"BUILD_LIMITS_SOCKET": "missing.sock", "PATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 1, "an unavailable supervisor fails the command"
+    assert "cannot query the supervisor at missing.sock" in result.stderr, (
+        "the console script queried the selected supervisor"
+    )
+    assert "units unreadable:" in result.stderr, (
+        "the console script also consulted the user manager reader"
+    )

@@ -121,6 +121,33 @@ def test_emission_reports_whether_the_record_reached_its_destination(
     )
 
 
+def test_stop_report_failure_event_uses_closed_reason_and_capped_count(
+    metric_sink,
+) -> None:
+    """Stop-report diagnostics retain only bounded operation and count fields."""
+    emitter = Metrics(metric_sink)
+    emitter.emit(
+        "stop_progress_failed",
+        stop_progress_reason="notify",
+        stop_progress_failure_count=MAX_COUNTER + 1,
+        request_id=123,
+    )
+    assert metric_sink.records[0]["BUILD_LIMITS_STOP_PROGRESS_REASON"] == "notify", (
+        "the closed operation token is retained"
+    )
+    assert metric_sink.records[0]["BUILD_LIMITS_STOP_PROGRESS_FAILURE_COUNT"] == str(
+        MAX_COUNTER
+    ), "the aggregate count is capped"
+    assert "BUILD_LIMITS_REQUEST_ID" not in metric_sink.records[0], (
+        "request identifiers are omitted"
+    )
+
+    emitter.emit("stop_progress_failed", stop_progress_reason="private detail")
+    assert "BUILD_LIMITS_STOP_PROGRESS_REASON" not in metric_sink.records[1], (
+        "unknown categories are rejected"
+    )
+
+
 def test_the_default_transport_reports_records_as_handled() -> None:
     """With no transport configured, nothing was asked to send and nothing lost."""
     emitter = Metrics()

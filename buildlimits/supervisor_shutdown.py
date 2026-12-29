@@ -12,13 +12,18 @@ waits is told to retry. ``SIGINT`` is the immediate stop: the queue is refused
 and every running group is terminated. Neither may exit before every compiler
 group has drained, and the exit status says which ending the process reached.
 The loop asks after every tick, so a stop that was requested while it was busy
-still takes effect on the tick that follows.
+still takes effect on the tick that follows. The stop_report_wiring module
+coordinates periodic reporting around these shutdown decisions.
 """
 
 import contextlib
 import typing as typ
 
-from buildlimits import supervisor_observability, supervisor_signals
+from buildlimits import (
+    stop_report_wiring,
+    supervisor_observability,
+    supervisor_signals,
+)
 from buildlimits.admission_state import GroupState
 from buildlimits.effects import Exit
 from buildlimits.journal import log
@@ -26,6 +31,8 @@ from buildlimits.metrics import exit_outcome
 from buildlimits.service_readiness import notify_status
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
 
@@ -57,7 +64,27 @@ def request_graceful_stop(supervisor: Supervisor) -> None:
     supervisor._graceful_stop_requested = True
 
 
-def graceful_stop(supervisor: Supervisor) -> None:
+def _begin_stop(
+    supervisor: Supervisor,
+    journal: cabc.Callable[..., None],
+    announcement: str | None = None,
+) -> None:
+    """Start either shutdown mode before attempting the first report.
+
+    For example, escalation preserves the original graceful stop deadline.
+    """
+    supervisor._stopping = True
+    supervisor.stop_watch.begin(supervisor.clock())
+    stop_report_wiring.begin(
+        supervisor._report_port,
+        stop_report_wiring.OutputBinding(
+            lambda: stop_report_wiring.sinks(supervisor, journal), journal
+        ),
+        announcement,
+    )
+
+
+def graceful_stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
     """Let running groups finish, launch nothing more, then exit.
 
     No token is requested from here on, no running group is terminated, and
@@ -73,14 +100,15 @@ def graceful_stop(supervisor: Supervisor) -> None:
     """
     if supervisor.admission.closing or not supervisor.admission.healthy:
         return
-    supervisor._stopping = True
-    log(_GRACEFUL_STOP)
+    _begin_stop(supervisor, journal, _GRACEFUL_STOP)
     notify_status(_STATUS)
-    supervisor._metric("health_changed", health="restarting")
+    supervisor.emit_metric("health_changed", health="restarting")
     supervisor._apply(supervisor.admission.begin_closing())
 
 
-def honour_graceful_request(supervisor: Supervisor) -> None:
+def honour_graceful_request(
+    supervisor: Supervisor, journal: cabc.Callable[..., None]
+) -> None:
     """Begin the graceful stop a signal handler asked for, if one is pending.
 
     Parameters
@@ -90,7 +118,7 @@ def honour_graceful_request(supervisor: Supervisor) -> None:
     """
     if supervisor._graceful_stop_requested:
         supervisor._graceful_stop_requested = False
-        graceful_stop(supervisor)
+        graceful_stop(supervisor, journal)
 
 
 def fail_placement(supervisor: Supervisor, entry: Pending, group_id: str) -> None:
@@ -116,7 +144,7 @@ def fail_placement(supervisor: Supervisor, entry: Pending, group_id: str) -> Non
     group_id : str
         The admission group that was never launched.
     """
-    honour_stop_request(supervisor)
+    supervisor._honour_stop_request()
     if supervisor.admission.winding_down:
         entry.exec_error = None
     supervisor._apply(supervisor.admission.launch_failed(group_id))
@@ -143,7 +171,7 @@ def settle_graceful_stop(supervisor: Supervisor) -> None:
         supervisor.recovery.request("manual", supervisor.clock())
 
 
-def stop(supervisor: Supervisor) -> None:
+def stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
     """Begin an orderly shutdown, draining every group first.
 
     Parameters
@@ -151,11 +179,11 @@ def stop(supervisor: Supervisor) -> None:
     supervisor : Supervisor
         The supervisor to drain.
     """
-    supervisor._stopping = True
+    _begin_stop(supervisor, journal)
     if supervisor.admission.healthy:
-        log("stopping: draining every compiler group before exit")
+        journal("stopping: draining every compiler group before exit")
         effects = supervisor.admission.health_failed()
-        supervisor._metric("health_changed", health="stopping")
+        supervisor.emit_metric("health_changed", health="stopping")
         supervisor._apply(effects)
 
 
@@ -181,7 +209,9 @@ def settle_token_request(supervisor: Supervisor) -> None:
         supervisor.timing.sleep(TOKEN_SETTLE_SECONDS)
 
 
-def honour_stop_request(supervisor: Supervisor) -> None:
+def honour_stop_request(
+    supervisor: Supervisor, journal: cabc.Callable[..., None]
+) -> None:
     """Begin the stop a signal handler asked for, on the event loop.
 
     The graceful request is honoured first, so that a graceful and an
@@ -195,10 +225,10 @@ def honour_stop_request(supervisor: Supervisor) -> None:
     supervisor : Supervisor
         The supervisor whose pending stop request is honoured.
     """
-    honour_graceful_request(supervisor)
+    honour_graceful_request(supervisor, journal)
     if supervisor._stop_requested:
         supervisor._stop_requested = False
-        stop(supervisor)
+        stop(supervisor, journal)
 
 
 def shutdown(supervisor: Supervisor) -> None:
@@ -226,7 +256,7 @@ def shutdown(supervisor: Supervisor) -> None:
     published = supervisor_observability.publish_final(supervisor)
     with contextlib.suppress(OSError):
         log(f"stopping: final gauge record {published.value}")
-    supervisor._metric(
+    supervisor.emit_metric(
         "supervisor_stopped", outcome=exit_outcome(Exit(code=supervisor.exit_status))
     )
 

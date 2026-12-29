@@ -24,6 +24,8 @@ EVENTS = frozenset({
     "server_drain_released",
     "pool_failure",
     "health_changed",
+    "stop_progress",
+    "stop_progress_failed",
     "internal_error",
     # One record per refused OOM ranking: how many compiles ran unranked.
     "oom_rank_failure",
@@ -168,6 +170,11 @@ VOCABULARIES = {
     # is on, so a before-and-after comparison can split the same field.
     "priority_class": frozenset({"gating", "ordinary"}),
     "health": frozenset({"healthy", "unhealthy", "stopping", "restarting"}),
+    # Mirrors ``stop_watch.StopStage`` plus ``none`` for no stop in progress.
+    "stop_stage": frozenset({"none", "draining", "slow", "blocked"}),
+    # A stop report's independent operation boundary failed. The token never
+    # contains an exception message, request id or group id.
+    "stop_progress_reason": frozenset({"claim", "render", "publish", "notify"}),
     "operation": frozenset({"read", "return", "device"}),
     # Why a launch child's ``oom_score_adj`` could not be raised; mirrors
     # ``oom_rank.failure_reason`` so no path, pid or free-form text escapes.
@@ -243,6 +250,7 @@ DURATIONS = frozenset({
     "quiesce_seconds",
     "interval_seconds",
     "queued_seconds",
+    "stop_seconds",
 })
 COUNTERS = frozenset({
     "queued",
@@ -297,6 +305,7 @@ COUNTERS = frozenset({
     "retained_records",
     "retained_unmeasured_entries",
     "oom_rank_refusals",
+    "stop_progress_failure_count",
 })
 BOOLEANS = frozenset({
     "reachable",
