@@ -63,3 +63,14 @@ work in `stray_cache_processes` and leave the legacy list empty. The absence of
 a control port prevents manual and automatic recovery from starting. A
 synthetic detached backend exercises the transaction in
 `tests/test_cache_capabilities.py`.
+
+The observer kind is supplied separately during composition. Observer read and
+refresh ports carry no wire field names and receive only path providers.
+`SupervisorPorts` groups the optional user manager and selected cache adapters
+for embedded construction. This grouping keeps independent telemetry and clock
+inputs explicit without adding another constructor parameter.
+
+The existing `supervisor_outcome_setup._request_labels` cache-mode check
+remains an exception for sccache-specific outcome labels. It does not select
+detached control or authorize token returns. Generalizing those labels belongs
+with a future backend's outcome protocol.

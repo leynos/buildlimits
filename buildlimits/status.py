@@ -243,17 +243,12 @@ def _stray_status(supervisor: Supervisor) -> dict[str, object]:
     guard = groups.guard
     fields: dict[str, object] = {"stray_kache_processes": []}
     if guard is not None:
+        prefix = "stray_kache" if groups.observer_kind == "kache" else "stray_cache"
+        field = f"{prefix}_processes"
         try:
-            fields[guard.status_key] = list(
-                guard.observe(cache_guard.admitted_scopes(groups))
-            )
+            fields[field] = list(guard.observe(cache_guard.admitted_group_ids(groups)))
         except CacheError:
-            fields[guard.status_key] = []
-            prefix = (
-                "stray_kache"
-                if guard.status_key == "stray_kache_processes"
-                else "stray_cache"
-            )
+            fields[field] = []
             fields[f"{prefix}_observation_complete"] = False
             fields[f"{prefix}_observation_source"] = "unavailable"
     return fields

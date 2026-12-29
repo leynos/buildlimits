@@ -33,7 +33,7 @@ from buildlimits.metrics import Metrics
 from buildlimits.recovery_barrier import RecoveryBarrier
 from buildlimits.sccache import ManagedSccache, SccacheError, StartupAccountingError
 from buildlimits.server_watch import ServerWatch
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 from buildlimits.systemd import UserManager
 
 if typ.TYPE_CHECKING:
@@ -72,7 +72,9 @@ def _supervisor(
         socket_path=tmp_path / "s.sock",
         recovery_marker=unit.barrier,
     )
-    instance = Supervisor(settings, UserManager(unit.runner), clock.timing())
+    instance = Supervisor(
+        settings, SupervisorPorts(manager=UserManager(unit.runner)), clock.timing()
+    )
     return instance, opened
 
 

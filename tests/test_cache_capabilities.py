@@ -28,7 +28,7 @@ from buildlimits import (
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Launch, ReturnToken
 from buildlimits.recovery_barrier import RecoveryBarrier
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -71,8 +71,10 @@ class RemoteCache(cache_backend.DirectCache):
         """Check the test endpoint."""
         return self.reachable and not self.stopped
 
-    def independent_restart(self) -> None:
+    def simulate_watchdog_restart(self) -> None:
         """Model a watchdog obeying the same marker as explicit starts."""
+        with contextlib.suppress(cache_backend.CacheError):
+            self.accounted |= self.accounted_drain() == 0
         if self.restart_barrier is not None and not self.restart_barrier.exists():
             self.stopped = False
 
@@ -97,11 +99,9 @@ class RemoteCache(cache_backend.DirectCache):
         if not self.stopped:
             msg = "still accepting work"
             raise cache_backend.LiveCacheWorkError(msg)
-        self.independent_restart()
         if self.broken:
             msg = "accounting unavailable"
             raise cache_backend.CacheError(msg)
-        self.accounted = self.load == 0
         return self.load
 
     def drain_observation(self) -> cache_backend.DrainObservation:
@@ -135,6 +135,7 @@ def test_control_follows_selection_even_with_a_direct_display_mode(
             "control must allow manual recovery"
         )
         for instant in range(5):
+            remote.simulate_watchdog_restart()
             recovery.tick(float(instant))
         assert remote.restarts == 1 and not remote.stopped, (
             "restart requires strict accounting"
@@ -197,9 +198,10 @@ def _selected(
 ) -> cabc.Generator[Supervisor]:
     """Select the remote service without contacting a user manager."""
     selected = cache_backends.Backends(remote, remote)
-    monkeypatch.setattr(cache_backends, "select", lambda *_args: selected)
     settings = SupervisorConfig(cache_mode="direct", recovery_marker=tmp_path / "hold")
-    with contextlib.closing(Supervisor(settings)) as supervisor:
+    with contextlib.closing(
+        Supervisor(settings, ports=SupervisorPorts(backends=selected))
+    ) as supervisor:
         yield supervisor
 
 
@@ -234,6 +236,7 @@ def test_accounting_fault_keeps_barrier(
         recovery = supervisor.recovery
         recovery.request("manual", 0.0)
         for instant in range(5):
+            remote.simulate_watchdog_restart()
             recovery.tick(float(instant))
         assert marker.exists() and not remote.restarts, (
             "failed recovery keeps exclusion"
@@ -300,7 +303,9 @@ def _recover_retained(
     watch = supervisor.server
     remote.refuse_stop = True
     assert not recovery.request("manual", 0.0)["blocked"], "the service is readable"
+    remote.simulate_watchdog_restart()
     recovery.tick(0.0)
+    remote.simulate_watchdog_restart()
     recovery.tick(1.0)
     assert marker.exists() and not remote.stopped, "a refused stop keeps exclusion"
     assert supervisor.admission.groups["g1"].token == b"x", (
@@ -308,11 +313,13 @@ def _recover_retained(
     )
 
     remote.refuse_stop = False
+    remote.simulate_watchdog_restart()
     recovery.tick(61.0)
     assert remote.stopped, "the retry must stop the service"
     assert not watch.release_drained_tokens(), "stopped work still owns the grant"
     kind = watch.drain_fault_kind
     assert kind == "stopped_populated", "distinguish queue backlog"
+    remote.simulate_watchdog_restart()
     recovery.tick(62.0)
     assert marker.exists() and not remote.restarts, (
         "accounting waits behind the barrier"
@@ -333,8 +340,10 @@ def _recover_retained(
     assert not watch.release_drained_tokens(), (
         "a second poll cannot duplicate the grant"
     )
+    remote.simulate_watchdog_restart()
     recovery.tick(63.0)
     assert remote.accounted and marker.exists(), "proof precedes barrier retirement"
+    remote.simulate_watchdog_restart()
     recovery.tick(64.0)
     assert remote.restarts == 1 and not marker.exists(), "restart after accounting"
 
@@ -345,6 +354,7 @@ def test_stray_status_follows_selected_observer(tmp_path: Path) -> None:
     with contextlib.closing(Supervisor(settings)) as supervisor:
         groups = supervisor.groups
         assert groups.guard is not None, "kache selects its containment observer"
+        assert groups.observer_kind == "kache", "wiring preserves the backend identity"
         groups.guard = dc.replace(groups.guard, observe=lambda *_args: (4242,))
         legacy = status.describe(supervisor)
         assert legacy["stray_kache_processes"] == [4242], "retain the kache field"
@@ -353,6 +363,7 @@ def test_stray_status_follows_selected_observer(tmp_path: Path) -> None:
             in status_render.render(legacy)
         ), "retain the kache warning"
 
+        groups.observer_kind = "cache"
         groups.guard = cache_guard.ContainmentObserver(
             lambda *_args: (5252,), lambda *_args: None
         )
@@ -365,3 +376,12 @@ def test_stray_status_follows_selected_observer(tmp_path: Path) -> None:
             "stray cache process outside admitted scopes: 5252"
             in status_render.render(alternate)
         ), "use a neutral warning"
+
+
+def test_accounting_query_preserves_fake_state() -> None:
+    """Sampling load cannot perform the simulated watchdog's command."""
+    remote = RemoteCache(stopped=True, load=0)
+    assert remote.accounted_drain() == 0, "the service is empty"
+    assert not remote.accounted, "sampling preserves the test state"
+    remote.simulate_watchdog_restart()
+    assert remote.accounted, "the explicit command records the proof"

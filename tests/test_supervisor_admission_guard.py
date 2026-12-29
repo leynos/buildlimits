@@ -55,7 +55,11 @@ def test_admission_reads_the_slice_for_strays_before_placing_the_group(
         slice_dir=slice_dir,
     )
     supervisor.groups = typ.cast("Groups", groups)
-    groups.guard = kache_guard.bind_observer(strays, supervisor.groups)
+    groups.guard = kache_guard.bind_observer(
+        strays,
+        lambda ids: [supervisor.groups.running[key].scope_dir for key in ids],
+        lambda: supervisor.groups.slice_dir,
+    )
     entry = crate_pending(1, group_id="g1")
     supervisor.requests.pending[entry.request_id] = entry
     supervisor.admission.groups["g1"] = Group(

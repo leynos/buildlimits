@@ -19,7 +19,7 @@ from pool_helpers import attach_pool
 
 from buildlimits.config import SupervisorConfig
 from buildlimits.metrics import Metrics
-from buildlimits.supervisor import Supervisor, SupervisorTelemetry
+from buildlimits.supervisor import Supervisor, SupervisorPorts, SupervisorTelemetry
 from buildlimits.systemd import UserManager
 
 if typ.TYPE_CHECKING:
@@ -115,6 +115,8 @@ def supervisor() -> cabc.Iterator[Supervisor]:
         A supervisor at a fixed monotonic time, with no cache mode selected.
     """
     manager = UserManager(_empty_runner)
-    instance = Supervisor(SupervisorConfig(), manager, clock=lambda: 0.0)
+    instance = Supervisor(
+        SupervisorConfig(), SupervisorPorts(manager=manager), clock=lambda: 0.0
+    )
     yield instance
     instance.selector.close()

@@ -112,7 +112,11 @@ def test_observer_adapter_translates_group_identifiers(tmp_path: Path) -> None:
     groups.running = {"held": mock.Mock(scope_dir=tmp_path / "held")}
     strays = mock.Mock()
     strays.observe.return_value = (42,)
-    observer = kache_guard.bind_observer(strays, groups)
+    observer = kache_guard.bind_observer(
+        strays,
+        lambda ids: [groups.running[key].scope_dir for key in ids],
+        lambda: groups.slice_dir,
+    )
     assert observer.observe(["held"]) == (42,), (
         "forward the adapter observation unchanged"
     )

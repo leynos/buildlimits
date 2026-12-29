@@ -4,6 +4,7 @@ Unknown membership remains explicit in status while the legacy process list
 retains its wire type. Only refresh records observations and journals changes.
 """
 
+import collections.abc as cabc
 import contextlib
 import dataclasses as dc
 from pathlib import Path
@@ -31,16 +32,35 @@ from buildlimits.supervisor import Supervisor
 __all__ = ["cache_processes"]
 
 
+@contextlib.contextmanager
+def _observing(
+    strays: kache_guard.Strays, directory: Path
+) -> cabc.Generator[Supervisor]:
+    """Bind one observer for these status query isolation tests.
+
+    Yields
+    ------
+    Supervisor
+        A supervisor whose observer resolves the supplied scope directory.
+    """
+    with contextlib.closing(
+        Supervisor(SupervisorConfig(cache_mode="kache"))
+    ) as supervisor:
+        supervisor.groups.slice_dir = directory
+        supervisor.groups.guard = kache_guard.bind_observer(
+            strays,
+            lambda ids: [supervisor.groups.running[key].scope_dir for key in ids],
+            lambda: supervisor.groups.slice_dir,
+        )
+        yield supervisor
+
+
 def test_status_does_not_change_observer_or_journal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache_processes: set[int]
 ) -> None:
     """The read path cannot consume an unseen stray or its warning."""
     strays, lines = observed_stray(monkeypatch, tmp_path, cache_processes)
-    with contextlib.closing(
-        Supervisor(SupervisorConfig(cache_mode="kache"))
-    ) as supervisor:
-        supervisor.groups.slice_dir = tmp_path
-        supervisor.groups.guard = kache_guard.bind_observer(strays, supervisor.groups)
+    with _observing(strays, tmp_path) as supervisor:
         before = dc.asdict(strays)
         reading = status.describe(supervisor)
         assert reading["stray_kache_processes"] == [4242], "report observed membership"
@@ -72,11 +92,7 @@ def test_unreadable_slice_remains_unknown(
     assert strays.pids == (42,) and strays._journaled == (42,), (
         "failed refresh keeps both baselines"
     )
-    with contextlib.closing(
-        Supervisor(SupervisorConfig(cache_mode="kache"))
-    ) as supervisor:
-        supervisor.groups.slice_dir = tmp_path
-        supervisor.groups.guard = kache_guard.bind_observer(strays, supervisor.groups)
+    with _observing(strays, tmp_path) as supervisor:
         reading = status.describe(supervisor)
         assert reading["stray_kache_processes"] == [], "retain the list wire type"
         assert reading["stray_kache_observation_complete"] is False, (

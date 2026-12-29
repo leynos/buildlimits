@@ -37,13 +37,16 @@ class Backends:
         The backend that composes admitted compiler groups and answers health.
     managed : DetachedCacheBackend | None
         Control and accounting for work that can outlive a group.
-    guard : Callable[[groups.Groups], ContainmentObserver] | None
-        Optional factory binding host observations to the group registry.
+    guard : ObserverFactory | None
+        Optional factory receiving explicit scope and slice path providers.
+    observer_kind : Literal["cache", "kache"]
+        Provenance supplied to status rendering for compatible wire fields.
     """
 
     composition: CacheBackend
     managed: cache_backend.DetachedCacheBackend | None = None
     guard: cache_guard.ObserverFactory | None = None
+    observer_kind: typ.Literal["cache", "kache"] = "cache"
 
     def __post_init__(self) -> None:
         """Validate control ownership.
@@ -93,7 +96,8 @@ def select(settings: config.SupervisorConfig, manager: systemd.UserManager) -> B
         strays = Strays()
         return Backends(
             kache,
-            guard=lambda groups: bind_observer(strays, groups),
+            guard=lambda resolve, directory: bind_observer(strays, resolve, directory),
+            observer_kind="kache",
         )
     managed = ManagedSccache(
         settings.sccache_unit,

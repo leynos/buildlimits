@@ -21,8 +21,9 @@ from buildlimits.server_watch import ServerWatch
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits import config
+    from buildlimits import cache_backends, config
     from buildlimits.cache_backend import CacheBackend, DetachedCacheBackend
+    from buildlimits.groups import Groups
     from buildlimits.metrics import MetricsPort
 
 
@@ -147,3 +148,16 @@ def admission_for(
         capacity=settings.slots,
         priority=config_priority.priority_for(settings),
     )
+
+
+def bind_containment(groups: Groups, selected: cache_backends.Backends) -> None:
+    """Bind only admitted scope paths and the slice directory for observation.
+
+    This composition helper shares no registry with the selected adapter.
+    """
+    if selected.guard is not None:
+        groups.guard = selected.guard(
+            lambda ids: [groups.running[key].scope_dir for key in ids],
+            lambda: groups.slice_dir,
+        )
+    groups.observer_kind = selected.observer_kind

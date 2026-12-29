@@ -207,7 +207,7 @@ def test_a_held_group_covers_its_scope(selector: selectors.BaseSelector) -> None
         "g2", 2, Path("/slice/buildlimits-g2.scope"), typ.cast("HeldChild", object())
     )
 
-    assert cache_guard.admitted_scopes(groups) == ["g1", "g2"], (
+    assert cache_guard.admitted_group_ids(groups) == ["g1", "g2"], (
         "the covered identifiers are exactly the held groups"
     )
 

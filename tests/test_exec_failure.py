@@ -19,7 +19,7 @@ from buildlimits.effects import Exit
 from buildlimits.groups import Running
 from buildlimits.protocol import CompileRequest
 from buildlimits.requesters import Pending
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 from buildlimits.systemd import UserManager
 
 if typ.TYPE_CHECKING:
@@ -37,7 +37,9 @@ def _quiet_runner(argv: cabc.Sequence[str]) -> subprocess.CompletedProcess[str]:
 def supervisor() -> cabc.Iterator[Supervisor]:
     """Build a supervisor that has not started, closing its selector after."""
     instance = Supervisor(
-        SupervisorConfig(), UserManager(_quiet_runner), clock=lambda: 0.0
+        SupervisorConfig(),
+        SupervisorPorts(manager=UserManager(_quiet_runner)),
+        clock=lambda: 0.0,
     )
     yield instance
     instance.selector.close()

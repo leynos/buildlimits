@@ -29,7 +29,7 @@ from cache_recovery_helpers import (
 from buildlimits import sccache as sccache_module
 from buildlimits import startup
 from buildlimits.config import SupervisorConfig
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 from buildlimits.systemd import UserManager
 
 
@@ -43,7 +43,9 @@ def test_the_barrier_survives_a_failed_startup_accounting(
     settings = SupervisorConfig(
         cache_mode="sccache", sccache_unit=CACHE_UNIT, recovery_marker=marker
     )
-    supervisor = Supervisor(settings, UserManager(refusing_runner))
+    supervisor = Supervisor(
+        settings, SupervisorPorts(manager=UserManager(refusing_runner))
+    )
     with supervisor.selector:
         with pytest.raises(sccache_module.SccacheError):
             supervisor.start(OWN_CGROUP)
@@ -92,7 +94,9 @@ def restarted(owned: contextlib.ExitStack, tmp_path: Path) -> _RestartedBuilder:
             cache_mode=mode, sccache_unit=CACHE_UNIT, recovery_marker=marker
         )
         supervisor = owned.enter_context(
-            contextlib.closing(Supervisor(settings, manager_for(state)))
+            contextlib.closing(
+                Supervisor(settings, SupervisorPorts(manager=manager_for(state)))
+            )
         )
         return supervisor, state, marker
 

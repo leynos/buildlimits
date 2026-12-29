@@ -4,7 +4,7 @@
 adapter supplies its observer from ``kache_guard``. It reports uncovered
 processes to ``status`` and never authorizes a token return.
 
-``admitted_scopes`` lists identifiers of groups still held by admission.
+``admitted_group_ids`` lists identifiers of groups still held by admission.
 ``supervisor_polling`` and ``supervisor_placement`` call ``refresh_guard`` to
 update the selected observer against that list when one is installed.
 """
@@ -14,6 +14,7 @@ import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    from pathlib import Path
 
     from buildlimits.groups import Groups
 
@@ -41,15 +42,18 @@ class ContainmentObserver:
     The read port observe raises CacheError if membership is unavailable and
     never records state. The command refresh alone records observations and
     the journal baseline. Its adapter reports failures while retaining the
-    last observation. The status key identifies its public observation field.
+    last observation.
     """
 
     observe: ReadContainment
     refresh: RefreshContainment
-    status_key: str = "stray_cache_processes"
 
 
-type ObserverFactory = cabc.Callable[[Groups], ContainmentObserver]
+type ScopeResolver = cabc.Callable[[cabc.Iterable[str]], list[Path]]
+type SliceDirectory = cabc.Callable[[], Path | None]
+type ObserverFactory = cabc.Callable[
+    [ScopeResolver, SliceDirectory], ContainmentObserver
+]
 
 
 def refresh_guard(groups: Groups) -> None:
@@ -61,10 +65,10 @@ def refresh_guard(groups: Groups) -> None:
         The group registry holding the settings, the backend and the reading.
     """
     if groups.guard is not None:
-        groups.guard.refresh(admitted_scopes(groups))
+        groups.guard.refresh(admitted_group_ids(groups))
 
 
-def admitted_scopes(groups: Groups) -> list[str]:
+def admitted_group_ids(groups: Groups) -> list[str]:
     """List held group identifiers for the selected containment adapter.
 
     Parameters

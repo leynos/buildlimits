@@ -35,7 +35,7 @@ from supervisor_helpers import _empty_runner
 
 from buildlimits.config import SupervisorConfig
 from buildlimits.kache import Kache
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 from buildlimits.systemd import UserManager
 
 if typ.TYPE_CHECKING:
@@ -192,7 +192,9 @@ def test_real_kache_serves_a_health_checked_cacheable_compilation(
     backend = Kache(
         settings.kache_executable, settings.kache_socket, settings.kache_cache_dir
     )
-    supervisor = Supervisor(settings, UserManager(_empty_runner), clock=lambda: 0.0)
+    supervisor = Supervisor(
+        settings, SupervisorPorts(manager=UserManager(_empty_runner)), clock=lambda: 0.0
+    )
     try:
         with _private_daemon(
             executable, environment, tmp_path / "kache-daemon.log"

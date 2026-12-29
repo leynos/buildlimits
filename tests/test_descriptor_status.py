@@ -8,7 +8,7 @@ import pytest
 
 from buildlimits import descriptors, status
 from buildlimits.config import SupervisorConfig
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -20,7 +20,9 @@ if typ.TYPE_CHECKING:
 @pytest.fixture
 def supervisor() -> cabc.Iterator[Supervisor]:
     """Describe local process resources without starting a supervisor service."""
-    instance = Supervisor(SupervisorConfig(), typ.cast("UserManager", object()))
+    instance = Supervisor(
+        SupervisorConfig(), SupervisorPorts(manager=typ.cast("UserManager", object()))
+    )
     with instance.selector:
         yield instance
 

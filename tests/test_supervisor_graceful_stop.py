@@ -18,7 +18,7 @@ from buildlimits.cache_backend import CacheBackend, DirectCache
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Exit
 from buildlimits.pool import Token
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 from buildlimits.supervisor_shutdown import settle_token_request
 from buildlimits.systemd import UserManager
 
@@ -90,7 +90,7 @@ def running(tmp_path: Path) -> cabc.Iterator[tuple[Supervisor, RecordingGroups]]
     unit = CacheUnit(barrier=tmp_path / "cache-recovery", state=STOPPED)
     supervisor = Supervisor(
         SupervisorConfig(recovery_marker=unit.barrier),
-        UserManager(unit.runner),
+        SupervisorPorts(manager=UserManager(unit.runner)),
         clock=lambda: -1.0,
     )
     groups = RecordingGroups(

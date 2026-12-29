@@ -98,6 +98,7 @@ class RemoteRecovery(RuleBasedStateMachine):
     def tick(self) -> None:
         """Advance beyond the retry interval and drive a due step."""
         self.now += 61.0
+        self.remote.simulate_watchdog_restart()
         self.supervisor.recovery.tick(self.now)
 
     @rule()

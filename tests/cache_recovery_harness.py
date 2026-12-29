@@ -23,7 +23,7 @@ from request_helpers import crate_pending
 from buildlimits import cache_recovery, sccache, sccache_cgroup
 from buildlimits.admission import Group, GroupState
 from buildlimits.config import SupervisorConfig
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 from buildlimits.supervisor_polling import poll_services
 
 if typ.TYPE_CHECKING:
@@ -192,7 +192,7 @@ def harness_for(
         # it; the default path belongs to the operator's live supervisor.
         socket_path=tmp_path / "supervisor.sock",
     )
-    supervisor = Supervisor(settings, manager_for(state))
+    supervisor = Supervisor(settings, SupervisorPorts(manager=manager_for(state)))
     typ.cast(
         "sccache.ManagedSccache", supervisor.server.server
     ).root_counter = count_roots

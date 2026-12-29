@@ -116,6 +116,7 @@ class Groups:
     running: dict[str, Running] = dc.field(default_factory=dict)
     slice_dir: Path | None = None
     guard: cache_guard.ContainmentObserver | None = None
+    observer_kind: typ.Literal["cache", "kache"] = "cache"
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
     oom_ranker: OomRanker = dc.field(default_factory=warning_ranker)
     labels: LabelSource = NO_LABELS

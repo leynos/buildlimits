@@ -20,7 +20,7 @@ from buildlimits.protocol import (
     recv_frame,
 )
 from buildlimits.status_client import StatusQueryError, query
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 
 # These tests supply the supervisor and must never reach the host's own manager.
 status_main = functools.partial(status_cli.main, units=None)
@@ -282,7 +282,9 @@ def test_an_idle_supervisor_describes_itself(
         status.descriptors, "open_descriptors_except", lambda _: list(range(12))
     )
     supervisor = Supervisor(
-        SupervisorConfig(slots=3), typ.cast("UserManager", object()), clock=lambda: 0.0
+        SupervisorConfig(slots=3),
+        SupervisorPorts(manager=typ.cast("UserManager", object())),
+        clock=lambda: 0.0,
     )
     supervisor.requests.descriptors.configure(slots=3)
     with supervisor.selector:
@@ -328,7 +330,9 @@ def test_an_idle_supervisor_describes_itself(
 def test_readiness_uses_the_admission_queue_not_request_metadata() -> None:
     """A queued identifier remains visible before requester metadata exists."""
     supervisor = Supervisor(
-        SupervisorConfig(slots=2), typ.cast("UserManager", object()), clock=lambda: 0.0
+        SupervisorConfig(slots=2),
+        SupervisorPorts(manager=typ.cast("UserManager", object())),
+        clock=lambda: 0.0,
     )
     supervisor.admission.queue.append(99)
     try:

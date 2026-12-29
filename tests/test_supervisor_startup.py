@@ -26,7 +26,7 @@ from buildlimits.protocol import (
     send_frame,
 )
 from buildlimits.sccache import SccacheError
-from buildlimits.supervisor import Supervisor
+from buildlimits.supervisor import Supervisor, SupervisorPorts
 from buildlimits.systemd import UserManager
 
 if typ.TYPE_CHECKING:
@@ -49,7 +49,8 @@ def test_an_unknown_server_load_keeps_the_pool_closed(
     """A failed load query fails start-up before any token can be read."""
     monkeypatch.setattr(startup, "drain_slice", lambda *_args: 0)
     supervisor = Supervisor(
-        SupervisorConfig(cache_mode="sccache"), UserManager(_refusing_runner)
+        SupervisorConfig(cache_mode="sccache"),
+        SupervisorPorts(manager=UserManager(_refusing_runner)),
     )
     with supervisor.selector:
         with pytest.raises(SccacheError, match="Connection timed out"):
@@ -134,7 +135,7 @@ def _started(mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Sta
     )
     supervisor = Supervisor(
         settings,
-        UserManager(lambda argv: _manager(argv, jobs)),
+        SupervisorPorts(manager=UserManager(lambda argv: _manager(argv, jobs))),
         # The request and the ticks share this hand-driven clock, so each
         # tick's step is due rather than waiting on real time.
         clock=lambda: 0.0,
