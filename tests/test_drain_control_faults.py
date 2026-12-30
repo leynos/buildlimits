@@ -1,4 +1,8 @@
-"""Control diagnostics cannot lose already reaped exits or admission health."""
+"""Keep supervisor control faults from losing admission accounting.
+
+Scripted Groups and injected diagnostic failures exercise reaping, cancellation
+and unhealthy drain through the supervisor without changing token authority.
+"""
 
 import errno
 import os

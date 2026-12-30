@@ -1,4 +1,8 @@
-"""Resource-free and construction boundaries for optional outcome recording."""
+"""Supply resource-free shells and opt-in supervisor recorder construction.
+
+build_shell and start_labels create enabled recorder and label resources.
+supervisor_outcomes uses launch_payload, quiet_inputs and retention_document.
+"""
 
 import contextlib
 import dataclasses as dc

@@ -1,4 +1,8 @@
-"""Effect handlers shared only with the supervisor event loop."""
+"""Bind admission effects to the supervisor and observe admitted requests.
+
+effect_handlers selects Supervisor callbacks for token, request and shutdown
+effects. record_admitted emits metrics from explicit observation inputs.
+"""
 
 import dataclasses as dc
 import typing as typ

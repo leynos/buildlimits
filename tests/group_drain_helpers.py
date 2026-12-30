@@ -1,4 +1,9 @@
-"""Exercise the explicit drain ports using the resource owner's order."""
+"""Drive the production drain sequence through a deterministic control port.
+
+advance_drain delegates to buildlimits.group_drain over the
+buildlimits.group_control contracts. test_group_lifecycle and
+test_group_control_sequence use it to check policy and resource-owner ordering.
+"""
 
 import typing as typ
 

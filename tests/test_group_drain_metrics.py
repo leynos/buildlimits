@@ -1,4 +1,8 @@
-"""Group drain observations cannot release tokens or alter OS-call authority."""
+"""Exercise Linux scope control and failure-isolated drain observations.
+
+Real Groups and Scopes run through scripted cgroup operations and recording
+sinks. Assertions preserve admission's token authority, deadlines and cleanup.
+"""
 
 import errno
 import typing as typ
