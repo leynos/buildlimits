@@ -17,7 +17,6 @@ from buildlimits import (
     adapter_metrics,
     protocol,
 )
-from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.lease_offer import CONTROL, LEASES
 from buildlimits.metrics import Metrics
 
@@ -27,7 +26,7 @@ if typ.TYPE_CHECKING:
     from conftest import RecordingSink
 
 
-def _raising_mock(error: Exception) -> cabc.Callable[..., object]:
+def _raising_mock(error: BaseException) -> cabc.Callable[..., object]:
     """Build a double that raises its supplied exception when called.
 
     Examples
@@ -40,23 +39,13 @@ def _raising_mock(error: Exception) -> cabc.Callable[..., object]:
     return mock.Mock(side_effect=error)
 
 
-def _record_adapter_metrics(
-    monkeypatch: pytest.MonkeyPatch, metric_sink: RecordingSink
-) -> None:
-    """Route early adapter summaries through one validating record sink."""
-
-    def recording_summary(
-        clock: cabc.Callable[[], float], started: float
-    ) -> AdapterMetrics:
-        """Build the real summary over the test's bounded sink."""
-        return AdapterMetrics(
-            clock,
-            started,
-            Metrics(metric_sink, source="adapter"),
-        )
-
-    monkeypatch.setattr(adapter_execution, "AdapterMetrics", recording_summary)
-    monkeypatch.setattr(adapter_metrics, "AdapterMetrics", recording_summary)
+def _forbid_native_sink(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail if an injected refusal path opens the native journal."""
+    monkeypatch.setattr(
+        adapter_metrics,
+        "JournalSink",
+        _raising_mock(pytest.fail.Exception("use the injected metrics port")),
+    )
 
 
 def _inject_send_pressure(
@@ -197,7 +186,7 @@ def test_entry_distinguishes_invalid_and_unavailable_offers(
                     _raising_mock(OSError("descriptor flags are unavailable")),
                 )
 
-        _record_adapter_metrics(monkeypatch, metric_sink)
+        _forbid_native_sink(monkeypatch)
         monkeypatch.setattr(adapter.sys, "argv", ["build-limits-rustc", "rustc"])
         connected: list[bool] = []
 
@@ -208,9 +197,12 @@ def test_entry_distinguishes_invalid_and_unavailable_offers(
 
         monkeypatch.setattr(adapter, "connect", connect)
 
-        assert adapter.rustc_main() == adapter.FAILURE_STATUS, (
-            "an invalid or unavailable offer stops before admission"
-        )
+        assert (
+            adapter._entry(
+                rustdoc=False, metrics=Metrics(metric_sink, source="adapter")
+            )
+            == adapter.FAILURE_STATUS
+        ), "an invalid or unavailable offer stops before admission"
         expected = {
             "invalid": "build-limits: invalid resource lease offer\n",
             "unavailable": "build-limits: resource lease custodian unavailable\n",
@@ -239,7 +231,7 @@ def test_rustdoc_entry_rejects_invalid_offer_before_resolution_or_connection(
     offer: str,
 ) -> None:
     """Reject malformed rustdoc offers before resolving or connecting."""
-    _record_adapter_metrics(monkeypatch, metric_sink)
+    _forbid_native_sink(monkeypatch)
     monkeypatch.delenv(CONTROL, raising=False)
     monkeypatch.setenv(LEASES, offer)
     monkeypatch.setattr(adapter.sys, "argv", ["build-limits-rustdoc", "src/lib.rs"])
@@ -254,9 +246,10 @@ def test_rustdoc_entry_rejects_invalid_offer_before_resolution_or_connection(
         _raising_mock(AssertionError("invalid offers stop before supervisor connect")),
     )
 
-    assert adapter.rustdoc_main() == adapter.FAILURE_STATUS, (
-        "malformed rustdoc offers fail before admission"
-    )
+    assert (
+        adapter._entry(rustdoc=True, metrics=Metrics(metric_sink, source="adapter"))
+        == adapter.FAILURE_STATUS
+    ), "malformed rustdoc offers fail before admission"
     assert capsys.readouterr().err == "build-limits: invalid resource lease offer\n", (
         "rustdoc reports the fixed diagnostic"
     )
@@ -271,7 +264,7 @@ def test_nested_strict_offer_records_a_fixed_refusal_category(
 ) -> None:
     """A nested handoff refusal is counted without recording descriptor data."""
     control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
-    _record_adapter_metrics(monkeypatch, metric_sink)
+    _forbid_native_sink(monkeypatch)
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: True)
     monkeypatch.setattr(
         adapter,
@@ -290,7 +283,11 @@ def test_nested_strict_offer_records_a_fixed_refusal_category(
         status = adapter._main(
             ["rustc", "x.rs"],
             cacheable=True,
-            options=adapter.MainOptions(control=control.fileno(), clock=clock),
+            options=adapter.MainOptions(
+                control=control.fileno(),
+                clock=clock,
+                metrics=Metrics(metric_sink, source="adapter"),
+            ),
         )
 
         assert status == adapter.FAILURE_STATUS, "a nested strict handoff is refused"

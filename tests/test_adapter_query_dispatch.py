@@ -8,9 +8,12 @@ from rustc_query_support import cargo_probe
 
 from buildlimits import adapter, adapter_invocation, adapter_metrics
 from buildlimits.metrics import Metrics
+from buildlimits.protocol import Exit
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from conftest import RecordingSink
 
 
 class _ExecedError(Exception):
@@ -213,40 +216,47 @@ def test_unexempt_invocations_use_normal_admission(
 ) -> None:
     """The default and every classifier near miss use the admitted runner."""
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: False)
-    runner = mock.Mock(return_value=17)
-    monkeypatch.setattr(adapter, "run", runner)
+    journal = _install_journal(monkeypatch, [])
+    runner = mock.Mock(return_value=Exit(code=17))
+    monkeypatch.setattr(adapter, "_request_once", runner)
     options = adapter.MainOptions(exempt_queries=exempt_queries)
     assert adapter._main(argv, cacheable=True, options=options) == 17, (
         "normal admission result passes through"
     )
-    runner.assert_called_once()
-    (invocation,) = runner.call_args.args
+    (record,) = journal.records
+    assert record["BUILD_LIMITS_OUTCOME"] == "completed", "normal admission completed"
+    invocation = runner.call_args.args[0]
     assert invocation.argv == argv, "the original argv reaches the normal runner"
 
 
-def test_main_forwards_its_clock_to_the_strict_runner(
-    monkeypatch: pytest.MonkeyPatch,
+def test_main_measures_strict_admission_with_its_clock(
+    monkeypatch: pytest.MonkeyPatch, metric_sink: RecordingSink
 ) -> None:
-    """Strict entry dispatch preserves its caller's monotonic clock port."""
+    """Strict entry records the wait measured by its caller's monotonic clock."""
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: False)
     monkeypatch.setattr(adapter, "toolchain_environment", lambda _argv, _env, _cwd: {})
+    now = 17.0
+    result = Exit(code=17)
 
-    def clock() -> float:
-        """Return a fixed monotonic time for the strict runner."""
-        return 17.0
+    def request(*_args: object, **_kwargs: object) -> Exit:
+        """Simulate two seconds waiting for the terminal compiler status."""
+        nonlocal now
+        now += 2.0
+        return result
 
-    strict_runner = mock.Mock(return_value=0)
-    monkeypatch.setattr(adapter, "run_strict_once", strict_runner)
-
+    monkeypatch.setattr(adapter, "_request_once", request)
     status = adapter._main(
         ["rustc", "x.rs"],
         cacheable=True,
-        options=adapter.MainOptions(control=42, clock=clock),
+        options=adapter.MainOptions(
+            control=42,
+            clock=lambda: now,
+            metrics=Metrics(metric_sink, source="adapter"),
+        ),
     )
-
-    assert status == 0, "the strict runner result passes through"
-    assert strict_runner.call_args.kwargs["clock"] is clock, (
-        "_main passes its injected clock into strict timing"
+    assert status == result.code, "the strict compiler result passes through"
+    assert metric_sink.records[0]["BUILD_LIMITS_WAIT_SECONDS"] == "2.000", (
+        "the strict wait uses the injected clock"
     )
 
 

@@ -19,7 +19,12 @@ if typ.TYPE_CHECKING:
     from buildlimits.metrics import MetricsPort
 
 
-def record_rejection(clock: cabc.Callable[[], float], failure_category: str) -> None:
+def record_rejection(
+    clock: cabc.Callable[[], float],
+    failure_category: str,
+    *,
+    metrics: MetricsPort | None = None,
+) -> None:
     """Emit one bounded terminal metric for a preflight offer refusal.
 
     Parameters
@@ -28,6 +33,8 @@ def record_rejection(clock: cabc.Callable[[], float], failure_category: str) -> 
         Monotonic clock used to close the short adapter summary.
     failure_category : str
         Fixed schema category describing the rejected offer.
+    metrics : MetricsPort | None
+        Optional destination for the terminal summary.
 
     Examples
     --------
@@ -35,13 +42,16 @@ def record_rejection(clock: cabc.Callable[[], float], failure_category: str) -> 
     record with the fixed ``invalid_offer`` category.
     """
     with contextlib.suppress(Exception):
-        summary = AdapterMetrics(clock, clock())
+        summary = AdapterMetrics(clock, clock(), metrics)
         summary.outcome = "refused"
         summary.finish(failure_category=failure_category)
 
 
 def note_nested_lease_refusal(
-    clock: cabc.Callable[[], float], control_fd: int | None
+    clock: cabc.Callable[[], float],
+    control_fd: int | None,
+    *,
+    metrics: MetricsPort | None = None,
 ) -> None:
     """Record a fixed refusal only when a nested invocation carried a lease.
 
@@ -51,6 +61,8 @@ def note_nested_lease_refusal(
         Monotonic clock used to close the short adapter summary.
     control_fd : int | None
         Strict handoff descriptor, used only to identify an offered lease.
+    metrics : MetricsPort | None
+        Optional destination for the terminal summary.
 
     Examples
     --------
@@ -58,7 +70,7 @@ def note_nested_lease_refusal(
     control_fd)`` emits a ``nested_lease_refused`` adapter record.
     """
     if control_fd is not None:
-        record_rejection(clock, "nested_lease_refused")
+        record_rejection(clock, "nested_lease_refused", metrics=metrics)
 
 
 class AdapterMetrics:

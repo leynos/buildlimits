@@ -335,8 +335,10 @@ def test_entry_points_hand_their_compiler_to_main(
         *,
         cacheable: bool,
         options: adapter.MainOptions,
+        environment: cabc.Mapping[str, str],
     ) -> int:
         """Record the arguments _main received."""
+        assert environment == os.environ, "ordinary caller environment is preserved"
         assert options.control is None, "ordinary invocations have no lease channel"
         captured.update(
             argv=argv,

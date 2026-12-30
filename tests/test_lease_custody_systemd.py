@@ -286,6 +286,17 @@ def _start_blocking_holder(
     return harness.compile(script, cwd=root), release
 
 
+def _cancel_while_blocked(harness: Harness, queued: subprocess.Popen[bytes]) -> None:
+    """Wait for the supervisor to consume cancellation before releasing the slot."""
+    queued.terminate()
+    queued.communicate(timeout=30)
+    assert queued.returncode != 0, "cancellation ends the strict request"
+    assert wait_for(lambda: not harness.status()["queued"], timeout=20), (
+        "the supervisor must retire the cancelled queue entry"
+    )
+    assert harness.status()["held"] == 1, "the original holder still owns the slot"
+
+
 @pytest.mark.parametrize("ending", ["cancel", "restart"], ids=["cancel", "restart"])
 def test_queued_strict_request_ends_without_starting_or_leaking_work(
     tmp_path: Path, matching_lease_launcher: str, ending: str
@@ -313,9 +324,7 @@ def test_queued_strict_request_ends_without_starting_or_leaking_work(
             _assert_protected(tmp_path, queued=True)
 
             if ending == "cancel":
-                queued.terminate()
-                queued.communicate(timeout=30)
-                assert queued.returncode != 0, "cancellation ends the strict request"
+                _cancel_while_blocked(harness, queued)
             else:
                 restart = world.restart(harness)
                 assert wait_for(lambda: stopping(harness), timeout=15), (
@@ -336,8 +345,11 @@ def test_queued_strict_request_ends_without_starting_or_leaking_work(
             assert holder.wait(timeout=30) == 0, (
                 "the held request completed once released"
             )
-            assert not writer.exists(), "the ended strict request must not replay"
             assert wait_for(lambda: _released(tmp_path)), harness.journal()
+            later = own_process(stack, harness.compile("touch fresh", cwd=tmp_path))
+            assert later.wait(timeout=30) == 0, harness.journal()
+            assert (tmp_path / "fresh").exists(), "a later admission ran its writer"
+            assert not writer.exists(), "the ended strict request must not replay"
         finally:
             release.touch()
             if holder.poll() is None:

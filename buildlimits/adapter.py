@@ -220,6 +220,7 @@ def _main(
     *,
     cacheable: bool,
     options: MainOptions = MainOptions(),
+    environment: cabc.Mapping[str, str] | None = None,
 ) -> int:
     """Run an adapter entry point.
 
@@ -233,7 +234,8 @@ def _main(
         return USAGE_STATUS
     try:
         cwd = str(Path.cwd())
-        env = toolchain_environment(argv, os.environ, cwd)
+        source = os.environ if environment is None else environment
+        env = toolchain_environment(argv, source, cwd)
         decision = _observe_dispatch(argv, env, cwd, options)
         if decision is not MainDecision.REQUEST_ADMISSION:
             _perform_dispatch(argv, env, decision, options)
@@ -298,7 +300,9 @@ def _perform_dispatch(
     """Apply a decision that bypasses supervised request admission."""
     match decision:
         case MainDecision.ADMITTED:
-            note_nested_lease_refusal(options.clock, options.control)
+            note_nested_lease_refusal(
+                options.clock, options.control, metrics=options.metrics
+            )
             dispatch_admitted(argv, env, options.control)
         case MainDecision.EXEMPT_QUERY:
             record_exempt_query(argv, env, metrics=options.metrics, clock=options.clock)
@@ -338,7 +342,12 @@ def rustc_main() -> int:
     return _entry(rustdoc=False)
 
 
-def _entry(*, rustdoc: bool) -> int:
+def _entry(
+    *,
+    rustdoc: bool,
+    metrics: MetricsPort | None = None,
+    clock: cabc.Callable[[], float] = SYSTEM_RETRY_WAIT.clock.now,
+) -> int:
     """Prepare lease inheritance before resolving either compiler.
 
     Returns
@@ -348,28 +357,30 @@ def _entry(*, rustdoc: bool) -> int:
     """
     handoff = _prepare_handoff(os.environ)
     if isinstance(handoff, LeasePreflightFailure):
-        record_rejection(SYSTEM_RETRY_WAIT.clock.now, handoff.value)
+        record_rejection(clock, handoff.value, metrics=metrics)
         _stderr(f"build-limits: {handoff.message}")
         return FAILURE_STATUS
-    consume_handoff_environment(os.environ, handoff)
-    _release_leases()
+    # ADR 019 consumes legacy numbers in-process before they can be reused.
+    # A strict offer excludes legacy numbers and only travels on the wire.
+    if handoff is None:
+        _release_leases()
+    env = dict(os.environ)
+    consume_handoff_environment(env, handoff)
     control = None if handoff is None else handoff.control
-    if not rustdoc:
-        return _main(
-            sys.argv[1:],
-            cacheable=True,
-            options=MainOptions(exempt_queries=control is None, control=control),
-        )
-    try:
-        real = resolve_rustdoc(os.environ, str(Path.cwd()))
-    except RustdocError as error:
-        _stderr(f"build-limits: {error}")
-        return FAILURE_STATUS
-    return _main(
-        [real, *sys.argv[1:]],
-        cacheable=False,
-        options=MainOptions(control=control),
+    argv = sys.argv[1:]
+    if rustdoc:
+        try:
+            argv.insert(0, resolve_rustdoc(env, str(Path.cwd())))
+        except RustdocError as error:
+            _stderr(f"build-limits: {error}")
+            return FAILURE_STATUS
+    options = MainOptions(
+        exempt_queries=not rustdoc and control is None,
+        control=control,
+        metrics=metrics,
+        clock=clock,
     )
+    return _main(argv, cacheable=not rustdoc, options=options, environment=env)
 
 
 def rustdoc_main() -> int:

@@ -5,15 +5,29 @@ from unittest import mock
 
 import pytest
 
-from buildlimits import adapter_invocation, adapter_metrics, lease_custody
+from buildlimits import adapter, adapter_invocation, lease_custody, lease_offer
 from buildlimits.lease_custody import CustodyRefusal
+from buildlimits.metrics import Metrics
 
 
-def test_refusal_metrics_ignore_clock_failure() -> None:
-    """An unavailable observation cannot replace a strict refusal."""
-    adapter_metrics.record_rejection(
-        mock.Mock(side_effect=RuntimeError("clock")), "invalid_offer"
+@pytest.mark.parametrize("fails", [False, True])
+def test_preflight_refusal_survives_clock_failure(
+    monkeypatch: pytest.MonkeyPatch, metric_sink, *, fails: bool
+) -> None:
+    """A working clock measures refusal and a broken clock cannot change status."""
+    monkeypatch.setenv(lease_offer.LEASES, "invalid")
+    clock = mock.Mock(side_effect=RuntimeError("clock") if fails else [1.0, 3.0])
+    status = adapter._entry(
+        rustdoc=False, metrics=Metrics(metric_sink, source="adapter"), clock=clock
     )
+    assert status == adapter.FAILURE_STATUS, "the native refusal status survives"
+    assert clock.called, "refusal attempts to read the supplied clock"
+    if fails:
+        assert not metric_sink.records, "missing timing drops only the summary"
+    else:
+        (record,) = metric_sink.records
+        assert record["BUILD_LIMITS_WAIT_SECONDS"] == "2.000", record
+        assert record["BUILD_LIMITS_FAILURE_CATEGORY"] == "invalid_offer", record
 
 
 @pytest.mark.parametrize("cacheable", [False, True])
@@ -78,11 +92,10 @@ def test_entry_exchange_owns_received_rights(
     """Leaving a failed or unchecked exchange closes every received copy."""
     import adapter_doubles
 
-    from buildlimits import adapter
-
     def unsuccessful_entry() -> int:
         """Send the actual request before returning a failing command result."""
-        adapter.rustc_main()
+        exchange_status = adapter.rustc_main()
+        assert exchange_status == 0, "the exchange succeeds before injection"
         return 1
 
     with adapter_doubles.strict_entry_exchange(

@@ -6,12 +6,30 @@ inject the read and marking boundaries and check success or refusal without
 mutating environment variables or starting compiler helpers.
 """
 
+import os
+import socket
+import tempfile
 from unittest import mock
 
 import pytest
 
-from buildlimits import adapter_invocation
+from buildlimits import adapter_invocation, lease_offer
 from buildlimits.lease_handoff import LeaseHandoff
+
+
+def _prepare_offer(
+    monkeypatch: pytest.MonkeyPatch, read: mock.Mock
+) -> LeaseHandoff | adapter_invocation.LeasePreflightFailure | None:
+    """Check that preflight reads the offered environment once and preserves it."""
+    env = {lease_offer.LEASES: "v1:7", lease_offer.CONTROL: "v1:8"}
+    original = dict(env)
+    monkeypatch.setattr(adapter_invocation, "read_handoff", read)
+
+    outcome = adapter_invocation.prepare_handoff(env)
+
+    assert env == original, "preflight leaves environment mutation to the entry"
+    read.assert_called_once_with(env)
+    return outcome
 
 
 @pytest.mark.parametrize(
@@ -28,18 +46,11 @@ def test_preflight_returns_a_typed_offer_read_failure_without_mutation(
     failure: str,
 ) -> None:
     """Offer parsing failures become typed outcomes without changing input."""
-    env = {"BUILD_RESOURCE_LEASES": "7", "BUILD_RESOURCE_LEASE_CONTROL": "8"}
-    original = dict(env)
-    read = mock.Mock(side_effect=error)
-    monkeypatch.setattr(adapter_invocation, "read_handoff", read)
-
-    outcome = adapter_invocation.prepare_handoff(env)
+    outcome = _prepare_offer(monkeypatch, mock.Mock(side_effect=error))
 
     assert outcome is getattr(adapter_invocation.LeasePreflightFailure, failure), (
         "the entry boundary receives a bounded typed failure"
     )
-    assert env == original, "preflight leaves environment mutation to the entry"
-    read.assert_called_once_with(env)
 
 
 @pytest.mark.parametrize("fails", [False, True], ids=["marked", "descriptor-failure"])
@@ -49,14 +60,11 @@ def test_preflight_marks_the_validated_offer_without_changing_the_environment(
 ) -> None:
     """Return the offer only when its inheritance flags were updated."""
     handoff = LeaseHandoff(locks=(7,), control=8)
-    env = {"BUILD_RESOURCE_LEASES": "7", "BUILD_RESOURCE_LEASE_CONTROL": "8"}
-    original = dict(env)
-    monkeypatch.setattr(adapter_invocation, "read_handoff", lambda _env: handoff)
     error = OSError("cannot update descriptor flags") if fails else None
     mark = mock.Mock(side_effect=error)
     monkeypatch.setattr(adapter_invocation, "mark_handoff_close_on_exec", mark)
 
-    outcome = adapter_invocation.prepare_handoff(env)
+    outcome = _prepare_offer(monkeypatch, mock.Mock(return_value=handoff))
 
     expected = (
         adapter_invocation.LeasePreflightFailure.DESCRIPTOR_UNAVAILABLE
@@ -64,14 +72,11 @@ def test_preflight_marks_the_validated_offer_without_changing_the_environment(
         else handoff
     )
     assert outcome is expected, "only a marked offer may cross the entry boundary"
-    assert env == original, "preflight leaves environment mutation to the entry"
     mark.assert_called_once_with(handoff)
 
 
 def test_offer_boundary_accepts_an_injected_role_inspector() -> None:
     """Text parsing completes without touching the process descriptor table."""
-    from buildlimits import lease_offer
-
     inspector = mock.Mock()
     handoff = lease_offer.read_handoff(
         {lease_offer.LEASES: "v1:7,9", lease_offer.CONTROL: "v1:11"},
@@ -103,3 +108,22 @@ def test_environment_cleanup_preserves_unrelated_values(*, has_handoff: bool) ->
     assert env == expected, "consume strict variables only after successful preparation"
     adapter_invocation.consume_handoff_environment(env, handoff)
     assert env == expected, "cleanup remains safe when the strict variables are absent"
+
+
+def test_real_preflight_marks_only_offered_rights() -> None:
+    """An accepted control and regular file close on exec, preserving the peer."""
+    control, peer = socket.socketpair(type=socket.SOCK_SEQPACKET)
+    with control, peer, tempfile.TemporaryFile() as lock:
+        inherited = True
+        os.set_inheritable(lock.fileno(), inherited)
+        control.set_inheritable(inherited)
+        peer.set_inheritable(inherited)
+        env = {
+            lease_offer.LEASES: f"v1:{lock.fileno()}",
+            lease_offer.CONTROL: f"v1:{control.fileno()}",
+        }
+        outcome = adapter_invocation.prepare_handoff(env)
+        assert outcome == LeaseHandoff((lock.fileno(),), control.fileno()), outcome
+        assert not os.get_inheritable(lock.fileno()), "the lock stays with the adapter"
+        assert not control.get_inheritable(), "the compiler cannot inherit control"
+        assert peer.get_inheritable(), "unrelated sockets remain untouched"

@@ -76,6 +76,12 @@ def _check_strict_request_roles(
     hold_only_fds: cabc.Iterable[int],
 ) -> None:
     """Require strict cache policy and separate hold-only descriptor roles."""
+    if not request.env.keys().isdisjoint((
+        lease_offer.CONTROL,
+        lease_offer.LEASES,
+        "RUST_CLEANUP_LEASE_FDS",
+    )):
+        pytest.fail("the compiler request excludes all lease markers")
     if not request.leased or request.cacheable:
         pytest.fail("strict requests bypass cache composition")
     if not set(target_fds).issubset(request.fd_targets):
@@ -151,6 +157,10 @@ def _assert_consumed_handoff_flags(exchange: StrictEntryExchange) -> None:
 
 def _assert_nested_environment(exchange: StrictEntryExchange) -> None:
     """Require a child environment that cannot reuse consumed lease rights."""
+    if os.environ.get(lease_offer.CONTROL) != f"v1:{exchange.control.fileno()}":
+        pytest.fail("the adapter leaves the original control environment intact")
+    if os.environ.get(lease_offer.LEASES) != f"v1:{exchange.lock_fd}":
+        pytest.fail("the adapter leaves the original lease environment intact")
     if lease_offer.CONTROL in exchange.source_environment:
         pytest.fail("nested adapters cannot reuse the consumed control number")
     if lease_offer.LEASES in exchange.source_environment:
@@ -181,6 +191,17 @@ def strict_entry_exchange(
     with contextlib.ExitStack() as owner:
         resources = _open_strict_entry_resources(tmp_path, owner)
         _configure_strict_entry(monkeypatch, resources, argv)
+        probe = tmp_path / "rustup"
+        probe.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            f"if {lease_offer.CONTROL!r} in os.environ or "
+            f"{lease_offer.LEASES!r} in os.environ: sys.exit(1)\n"
+            "print(sys.executable)\n",
+            encoding="utf-8",
+        )
+        probe.chmod(0o700)
+        monkeypatch.setenv("BUILD_LIMITS_RUSTUP", str(probe))
         exchange = _run_strict_entry(entrypoint, resources)
         try:
             yield exchange
@@ -249,7 +270,6 @@ def _configure_strict_entry(
     monkeypatch.setattr(
         adapter, "prepare_request_environment", _reject_ordinary_environment
     )
-    monkeypatch.setattr(adapter, "resolve_rustdoc", lambda _env, _cwd: sys.executable)
 
 
 def _controlled_connect(channel: socket.socket) -> cabc.Callable[..., socket.socket]:
@@ -282,21 +302,22 @@ def _capture_environment(
     Returns
     -------
     Callable[[list[str], Mapping[str, str], str], dict[str, str]]
-        A port that captures and returns the supplied environment.
+        A port that records the input to real toolchain resolution.
     """
+    toolchain = adapter.toolchain_environment
 
     def environment(
-        _argv: list[str], env: cabc.Mapping[str, str], _cwd: str
+        argv: list[str], env: cabc.Mapping[str, str], cwd: str
     ) -> dict[str, str]:
         """Capture the environment after strict-offer cleanup.
 
         Returns
         -------
         dict[str, str]
-            A copy of the cleaned child environment.
+            The effective toolchain environment.
         """
         resources.source_environment.update(env)
-        return dict(env)
+        return toolchain(argv, env, cwd)
 
     return environment
 

@@ -2092,7 +2092,12 @@ Both compiler entry points call `adapter_invocation.prepare_handoff` before
 resolving the compiler. It returns `None` for an ordinary invocation, a
 `LeaseHandoff` after marking accepted descriptors close-on-exec, or a
 `LeasePreflightFailure` for an invalid or unavailable offer. The entry point
-records rejections and removes the two offer variables on success.
+records preflight rejections through the supplied metrics port and clock. On
+success it copies the environment, removes both strict offer variables from the
+copy and supplies that copy to rustdoc resolution and `_main`. Legacy release
+still removes stale descriptor numbers from the adapter's own environment under
+ADR 019. A later invocation could otherwise mark a reused descriptor
+close-on-exec.
 
 `adapter._main` accepts a `MainOptions` value for dispatch and observability.
 `MainDecision` selects `ADMITTED`, `EXEMPT_QUERY` or `REQUEST_ADMISSION` before
@@ -2101,7 +2106,7 @@ a strict offer, and `rustdoc_main` disables them. After the admitted-scope
 check, the rustc path calls `rustc_query.is_toolchain_query(argv, env, cwd)`. A
 match records the outcome-only exemption through `record_exempt_query`, then
 execs through `exec_exempt_query` with the shared effective environment.
-`MainOptions.metrics` passes the optional metrics port to the query outcome, and
+`MainOptions.metrics` supplies the port for query and nested-refusal events.
 `MainOptions.clock` supplies the clock for exempt-query heartbeats, strict
 admission and nested-lease refusal recording.
 
@@ -2192,7 +2197,7 @@ count against descriptor receipt and retention budgets, but the control socket
 never reaches the compiler. The adapter explicitly calls
 `adapter_invocation.mark_handoff_close_on_exec`, then calls
 `adapter_invocation.consume_handoff_environment` to remove both strict
-variables from the caller-owned environment.
+variables from the private environment passed to the compiler.
 
 `Groups.place` returns `Running | PlacementFailure` and delegates the held
 launch to `group_placement.place`. `PlacementFailure` carries `message` and a
@@ -2247,6 +2252,22 @@ git -C "$RUST_CLEANUP_CHECKOUT" checkout --detach \
   9b436615f719b1033151b6b0b7280dda69bd2fc0
 make -C "$RUST_CLEANUP_CHECKOUT" build
 BUILD_LIMITS_LEASE_LAUNCHER="$RUST_CLEANUP_CHECKOUT/.venv/bin/rust-cleanup-lease" \
+  make test-systemd-user
+```
+
+Run the mixed-version tests with two clean editable installations. Keep the
+pinned checkout above. Use a second clone at the last pre-handoff revision
+tested here. Give both installations short paths so that their console scripts
+invoke Python directly. A generated shell wrapper can occupy a closed
+descriptor before Python starts.
+
+```sh
+LEGACY_CHECKOUT="$HOME/src/rust-cleanup-legacy"
+git clone git@github.com:leynos/rust-cleanup.git "$LEGACY_CHECKOUT"
+git -C "$LEGACY_CHECKOUT" checkout --detach 089e79547e2e78707fc9a27dcc1867e7cf24d269
+make -C "$LEGACY_CHECKOUT" build
+BUILD_LIMITS_LEASE_LAUNCHER="$RUST_CLEANUP_CHECKOUT/.venv/bin/rust-cleanup-lease" \
+BUILD_LIMITS_LEASE_LEGACY_LAUNCHER="$LEGACY_CHECKOUT/.venv/bin/rust-cleanup-lease" \
   make test-systemd-user
 ```
 
