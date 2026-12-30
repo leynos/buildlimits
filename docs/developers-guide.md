@@ -2165,14 +2165,18 @@ for compile commands.
 
 The compiler identity is either a basename of `rustc`, or exactly one
 `clippy-driver` or `dylint-driver` followed by an inner executable whose
-basename is `rustc`. If `RUSTC_WORKSPACE_WRAPPER` is present, the adapter
+basename is `rustc`. Direct rustc queries use the argument grammar alone, even
+when `RUSTC_WORKSPACE_WRAPPER` is set.
+
+For a workspace-driver query with `RUSTC_WORKSPACE_WRAPPER` set, the adapter
 resolves both the configured wrapper and the invocation driver through the
 public `toolchain_env.locate_executable` helper, follows symlinks, and requires
-the same file. A missing, invalid or different resolved path keeps admission.
-Only when the variable is absent does the closed driver-name allow-list
-establish identity. The comparison uses the supplied working directory and
-`PATH`. It is never cached. A file or symlink may change between observation
-and execution, so this check cannot guarantee executable integrity.
+the same file. An empty or malformed setting, an unresolved path or a different
+file keeps the request subject to admission. Only when the variable is absent
+does the closed driver-name allow-list establish identity. The comparison uses
+the supplied working directory and `PATH`. It is never cached. A file or
+symlink may change between observation and execution, so this check cannot
+guarantee executable integrity.
 
 Dylint with non-whitespace `DYLINT_RUSTFLAGS` remains admitted because the
 driver appends those unclassified arguments. Unknown or nested wrappers,

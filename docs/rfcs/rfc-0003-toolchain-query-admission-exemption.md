@@ -315,13 +315,14 @@ either direct `rustc` or exactly one `clippy-driver` or `dylint-driver`
 followed by an inner executable whose basename is `rustc`. No other wrapper,
 nested driver, `cargo-clippy` or `sccache` after a driver is recognized.
 
-When `RUSTC_WORKSPACE_WRAPPER` is present, the configured wrapper and invoked
-driver are resolved with `toolchain_env.locate_executable`, relative to the
-provided environment and working directory. Symlinks are followed and both
-paths must identify the same file. An absent, malformed, unresolved or
-mismatched value fails closed. Only when the variable is absent does the closed
-`clippy-driver`/`dylint-driver` basename allow-list establish identity. The
-filesystem lookup is isolated to this wrapper verification.
+Direct rustc queries use the argument grammar regardless of the workspace
+wrapper setting. For a workspace-driver query, the closed driver basename
+allow-list establishes identity when `RUSTC_WORKSPACE_WRAPPER` is absent. An
+empty or malformed setting fails closed. For a configured path, the adapter
+resolves the wrapper and invoked driver with `toolchain_env.locate_executable`
+using the supplied environment and working directory. Both paths must resolve
+to the same file after following symlinks. Only this wrapper verification
+requires a filesystem lookup.
 
 For Dylint, any non-whitespace `DYLINT_RUSTFLAGS` keeps the request admitted.
 The driver may append those tokens after classification. The wrapper itself and
