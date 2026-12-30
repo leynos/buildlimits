@@ -54,6 +54,11 @@ def test_waiting_for_the_supervisor_says_so() -> None:
         ({"BUILD_LIMITS_HEARTBEAT_SECS": "0"}, 45.0),
         ({"BUILD_LIMITS_HEARTBEAT_SECS": "inf", "RUSTC_HEARTBEAT_SECS": "30"}, 30.0),
         ({"BUILD_LIMITS_HEARTBEAT_SECS": "nan"}, 45.0),
+        ({"BUILD_LIMITS_HEARTBEAT_SECS": "0.001"}, 0.1),
+        ({"BUILD_LIMITS_HEARTBEAT_SECS": "100000"}, 86400.0),
+        ({"BUILD_LIMITS_HEARTBEAT_SECS": "bad", "RUSTC_HEARTBEAT_SECS": "7"}, 7.0),
+        ({"BUILD_LIMITS_HEARTBEAT_SECS": "-1", "RUSTC_HEARTBEAT_SECS": "2"}, 2.0),
+        ({"BUILD_LIMITS_HEARTBEAT_SECS": "bad", "RUSTC_HEARTBEAT_SECS": "bad"}, 45.0),
     ],
 )
 def test_heartbeat_interval(env: dict[str, str], expected: float) -> None:

@@ -306,6 +306,10 @@ def test_interrupted_summary_reads_loss_snapshot_without_waiting_for_writer_lock
     )
     finished = Event()
     worker = Thread(target=lambda: (summary.interrupted_by_signal(), finished.set()))
+    # Model a signal arriving inside LossLedger.record while its update lock
+    # is held. Public record calls release the lock before returning, so this
+    # narrowly targeted acquisition is necessary to exercise the production
+    # immutable-summary read without exposing a lock-control API.
     with ledger._lock:
         worker.start()
         completed_while_locked = finished.wait(1.0)

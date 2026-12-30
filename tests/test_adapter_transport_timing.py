@@ -5,7 +5,8 @@ explicit clock readings so no progress writer or admission state is necessary.
 """
 
 import socket
-from unittest import mock
+import time
+from threading import Event, Thread
 
 import pytest
 
@@ -38,18 +39,28 @@ def test_reply_transport_uses_clock_only_timing(
     assert capfd.readouterr() == ("", ""), "transport has no diagnostic side effects"
 
 
-def test_next_reply_caps_poll_at_admission_deadline(
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A distant pulse deadline cannot extend the admission timeout."""
-    poll = mock.Mock(return_value=([], [], []))
-    monkeypatch.setattr(adapter_replies.select, "select", poll)
+def test_next_reply_caps_poll_at_admission_deadline() -> None:
+    """An idle admission poll yields at its deadline before a delayed peer reply."""
     client, peer = socket.socketpair()
+    done = Event()
+
+    def delayed_reply() -> None:
+        """Bound a broken poll without interrupting the valid deadline path."""
+        if not done.wait(1.0):
+            peer.sendall(encode_reply(Queued(9)))
+
+    sender = Thread(target=delayed_reply)
     with client, peer:
-        timing = ReplyTiming(lambda: 7.0, lambda: 99.0)
-        assert adapter_replies.next_reply(client, timing, deadline=9.0) is None, (
-            "no reply"
-        )
-        poll.assert_called_once_with([client], [], [], 2.0)
-    assert capfd.readouterr() == ("", ""), "polling emits no progress"
+        sender.start()
+        try:
+            timing = ReplyTiming(time.monotonic, lambda: 99.0)
+            deadline = time.monotonic() + 0.2
+            assert (
+                adapter_replies.next_reply(client, timing, deadline=deadline) is None
+            ), "the admission poll yields without consuming a later frame"
+            with pytest.raises(AdapterError, match="deadline"):
+                adapter_replies.next_reply(client, timing, deadline=deadline)
+        finally:
+            done.set()
+            sender.join(2)
+        assert not sender.is_alive(), "delayed peer completed before teardown"

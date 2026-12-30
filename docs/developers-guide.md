@@ -3201,6 +3201,20 @@ skips unless `BUILD_LIMITS_HOST_ACCEPTANCE=1` and a user manager is available.
 It starts a test supervisor to check token and lease lifetime under
 backpressure. Neither check contacts a deployed service.
 
+The default BDD transport scenario pairs the captured standalone pulse with an
+active pulse emitted by a real adapter subprocess. The fixture establishes the
+shared vocabulary; the product-side assertion checks the adapter output. It
+does not independently execute the current standalone implementation.
+
+The opt-in `test_wrapper_ownership` cases execute the matched standalone
+implementation in both ownership modes. The recorded paired qualification on
+2026-12-29 used Buildlimits
+[`cebc58a4`](https://github.com/leynos/buildlimits/tree/cebc58a4b79486132c05498305446a51fb7cf669)
+and agent-helper-scripts
+[`d1dff206`](https://github.com/leynos/agent-helper-scripts/tree/d1dff2061a3df31a1f54e5ada26db4ef8cd7af9d).
+All seven Buildlimits transport cases and six companion contract cases passed.
+Repeat these gates for new candidate revisions before merging the pair.
+
 The adapter's `make_presenter` boundary composes inputs through
 `ProgressPresenter`, which alone selects the default execution policy: caller
 execution for built-in formatting and worker execution for callbacks. Direct

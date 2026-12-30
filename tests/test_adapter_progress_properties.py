@@ -20,7 +20,7 @@ from buildlimits.adapter_observation import (
 )
 from buildlimits.adapter_pacing import paced_sleep
 from buildlimits.adapter_progress import ProgressEvent, render
-from buildlimits.heartbeat_config import DEFAULT_HEARTBEAT_SECONDS, heartbeat_seconds
+from buildlimits.heartbeat_config import heartbeat_seconds
 from buildlimits.heartbeat_writer import MAX_PENDING_NOTICES, Delivery, ProgressWriter
 
 _SETTING = st.text() | st.floats().map(str)
@@ -89,21 +89,12 @@ def test_pending_notices_stay_within_the_writer_bound(notices: list[bool]) -> No
 
 
 @given(primary=_SETTING, fallback=_SETTING)
-def test_interval_precedence_and_bounds(primary: str, fallback: str) -> None:
-    """Only finite positive settings participate in precedence before clamping."""
+def test_interval_bounds_for_arbitrary_settings(primary: str, fallback: str) -> None:
+    """Arbitrary environment text always produces a finite supported interval."""
     env = {"BUILD_LIMITS_HEARTBEAT_SECS": primary, "RUSTC_HEARTBEAT_SECS": fallback}
-    expected = DEFAULT_HEARTBEAT_SECONDS
-    for setting in (primary, fallback):
-        try:
-            candidate = float(setting)
-        except ValueError:
-            continue
-        if 0 < candidate < math.inf:
-            expected = candidate
-            break
-    assert math.isclose(heartbeat_seconds(env), max(0.1, min(86400, expected))), (
-        "first usable setting clamped to the supported interval"
-    )
+    interval = heartbeat_seconds(env)
+    assert math.isfinite(interval), "a malformed setting cannot escape as nonfinite"
+    assert 0.1 <= interval <= 86400.0, "all selected durations stay in bounds"
 
 
 @given(delay=st.integers(0, 1000), interval=st.integers(1, 100))
