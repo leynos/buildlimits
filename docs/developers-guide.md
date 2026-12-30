@@ -673,6 +673,9 @@ evidence of emptiness. Neither an unknown observation nor successful signalling
 establishes emptiness.
 
 The lifecycle port reports leader exits separately from empty draining scopes.
+Its immutable `group_recovery.GroupEnding` result carries the captured facts
+without importing outcome setup or persistence. The outcome setup module
+re-exports that same record for existing recording callers.
 `group_recovery.empty_groups` accepts the draining identifiers and a
 `DrainControl`. Its `EmptyPorts` contains admission lookup, empty-transition
 and effect callbacks plus evidence collection. The composition root supplies
@@ -2430,6 +2433,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `harness_units.py`                        | User-manager readiness, acceptance marks, transient unit control, `stop_units` and unit properties                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `harness_config.py`                       | `KacheSettings` and `write_config`, the supervisor document a harness runs against                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `admission_operations.py`                 | `StepResult`, `first`, `first_uncancelled`, `cancel` and `step`: the one generated-operation driver both admission property modules sample                                                                                                                                                                                                                                                                                                                                                             |
+| `group_drain_helpers.py`                  | `advance_drain`: drive the production signal-due and empty-observation sequence through a deterministic scope-control adapter                                                                                                                                                                                                                                                                                                                                                                          |
 | `groups_helpers.py`                       | `FakeGroups` (with `on_place` and `signal_due_and_observe_empty`), a group registry that scripts whether placement succeeds                                                                                                                                                                                                                                                                                                                                                                            |
 | `kache_guard_helpers.py`                  | `fake_scope`, the `cache_processes` fixture, `observed_stray` and `journalled_lines` (a `JournalledLines` list that also keeps each line's priority) for the stray-process guard                                                                                                                                                                                                                                                                                                                       |
 | `kache_stand_in.py`                       | `StandInOptions`, `start_ready_kache`, `await_ready`, `assert_stand_in_is_running` and `stand_in_failure`: a kache-named stand-in held open by a pipe, the bundled start seams (source, name, arguments, timeout, start hook) and the diagnostics its failure paths carry                                                                                                                                                                                                                              |
@@ -3247,3 +3251,7 @@ Termination and escalation require only `SignalControl`. The broader
 `ScopeControl` adds the population observation command for drain passes. This
 keeps a signal-only operation usable with the plain Linux scope adapter and
 prevents it from acquiring a metric-bearing observation dependency.
+
+Execution-outcome recovery receives the bound reader and pending-request map,
+so it cannot reach unrelated group-owner state. Draining selection likewise
+receives only the admission records it reads.

@@ -16,9 +16,7 @@ from buildlimits.protocol import Admitted
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits import supervisor_outcome_setup
     from buildlimits.effects import Launch
-    from buildlimits.groups import Groups
     from buildlimits.pending_request import Pending
 
 
@@ -103,10 +101,12 @@ def mark_admission(
 
 
 def exec_outcome(
-    groups: Groups, pending: cabc.Mapping[int, Pending], group_id: str
+    read_outcome: cabc.Callable[[str], tuple[int, str] | None],
+    pending: cabc.Mapping[int, Pending],
+    group_id: str,
 ) -> None:
     """Record why a released child could not execute its compiler."""
-    outcome = groups.exec_outcome(group_id)
+    outcome = read_outcome(group_id)
     if outcome is None:
         return
     request_id, message = outcome
@@ -119,7 +119,7 @@ def empty_groups(
     groups: group_control.DrainControl,
     draining: cabc.Set[str],
     ports: group_recovery.EmptyPorts,
-) -> cabc.Iterator[supervisor_outcome_setup.GroupEnding]:
+) -> cabc.Iterator[group_recovery.GroupEnding]:
     """Yield each ending after successful cleanup and admission effects.
 
     Returns

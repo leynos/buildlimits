@@ -6,6 +6,7 @@ import secrets
 import typing as typ
 
 from buildlimits import outcome_key, outcome_parser, outcome_shell_keys
+from buildlimits.group_recovery import GroupEnding
 from buildlimits.journal import log
 from buildlimits.outcome_gate import QuietInputs
 from buildlimits.outcome_record_encode import header_floor_bytes
@@ -33,10 +34,30 @@ if typ.TYPE_CHECKING:
         ServerProcessPort,
         StatisticsPort,
     )
-    from buildlimits.outcome_request_label import RequestEvidence
     from buildlimits.pending_request import Pending
     from buildlimits.request_labels import LabelSource
     from buildlimits.supervisor import Supervisor
+
+# Keep the original result import available to outcome clients at runtime.
+__all__ = [
+    "OUTCOME_CLOSE_SECONDS",
+    "FailedOutcomeShell",
+    "GroupEnding",
+    "NullOutcomeShell",
+    "OutcomeDependencies",
+    "OutcomeShellPort",
+    "OutcomeWiring",
+    "build_shell",
+    "disabled_description",
+    "exists_or_unknown",
+    "is_gate_due",
+    "launch_payload",
+    "mint_generation",
+    "origin_kind",
+    "quiet_inputs",
+    "retention_document",
+    "start_labels",
+]
 
 OUTCOME_CLOSE_SECONDS = 1.0
 _ORIGIN_PREFIXES: tuple[tuple[str, typ.Literal["registry", "git"]], ...] = (
@@ -81,16 +102,6 @@ def retention_document(
         "limits": RetentionLimits.of(policy).as_dict(),
         "active": writer.retention().as_dict(),
     }
-
-
-@dc.dataclass(frozen=True, slots=True)
-class GroupEnding:
-    """The cache-window facts captured before admission removes a group."""
-
-    group_id: str
-    is_cached: bool
-    is_clean: bool
-    evidence: RequestEvidence | None = None
 
 
 def is_gate_due(progress: Progress, now: float, next_gate_at: float) -> bool:

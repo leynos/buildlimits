@@ -105,3 +105,26 @@ def test_launch_guard_projects_only_current_held_scope_paths(
         )
     finally:
         supervisor.selector.close()
+
+
+def test_recovery_does_not_load_outcome_recording() -> None:
+    """A cold recovery import needs no recorder construction or persistence."""
+    import subprocess
+    import sys
+
+    code = """
+import sys
+from buildlimits import group_recovery
+assert "buildlimits.supervisor_outcome_setup" not in sys.modules
+assert "buildlimits.outcome_store" not in sys.modules
+ending = group_recovery.GroupEnding("group", False, True)
+assert ending.group_id == "group"
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0, result.stderr

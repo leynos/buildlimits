@@ -16,6 +16,10 @@
   [ADR 012 addendum](../adrs/adr-0012-attributed-server-drain-release.md#addendum-a-surplus-must-settle-before-it-releases-2026-12-07).
   The runtime waits for a stable surplus on a live service. The models still
   abstract over the timing of release.
+- **Amended:** 2026-12-30 by PR #177. Table 5 maps compiler-scope emptiness
+  to `group_drain.signal_due_and_observe_empty` and names the lifecycle control
+  boundary. Deadline escalation remains separate from verified empty evidence;
+  the model safety rules and fairness assumptions are unchanged.
 - **Baseline:** `main` at `7445bf0` (PR #12), which carries the fixes for
   incidents 1, 2 and 4 (PR #9), for incident 3 (PR #10), and for the stale-path
   automatic stop that PR #10 left waiting for zero visible roots (PR #12)[^1].

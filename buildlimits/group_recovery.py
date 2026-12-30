@@ -7,7 +7,6 @@ the OS group port retains processes until their scopes are verified empty.
 import dataclasses as dc
 import typing as typ
 
-from buildlimits import supervisor_outcome_setup
 from buildlimits.admission import GroupState
 
 if typ.TYPE_CHECKING:
@@ -80,6 +79,16 @@ def retry_termination(groups: LeaderControl, admission: Admission) -> None:
 
 
 @dc.dataclass(frozen=True, slots=True)
+class GroupEnding:
+    """The cache-window facts captured before admission removes a group."""
+
+    group_id: str
+    is_cached: bool
+    is_clean: bool
+    evidence: RequestEvidence | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
 class EmptyPorts:
     """Admission and outcome callbacks, e.g. apply serves returned token effects."""
 
@@ -93,7 +102,7 @@ def empty_groups(
     draining: cabc.Set[str],
     control: DrainControl,
     ports: EmptyPorts,
-) -> cabc.Iterator[supervisor_outcome_setup.GroupEnding]:
+) -> cabc.Iterator[GroupEnding]:
     """Remove verified empty scopes, then report their captured outcome facts.
 
     The frozen ending is read before ``group_emptied`` can delete its
@@ -107,7 +116,7 @@ def empty_groups(
     """
     for group_id in control.signal_due_and_observe_empty(draining):
         group = ports.lookup(group_id)
-        ending = supervisor_outcome_setup.GroupEnding(
+        ending = GroupEnding(
             group_id,
             is_cached=group.cached,
             is_clean=not group.may_orphan_server_work,

@@ -1632,14 +1632,14 @@ admission readiness. The status fields describe separate signals:
   admitted while sccache is unavailable.
 - `restarting` says the supervisor is winding down for a graceful stop. It can
   remain healthy while running groups finish.
-- `drain_fault` gives the latest drain reading that still leaves tokens held.
-  A live server's readable reading names the visible compiler trees and the
-  cached groups that could own them; a failed check names the fault instead.
+- `drain_fault` gives the latest server-drain reading that still leaves tokens
+  held. A live server's readable reading names the visible compiler trees and
+  the cached groups that could own them; a failed check names the fault instead.
   `drain_fault_kind` classifies it as `live_work`, `stopped_populated` or
   `manager`.
-- `drain_attempts` counts failed drain checks and resets when the drain fault
-  clears. A successful live reading that still retains work is not a failed
-  attempt.
+- `drain_attempts` counts failed server-drain checks and resets when the drain
+  fault clears. A successful live reading that still retains work is not a
+  failed attempt.
 - `recovery_action` gives operator guidance. A readable live retention names it
   at once, as the fallback wording while automatic recovery is pending and the
   operator command otherwise; a failed drain check names it once the retry
@@ -1649,6 +1649,22 @@ admission readiness. The status fields describe separate signals:
   fault and current recovery outlook.
 - `admission.state` is the readiness classification shown below.
   `admission.ready` is true only for `ready`, `saturated` or `draining`.
+
+Compiler-scope population checks are separate from those server-drain fields.
+Unreadable or malformed `cgroup.events` evidence keeps the compiler group and
+its token held, and fails the control cycle. The journal records failed
+`empty_check` and `control_loop` drain progress plus `internal_error`;
+admission becomes unhealthy. Repeated control failures can supply
+`recovery_action` when no server-drain action takes precedence. A null
+`drain_fault` therefore does not establish that compiler-scope checks are
+healthy.
+
+Repeated failure records are not summarized like successful drain checks. A
+persistent compiler-scope probe fault can therefore produce substantial journal
+volume: each retry emits warning and error records. Restore the failed control
+path while existing tokens remain held. Priorities stay fixed for the fault;
+repetition does not lower their severity, as required by
+[ADR 015](adrs/adr-0015-fault-priorities-in-the-journal.md).
 
 Each status document is a point-in-time snapshot. Readiness may change after a
 query and does not prove that a monitoring consumer observed or acted on it.

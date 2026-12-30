@@ -148,7 +148,7 @@ def watch_and_recovery(
 def exec_outcome(supervisor: supervisor_module.Supervisor, group_id: str) -> None:
     """Bind only the group owner and pending requests to execution recovery."""
     supervisor_placement.exec_outcome(
-        supervisor.groups, supervisor.requests.pending, group_id
+        supervisor.groups.exec_outcome, supervisor.requests.pending, group_id
     )
 
 
