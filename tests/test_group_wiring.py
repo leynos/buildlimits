@@ -60,9 +60,6 @@ def test_cleanup_yields_before_advancing_to_another_group() -> None:
     control.remove.assert_called_once_with("one")
     emptied.assert_called_once_with("one")
     apply.assert_called_once_with([])
-    # Recording runs at the caller between yields. A caller that stops here models
-    # a failed recorder and must leave the next group's ownership untouched.
-    control.remove.assert_called_once_with("one")
 
 
 def test_launch_guard_projects_only_current_held_scope_paths(

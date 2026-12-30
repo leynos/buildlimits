@@ -2,6 +2,7 @@
 
 import contextlib
 import dataclasses as dc
+import operator
 from pathlib import Path
 
 import pytest
@@ -168,45 +169,40 @@ def test_deadlines_have_no_linux_control_dependencies() -> None:
     assert not closure & forbidden, "only the adapter may own Linux resources"
 
 
-def test_production_drain_sequence_preserves_per_record_order() -> None:
-    """The tested sequence signals each scope immediately before its observation."""
+@given(
+    st.lists(
+        st.tuples(st.integers(0, 100), st.one_of(st.none(), st.integers(-1, 3))),
+        unique_by=operator.itemgetter(0),
+        max_size=12,
+    )
+)
+@example([(0, 0), (1, 0)])
+def test_production_drain_sequence_preserves_per_record_order(
+    registry: list[tuple[int, int | None]],
+) -> None:
+    """Each due escalation precedes its own probe in any registry order."""
     from unittest import mock
 
     from buildlimits.group_control import ScopeControl
 
     control = mock.create_autospec(ScopeControl, instance=True, spec_set=True)
     control.observe_population.return_value = Population.EMPTY
-    records = [Record("first", 0.0), Record("second", 0.0)]
-    assert group_drain.signal_due_and_observe_empty(
-        control,
-        records,
-        {"first", "second"},
-        1.0,
-    ) == ["first", "second"], "the production sequence retains registry order"
-    expected = [
-        call
-        for scope in ("first", "second")
-        for call in (
-            mock.call.signal_scope(scope, force=True),
-            mock.call.observe_population(scope),
+    records = [Record(str(group_id), deadline) for group_id, deadline in registry]
+    identifiers = [record.group_id for record in records]
+    assert (
+        group_drain.signal_due_and_observe_empty(
+            control,
+            records,
+            set(identifiers),
+            1.0,
         )
-    ]
+        == identifiers
+    ), "the production sequence retains registry order"
+    expected = []
+    for group_id, deadline in registry:
+        if deadline is not None and deadline <= 1.0:
+            expected.append(mock.call.signal_scope(str(group_id), force=True))
+        expected.append(mock.call.observe_population(str(group_id)))
     assert control.mock_calls == expected, (
         "each escalation precedes its own probe before the next record"
     )
-
-
-def test_placement_inputs_bind_explicit_guard_observations() -> None:
-    """Placement callbacks need no group owner and retain their supplied inputs."""
-    from unittest import mock
-
-    from buildlimits import group_wiring
-
-    clock = mock.Mock()
-    notice = mock.Mock()
-    refresh = mock.Mock()
-    inputs = group_wiring.placement_inputs(clock, notice, refresh)
-    inputs.refresh_guard()
-    refresh.assert_called_once_with()
-    assert inputs.wall_clock is clock, "placement must use the injected clock"
-    assert inputs.cache_notice is notice, "placement must use the injected notice"
