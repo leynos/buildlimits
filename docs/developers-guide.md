@@ -555,7 +555,7 @@ Each module owns one decision. This table is the single module inventory.
 | `outcome_archive_cli`                                                              | The `build-limits-outcome-archive` timer-facing command and its `retain` mode                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `outcome_archive_bench`                                                            | Bounded-memory archive benchmark behind `make outcome-archive-bench`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `nonblocking_child`                                                                | Non-blocking helper-process pipes and bounded child reaping for supervisor-loop work                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `outcome_queries`                                                                  | Statistics child execution and non-blocking managed-server generation reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `outcome_queries`                                                                  | Statistics child execution, decoding into `StatsReading` and `ReadFailure`, the `SUPPORTED_SCCACHE_VERSIONS` set, and non-blocking managed-server generation reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `outcome_window`                                                                   | Bounded immutable payload ledger for open statistics windows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `outcome_ports`                                                                    | Domain-owned protocols and result types for statistics, server generation and storage                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `outcome_recorder_types`                                                           | Immutable recorder events, outputs and typestate values                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -1491,19 +1491,21 @@ changed `outcome_reason` or `gate_reason` label, while the counters `readings`,
 and one forced summary at shutdown. Labels and counters never share an event,
 so report totals are exact sums and a steady failing loop costs two events a
 minute rather than one per reading. The recorder's pure transitions stay in
-`outcome_recorder`; `supervisor_outcomes` owns the server identity probe,
-statistics child and privacy-safe key construction, and `outcome_resources`
-owns the reaper and the asynchronous store. A recorder fault on the selector
-thread only requests cancellation there — one non-blocking reaper poll and
-`close(0.0)` — while later ticks keep advancing the same cleanup, and only
-`close()` spends D17's one-second deadline. RFC 0002's live acquisition and
-H2/H3 verdicts currently describe sccache 0.14.0. A proposed extension would
-put backend-specific observers behind the typed `OutcomeObservationPort` while
-keeping normalization, bounded persistence and replay inputs shared. The
-current implementation remains the W1 sccache recorder described above; the
-proposal does not imply that kache collection or prediction is implemented.
-Kache execution support itself is a separate decision, recorded as ADR 006 on
-draft PR #43; neither that draft nor this proposal implies the other. See
+`outcome_recorder`. `supervisor_outcome_setup._observation_ports` constructs
+the statistics child and generation probe together with the request labels.
+`supervisor_outcomes` receives them through `OutcomeDependencies`, and
+`outcome_resources` owns the reaper and the asynchronous store. A recorder
+fault on the selector thread only requests cancellation there — one
+non-blocking reaper poll and `close(0.0)` — while later ticks keep advancing
+the same cleanup, and only `close()` spends D17's one-second deadline. RFC
+0002's live acquisition and H2/H3 verdicts currently describe sccache 0.14.0. A
+proposed extension would put backend-specific observers behind the typed
+`OutcomeObservationPort` while keeping normalization, bounded persistence and
+replay inputs shared. The current implementation remains the W1 sccache
+recorder described above; the proposal does not imply that kache collection or
+prediction is implemented. Kache execution support itself is a separate
+decision, recorded as ADR 006 on draft PR #43; neither that draft nor this
+proposal implies the other. See
 [ADR 007](adrs/adr-0007-cache-outcome-observation-port.md) and the
 [cache-hit prediction ExecPlan](execplans/cache-hit-prediction.md) for the
 proposed boundaries and gated milestones.

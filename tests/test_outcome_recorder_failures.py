@@ -182,6 +182,35 @@ def test_each_reading_failure_is_named_and_unattributed(
         )
 
 
+@pytest.mark.parametrize("reason", ["parse_error", "unsupported_version"])
+def test_typed_read_failure_controls_recorder_retry(reason: str) -> None:
+    """Retain malformed readings for retry and disable unsupported versions."""
+    recorder, querying, _ = begin_fresh_recorder_query()
+    previous = recorder_progress(querying)
+    state, _ = recorder.advance(
+        querying,
+        recorder.PollResult(
+            now=0.1,
+            result=outcome_module("outcome_ports").ReadFailure(reason),
+        ),
+    )
+    if reason == "unsupported_version":
+        assert isinstance(state, recorder.Disabled), (
+            "an unsupported version disables recording"
+        )
+    else:
+        assert isinstance(state, recorder.Idle), (
+            "a malformed reading retains the recorder for retry"
+        )
+        progress = recorder_progress(state)
+        assert progress.failure_count == previous.failure_count + 1, (
+            "a malformed reading increments the failure streak"
+        )
+        assert progress.last_failure == "parse_error", (
+            "the retry retains the malformed reading reason"
+        )
+
+
 def test_query_deadline_precedes_a_late_read_error() -> None:
     """Apply D13's timeout precedence when a port reports after its deadline."""
     recorder = outcome_module("outcome_recorder")

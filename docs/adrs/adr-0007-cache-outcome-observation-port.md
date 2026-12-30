@@ -3,7 +3,8 @@
 ## Status
 
 Proposed. This decision extends RFC 0002 with an evolutionary observation
-boundary. It authorizes no runtime change or predictor experiment by itself.
+boundary. The proposal alone authorizes no runtime change or predictor
+experiment. The dated revision below records its partial implementation.
 [ADR 005](adr-0005-cache-outcome-recording.md) remains the historical W1
 decision.
 
@@ -12,6 +13,19 @@ has been resolved by draft PR #43, which renumbered its kache execution record
 to ADR 006. This ADR keeps 007. The kache trial evidence has been refreshed
 against releases published after the first draft; the original 2026-11-03
 findings are retained where they remain true.
+
+Revision note (2026-12-30).
+[PR #172](https://github.com/leynos/buildlimits/pull/172) implements typed
+normalized readings within the existing `StatisticsPort`. The adapter selects
+supported sccache versions and decodes `StatsReading` or `ReadFailure`, while
+the recorder retains generation checks and attribution. Composition constructs
+the statistics child, generation probe and request labels together, then
+supplies them through `OutcomeDependencies`. This is a partial implementation
+of the proposed observation boundary. EP-O1 still owns the common
+`OutcomeObservationPort` contract and legacy projections. EP-O2 still owns
+wrapping and selecting the sccache observer behind that contract. EP-O3 still
+requires differential equivalence and performance acceptance. Those tasks
+remain open, as do the kache trials and G1 decision.
 
 ## Date
 
@@ -84,9 +98,10 @@ references remain numbered 005 throughout.
   - Keep observation, normalization, prediction and scheduling policy as
     separately testable responsibilities.
 - Non-goals:
-  - Implementing the port or either adapter in this change. This record and
-    RFC 0002 are the deliverable; EP-O1 to EP-O3 and EP-K1 to EP-K3 hold the
-    implementation work.
+  - Completing the common port or either adapter under that contract. The
+    dated revision records normalized readings within `StatisticsPort`.
+    EP-O1 to EP-O3 and EP-K1 to EP-K3 retain the remaining implementation
+    and acceptance work.
   - Releasing G1, starting EP-M9 or authorizing EP-M9 or any advisory
     prediction, ordering or shadow behaviour.
   - Providing a universal cache API, a plugin registry, or a replacement for
