@@ -18,6 +18,7 @@ The module also carries the collection hook that skips tests marked
 there rather than in every module that runs the checker.
 """
 
+import collections
 import contextlib
 import os
 import selectors
@@ -29,7 +30,9 @@ from cache_recovery_harness import HarnessFactory
 from fizzbee_spike import missing_opt_in_reason
 from restart_world import RestartWorld
 
+from buildlimits.adapter_progress import ProgressEvent, render
 from buildlimits.config import SupervisorConfig
+from buildlimits.heartbeat_writer import ProgressWriter
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
@@ -283,3 +286,59 @@ def unflushed_disk() -> cabc.Iterator[None]:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(os, "fsync", lambda _descriptor: None)
         yield
+
+
+class RecordedProgress(collections.UserList[ProgressEvent]):
+    """Capture rendered observations before notice suppression."""
+
+    def render(self, event: ProgressEvent) -> str | None:
+        """Record one observation and return its ordinary diagnostic line.
+
+        Returns
+        -------
+        str | None
+            The rendered line, or None for a silent stage.
+        """
+        line = render(event)
+        self.append(event)
+        return line
+
+
+@pytest.fixture
+def progress_events() -> RecordedProgress:
+    """Supply a per-invocation renderer with an ordered event history.
+
+    Returns
+    -------
+    RecordedProgress
+        A fresh observation log for this test.
+    """
+    return RecordedProgress()
+
+
+@pytest.fixture
+def progress_writer() -> cabc.Iterator[ProgressWriter]:
+    """Capture asynchronous notices through the same file descriptor as the CLI.
+
+    Yields
+    ------
+    ProgressWriter
+        A writer borrowing the captured stderr descriptor.
+    """
+    # Pytest changes sys.stderr between fixture setup and test execution.
+    with os.fdopen(2, "w", closefd=False) as stream:
+        yield ProgressWriter(stream)
+
+
+@pytest.fixture
+def progress_capture(
+    progress_events: RecordedProgress, progress_writer: ProgressWriter
+) -> tuple[RecordedProgress, ProgressWriter]:
+    """Pair a renderer history with the worker that must drain before assertions.
+
+    Returns
+    -------
+    tuple[RecordedProgress, ProgressWriter]
+        The event log and writer for one invocation.
+    """
+    return progress_events, progress_writer

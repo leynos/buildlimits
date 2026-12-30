@@ -412,6 +412,12 @@ strict = true
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
+full_name = ["buildlimits.heartbeat.Heartbeat.timeout"]
+path = ["buildlimits/heartbeat.py"]
+reason = "adapter_replies.next_reply, adapter_connection.connect and adapter_pacing.paced_sleep call timeout through AdmissionProgress.schedule, which Skylos cannot resolve. The backoff partition property checks every sleep against this deadline."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
 full_name = ["buildlimits.outcome_window.OutcomeWindow.append"]
 path = ["buildlimits/outcome_window.py"]
 reason = "OutcomeRecorder._launch appends through Progress.window, a generic dataclass field that Skylos does not resolve; the bounded-window and recorder overflow tests exercise this method."

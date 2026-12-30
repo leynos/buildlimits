@@ -1,4 +1,9 @@
-"""Adapter interruption handlers with invocation-local metric observation."""
+"""Install and restore invocation-local compiler adapter signal handlers.
+
+The adapter lifecycle observes interruption before signal reproduction, while
+adapter.run reproduces the compiler exit after metric finalization. Progress
+and failure reporting live in adapter_lifecycle.observe_progress.
+"""
 
 import contextlib
 import os

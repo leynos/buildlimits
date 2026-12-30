@@ -14,6 +14,7 @@ if typ.TYPE_CHECKING:
 PROTOCOL_VERSION = 1
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 _LENGTH = struct.Struct(">I")
+FRAME_HEADER_BYTES = _LENGTH.size
 
 
 class ProtocolError(Exception):
@@ -77,8 +78,8 @@ def decode_body(body: bytes) -> dict[str, object]:
     return typ.cast("dict[str, object]", message)
 
 
-def _frame_length(header: bytes) -> int:
-    """Validate the declared frame size before reading its body.
+def frame_length(header: bytes) -> int:
+    """Validate a size, e.g. frame_length((4).to_bytes(4, "big")) is 4.
 
     Returns
     -------

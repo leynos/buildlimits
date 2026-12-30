@@ -129,7 +129,7 @@ def test_invocation_history(
             case "admit":
                 summary.admission(now[0])
             case "interrupt":
-                summary.interrupted()
+                summary.interrupted_by_signal()
             case "finish":
                 summary.finish()
     assert len(sink.records) == 1, "at most one terminal record across repeated exits"

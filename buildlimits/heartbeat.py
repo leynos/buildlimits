@@ -1,115 +1,26 @@
-"""The adapters' heartbeat: progress lines on standard error.
+"""Schedule typed progress events for one compiler invocation.
 
-Cargo shows nothing while a compiler runs, so a queued or long compilation
-looks hung. The adapter writes a line at a fixed interval, saying first what
-the build is waiting for and then how long it has been compiling, as the RFC
-requires. Compiling lines keep the ``[rustc-heartbeat]`` prefix of
-``notdeadyet``, the managed compiler wrapper the adapter replaces, and the
-interval honours its ``RUSTC_HEARTBEAT_SECS`` unless
-``BUILD_LIMITS_HEARTBEAT_SECS`` overrides it.
+Heartbeat observes queued and active time, retains queue position, and selects
+pulse deadlines. The adapter requests events and the presenter formats them;
+ProgressWriter owns output delivery and bounded pending notices. A stalled
+reader can lose output without changing compiler or admission state.
+The built-in formatter preserves the [rustc-heartbeat] prefix and interval
+selection honours BUILD_LIMITS_HEARTBEAT_SECS then RUSTC_HEARTBEAT_SECS.
 """
 
-import contextlib
-import math
-import sys
 import time
 import typing as typ
-from pathlib import Path
+
+from buildlimits.adapter_progress import ProgressEvent
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-DEFAULT_HEARTBEAT_SECONDS = 45.0
-
-
-def crate_label(argv: cabc.Sequence[str]) -> str:
-    """Name the crate being compiled, for heartbeat lines.
-
-    Parameters
-    ----------
-    argv : Sequence[str]
-        The compiler argument vector.
-
-    Returns
-    -------
-    str
-        The ``--crate-name`` value, or the compiler's file name.
-
-    Examples
-    --------
-    >>> crate_label(["rustc", "--crate-name", "serde", "src/lib.rs"])
-    'serde'
-    >>> crate_label(["/x/rustc", "-vV"])
-    'rustc'
-    """
-    for index, argument in enumerate(argv[:-1]):
-        if argument == "--crate-name":
-            return argv[index + 1]
-    return Path(argv[0]).name
-
-
-def positive_seconds(
-    env: cabc.Mapping[str, str], names: cabc.Iterable[str], default: float
-) -> float:
-    """Read the first finite, positive duration among several variables.
-
-    An adapter runs inside someone else's build, so a malformed setting must
-    not end it with a traceback: an unparsable, non-finite or non-positive
-    value is skipped, exactly as if the variable were unset.
-
-    Parameters
-    ----------
-    env : Mapping[str, str]
-        The environment.
-    names : Iterable[str]
-        The variables to try, in order of precedence.
-    default : float
-        The duration used when no variable holds a valid value.
-
-    Returns
-    -------
-    float
-        The first valid value, or ``default``.
-
-    Examples
-    --------
-    >>> positive_seconds({"A": "inf", "B": "2.5"}, ("A", "B"), 9.0)
-    2.5
-    >>> positive_seconds({"A": "5m"}, ("A",), 9.0)
-    9.0
-    """
-    for name in names:
-        with contextlib.suppress(KeyError, ValueError):
-            value = float(env[name])
-            if math.isfinite(value) and value > 0:
-                return value
-    return default
-
-
-def heartbeat_seconds(env: cabc.Mapping[str, str]) -> float:
-    """Read the heartbeat interval.
-
-    Parameters
-    ----------
-    env : Mapping[str, str]
-        The environment.
-
-    Returns
-    -------
-    float
-        ``BUILD_LIMITS_HEARTBEAT_SECS``, then ``RUSTC_HEARTBEAT_SECS``, then
-        the default; invalid, non-finite or non-positive values fall back to
-        the default.
-    """
-    return positive_seconds(
-        env,
-        ("BUILD_LIMITS_HEARTBEAT_SECS", "RUSTC_HEARTBEAT_SECS"),
-        DEFAULT_HEARTBEAT_SECONDS,
-    )
+    from buildlimits.adapter_progress import Stage
 
 
 class Heartbeat:
-    """Writes progress lines to standard error at a fixed interval.
+    """Track invocation progress on a monotonic clock.
 
     Parameters
     ----------
@@ -134,10 +45,61 @@ class Heartbeat:
         self.phase_started = clock()
         self.next_due = self.phase_started + interval
         self.running = False
-        self.ahead = 0
+        self.ahead: int | None = None
+
+    def set_queue_position(self, position: int) -> None:
+        """Store the position from the latest queued supervisor reply.
+
+        Examples
+        --------
+        >>> heartbeat = Heartbeat("demo", 1.0)
+        >>> heartbeat.set_queue_position(2)
+        >>> heartbeat.ahead
+        2
+        """
+        self.ahead = position
+
+    def clear_queue_position(self) -> None:
+        """Forget the invocation's previous queue membership.
+
+        Examples
+        --------
+        >>> heartbeat = Heartbeat("demo", 1.0)
+        >>> heartbeat.set_queue_position(2)
+        >>> heartbeat.clear_queue_position()
+        >>> heartbeat.ahead is None
+        True
+        """
+        self.ahead = None
+
+    def record_queue_event(
+        self, update: int | typ.Literal["busy", "restarting"]
+    ) -> ProgressEvent:
+        """Apply an observed queue position or an explicit refusal.
+
+        Returns
+        -------
+        ProgressEvent
+            The new position or a refusal without stale queue membership.
+        """
+        self.ahead = update if isinstance(update, int) else None
+        return self.observe("queued" if isinstance(update, int) else update)
+
+    def observe(self, stage: Stage, detail: str | None = None) -> ProgressEvent:
+        """Build a transition event without changing queue position.
+
+        Returns
+        -------
+        ProgressEvent
+            The observed phase, elapsed time and supplied queue position.
+        """
+        elapsed = int(self.clock() - self.phase_started)
+        ahead = None if stage in {"busy", "restarting"} else self.ahead
+        return ProgressEvent(stage, self.label, elapsed, ahead, detail)
 
     def admitted(self) -> None:
         """Switch from waiting lines to compiling lines."""
+        self.clear_queue_position()
         self.running = True
         self.phase_started = self.clock()
         self.next_due = self.phase_started + self.interval
@@ -152,18 +114,22 @@ class Heartbeat:
         """
         return max(0.0, self.next_due - self.clock())
 
-    def tick(self, waiting_for: str = "a compile slot") -> str | None:
-        """Produce a line if one is due.
+    def take_due_event(
+        self, waiting_for: str | None = None, *, show_position: bool | None = None
+    ) -> ProgressEvent | None:
+        """Consume one due deadline and return a pulse observation.
 
         Parameters
         ----------
-        waiting_for : str
-            What a waiting line says the build is waiting for.
+        waiting_for : str | None
+            An alternative wait reason. Omit for a compile slot.
+        show_position : bool | None
+            Include queue position for an alternative wait reason.
 
         Returns
         -------
-        str | None
-            The line to write, or ``None``.
+        ProgressEvent | None
+            The pulse to render, or ``None``.
         """
         now = self.clock()
         if now < self.next_due:
@@ -171,23 +137,10 @@ class Heartbeat:
         self.next_due = now + self.interval
         elapsed = int(now - self.phase_started)
         if self.running:
-            return f"[rustc-heartbeat] {self.label}: still compiling after {elapsed}s"
-        ahead = f"{self.ahead} ahead, " if waiting_for == "a compile slot" else ""
-        return (
-            f"[build-limits] {self.label}: waiting for {waiting_for} "
-            f"({ahead}{elapsed}s)"
-        )
-
-
-def write_line(line: str | None) -> None:
-    """Write one admission progress line, if supplied.
-
-    Parameters
-    ----------
-    line : str | None
-        Progress text; None means no heartbeat is due.
-    """
-    if line is not None:
-        with contextlib.suppress(OSError):
-            sys.stderr.write(line + "\n")
-            sys.stderr.flush()
+            return ProgressEvent("active", self.label, elapsed)
+        if show_position is None:
+            show_position = waiting_for is None
+        if waiting_for is None:
+            waiting_for = "a compile slot"
+        ahead = self.ahead if show_position else None
+        return ProgressEvent("waiting", self.label, elapsed, ahead, waiting_for)

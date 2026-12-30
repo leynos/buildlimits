@@ -30,6 +30,8 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
+    from conftest import RecordingSink
+
 
 class _ExecedError(Exception):
     """Raised by a faked ``os.execvpe`` instead of replacing the process."""
@@ -49,7 +51,10 @@ def supervisor_end(
     client, server = socket_pair
 
     def connect(
-        _path: Path, _deadline: float, _heartbeat: object, dialler: adapter.Dialler
+        _path: Path,
+        _deadline: float,
+        _timing: object,
+        dialler: adapter.Dialler,
     ) -> socket.socket:
         """Return the fake connection after counting two attempts.
 
@@ -72,7 +77,10 @@ def supervisor_end(
 
 
 def test_run_returns_the_exit_code_after_queued_and_admitted(
-    supervisor_end: socket.socket, capsys: pytest.CaptureFixture[str], metric_sink
+    supervisor_end: socket.socket,
+    capfd: pytest.CaptureFixture[str],
+    progress_writer,
+    metric_sink,
 ) -> None:
     """Queued, Admitted and Finished replies yield the compiler's exit code."""
     supervisor_end.sendall(encode_reply(Queued(position=2)))
@@ -82,11 +90,15 @@ def test_run_returns_the_exit_code_after_queued_and_admitted(
     supervisor_end.sendall(encode_reply(Finished(exit=Exit(code=17))))
     exit_code = adapter.run(
         adapter.Invocation(["rustc", "--crate-name", "demo", "x.rs"], cacheable=True),
+        observation=adapter.RunObservation(
+            presentation=adapter.Presentation(writer=progress_writer)
+        ),
         metrics=Metrics(metric_sink, source="adapter"),
         retry=RetryWait(clock=Clock(now=lambda: 1.0)),
     )
     assert exit_code == 17, "the Finished reply's exit code passes through"
-    output = capsys.readouterr()
+    assert progress_writer.wait(5), "notice delivered"
+    output = capfd.readouterr()
     assert not output.out, "the adapter writes no compiler stdout"
     assert output.err == "[build-limits] demo: no cache yet\n", "notice unchanged"
     assert len(metric_sink.records) == 1, "one invocation summary"
@@ -134,13 +146,17 @@ def test_run_fails_without_a_finished_reply(
 
 
 def test_main_rejects_an_empty_argument_vector(
-    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    progress_writer,
 ) -> None:
     """No compiler named at all is a usage error, not a build-limits failure."""
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     assert adapter._main([], cacheable=True) == adapter.USAGE_STATUS, (
         "an empty argv is a usage error"
     )
-    assert "no compiler given" in capsys.readouterr().err, (
+    assert progress_writer.wait(5), "diagnostic delivered"
+    assert "no compiler given" in capfd.readouterr().err, (
         "the usage error explains what is missing"
     )
 
@@ -187,7 +203,9 @@ def test_main_executes_directly_when_already_admitted(
 
 
 def test_main_reports_a_compiler_that_cannot_be_executed(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    progress_writer,
 ) -> None:
     """A failed direct exec inside an admitted scope is an adapter failure."""
 
@@ -196,9 +214,11 @@ def test_main_reports_a_compiler_that_cannot_be_executed(
         raise FileNotFoundError(2, "No such file or directory", cmd)
 
     _admitted_with_exec(monkeypatch, missing)
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     status = adapter._main(["rustc", "a.rs"], cacheable=True)
     assert status == adapter.FAILURE_STATUS, "the adapter fails cleanly"
-    assert capsys.readouterr().err.startswith("build-limits: "), (
+    assert progress_writer.wait(5), "diagnostic delivered"
+    assert capfd.readouterr().err.startswith("build-limits: "), (
         "the failure is reported like any other adapter failure"
     )
 
@@ -215,8 +235,9 @@ def test_main_reports_a_compiler_that_cannot_be_executed(
 )
 def test_main_reports_known_failures_on_stderr(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
     error: Exception,
+    progress_writer,
 ) -> None:
     """Every documented failure from run() becomes a labelled stderr line."""
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda env: False)
@@ -226,10 +247,12 @@ def test_main_reports_known_failures_on_stderr(
         raise error
 
     monkeypatch.setattr(adapter, "run", fail_run)
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     assert adapter._main(["rustc", "a.rs"], cacheable=True) == adapter.FAILURE_STATUS, (
         "a known failure yields the adapter's own failure status"
     )
-    assert f"build-limits: {error}" in capsys.readouterr().err, (
+    assert progress_writer.wait(5), "diagnostic delivered"
+    assert f"build-limits: {error}" in capfd.readouterr().err, (
         "the failure message is written to stderr"
     )
 
@@ -286,7 +309,8 @@ def test_entry_points_hand_their_compiler_to_main(
 
 def test_rustdoc_main_fails_when_rustdoc_cannot_be_resolved(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
+    progress_writer,
 ) -> None:
     """A rustup resolution failure is reported without reaching ``_main``."""
 
@@ -296,18 +320,21 @@ def test_rustdoc_main_fails_when_rustdoc_cannot_be_resolved(
         raise RustdocError(msg)
 
     monkeypatch.setattr(adapter, "resolve_rustdoc", fail)
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     assert adapter.rustdoc_main() == adapter.FAILURE_STATUS, (
         "resolution failure is the adapter's own failure status"
     )
-    assert "rustup cannot resolve rustdoc" in capsys.readouterr().err, (
+    assert progress_writer.wait(5), "diagnostic delivered"
+    assert "rustup cannot resolve rustdoc" in capfd.readouterr().err, (
         "the resolution failure is explained on stderr"
     )
 
 
 def test_rustdoc_main_reports_a_rustup_that_cannot_run(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
     tmp_path: Path,
+    progress_writer,
 ) -> None:
     """A rustup that cannot be executed is a build-limits failure, not a crash."""
     rustup = tmp_path / "rustup"
@@ -315,7 +342,34 @@ def test_rustdoc_main_reports_a_rustup_that_cannot_run(
     monkeypatch.setenv("BUILD_LIMITS_RUSTUP", str(rustup))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(adapter.sys, "argv", ["build-limits-rustdoc", "--help"])
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     assert adapter.rustdoc_main() == adapter.FAILURE_STATUS, "the adapter fails"
-    assert "build-limits: cannot run rustup" in capsys.readouterr().err, (
+    assert progress_writer.wait(5), "diagnostic delivered"
+    assert "build-limits: cannot run rustup" in capfd.readouterr().err, (
         "the failure names rustup"
     )
+
+
+def test_observed_admission_failure_still_raises(
+    supervisor_end: socket.socket, metric_sink: RecordingSink
+) -> None:
+    """A completed observation cannot convert a library failure into a status."""
+    supervisor_end.sendall(encode_reply(Refused("pool-closed", "no slots")))
+    writer = adapter.ProgressWriter(None)
+    diagnostic = adapter.FailureDiagnostic()
+
+    with pytest.raises(adapter.AdapterError, match="no slots") as raised:
+        adapter.run(
+            adapter.Invocation(["rustc"], cacheable=False),
+            observation=adapter.RunObservation(
+                presentation=adapter.Presentation(writer=writer),
+                failure_diagnostic=diagnostic,
+            ),
+            metrics=Metrics(metric_sink, source="adapter"),
+        )
+    assert str(raised.value) == "no slots", "preserve the admission error"
+    assert diagnostic.reported, "the concrete diagnostic was offered"
+    assert metric_sink.records[0]["BUILD_LIMITS_OUTCOME"] == "refused", (
+        "finalization retains the admission failure"
+    )
+    assert len(metric_sink.records) == 1, "finalize the failed admission once"

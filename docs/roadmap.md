@@ -9,6 +9,11 @@ review-sized unit of delivery. Tests, model runs and proofs are part of the
 task that needs them, and appear as a `Success:` criterion where the outcome is
 not obvious.
 
+The v0.3.0 compiler progress convention in
+[ADR 023](adrs/adr-0023-compiler-progress.md) covers adapter diagnostics
+independently of the prediction and model phases. Reporting has no role in
+admission or cache accounting.
+
 Section references of the form "RFC 0001 §n" or "RFC 0002 §n" name numbered
 subsections of the relevant RFC's proposed design. Hypothesis, workstream, gate
 and open-question references belong to the RFC named in the phase; use an

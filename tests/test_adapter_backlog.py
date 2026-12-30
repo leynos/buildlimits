@@ -9,7 +9,7 @@ import typing as typ
 from descriptor_helpers import isolated, open_fds
 
 from buildlimits import adapter
-from buildlimits.heartbeat import Heartbeat
+from buildlimits.adapter_observation import AdmissionProgress
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -43,7 +43,7 @@ def _blocked(_report: int, path: Path) -> object:
         listener.bind(str(path))
         listener.listen(1)
         _fill_backlog(listener, owned)
-        heartbeat = Heartbeat("backlog", 600.0)
+        heartbeat = AdmissionProgress("backlog", 600.0)
         deadline = time.monotonic() + 0.05
 
         def guard(_number: int, _frame: object) -> typ.NoReturn:
@@ -53,7 +53,15 @@ def _blocked(_report: int, path: Path) -> object:
         old_handler = signal.signal(signal.SIGALRM, guard)
         signal.setitimer(signal.ITIMER_REAL, 0.5)
         try:
-            connection = adapter.connect(path, deadline, heartbeat)
+            connection = adapter.connect(
+                path,
+                deadline,
+                adapter.WaitTiming(
+                    heartbeat.schedule.clock,
+                    heartbeat.schedule.timeout,
+                    heartbeat.pulse,
+                ),
+            )
         except adapter.AdapterError:
             result = {"outcome": "bounded-refusal"}
         except _GuardExpiredError:

@@ -1,15 +1,23 @@
-"""One silent, identifier-free summary for a non-nested adapter invocation."""
+"""Measure a non-nested adapter invocation without recording identifiers.
 
+The adapter supplies the invocation clock and owns normal finalization.
+A fatal signal may bypass that path, so the lifecycle observer can request
+immediate emission before the adapter reproduces the signal.
+"""
+
+import collections.abc as cabc
 import contextlib
 import typing as typ
 
 from buildlimits.journal_native import JournalSink
 from buildlimits.metrics import MAX_COUNTER, Metrics
+from buildlimits.progress_loss import LossSummary
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
     from buildlimits.metrics import MetricsPort
+
+
+type ProgressLoss = cabc.Callable[[], LossSummary]
 
 
 class AdapterMetrics:
@@ -23,6 +31,8 @@ class AdapterMetrics:
         The heartbeat's invocation start timestamp.
     metrics : MetricsPort | None
         Injected port; absent means a silent native journal emitter.
+    progress_loss : ProgressLoss | None
+        Read the latest immutable loss snapshot at finalization.
 
     Attributes
     ----------
@@ -35,8 +45,11 @@ class AdapterMetrics:
         clock: cabc.Callable[[], float],
         started: float,
         metrics: MetricsPort | None = None,
+        *,
+        progress_loss: ProgressLoss | None = None,
     ) -> None:
         """Bind the clock and choose a silent adapter transport."""
+        self._progress_loss = progress_loss
         self.clock = clock
         self.started = started
         self._sink = (
@@ -78,10 +91,14 @@ class AdapterMetrics:
         if self.admitted is None:
             self.admitted = timestamp
 
-    def interrupted(self) -> None:
-        """Emit before signal reproduction can terminate this process."""
+    def interrupted_by_signal(self) -> None:
+        """Record and emit before signal delivery can terminate the process."""
         self.outcome = "interrupted"
         self.finish()
+
+    def interrupted_by_keyboard(self) -> None:
+        """Record interruption and leave emission to the unwinding caller."""
+        self.outcome = "interrupted"
 
     def exempted(self) -> None:
         """Emit an outcome-only summary for a query that skipped admission."""
@@ -98,17 +115,30 @@ class AdapterMetrics:
                 with contextlib.suppress(Exception):
                     now = self.clock()
                     admitted = self.admitted
-                    self.metrics.emit(
-                        "adapter_finished",
-                        outcome=self.outcome,
-                        connection_attempts=self.attempts,
-                        busy_retries=self.busy_retries,
-                        restart_retries=self.restart_retries,
-                        wait_seconds=(
+                    loss_summary = (
+                        None if self._progress_loss is None else self._progress_loss()
+                    )
+                    loss_cause = (
+                        None if loss_summary is None else loss_summary.dominant_cause
+                    )
+                    fields: dict[str, object] = {
+                        "outcome": self.outcome,
+                        "connection_attempts": self.attempts,
+                        "busy_retries": self.busy_retries,
+                        "progress_dropped": (
+                            0
+                            if loss_summary is None
+                            else min(MAX_COUNTER, loss_summary.dropped)
+                        ),
+                        "restart_retries": self.restart_retries,
+                        "wait_seconds": (
                             (now if admitted is None else admitted) - self.started
                         ),
-                        runtime_seconds=0.0 if admitted is None else now - admitted,
-                    )
+                        "runtime_seconds": 0.0 if admitted is None else now - admitted,
+                    }
+                    if loss_cause is not None:
+                        fields["progress_loss_cause"] = loss_cause.name.lower()
+                    self.metrics.emit("adapter_finished", **fields)
 
     @contextlib.contextmanager
     def _terminal_emission(self, outcome: str | None = None) -> cabc.Generator[bool]:

@@ -16,10 +16,7 @@ admitted compiler.
 
 import contextlib
 import fcntl
-import os
 import typing as typ
-
-from buildlimits.heartbeat import write_line as _stderr
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -140,23 +137,24 @@ def _descriptor(entry: str) -> int | None:
     return number if FIRST_LEASE_DESCRIPTOR <= number <= LAST_DESCRIPTOR else None
 
 
-def release_and_warn() -> None:
+def release_and_warn(
+    diagnostic: cabc.Callable[[str], object], env: cabc.MutableMapping[str, str]
+) -> None:
     """Stop rust-cleanup's lease descriptors reaching anything started from here.
 
-    Warns on stderr about each unusable entry and carries on; see
-    :func:`release` for the rules. This is what the adapters call, on the
-    process environment.
+    Both adapters supply a diagnostic sink for unusable entries. Apply the
+    rules in :func:`release` to the supplied environment before reporting.
 
     Examples
     --------
-    >>> os.environ["RUST_CLEANUP_LEASE_FDS"] = "999999"  # not open: stale, silent
-    >>> release_and_warn()
-    >>> "RUST_CLEANUP_LEASE_FDS" in os.environ
+    >>> env = {"RUST_CLEANUP_LEASE_FDS": "999999"}  # stale, silent
+    >>> release_and_warn(print, env)
+    >>> "RUST_CLEANUP_LEASE_FDS" in env
     False
     """
-    ignored = release(os.environ)
+    ignored = release(env)
     if ignored:
-        _stderr(
+        diagnostic(
             "build-limits: warning: ignoring unusable RUST_CLEANUP_LEASE_FDS "
             f"entries {ignored!r}"
         )

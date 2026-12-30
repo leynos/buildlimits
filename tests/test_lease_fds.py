@@ -185,17 +185,21 @@ def test_a_compiler_the_adapter_starts_does_not_inherit_a_lease(
 
 
 def test_a_malformed_entry_is_warned_about_once_and_the_compile_goes_on(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    progress_writer,
 ) -> None:
     """The adapter reports unusable entries on stderr and still runs."""
     monkeypatch.setenv(VARIABLE, "junk")
     monkeypatch.setattr(adapter, "_main", lambda *_a, **_k: 0)
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     assert adapter.rustc_main() == 0, "the compile goes on"
+    assert progress_writer.wait(5), "warning delivered"
     expected = (
         "build-limits: warning: ignoring unusable RUST_CLEANUP_LEASE_FDS "
         "entries ['junk']\n"
     )
-    assert capsys.readouterr().err == expected, "one warning line"
+    assert capfd.readouterr().err == expected, "one warning line"
 
 
 def test_an_oversized_entry_is_ignored_and_later_entries_still_apply(
@@ -213,7 +217,7 @@ def test_an_oversized_entry_is_ignored_and_later_entries_still_apply(
 @pytest.mark.parametrize("entry", ["rustc_main", "rustdoc_main"])
 def test_both_entry_points_survive_an_oversized_entry(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str],
     lock_fds: list[int],
     entry: str,
 ) -> None:
@@ -222,8 +226,11 @@ def test_both_entry_points_survive_an_oversized_entry(
     monkeypatch.setenv(VARIABLE, f"{oversized},{lock_fds[0]}")
     monkeypatch.setattr(adapter, "_main", lambda *_a, **_k: 0)
     monkeypatch.setattr(adapter, "resolve_rustdoc", lambda *_a: "/bin/true")
+    progress_writer = adapter.ProgressWriter(sys.stderr)
+    monkeypatch.setattr(adapter, "ProgressWriter", lambda _stream: progress_writer)
     assert getattr(adapter, entry)() == 0, "the compile goes on"
-    assert "ignoring unusable RUST_CLEANUP_LEASE_FDS" in capsys.readouterr().err, (
+    assert progress_writer.wait(5), "warning delivered"
+    assert "ignoring unusable RUST_CLEANUP_LEASE_FDS" in capfd.readouterr().err, (
         "the oversized entry is reported"
     )
     assert _is_cloexec(lock_fds[0]), "the valid entry still closes on exec"
@@ -321,3 +328,14 @@ def test_a_descriptor_that_reuses_a_lease_number_is_left_alone(
     nested_status = adapter.rustc_main()
     assert nested_status == 0, "the nested adapter still runs its compile"
     assert not _is_cloexec(lock_fds[0]), "a reused number was marked close-on-exec"
+
+
+def test_release_routes_warnings_to_the_injected_sink(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lease unit needs neither stderr nor a delivery worker."""
+    env = {VARIABLE: "bad"}
+    messages: list[str] = []
+    lease_fds.release_and_warn(messages.append, env)
+    assert VARIABLE not in env, "remove the lease environment before returning"
+    assert len(messages) == 1 and "bad" in messages[0], "report the invalid entry once"

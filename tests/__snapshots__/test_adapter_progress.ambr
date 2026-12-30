@@ -1,0 +1,10 @@
+# serializer version: 1
+# name: test_progress_vocabulary
+  dict({
+    'active': '[rustc-heartbeat] demo: still compiling after 45s',
+    'admitted': '[build-limits] demo: cache unavailable',
+    'busy': '[build-limits] waiting for descriptor headroom; retrying admission',
+    'restarting': '[build-limits] the supervisor is restarting; retrying admission',
+    'waiting': '[build-limits] demo: waiting for a compile slot (0 ahead, 45s)',
+  })
+# ---

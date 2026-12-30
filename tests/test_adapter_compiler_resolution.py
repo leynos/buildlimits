@@ -14,7 +14,9 @@ def _capture_runs(monkeypatch: pytest.MonkeyPatch) -> list[adapter.Invocation]:
     """Replace the adapter's run with a recorder that always succeeds."""
     captured: list[adapter.Invocation] = []
     monkeypatch.setattr(
-        adapter, "run", lambda invocation: captured.append(invocation) or 0
+        adapter,
+        "run",
+        lambda invocation, **_diagnostics: captured.append(invocation) or 0,
     )
     return captured
 

@@ -22,6 +22,8 @@
 - [Migrating to periodic gauge snapshots](migrating-to-gauge-snapshots.md)
   gives the reader-before-writer upgrade order, the mixed-window reading rules
   and the rollback sequence for the new `gauges` event.
+- [Migrating to 0.3.0](migrating-to-0.3.0.md) covers compiler progress
+  reporting.
 - [Migrating to 0.2.0](migrating-to-0.2.0.md) signposts the FizzBee model
   check, its prerequisites, the `make fizzbee`, `make model-fidelity` and
   `make model-check` targets, the `python -m modelcheck` command, the optional
@@ -98,6 +100,8 @@
   records why the adapters mark rust-cleanup lease descriptors close-on-exec,
   why they keep their own copies, and why they then remove
   `RUST_CLEANUP_LEASE_FDS`.
+- [ADR 023: compiler progress](adrs/adr-0023-compiler-progress.md)
+  defines the compiler progress convention and its ownership rules.
 
 ## Conventions
 

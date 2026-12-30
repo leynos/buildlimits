@@ -1,17 +1,41 @@
-"""Bounded admission retries share one invocation deadline and metric summary."""
+"""Share admission state between the adapter and its retry loop.
+
+Invocation supplies compiler inputs and the writer for adapter.run. Progress
+records one exchange, while AdmissionAttempt retains the deadline and metrics
+across exchanges. BusyError and RestartingError tell adapter_retry which
+refusals permit another attempt.
+"""
 
 import dataclasses
 import os
 import typing as typ
 
+from buildlimits import cgroups
 from buildlimits.adapter_connection import AdapterError
 from buildlimits.protocol import Refused
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.adapter_metrics import AdapterMetrics
-    from buildlimits.tracing import JournalTracer, _OtelSpan
+    from buildlimits import adapter_metrics, tracing
+
+
+DEFAULT_COMPILERS_SLICE = "buildlimits-compilers.slice"
+
+
+def in_admitted_scope(env: cabc.Mapping[str, str]) -> bool:
+    """Decide whether this process already runs inside an admitted scope.
+
+    Returns
+    -------
+    bool
+        Whether the current group belongs to the configured compiler slice.
+    """
+    own = cgroups.own_path()
+    if own is None:
+        return False
+    slice_unit = env.get("BUILD_LIMITS_COMPILERS_SLICE", DEFAULT_COMPILERS_SLICE)
+    return cgroups.is_admitted_scope(own, slice_unit)
 
 
 class BusyError(AdapterError):
@@ -137,10 +161,9 @@ class AdmissionAttempt:
     """
 
     deadline: float
-    summary: AdapterMetrics
-    restart_announced: bool = False
-    tracer: JournalTracer | None = None
-    restart_span: _OtelSpan | None = None
+    summary: adapter_metrics.AdapterMetrics
+    tracer: tracing.JournalTracer | None = None
+    restart_span: tracing._OtelSpan | None = None
     restart_attempts: int = 0
     restart_failure_category: str = "unknown"
     restart_stop_mode: str = "unknown"

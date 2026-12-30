@@ -5,13 +5,12 @@ import socket
 import typing as typ
 
 import pytest
-from adapter_doubles import immediate_retry, script_adapter
+from adapter_doubles import immediate_retry, script_adapter, send_admitted_exit
 
 from buildlimits import adapter
 from buildlimits.protocol import (
     Admitted,
     Exit,
-    Finished,
     Queued,
     Refused,
     encode_reply,
@@ -23,7 +22,7 @@ if typ.TYPE_CHECKING:
 
 
 def test_busy_retries_recapture_requests_and_preserve_final_status(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], progress_writer
 ) -> None:
     """Each busy refusal reconnects; only admitted completion ends the adapter."""
     with contextlib.ExitStack() as owned:
@@ -33,8 +32,7 @@ def test_busy_retries_recapture_requests_and_preserve_final_status(
             owned.enter_context(server)
         for _client, server in pairs[:2]:
             server.sendall(encode_reply(Refused("busy", "descriptor pressure")))
-        pairs[2][1].sendall(encode_reply(Admitted("g1", False)))
-        pairs[2][1].sendall(encode_reply(Finished(Exit(code=17))))
+        send_admitted_exit(pairs[2][1], 17)
         connections = iter(client for client, _server in pairs)
         captured = []
 
@@ -50,12 +48,16 @@ def test_busy_retries_recapture_requests_and_preserve_final_status(
                 adapter.Invocation(
                     ["rustc", "--crate-name", "pressure"], cacheable=False
                 ),
+                observation=adapter.RunObservation(
+                    presentation=adapter.Presentation(writer=progress_writer)
+                ),
                 retry=retry,
             )
             == 17
         ), "busy retries preserve the admitted compiler exit status"
         assert len(captured) == 3, "each retry captures a fresh descriptor request"
-        assert capsys.readouterr().err.count("waiting for descriptor headroom") == 1, (
+        assert progress_writer.wait(5), "notice delivered"
+        assert capfd.readouterr().err.count("waiting for descriptor headroom") == 1, (
             "repeated pressure produces one bounded waiting line"
         )
 

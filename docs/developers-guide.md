@@ -420,7 +420,15 @@ Each module owns one decision. This table is the single module inventory.
 | `cgroups`, `startup`, `proc_trees`                                                 | Control-group reads, the restart barrier, diagnostic process trees and shared `/proc` identity parsing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `protocol`, `replies`, `framing`, `frame_payload`, `wire`                          | Versioned JSON frames with passed descriptors                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `adapter`, `adapter_*`, `heartbeat`, `rustdoc`, `timing`                           | Cargo-facing entry points, restart handling, signal handling, progress and rustdoc                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `adapter_invocation`, `adapter_retry`                                              | Invocation state and deadline-preserving busy and restart retries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `adapter_connection`                                                               | Supervisor socket setup, retrying connects, `Dialler` callbacks and the `WaitTiming` connection-observer port and narrow `ReplyTiming` for reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `adapter_lifecycle`                                                                | Observe cancellation and failure during admission and separate keyboard unwinding from fatal signal handling                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `adapter_pacing`                                                                   | Bind retry pauses to observation deadlines without issuing requests or writing diagnostics                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `adapter_observation`                                                              | Schedule admission events, present due pulses and suppress repeated accepted notices                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `adapter_progress`                                                                 | Define progress events and render optional diagnostic lines                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `heartbeat_config`                                                                 | Select the first finite positive interval from `BUILD_LIMITS_HEARTBEAT_SECS`, `RUSTC_HEARTBEAT_SECS` or 45 seconds, clamped to 0.1 seconds through one day                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `progress_loss`                                                                    | Define fixed delivery loss causes, the injectable recorder and immutable snapshots for adapter summaries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `heartbeat_writer`                                                                 | One `ProgressWriter` per invocation allows one outstanding stderr write and exposes a bounded count of known losses to the adapter summary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `adapter_invocation`, `adapter_retry`                                              | Nested scope detection, invocation state and deadline-preserving busy and restart retries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `lease_fds`                                                                        | Marks rust-cleanup lease descriptors close-on-exec at adapter start-up                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `tracing`, `tracing_export`, `tracing_sdk_export`                                  | Bounded spans, the fixed journal schema and synchronous native-journal export                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `outcome_telemetry`                                                                | Maps recorder effects to bounded metrics and spans                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -2117,15 +2125,16 @@ Keep these rules when changing it:
   closed descriptor is skipped silently.
 - The report is a stderr warning, not a journal record: the adapter runs in
   Cargo's process tree, not under the supervisor's journal stream.
-- `lease_fds.release_and_warn()` is what the adapters call, on `os.environ`;
-  it warns about unusable entries and runs `release(env)`, which runs
-  `close_on_exec` and then removes the variable from `os.environ`. The
-  descriptors are close-on-exec in every descendant, so the numbers are stale
-  there, and a descendant that reused one for a jobserver would otherwise have
-  it marked close-on-exec. rust-cleanup's nested launcher reads the variable
-  through `lease_handoff.inherited_lease_descriptors`, which checks each number
-  with `fstat` against the registry's lock files, so it loses nothing it could
-  have used.
+- `lease_fds.release_and_warn(diagnostic, env)` receives the environment
+  to clean; the adapter supplies `os.environ`. The supplied sink receives each
+  warning line; it warns about unusable entries and runs `release(env)`, which
+  runs `close_on_exec` and then removes the variable from the supplied
+  environment. The descriptors are close-on-exec in every descendant, so the
+  numbers are stale there, and a descendant that reused one for a jobserver
+  would otherwise have it marked close-on-exec. rust-cleanup's nested launcher
+  reads the variable through `lease_handoff.inherited_lease_descriptors`, which
+  checks each number with `fstat` against the registry's lock files, so it
+  loses nothing it could have used.
 - [ADR 019](adrs/adr-0019-lease-descriptors-close-on-exec.md) records the
   decision.
 
@@ -2213,14 +2222,14 @@ Use these before writing a new arrange step; extend one rather than copying it.
 
 | Module                                    | Provides                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `conftest.py`                             | `RecordingSink` (with `of_event`), `metric_sink`, `metrics`, `telemetry` and `socket_pair` fixtures                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `conftest.py`                             | `RecordingSink` (with `of_event`), `metric_sink`, `metrics`, `telemetry`, `socket_pair`, `progress_writer` and `progress_events` fixtures                                                                                                                                                                                                                                                                                                                                                              |
 | `request_helpers.py`                      | `compile_request`, `connect_requester`, `crate_pending`, `recorded_request` and `refusal_from`                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `pool_helpers.py`                         | `FakePool` and `attach_pool`                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `descriptor_helpers.py`                   | `isolated` disposable-process runs, `open_fds`, `fill_table` and `still_open`                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `descriptor_guard.py`                     | `no_leaks`, the per-test leak guard, and `describe_descriptors`; see §11.5                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `skip_guard.py`                           | the `--fail-on-skip` option, which makes any skipped test fail the session; see §11.6                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `launch_helpers.py`                       | `plan`, `wait_reaped`, `outcome` and `clean_isolated_launch`                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `adapter_doubles.py`                      | `immediate_retry` and `script_adapter` for driving the adapter in-process                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `adapter_doubles.py`                      | `immediate_retry`, `send_admitted_exit` and `script_adapter` for driving the adapter in-process                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `toolchain_trees.py`                      | `make_toolchain` and `make_shim`: fake toolchain and rustup-proxy trees that never run a compiler                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `journal_fixtures.py`                     | `journal_lines` (the shared record renderer), `journal_runner`, `fixture_query`, `priority_cases` (metric records and the priority each is sent with, from `fixtures/journal_priorities.json`) and the native `journal_receiver`                                                                                                                                                                                                                                                                       |
 | `priority_capture.py`                     | `capture_lines(monkeypatch, *modules)`: replace each module's `log` and collect every line with its `Priority`                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -2888,6 +2897,10 @@ reason when the code it names changes.
   `[[tool.skylos.dead_code.entrypoints]]`, with the call path that keeps it
   alive. `df12-skylos prune` lists the entries that no longer hide a finding;
   run it after refactoring a named member or updating the df12-python-lints pin.
+- **Heartbeat timeout.** `Heartbeat.timeout` is a dynamically supplied timing
+  callback. `WaitTiming` passes its bound method to transport waits, which
+  query the next observation deadline. The narrow Skylos entry preserves this
+  callback and does not exempt other heartbeat methods.
 - **Prediction benchmark.** Every predictor is called through the `Predictor`
   protocol, so no static edge reaches the concrete classes. Its Skylos entry
   points name the protocol-dispatched methods of `LastOutcome`, `RollingRate`,
@@ -3026,3 +3039,221 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
+
+## Compiler progress observations
+
+Follow [ADR 023](adrs/adr-0023-compiler-progress.md) for the shared convention.
+The adapter enters `adapter_lifecycle.observe_progress` before constructing the
+admission attempt. The scope includes request and pacing setup, retries and the
+finished observation. Nested tools bypass that scope. The observer reports
+keyboard cancellation and transport failures while
+`adapter_signals.observe_signals` restores the caller's handlers on exit.
+`adapter.run` finalizes the summary before reproducing the compiler outcome. A
+fatal signal requires immediate metric emission before signal reproduction. The
+signal handler bypasses the renderer because it can interrupt the same thread
+while the writer holds its lock. `AdapterMetrics.interrupted_by_keyboard`
+leaves finalization to the caller while the exception unwinds.
+
+`adapter_observation.AdmissionProgress` pairs one `Heartbeat` schedule with one
+`ProgressPresenter`. The schedule returns events without writing. The default
+renderer is bounded. An injected renderer runs on the existing output worker
+using its bounded notice queue. Its immutable event describes observation time,
+so callbacks must not inspect live scheduling state to recover that time. A
+stalled formatter cannot delay admission or result handling. Accepted jobs can
+remain pending at exit. Formatter exceptions record the fixed loss cause
+`render_exception`. Silent results offer no line and are omitted from
+`progress_dropped`. Pending callbacks and their eventual outcome stay unknown
+at finalization. Call `Heartbeat.record_queue_event` to update the position and
+return its event. The retry callback `AdmissionProgress.report_queue` uses that
+operation to record queue positions or clear stale position on a refusal before
+presentation. `report_transition` presents the event returned by
+`Heartbeat.observe` without changing the schedule. The adapter checks for a due
+pulse after each reply read, including a ready reply. Only a due pulse advances
+the deadline in `take_due_event`.
+
+`Presentation.renderer=None` selects bounded built-in formatting on the caller
+thread. Every explicitly supplied callable runs on the output worker, including
+an explicitly passed built-in renderer. Callbacks still observe events when the
+writer has no stream. A completed callback returning a line records
+`no_stream`; returning `None` stays silent. Callbacks pending at finalization
+retain an unknown outcome and never hold completion open.
+
+The progress output adapter owns the borrowed stream, worker and pending queue
+as one delivery resource. The presenter owns admission event formatting and
+notice deduplication. Keeping the worker and queue together makes the busy
+check and bounded notice insertion atomic. Caller callbacks execute on that
+worker to keep their latency outside admission. No compiler, lease or token
+belongs to the output adapter.
+
+Use `AdmissionProgress.report_queue` to apply and present a position together.
+`report_admission` presents the elapsed waiting time and then resets the
+schedule for the compiler phase. The adapter owns admission accounting and calls
+`attempt.admitted()` before presentation, then records the phase start with
+`summary.admission()` after the waiting notice. Only the presenter knows
+whether a notice was accepted, so it owns deduplication. Rejected notices
+remain eligible for a later attempt.
+
+Transport waits use the frozen `adapter_connection.WaitTiming` record with a
+clock, next-observation timeout and required pulse observer. Omitting the pulse
+is a construction error. `connect` calls that observer before each retry pause.
+The `Dialler` supplies only socket creation, sleeping and attempt accounting.
+The admission loop owns one `adapter_reply_reader.ReplyReader` across reply
+polls. It retains a bounded partial header or body when an observation deadline
+passes, so progress remains schedulable between chunks. The reader reuses the
+framing codec's length validation and ancillary receiver. Unsolicited rights
+close immediately, including before a partial-read yield. Admission deadlines,
+EOF and cancellation restore socket mode and preserve existing failure policy.
+Generic blocking framing remains available for other protocol consumers. The
+state belongs only to one adapter connection; it is never shared across retries
+or used by the supervisor.
+
+Reply readers receive a narrower `ReplyTiming` with only clock and timeout.
+Connection-only `WaitTiming` extends those values with its mandatory pulse. The
+adapter issues reply progress after the read, preserving event ordering. The
+composition edge provides the unavailable-supervisor label without a stale
+queue rank. A custom renderer cannot select `RendererExecution.CALLER`;
+construction rejects that policy so arbitrary callbacks stay isolated.
+
+The built-in presenter suppresses repeated notices before calling
+`adapter_progress.render`. A supplied `Presentation.renderer` instead receives
+bounded observations that reach the output worker before repeated output is
+suppressed. Accepted jobs can remain pending at exit. Tests pass
+`progress_events.render` to record even silent stages without changing another
+invocation. The adapter supplies `Presentation.writer` for progress and
+terminal errors. A caller that omits it gets silent progress.
+
+The retry loop uses its own `RetryWait` clock. Its `RetryPacing` callbacks
+split pauses at heartbeat deadlines and report refusals without giving the loop
+access to the presenter. Use `retry_pacing` to bind those callbacks at the
+adapter boundary. The metrics summary reads the writer's bounded loss count at
+finalization.
+
+`ProgressWriter.report` and `diagnostic` return `Delivery.ACCEPTED` when the
+worker or queue accepts a line. This does not guarantee delivery. A pending
+write drops new pulses but retains up to three one-time notices. Rejected
+submissions return `Delivery.DROPPED`. Worker startup and stream failures do
+not interrupt the compiler. `TerminalDiagnostic` shares a 50 ms budget between
+pending traffic and the last diagnostic. Shutdown may discard a pending notice.
+
+The invocation boundary resolves one writer before composing progress. An
+explicit writer is reused; an omitted writer creates one silent writer. The
+same value is passed directly to presentation and terminal diagnostics, so
+known terminal losses belong to the same summary without reaching through the
+presenter.
+
+The CLI supplies a concrete `FailureDiagnostic` through `RunObservation`. It
+offers a terminal diagnostic before `adapter.run` finalizes the admission
+summary and re-raises. The CLI then maps that exception to its failure status.
+Preparation errors are reported at the CLI boundary, and an observed admission
+error is never reported twice. A terminal line that cannot be offered within
+the budget increments `BUILD_LIMITS_PROGRESS_DROPPED` with cause
+`diagnostic_budget`. Completed formatter exceptions instead use
+`render_exception`. Timing out after acceptance leaves delivery unknown.
+Library callers receive exceptions by default. Usage errors, preparation
+failures and direct execution paths have no admission summary.
+
+`AdapterMetrics.finish` attempts emission at most once. Clock, loss-summary and
+metric-transport exceptions are suppressed to preserve the compiler result or
+reproduced signal. A failed emission is not retried. The exempt-query path uses
+the same suppression policy for its outcome-only record. A missing record
+therefore does not prove that the invocation never ran.
+
+For admission metrics, `AdmissionProgress.loss_view` exposes the read-only
+summary. Pass a `LossRecorder` to `ProgressWriter` to substitute accounting
+without changing delivery. The default `LossLedger` shares the schema counter
+ceiling. Use a separate startup writer for lease warnings. The adapter passes
+its diagnostic callback and process environment mapping to
+`lease_fds.release_and_warn` before resolving the compiler, when no admission
+summary exists. The lease helper updates only that supplied mapping.
+
+`LossLedger` counts failures by fixed `LossCause` categories. For example, a
+busy worker can reject a pulse before any write, while an accepted line can
+later suffer a short write. Inspect `ProgressWriter.losses` for the breakdown.
+The writer publishes an immutable count and dominant cause together. Signal
+handling reads this pair without taking a lock. Only positive totals include
+`progress_loss_cause` in `adapter_finished`. The first maximum in `LossCause`
+order wins ties. The fixed categories are `no_stream`, `pulse_busy`,
+`notice_queue_full`, `offer_failure`, `thread_start_failure`, `write_exception`,
+`short_write`, `diagnostic_budget` and `render_exception`. Tests inject a
+thread starter into one writer to exercise a failed launch without changing
+thread creation elsewhere.
+
+`heartbeat_config` selects the first finite positive interval from
+`BUILD_LIMITS_HEARTBEAT_SECS` and `RUSTC_HEARTBEAT_SECS`, then falls back to 45
+seconds. It clamps the interval to 0.1 seconds through one day.
+`Heartbeat.take_due_event()` advances the next deadline only for a due pulse.
+`adapter_pacing.paced_sleep` wakes at these deadlines without retrying early.
+
+The standalone pulse fixture retains its original timestamp and elapsed value
+to exercise parsing of a real diagnostic. Compare its shape and crate identity
+without assuming either time matches a later run.
+
+Exercise reply readiness in `tests/test_adapter_progress.py`, retry ordering in
+`tests/test_adapter_restart.py` and timing and phase invariants in
+`tests/test_adapter_progress_properties.py`. The scenario in
+`tests/features/compiler_progress.feature` compares a real adapter subprocess
+with a recorded standalone pulse.
+
+### Opt-in progress checks
+
+Set `BUILDLIMITS_PROGRESS_WRAPPER` to the absolute path of a matched
+`notdeadyet` and run `python -m pytest tests/test_progress_transport.py` to
+check standalone reporting and external ownership. The separate systemd case
+skips unless `BUILD_LIMITS_HOST_ACCEPTANCE=1` and a user manager is available.
+It starts a test supervisor to check token and lease lifetime under
+backpressure. Neither check contacts a deployed service.
+
+The default BDD transport scenario pairs the captured standalone pulse with an
+active pulse emitted by a real adapter subprocess. The fixture establishes the
+shared vocabulary; the product-side assertion checks the adapter output. It
+does not independently execute the current standalone implementation.
+
+The opt-in `test_wrapper_ownership` cases execute the matched standalone
+implementation in both ownership modes. The recorded paired qualification on
+2026-12-29 used Buildlimits
+[`cebc58a4`](https://github.com/leynos/buildlimits/tree/cebc58a4b79486132c05498305446a51fb7cf669)
+and agent-helper-scripts
+[`d1dff206`](https://github.com/leynos/agent-helper-scripts/tree/d1dff2061a3df31a1f54e5ada26db4ef8cd7af9d).
+All seven Buildlimits transport cases and six companion contract cases passed.
+Repeat these gates for new candidate revisions before merging the pair.
+
+The adapter's `make_presenter` boundary composes inputs through
+`ProgressPresenter`, which alone selects the default execution policy: caller
+execution for built-in formatting and worker execution for callbacks. Direct
+`ProgressPresenter(renderer=custom)` construction uses the same safe default;
+an explicit execution policy remains available. A bounded offer can be
+rejected, and accepted work can remain pending at exit without reaching its
+callback. Repeated busy and restart lines remain suppressed after formatting.
+`adapter_pacing` binds retry sleeps to pulse deadlines without owning the
+presenter or writer. The caller passes `show_position=False` for supervisor
+connection waits, so wording does not select whether a queue position is
+meaningful.
+
+`Heartbeat.set_queue_position` and `Heartbeat.clear_queue_position` update
+membership without queue events. Admission clears the position through that
+boundary. `AdapterMetrics.interrupted_by_signal` records interruption without
+rendering or waiting for the diagnostic worker.
+
+`tests/fixtures/metrics.jsonl` is hand-authored input for downstream decoding
+and report pass-through tests. Adapter producer coverage in
+`tests/test_progress_loss.py` drives `run` and inspects its emitted metric
+fields. This separately verifies loss totals and fixed causes at production
+emission boundaries.
+
+Progress tests share `progress_test_helpers.RecordingWriter` for synchronous
+schedule offers and `ProgressClock` for stepped observation timestamps. These
+helpers serve progress tests only, leaving production timing and delivery ports
+unchanged. Tests requiring real backpressure retain the blocked-writer fixture.
+
+Compiler requests use `Invocation(argv, cacheable, env)`. The keyword
+`observation=RunObservation(presentation=Presentation(writer=..., renderer=...))`
+on `adapter.run` supplies invocation diagnostics independently. Its optional
+`failure_diagnostic` accepts only the concrete bounded diagnostic value,
+rejecting arbitrary callbacks and subclasses before execution. It offers the
+error before metrics finalization and has no error-to-status policy.
+Composition selects `RendererExecution.CALLER` for bounded built-in formatting
+and `RendererExecution.WORKER` for caller callbacks. Distinct refusal events
+stay eligible for bounded worker observation even after their human-readable
+notice has been accepted. Repeated observations can consume a queue slot or be
+lost under backpressure. Suppressing them before submission would hide retries
+from observers. Human-readable refusal lines are deduplicated on acceptance.

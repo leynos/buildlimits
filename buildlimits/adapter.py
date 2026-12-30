@@ -1,11 +1,9 @@
-"""Compiler adapters: ``RUSTC_WRAPPER`` and ``RUSTDOC`` entry points.
+"""Compose compiler admission, progress, finalization and result reproduction.
 
-Cargo calls rustc as ``<adapter> <compiler> <arguments...>`` and rustdoc as
-``<adapter> <arguments...>``. Requests preserve caller arguments, cwd, environment,
-attributes and descriptors. Compiler streams remain unchanged; heartbeats use
-stderr. Nested tools reuse admission through ``/proc/self/cgroup`` membership;
-only the supervisor creates scopes and kills survivors before restart admission.
-Run ``python -m buildlimits.adapter <compiler> <arguments...>`` for diagnosis.
+Connection and reply modules own transport; invocation and retry modules own
+request state and retry policy. Observation, lifecycle and metrics modules
+supply bounded presentation, transitions and accounting. Entry points preserve
+streams, query exemptions and existing scopes for nested tools.
 """
 
 import functools
@@ -15,33 +13,53 @@ import sys
 import typing as typ
 from pathlib import Path
 
-from buildlimits import attributes, cgroups, config, descriptors
+from buildlimits import attributes, config, descriptors
 from buildlimits.adapter_connection import SYSTEM_DIALLER as SYSTEM_DIALLER
 from buildlimits.adapter_connection import AdapterError as AdapterError
 from buildlimits.adapter_connection import Dialler as Dialler
-from buildlimits.adapter_connection import SupervisorClosedError
+from buildlimits.adapter_connection import (
+    ReplyTiming,
+    SupervisorClosedError,
+    WaitTiming,
+)
 from buildlimits.adapter_connection import connect as connect
 from buildlimits.adapter_connection import unix_socket as unix_socket
-from buildlimits.adapter_invocation import AdmissionAttempt, Invocation, Progress
+from buildlimits.adapter_invocation import (
+    AdmissionAttempt,
+    Invocation,
+    Progress,
+    in_admitted_scope,
+)
 from buildlimits.adapter_invocation import BusyError as BusyError
 from buildlimits.adapter_invocation import RestartingError as RestartingError
 from buildlimits.adapter_invocation import refusal as _refusal
+from buildlimits.adapter_lifecycle import (
+    FailureDiagnostic,
+    RunObservation,
+    observe_progress,
+)
 from buildlimits.adapter_metrics import AdapterMetrics
+from buildlimits.adapter_observation import (
+    AdmissionProgress,
+    Presentation,
+    make_presenter,
+    report_transition,
+)
+from buildlimits.adapter_pacing import retry_pacing
 from buildlimits.adapter_replies import next_reply as _next_reply
+from buildlimits.adapter_reply_reader import ReplyReader
 from buildlimits.adapter_retry import retry_request as _retry_request
-from buildlimits.adapter_signals import _reproduce as _reproduce
-from buildlimits.adapter_signals import observe_signals
+from buildlimits.adapter_signals import _reproduce, observe_signals
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.compiler_resolution import prepare_request_environment
 from buildlimits.framing import DescriptorSendPressureError
-from buildlimits.heartbeat import (
-    Heartbeat,
+from buildlimits.heartbeat_config import (
     crate_label,
     heartbeat_seconds,
     positive_seconds,
 )
-from buildlimits.heartbeat import write_line as _stderr
-from buildlimits.lease_fds import release_and_warn as _release_leases
+from buildlimits.heartbeat_writer import ProgressWriter
+from buildlimits.lease_fds import release_and_warn
 from buildlimits.protocol import (
     Admitted,
     CompileRequest,
@@ -65,29 +83,9 @@ if typ.TYPE_CHECKING:
     from buildlimits.protocol import Exit, Reply
 
 DEFAULT_UNAVAILABLE_SECONDS = 300.0
-DEFAULT_COMPILERS_SLICE = "buildlimits-compilers.slice"
 USAGE_STATUS = 2
 FAILURE_STATUS = 1
-
-
-def in_admitted_scope(env: cabc.Mapping[str, str]) -> bool:
-    """Decide whether this process already runs inside an admitted scope.
-
-    Parameters
-    ----------
-    env : Mapping[str, str]
-        The environment, which may name a non-default compilers slice.
-
-    Returns
-    -------
-    bool
-        Whether the process's own control group is a compiler scope.
-    """
-    own = cgroups.own_path()
-    if own is None:
-        return False
-    slice_unit = env.get("BUILD_LIMITS_COMPILERS_SLICE", DEFAULT_COMPILERS_SLICE)
-    return cgroups.is_admitted_scope(own, slice_unit)
+_FAILURES = (AdapterError, attributes.AttributeCaptureError, ProtocolError, OSError)
 
 
 def run(
@@ -95,57 +93,59 @@ def run(
     *,
     retry: RetryWait = SYSTEM_RETRY_WAIT,
     metrics: MetricsPort | None = None,
+    observation: RunObservation | None = None,
 ) -> int:
     """Run one compiler invocation under admission.
-
-    Parameters
-    ----------
-    invocation : Invocation
-        The compiler's argument vector, whether it may be cached, and the
-        environment to send and to read the adapter settings from.
-    retry : RetryWait
-        Monotonic time, sleeper and jitter for descriptor-pressure retries.
-    metrics : MetricsPort | None
-        Silent summary port; absent means native journal emission.
 
     Returns
     -------
     int
-        The compiler's exit status. A compiler killed by a signal is
-        reproduced by killing this process with the same signal.
-
-    Raises
-    ------
-    AdapterError
-        If the supervisor cannot be reached or refuses the request.
-    KeyboardInterrupt
-        If the interpreter interrupts the invocation.
-    """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from admission helpers.
-    env = invocation.env
-    clock = retry.clock.now
-    heartbeat = Heartbeat(
-        crate_label(invocation.argv), heartbeat_seconds(env), clock=clock
+        The compiler status, reproducing signals by killing this process.
+    """
+    context = observation if observation is not None else RunObservation()
+    writer = context.presentation.writer
+    if writer is None:
+        writer = ProgressWriter(None)
+    heartbeat = AdmissionProgress(
+        crate_label(invocation.argv),
+        heartbeat_seconds(invocation.env),
+        clock=retry.clock.now,
+        presenter=make_presenter(Presentation(writer, context.presentation.renderer)),
     )
     unavailable = positive_seconds(
-        env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
+        invocation.env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
     )
-    summary = AdapterMetrics(clock, heartbeat.phase_started, metrics)
+    summary = AdapterMetrics(
+        retry.clock.now,
+        heartbeat.schedule.phase_started,
+        metrics,
+        progress_loss=heartbeat.loss_view(),
+    )
+
     try:
-        with observe_signals(summary.interrupted):
-            attempt = AdmissionAttempt(heartbeat.clock() + unavailable, summary)
+        observe = functools.partial(report_transition, heartbeat)
+        with (
+            observe_signals(summary.interrupted_by_signal),
+            observe_progress(observe, summary.interrupted_by_keyboard),
+        ):
+            attempt = AdmissionAttempt(
+                heartbeat.schedule.clock() + unavailable, summary
+            )
             request = functools.partial(_request_once, invocation, heartbeat, attempt)
-            exit_ = _retry_request(request, heartbeat, attempt, retry)
-            summary.finish()
-            return _reproduce(exit_)
-    except KeyboardInterrupt:
-        summary.interrupted()
+            pacing = retry_pacing(heartbeat, retry.clock.sleep)
+            exit_ = _retry_request(request, pacing, attempt, retry)
+            observe("finished")
+    except _FAILURES as error:
+        if context.failure_diagnostic is not None:
+            context.failure_diagnostic.offer(writer, error)
         raise
     finally:
         summary.finish()
+    return _reproduce(exit_)
 
 
 def _request_once(
-    invocation: Invocation, heartbeat: Heartbeat, attempt: AdmissionAttempt
+    invocation: Invocation, heartbeat: AdmissionProgress, attempt: AdmissionAttempt
 ) -> Exit:
     """Recapture caller descriptors for one bounded admission attempt.
 
@@ -165,7 +165,13 @@ def _request_once(
         conn = connect(
             config.supervisor_socket(env),
             deadline,
-            heartbeat,
+            WaitTiming(
+                heartbeat.schedule.clock,
+                heartbeat.schedule.timeout,
+                functools.partial(
+                    heartbeat.pulse, "the build-limits supervisor", show_position=False
+                ),
+            ),
             Dialler(attempted=summary.attempted),
         )
     except AdapterError:
@@ -179,7 +185,7 @@ def _request_once(
 def _send_compile_request(
     conn: socket.socket,
     invocation: Invocation,
-    heartbeat: Heartbeat,
+    heartbeat: AdmissionProgress,
     attempt: AdmissionAttempt,
 ) -> None:
     """Encode and send one admission request within its deadline.
@@ -200,11 +206,11 @@ def _send_compile_request(
         env=dict(invocation.env),
         attributes=attributes.capture(),
         fd_targets=tuple(fds),
-        label=heartbeat.label,
+        label=heartbeat.schedule.label,
         cacheable=invocation.cacheable,
     )
     frame = encode_request(request)
-    remaining = attempt.deadline - heartbeat.clock()
+    remaining = attempt.deadline - heartbeat.schedule.clock()
     if remaining <= 0:
         msg = "compile admission request deadline expired"
         raise AdapterError(msg)
@@ -222,7 +228,7 @@ def _send_compile_request(
 
 def _await_result(
     conn: socket.socket,
-    heartbeat: Heartbeat,
+    heartbeat: AdmissionProgress,
     attempt: AdmissionAttempt,
     *,
     deadline: float | None = None,
@@ -243,33 +249,41 @@ def _await_result(
     RestartingError
         If the supervisor restarts before the compiler was admitted.
     """  # ruff: ignore[extraneous-docstring-exception] - raised via _refusal's result.
-    summary = attempt.summary
     progress = Progress()
+    reader = ReplyReader()
     while True:
-        reply = _reply_or_restart(conn, heartbeat, deadline, progress)
+        reply = _reply_or_restart(
+            functools.partial(
+                _next_reply,
+                conn,
+                ReplyTiming(heartbeat.schedule.clock, heartbeat.schedule.timeout),
+                deadline=deadline,
+                reader=reader,
+            ),
+            progress,
+            heartbeat.pulse,
+        )
         match reply:
             case None:
                 continue
             case Queued(position=position):
                 deadline = None
                 progress.recorded = True
-                heartbeat.ahead = position
+                heartbeat.report_queue(position)
             case Admitted(notice=notice):
                 deadline = None
                 progress.recorded = progress.admitted = True
                 attempt.admitted()
-                heartbeat.admitted()
-                summary.admission(heartbeat.phase_started)
-                _stderr(
-                    f"[build-limits] {heartbeat.label}: {notice}" if notice else None
-                )
+                # Present waiting elapsed time before resetting the active phase.
+                heartbeat.report_admission(notice)
+                attempt.summary.admission(heartbeat.schedule.phase_started)
             case Finished(exit=exit_):
-                summary.outcome = "completed"
+                attempt.summary.outcome = "completed"
                 return exit_
             case Refused():
                 error = _refusal(reply, progress)
                 if not isinstance(error, (BusyError, RestartingError)):
-                    summary.outcome = "refused"
+                    attempt.summary.outcome = "refused"
                 raise error
             case other:
                 msg = f"unexpected reply {other!r}"
@@ -277,20 +291,16 @@ def _await_result(
 
 
 def _reply_or_restart(
-    conn: socket.socket,
-    heartbeat: Heartbeat,
-    deadline: float | None,
+    receive: cabc.Callable[[], Reply | None],
     progress: Progress,
+    pulse: cabc.Callable[[], None],
 ) -> Reply | None:
-    """Wait for one reply, treating a lost supervisor as a restart before admission.
-
-    Before admission nothing ran, so the request is safe to resubmit; after it
-    the compiler may have, and the build must fail.
+    """Wait for a reply, restarting a lost pre-admission exchange.
 
     Returns
     -------
     Reply | None
-        The reply, or ``None`` when a heartbeat fell due first.
+        A reply or timeout before the next pulse.
 
     Raises
     ------
@@ -300,13 +310,13 @@ def _reply_or_restart(
         If the supervisor is lost before admission.
     """  # ruff: ignore[extraneous-docstring-exception] - Progress builds it.
     try:
-        if deadline is None:
-            return _next_reply(conn, heartbeat)
-        return _next_reply(conn, heartbeat, deadline=deadline)
+        reply = receive()
     except SupervisorClosedError as error:
         if progress.admitted:
             raise
         raise progress.restart(str(error)) from error
+    pulse()
+    return reply
 
 
 def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> int:
@@ -317,19 +327,21 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
     int
         The compiler's exit status, or the adapter's own failure status.
     """
+    writer = ProgressWriter(sys.stderr)
+    diagnostic = FailureDiagnostic()
+
     if not argv:
-        _stderr("build-limits: no compiler given")
+        writer.diagnostic("build-limits: no compiler given")
         return USAGE_STATUS
     try:
-        # One effective environment serves all paths, so a launch under
-        # admission and either direct exec see the same compiler lookup.
         cwd = str(Path.cwd())
         env = toolchain_environment(argv, os.environ, cwd)
         if in_admitted_scope(env):
             os.execvpe(argv[0], argv, env)  # ruff: ignore[start-process-with-no-shell] - already admitted; become the compiler.
         if exempt_queries and is_toolchain_query(argv, env, cwd):
-            heartbeat = Heartbeat(crate_label(argv), heartbeat_seconds(env))
-            AdapterMetrics(heartbeat.clock, heartbeat.phase_started).exempted()
+            AdapterMetrics(
+                SYSTEM_RETRY_WAIT.clock.now, SYSTEM_RETRY_WAIT.clock.now()
+            ).exempted()
             compiler = compiler_argv(tuple(argv))
             os.execvpe(compiler[0], compiler, env)  # ruff: ignore[start-process-with-no-shell] - query is proven not to compile; become rustc directly.
         if cacheable:
@@ -337,15 +349,18 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
             # (ADR 014 D2); only the adapter can ask the proxy in the
             # caller's own directory and environment.
             env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
-        return run(Invocation(argv, cacheable, env))
-    except (
-        AdapterError,
-        attributes.AttributeCaptureError,
-        ProtocolError,
-        OSError,
-    ) as error:
-        _stderr(f"build-limits: {error}")
+        return run(
+            Invocation(argv, cacheable, env),
+            observation=RunObservation(Presentation(writer=writer), diagnostic),
+        )
+    except _FAILURES as error:
+        diagnostic.offer(writer, error)
         return FAILURE_STATUS
+
+
+def _release_leases() -> None:
+    """Route startup warnings before either adapter resolves its compiler."""
+    release_and_warn(ProgressWriter(sys.stderr).diagnostic, os.environ)
 
 
 def rustc_main() -> int:
@@ -372,7 +387,7 @@ def rustdoc_main() -> int:
     try:
         real = resolve_rustdoc(os.environ, str(Path.cwd()))
     except RustdocError as error:
-        _stderr(f"build-limits: {error}")
+        ProgressWriter(sys.stderr).diagnostic(f"build-limits: {error}")
         return FAILURE_STATUS
     return _main([real, *sys.argv[1:]], cacheable=False, exempt_queries=False)
 

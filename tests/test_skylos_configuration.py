@@ -1,4 +1,8 @@
-"""Keep narrow Skylos allowances tied to real collaborator dispatch."""
+"""Check Skylos allowances against production collaborator boundaries.
+
+Configuration entries describe dynamic callback dispatch in the adapter and
+its wiring modules so dead-code checks retain those invocation entry points.
+"""
 
 import ast
 import tomllib
@@ -8,6 +12,7 @@ from pathlib import Path
 import pytest
 
 EXPECTED_ENTRYPOINTS = {
+    "buildlimits.heartbeat.Heartbeat.timeout": "buildlimits/heartbeat.py",
     "buildlimits.groups.Groups.advance": "buildlimits/groups.py",
     "buildlimits.groups.Groups.remove": "buildlimits/groups.py",
     "buildlimits.recovery_clock.RunSince.reset": "buildlimits/recovery_clock.py",

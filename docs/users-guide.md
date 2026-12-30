@@ -1310,20 +1310,21 @@ be written, and 2 on invalid usage or an unreadable configuration.
 The adapters read only their environment, so the same settings work for Cargo,
 agents and shells alike.
 
-| Variable                        | Default                         | Effect                                                  |
-| ------------------------------- | ------------------------------- | ------------------------------------------------------- |
-| `BUILD_LIMITS_SOCKET`           | the supervisor's default socket | Overrides the socket the adapters connect to            |
-| `BUILD_LIMITS_UNAVAILABLE_SECS` | `300`                           | How long an adapter waits for an unreachable supervisor |
-| `BUILD_LIMITS_HEARTBEAT_SECS`   | `RUSTC_HEARTBEAT_SECS`, or `45` | Interval between waiting and compiling progress lines   |
-| `BUILD_LIMITS_RUSTUP`           | `rustup` on `PATH`              | The rustup used to resolve the real rustdoc             |
-| `BUILD_LIMITS_COMPILERS_SLICE`  | `buildlimits-compilers.slice`   | The slice whose scopes count as already admitted        |
-| `RUST_CLEANUP_LEASE_FDS`        | unset                           | Lease descriptors the adapters stop passing on          |
+| Variable                        | Default                         | Effect                                                               |
+| ------------------------------- | ------------------------------- | -------------------------------------------------------------------- |
+| `BUILD_LIMITS_SOCKET`           | the supervisor's default socket | Overrides the socket the adapters connect to                         |
+| `BUILD_LIMITS_UNAVAILABLE_SECS` | `300`                           | How long an adapter waits for an unreachable supervisor              |
+| `BUILD_LIMITS_HEARTBEAT_SECS`   | `RUSTC_HEARTBEAT_SECS`, or `45` | Interval between progress lines, clamped from 0.1 seconds to one day |
+| `BUILD_LIMITS_RUSTUP`           | `rustup` on `PATH`              | The rustup used to resolve the real rustdoc                          |
+| `BUILD_LIMITS_COMPILERS_SLICE`  | `buildlimits-compilers.slice`   | The slice whose scopes count as already admitted                     |
+| `RUST_CLEANUP_LEASE_FDS`        | unset                           | Lease descriptors the adapters stop passing on                       |
 
 _Table 3: Adapter environment variables._
 
 The two duration variables take seconds. A value that does not parse, or is not
-a finite positive number, is ignored as if it were unset, so a mistyped setting
-falls back to the default instead of failing the build.
+a finite positive number, is silently ignored as if it were unset. For
+progress, the next valid fallback setting wins before the default is used. A
+mistyped setting does not fail the build.
 
 ### Build-tree leases
 
@@ -1462,13 +1463,49 @@ the heartbeat interval:
 [build-limits] serde: waiting for a compile slot (1 ahead, 45s)
 ```
 
-A long compilation prints `[rustc-heartbeat]` lines instead. The compiler
-itself writes to the caller's own standard streams, received as passed file
-descriptors, so Cargo's JSON diagnostics reach Cargo unchanged. When the
-managed sccache server is down, a build still runs, uncached, and says so on
-standard error. The adapter exits with the compiler's exit code, or ends itself
-with the same signal; a signal to the adapter closes its connection, and the
-supervisor then terminates that compiler group.
+The count appears only after the supervisor supplies a position. A restart or
+descriptor shortage can cause a retry. Elapsed waiting time includes retries.
+After admission the clock restarts and `[rustc-heartbeat]` reports time in the
+invocation, including any cache lookup. A slow reader can miss pulses. One-time
+retry and uncached-admission notices wait behind the active write, within a
+fixed queue bound. A sustained stall can still prevent delivery. Silence alone
+cannot establish that a build has stopped.
+
+The adapter's existing `adapter_finished` journal summary includes
+`BUILD_LIMITS_PROGRESS_DROPPED` for admission attempts. It counts rejected
+lines, failed writes and incomplete writes known when the summary is emitted,
+up to one trillion. It contains no crate names or paths. A zero count cannot
+guarantee delivery because a write can still be pending at exit.
+
+When the count is positive, `BUILD_LIMITS_PROGRESS_LOSS_CAUSE` identifies the
+most frequent known cause. For example, `pulse_busy` means a previous write was
+still pending and `short_write` means the stream accepted only part of a line.
+A terminal diagnostic that cannot be submitted within the shared 50 ms budget
+counts towards `BUILD_LIMITS_PROGRESS_DROPPED` with cause `diagnostic_budget`.
+
+Startup lease warnings use a separate writer before admission starts. Their
+delivery losses are omitted from the admission summary. Notices still pending
+when the adapter exits can also be lost without increasing the recorded total.
+The summary includes only delivery failures known when it is finalized; a zero
+loss count does not prove that every notice reached the reader.
+
+A timeout after submission leaves delivery unknown. Errors before admission
+processing starts have no admission summary. A tie uses the first cause in the
+adapter's fixed category order. `BUILD_LIMITS_RESTART_RETRIES` reports restart
+attempts separately.
+
+The first positive finite setting wins, first `BUILD_LIMITS_HEARTBEAT_SECS`,
+then `RUSTC_HEARTBEAT_SECS`, then 45 seconds. The adapter limits the interval
+to between 0.1 seconds and one day. Run the adapter without `notdeadyet`.
+Combining both wrappers can duplicate progress lines and cache layers. Nested
+invocations in an admitted scope reuse the outer reporter.
+
+The compiler itself writes to the caller's own standard streams, received as
+passed file descriptors, so Cargo's JSON diagnostics reach Cargo unchanged.
+When the managed sccache server is down, a build still runs, uncached, and says
+so on standard error. The adapter exits with the compiler's exit code, or ends
+itself with the same signal; a signal to the adapter closes its connection, and
+the supervisor then terminates that compiler group.
 
 An allow-listed query can finish while every token is held. That exception
 keeps a cheap toolchain probe from waiting for admission while Cargo may hold

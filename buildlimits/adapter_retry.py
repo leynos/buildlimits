@@ -1,4 +1,10 @@
-"""Retry admission refusals while preserving the invocation's deadline."""
+"""Retry compiler admission within one invocation's time budget.
+
+adapter.run calls retry_request to handle descriptor pressure and supervisor
+restarts. Retries preserve elapsed waiting time and the original deadline
+unless a queued restart renews the window. An injected pause splits backoff
+at pulse deadlines without starting a new request.
+"""
 
 import contextlib
 import dataclasses
@@ -10,13 +16,11 @@ from buildlimits.adapter_invocation import (
     BusyError,
     RestartingError,
 )
-from buildlimits.heartbeat import write_line
 from buildlimits.tracing import JournalTracer
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.heartbeat import Heartbeat
     from buildlimits.protocol import Exit
     from buildlimits.timing import RetryWait
 
@@ -29,16 +33,16 @@ class _RetryState:
     """Keep one invocation's deadline and backoff state together."""
 
     attempt: AdmissionAttempt
-    heartbeat: Heartbeat
+    clock: cabc.Callable[[], float]
+    sleep_backoff: cabc.Callable[[float], None]
     retry: RetryWait
     window: float = dataclasses.field(init=False)
     busy_delay: float = 0.05
-    busy_announced: bool = False
     last_busy_refusal: BusyError | None = None
 
     def __post_init__(self) -> None:
         """Capture the initial unavailable window once for restart retries."""
-        self.window = self.attempt.deadline - self.heartbeat.clock()
+        self.window = self.attempt.deadline - self.clock()
 
     def before_request(self) -> str | None:
         """Check deadline exhaustion and observe a retry after busy pressure.
@@ -49,7 +53,7 @@ class _RetryState:
             A bounded busy-deadline message when another request must not start.
         """
         previous = self.last_busy_refusal
-        if previous is not None and self.heartbeat.clock() >= self.attempt.deadline:
+        if previous is not None and self.clock() >= self.attempt.deadline:
             message = (
                 "compile admission remains busy: "
                 "descriptor pressure retry deadline expired; "
@@ -108,12 +112,7 @@ class _RetryState:
         bool
             Whether the deadline permits another physical request.
         """
-        if not self.attempt.restart_announced:
-            self.attempt.restart_announced = True
-            write_line(
-                "[build-limits] the supervisor is restarting; retrying admission"
-            )
-        now = self.heartbeat.clock()
+        now = self.clock()
         if error.recorded:
             self.attempt.deadline = max(self.attempt.deadline, now + self.window)
         remaining = self.attempt.deadline - now
@@ -121,22 +120,17 @@ class _RetryState:
             self.attempt.summary.outcome = "refused"
             return False
         nap = RESTART_RETRY_SECONDS * self.retry.jitter(0.5, 1.0)
-        self.retry.clock.sleep(min(remaining, nap))
+        self.sleep_backoff(min(remaining, nap))
         return True
 
     def after_busy(self, error: BusyError) -> None:
         """Wait once after descriptor pressure and increase capped backoff."""
         self.last_busy_refusal = error
-        remaining = self.attempt.deadline - self.heartbeat.clock()
+        remaining = self.attempt.deadline - self.clock()
         if remaining <= 0:
             return
-        if not self.busy_announced:
-            self.busy_announced = True
-            write_line(
-                "[build-limits] waiting for descriptor headroom; retrying admission"
-            )
         with self._finish_restart_after_wait_failure():
-            self.retry.clock.sleep(
+            self.sleep_backoff(
                 min(remaining, self.busy_delay * self.retry.jitter(0.5, 1.0))
             )
         self.busy_delay = min(5.0, self.busy_delay * 2)
@@ -167,9 +161,17 @@ class _RetryState:
             self.attempt.summary.retry_busy()
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class RetryPacing:
+    """Pause between attempts and signal the reason without owning output."""
+
+    sleep_between_attempts: cabc.Callable[[float], None]
+    refused: cabc.Callable[[typ.Literal["busy", "restarting"]], None]
+
+
 def retry_request(
     request: cabc.Callable[[], Exit],
-    heartbeat: Heartbeat,
+    pacing: RetryPacing,
     attempt: AdmissionAttempt,
     retry: RetryWait,
 ) -> Exit:
@@ -179,8 +181,8 @@ def retry_request(
     ----------
     request : Callable[[], Exit]
         Recaptures descriptors and performs one admission exchange.
-    heartbeat : Heartbeat
-        Supplies the shared monotonic clock and caller-facing progress.
+    pacing : RetryPacing
+        Pauses within backoff and observes refusals.
     attempt : AdmissionAttempt
         Invocation deadline and its terminal observer.
     retry : RetryWait
@@ -200,7 +202,7 @@ def retry_request(
     KeyboardInterrupt
         If the caller interrupts admission or its retry wait.
     """
-    state = _RetryState(attempt, heartbeat, retry)
+    state = _RetryState(attempt, retry.clock.now, pacing.sleep_between_attempts, retry)
     while True:
         busy_deadline_message = state.before_request()
         if busy_deadline_message is not None:
@@ -208,6 +210,7 @@ def retry_request(
         try:
             result = request()
         except RestartingError as error:
+            pacing.refused("restarting")
             if not state.after_restart(error):
                 raise
             continue
@@ -215,6 +218,7 @@ def retry_request(
             attempt.finish_restart("cancelled", failure_category="cancelled")
             raise
         except BusyError as error:
+            pacing.refused("busy")
             state.after_busy(error)
             continue
         except Exception:

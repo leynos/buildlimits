@@ -22,6 +22,7 @@ from buildlimits.protocol import (
     Refused,
     encode_reply,
 )
+from buildlimits.timing import Clock, RetryWait
 
 if typ.TYPE_CHECKING:
     from conftest import RecordingSink
@@ -73,7 +74,10 @@ def _run() -> int:
 
 
 def test_a_restart_while_queued_is_retried_and_the_build_completes(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    progress_writer,
+    progress_events,
 ) -> None:
     """Queued, then told to retry, then admitted by the next supervisor."""
     with contextlib.ExitStack() as owned:
@@ -82,6 +86,7 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
             monkeypatch,
             [
                 [encode_reply(Queued(1)), encode_reply(RESTARTING)],
+                [encode_reply(Queued(0)), encode_reply(RESTARTING)],
                 [
                     encode_reply(Queued(0)),
                     encode_reply(Admitted("g1", True)),
@@ -89,9 +94,54 @@ def test_a_restart_while_queued_is_retried_and_the_build_completes(
                 ],
             ],
         )
-        status = _run()
+        delays: list[float] = []
+        retry = RetryWait(
+            Clock(lambda: sum(delays, 0.0), delays.append), lambda _lo, hi: hi
+        )
+        read_reply = adapter._next_reply
+
+        def receive(
+            conn: socket.socket,
+            timing: adapter.ReplyTiming,
+            *,
+            deadline: float | None = None,
+            reader: adapter.ReplyReader | None = None,
+        ) -> adapter.Reply | None:
+            """Drain accepted observations before advancing the scripted reply."""
+            assert progress_writer.wait(5), "preceding renderer callback completed"
+            return read_reply(conn, timing, deadline=deadline, reader=reader)
+
+        monkeypatch.setattr(adapter, "_next_reply", receive)
+        status = adapter.run(
+            adapter.Invocation(["rustc"], cacheable=True),
+            observation=adapter.RunObservation(
+                presentation=adapter.Presentation(
+                    writer=progress_writer, renderer=progress_events.render
+                )
+            ),
+            retry=retry,
+        )
+    assert progress_writer.wait(5), "all accepted observations completed"
+    assert [event.stage for event in progress_events] == [
+        "queued",
+        "restarting",
+        "queued",
+        "restarting",
+        "queued",
+        "admitted",
+        "finished",
+    ], "one logical invocation across the restart"
+    assert [event.ahead for event in progress_events[:3]] == [1, None, 0], (
+        "a position belongs to a single supervisor"
+    )
+    assert [event.seconds for event in progress_events if event.stage == "queued"] == [
+        0,
+        0,
+        1,
+    ], "the second restart carries a full second back into the queue"
     assert status == 3, "the compiler's own status passes through after the restart"
-    assert capsys.readouterr().err.count("the supervisor is restarting") == 1, (
+    assert progress_writer.wait(5), "notice delivered"
+    assert capfd.readouterr().err.count("the supervisor is restarting") == 1, (
         "the wait is explained to the user once"
     )
 
