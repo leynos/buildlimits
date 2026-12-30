@@ -27,6 +27,12 @@ class WrapperIdentity(enum.Enum):
 def workspace_driver(argv: tuple[str, ...]) -> str | None:
     """Select a candidate for identity comparison without resolving paths.
 
+    Parameters
+    ----------
+    argv : tuple[str, ...]
+        Original wrapper arguments. The first token must name a supported
+        workspace driver and the second must name ``rustc``.
+
     Returns
     -------
     str | None
@@ -60,6 +66,21 @@ def is_normalized_query(
     Require verified identity for a configured wrapper and no configuration
     otherwise. Reject Dylint queries with injected flags. Direct rustc queries
     depend only on the argument grammar.
+
+    Parameters
+    ----------
+    argv : tuple[str, ...]
+        Arguments already normalized by the adapter. Direct queries begin with
+        ``rustc``. A workspace query begins with a supported driver followed
+        by ``rustc``.
+    identity : WrapperIdentity
+        Observed identity of the wrapper for this invocation.
+    wrapper_configured : bool
+        Whether wrapper configuration is present. When present, ``identity``
+        must be ``VERIFIED``. Otherwise, it must be ``NOT_CONFIGURED``.
+    dylint_flags_present : bool
+        Whether Dylint flags were injected. A Dylint workspace query is
+        rejected when this is true. Other query shapes do not use this flag.
 
     Returns
     -------
