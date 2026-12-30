@@ -18,7 +18,7 @@ from outcome_recorder_test_helpers import (
     launch_payload,
     outcome_module,
     recorder_progress,
-    stats_text,
+    stats_reading,
 )
 
 from buildlimits.outcome_record_format import (
@@ -56,7 +56,7 @@ def test_a_label_record_carries_the_admission_moment_from_its_launch() -> None:
     _state, output = complete_query(
         state,
         recorder,
-        stats_text(compile_requests=1, requests_executed=1, cache_hits=1),
+        stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
         1.6,
     )
 
@@ -127,7 +127,7 @@ def test_an_overflow_resets_the_baseline_and_a_later_hit_is_attributed() -> None
     )
 
     state, _ = begin_query(state, recorder, clear_gate_event(recorder, 100.0))
-    state, _ = complete_query(state, recorder, stats_text(), 100.5)
+    state, _ = complete_query(state, recorder, stats_reading(), 100.5)
     assert recorder_progress(state).baseline is not None, (
         "the next reading establishes a fresh baseline"
     )
@@ -151,7 +151,7 @@ def test_an_overflow_resets_the_baseline_and_a_later_hit_is_attributed() -> None
     _state, output = complete_query(
         state,
         recorder,
-        stats_text(compile_requests=1, requests_executed=1, cache_hits=1),
+        stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
         102.5,
     )
 

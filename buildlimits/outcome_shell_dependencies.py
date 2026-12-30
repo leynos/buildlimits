@@ -1,9 +1,9 @@
-"""The optional collaborators an enabled outcome shell accepts.
+"""The collaborators an enabled outcome shell accepts.
 
 A shell built by ``build_shell`` takes every port it owns from the composition
 root. A test that wants to drive one resource boundary — the store writer, the
-statistics child, the server probe or the wall clock — supplies that one and
-leaves the rest to their defaults. Naming the seams here keeps that keyword set
+statistics child, the server probe or the wall clock — can provide fakes
+for either observation port. Naming the seams here keeps that keyword set
 beside the shell it configures rather than inside its constructor.
 """
 
@@ -27,7 +27,7 @@ if typ.TYPE_CHECKING:
 
 @dc.dataclass(slots=True)
 class OutcomeDependencies:
-    """Optional collaborators used to test the shell's resource boundaries.
+    """Observation ports and optional resource overrides.
 
     Attributes
     ----------
@@ -35,10 +35,10 @@ class OutcomeDependencies:
         Process environment the store path and statistics child read.
     writer : OutcomeStorePort | None
         Store writer, or the one the shell builds from the settings.
-    statistics : StatisticsPort | None
-        Statistics child, or the managed server's own.
-    server : ServerProcessPort | None
-        Managed-server probe, or the one the shell builds.
+    statistics : StatisticsPort
+        Validated counter source for this backend.
+    server : ServerProcessPort
+        Generation probe for the same server.
     reaper : ChildReaper | None
         Helper reaper, or a fresh one owned by the shell.
     wall_clock : Callable[[], datetime] | None
@@ -54,10 +54,10 @@ class OutcomeDependencies:
         fallback counts. Defaults to one that never labels.
     """
 
+    statistics: StatisticsPort
+    server: ServerProcessPort
     environment: cabc.Mapping[str, str] | None = None
     writer: OutcomeStorePort | None = None
-    statistics: StatisticsPort | None = None
-    server: ServerProcessPort | None = None
     reaper: ChildReaper | None = None
     wall_clock: cabc.Callable[[], dt.datetime] | None = None
     supervisor_generation: str | None = None

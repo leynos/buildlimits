@@ -3,7 +3,7 @@
 import datetime as dt
 import typing as typ
 
-from outcome_recorder_test_helpers import OBSERVED_AT, recorder_progress, stats_text
+from outcome_recorder_test_helpers import OBSERVED_AT, recorder_progress, stats_reading
 
 # A group's own completion moment, deliberately distinct from the reading
 # moment, so the machine can prove a row takes its label time from the reading
@@ -290,7 +290,7 @@ class RecorderReadings:
             result = machine.ports.QueryFailure(failure)
         else:
             machine.now += delay
-            result = machine.ports.StatisticsText(stats_text(**machine.server_counters))
+            result = stats_reading(**machine.server_counters)
         return machine._apply(
             machine.recorder.PollResult(
                 now=machine.now,

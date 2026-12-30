@@ -17,7 +17,6 @@ from outcome_recorder_test_helpers import (
     recorder_progress,
     recorder_ticket,
     stats_reading,
-    stats_text,
 )
 
 from buildlimits.outcome_record_format import OutcomeRecord
@@ -33,7 +32,7 @@ def test_zero_reading_establishes_baseline_without_label() -> None:
     assert isinstance(start_output.commands[0], recorder.StartQuery), (
         "a clear gate returns the statistics-port command"
     )
-    state, output = complete_query(state, recorder, stats_text(), 0.1)
+    state, output = complete_query(state, recorder, stats_reading(), 0.1)
 
     assert isinstance(state, recorder.Idle), "a completed reading returns to Idle"
     assert recorder_progress(state).baseline == attribution.Reading(
@@ -51,7 +50,7 @@ def test_a_solo_window_emits_one_label_record_and_summary() -> None:
     state, output = complete_query(
         state,
         recorder,
-        stats_text(compile_requests=1, requests_executed=1, cache_hits=1),
+        stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
         1.6,
     )
 
@@ -82,7 +81,6 @@ def test_restart_reading_is_rejected_then_used_as_the_new_baseline() -> None:
     """Reject a generation change, then anchor the next window to that reading."""
     attribution = outcome_module("outcome_attribution")
     recorder = outcome_module("outcome_recorder")
-    ports = outcome_module("outcome_ports")
     state, _ = begin_single_cached_query(recorder, cache_key(), 1.5)
     next_generation = attribution.Generation("run-b", 11, 21)
 
@@ -90,9 +88,7 @@ def test_restart_reading_is_rejected_then_used_as_the_new_baseline() -> None:
         state,
         recorder.PollResult(
             now=1.6,
-            result=ports.StatisticsText(
-                stats_text(compile_requests=1, requests_executed=1, cache_hits=1)
-            ),
+            result=stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
             after_generation=next_generation,
         ),
     )
@@ -114,7 +110,6 @@ def test_generation_change_during_straddled_reading_does_not_set_baseline() -> N
     """A changed generation cannot make a straddled reading a baseline."""
     attribution = outcome_module("outcome_attribution")
     recorder = outcome_module("outcome_recorder")
-    ports = outcome_module("outcome_ports")
     next_generation = attribution.Generation("run-b", 11, 21)
     state, _ = begin_query(
         baseline_state(recorder), recorder, clear_gate_event(recorder, 0.0)
@@ -133,9 +128,7 @@ def test_generation_change_during_straddled_reading_does_not_set_baseline() -> N
         state,
         recorder.PollResult(
             now=0.75,
-            result=ports.StatisticsText(
-                stats_text(compile_requests=1, requests_executed=1, cache_hits=1)
-            ),
+            result=stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
             after_generation=next_generation,
         ),
     )
@@ -171,7 +164,7 @@ def test_straddled_reading_is_neither_window_end_nor_baseline() -> None:
     state, output = complete_query(
         state,
         recorder,
-        stats_text(compile_requests=1, requests_executed=1, cache_hits=1),
+        stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
         0.75,
     )
 
@@ -260,7 +253,7 @@ def test_an_unkeyed_launch_publishes_the_reason_it_was_not_stored() -> None:
     _state, output = complete_query(
         state,
         recorder,
-        stats_text(compile_requests=1, requests_executed=1, cache_hits=1),
+        stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
         1.6,
     )
 
@@ -281,7 +274,7 @@ def test_a_stored_outcome_reports_no_omission() -> None:
     _state, output = complete_query(
         state,
         recorder,
-        stats_text(compile_requests=1, requests_executed=1, cache_hits=1),
+        stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
         1.6,
     )
 
@@ -316,7 +309,7 @@ def test_a_launch_with_no_label_time_reports_its_own_omission_reason() -> None:
     _state, output = complete_query(
         state,
         recorder,
-        stats_text(compile_requests=1, requests_executed=1, cache_hits=1),
+        stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
         10.1,
         observed_at=None,
     )
@@ -338,7 +331,7 @@ def test_the_status_counters_report_the_omitted_outcomes() -> None:
     _state, output = complete_query(
         state,
         recorder,
-        stats_text(compile_requests=1, requests_executed=1, cache_hits=1),
+        stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
         1.6,
     )
     counters = OutcomeCounters()

@@ -27,10 +27,32 @@ class Pending:
 
 
 @dc.dataclass(frozen=True, slots=True)
-class StatisticsText:
-    """Unparsed statistics text returned by the statistics adapter."""
+class StatsReading:
+    """Complete cumulative counters with the producing server's version.
 
-    text: str
+    The adapter validates all fields before construction. This capability
+    supports counter windows only. Request-level evidence travels separately.
+    """
+
+    compile_requests: int
+    requests_unsupported_compiler: int
+    requests_not_compile: int
+    requests_not_cacheable: int
+    requests_executed: int
+    cache_hits: int
+    cache_misses: int
+    cache_errors: int
+    non_cacheable_compilations: int
+    compilations: int
+    compile_fails: int
+    version: str
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ReadFailure:
+    """A statistics document that could not be admitted as a reading."""
+
+    reason: typ.Literal["parse_error", "unsupported_version"]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -102,7 +124,7 @@ class StatisticsPort(typ.Protocol):
 
     def poll(
         self, ticket: Ticket, now: float
-    ) -> Pending | StatisticsText | QueryFailure:
+    ) -> Pending | StatsReading | ReadFailure | QueryFailure:
         """Poll a query without waiting beyond the caller's tick.
 
         Example:

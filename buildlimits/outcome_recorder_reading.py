@@ -31,8 +31,8 @@ from buildlimits.outcome_recorder_types import (
 from buildlimits.outcome_window import OutcomeWindow
 
 if typ.TYPE_CHECKING:
+    from buildlimits.outcome_ports import StatsReading
     from buildlimits.outcome_recorder_types import PollResult, Progress, RecorderState
-    from buildlimits.outcome_stats import StatsReading
     from buildlimits.outcome_vocabulary import OutcomeReason
 
 OUTCOME_READ_SECONDS = 1.0

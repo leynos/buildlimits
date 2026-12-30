@@ -555,7 +555,7 @@ Each module owns one decision. This table is the single module inventory.
 | `outcome_archive_cli`                                                              | The `build-limits-outcome-archive` timer-facing command and its `retain` mode                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `outcome_archive_bench`                                                            | Bounded-memory archive benchmark behind `make outcome-archive-bench`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `nonblocking_child`                                                                | Non-blocking helper-process pipes and bounded child reaping for supervisor-loop work                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `outcome_queries`                                                                  | Statistics child execution and non-blocking managed-server generation reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `outcome_queries`                                                                  | Statistics child execution, decoding into `StatsReading` and `ReadFailure`, the `SUPPORTED_SCCACHE_VERSIONS` set, and non-blocking managed-server generation reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `outcome_window`                                                                   | Bounded immutable payload ledger for open statistics windows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `outcome_ports`                                                                    | Domain-owned protocols and result types for statistics, server generation and storage                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `outcome_recorder_types`                                                           | Immutable recorder events, outputs and typestate values                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -570,7 +570,7 @@ Each module owns one decision. This table is the single module inventory.
 | `outcome_sightings`, `outcome_shell_keys`                                          | In-memory child matching, and privacy-safe supervisor key and generation-digest assembly that supplies the store salt once it arrives                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `outcome_resources`                                                                | Helper-reaper and store-writer ownership, with a non-blocking fault path and a bounded shutdown path                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `outcome_shell_stats`                                                              | Bounded, privacy-safe counters for the optional recording status section                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `outcome_shell_dependencies`                                                       | The optional collaborators an enabled outcome shell accepts: environment, writer, statistics, server, reaper and wall clock, each defaulting to `None`; the fields are the shell's intended test seams                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `outcome_shell_dependencies`                                                       | Requires the `statistics` and `server` observation ports. The other collaborators are optional overrides. The `labels` field defaults to `NO_LABELS`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `outcome_shell_status`                                                             | Returns the retention document an operator reads, reporting `snapshot_unavailable` when the read fails; called by `supervisor_outcomes.OutcomeShell.retention`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `drain_loop`, `drain_metrics`                                                      | Paces drain-fault retries; observes drain progress without exit authority                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `drain_summary`                                                                    | Decides when a repeated drain success still deserves its own record                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -580,21 +580,24 @@ Each module owns one decision. This table is the single module inventory.
 _Table 2: Package modules._
 
 Four seams let a test replace one resource boundary without a live host.
-`OutcomeDependencies` groups the optional collaborators the enabled shell
-accepts — `environment`, `writer`, `statistics`, `server`, `reaper` and
-`wall_clock` — and each defaults to `None`, meaning the shell builds its own.
-`OutcomeRecorder` takes two callables of its own: `wall_clock`, which stamps
-the moment a port result became known so a reading's evidence and the recorder
-share one time source, and `generation_digest`, which turns the server identity
-the port read into the salted correlation key a row carries. The digest seam is
-a callback rather than a captured value because the store salt arrives
-asynchronously; a shell without one states no generation rather than an unkeyed
-one. `PeerServerProcess` accepts a `generation_port` that returns the server
-identity directly, which is how a test proves a generation-change refusal
-without a restarting process. `predict.accounting.HistoryLoss` is the value,
-not a seam: it records what closed history an extraction could and could not
-see, so a test can state an active-only read, a failed inventory or a retention
-floor without constructing a store.
+`OutcomeDependencies` requires `statistics` and `server`, the ports that read
+validated counters and identify the same server generation. Its optional
+overrides are `environment`, `writer`, `reaper`, `wall_clock` and
+`supervisor_generation`. `labels` is optional too and defaults to a source that
+never labels. The shell builds the optional resource collaborators it needs
+when their overrides are omitted. `OutcomeRecorder` takes two callables of its
+own: `wall_clock`, which stamps the moment a port result became known so a
+reading's evidence and the recorder share one time source, and
+`generation_digest`, which turns the server identity the port read into the
+salted correlation key a row carries. The digest seam is a callback rather than
+a captured value because the store salt arrives asynchronously; a shell without
+one states no generation rather than an unkeyed one. `PeerServerProcess`
+accepts a `generation_port` that returns the server identity directly, which is
+how a test proves a generation-change refusal without a restarting process.
+`predict.accounting.HistoryLoss` is the value, not a seam: it records what
+closed history an extraction could and could not see, so a test can state an
+active-only read, a failed inventory or a retention floor without constructing
+a store.
 
 Outcome recording is a shell around those decisions. `supervisor_placement`
 calls `outcomes.launched` only after `Groups.release` succeeds. For an emptied
@@ -936,6 +939,29 @@ To add a backend:
    `kache_guard`'s executable test to recognize it; the guard is gated on the
    capability rather than the mode for that reason.
 5. Record the decision in an ADR and link it from the design documents.
+
+### 7.2. Cache observation ports
+
+`supervisor_outcome_setup._observation_ports` selects the statistics child,
+generation probe and request labels together. Only sccache currently supplies
+the counter window. A recording request for an unsupported mode fails closed
+before opening the store. A future request-only observer must keep ambiguous or
+missing evidence separate from complete counter readings.
+
+`StatisticsPort.poll` returns `Pending`, a frozen `StatsReading`, a transport
+`QueryFailure` or a document `ReadFailure`. The sccache adapter validates the
+server version and every required counter through `outcome_stats`. It sums only
+the per-language counts. A missing field refuses the entire observation. The
+recorder retries malformed documents and disables recording on an unsupported
+version. Raw output stays in the adapter.
+
+The server version travels with the counters. The driver pairs each reading
+with the generation probes and the observation time. The recorder still checks
+generation continuity, deadlines and window balance before attributing any
+request. The stored row format and label provenance remain unchanged. This
+implements the acquisition boundary of
+[ADR 007](adrs/adr-0007-cache-outcome-observation-port.md) within the existing
+statistics port.
 
 ## 8. Wire protocol
 
@@ -1467,19 +1493,21 @@ changed `outcome_reason` or `gate_reason` label, while the counters `readings`,
 and one forced summary at shutdown. Labels and counters never share an event,
 so report totals are exact sums and a steady failing loop costs two events a
 minute rather than one per reading. The recorder's pure transitions stay in
-`outcome_recorder`; `supervisor_outcomes` owns the server identity probe,
-statistics child and privacy-safe key construction, and `outcome_resources`
-owns the reaper and the asynchronous store. A recorder fault on the selector
-thread only requests cancellation there — one non-blocking reaper poll and
-`close(0.0)` — while later ticks keep advancing the same cleanup, and only
-`close()` spends D17's one-second deadline. RFC 0002's live acquisition and
-H2/H3 verdicts currently describe sccache 0.14.0. A proposed extension would
-put backend-specific observers behind the typed `OutcomeObservationPort` while
-keeping normalization, bounded persistence and replay inputs shared. The
-current implementation remains the W1 sccache recorder described above; the
-proposal does not imply that kache collection or prediction is implemented.
-Kache execution support itself is a separate decision, recorded as ADR 006 on
-draft PR #43; neither that draft nor this proposal implies the other. See
+`outcome_recorder`. `supervisor_outcome_setup._observation_ports` constructs
+the statistics child and generation probe together with the request labels.
+`supervisor_outcomes` receives them through `OutcomeDependencies`, and
+`outcome_resources` owns the reaper and the asynchronous store. A recorder
+fault on the selector thread only requests cancellation there — one
+non-blocking reaper poll and `close(0.0)` — while later ticks keep advancing
+the same cleanup, and only `close()` spends D17's one-second deadline. RFC
+0002's live acquisition and H2/H3 verdicts currently describe sccache 0.14.0. A
+proposed extension would put backend-specific observers behind the typed
+`OutcomeObservationPort` while keeping normalization, bounded persistence and
+replay inputs shared. The current implementation remains the W1 sccache
+recorder described above; the proposal does not imply that kache collection or
+prediction is implemented. Kache execution support itself is a separate
+decision, recorded as ADR 006 on draft PR #43; neither that draft nor this
+proposal implies the other. See
 [ADR 007](adrs/adr-0007-cache-outcome-observation-port.md) and the
 [cache-hit prediction ExecPlan](execplans/cache-hit-prediction.md) for the
 proposed boundaries and gated milestones.
@@ -2317,10 +2345,10 @@ differs should carry its own rule rather than bend that one.
 
 `make test-sccache-host` sets `BUILD_LIMITS_SCCACHE_HOST_CHECK=1` and selects
 the `sccache_host_check` marker. The real-binary test requires Linux and a
-binary whose version is in the recorder's `SUPPORTED_SCCACHE_VERSIONS` set, so
-adding a version there makes the check run against it rather than skip; pytest
-skips that test when either precondition is absent. It compares its readings
-with the committed JSONL fixture. Set
+binary whose version is in `SUPPORTED_SCCACHE_VERSIONS` in
+`buildlimits/outcome_queries.py`, so adding a version there makes the check run
+against it rather than skip; pytest skips that test when either precondition is
+absent. It compares its readings with the committed JSONL fixture. Set
 `BUILD_LIMITS_SCCACHE_REGENERATE_FIXTURE=1` to replace the fixture, then review
 the resulting diff before committing it.
 

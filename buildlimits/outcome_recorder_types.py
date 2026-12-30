@@ -17,8 +17,9 @@ if typ.TYPE_CHECKING:
         GenerationFailure,
         Pending,
         QueryFailure,
+        ReadFailure,
         SampleFailure,
-        StatisticsText,
+        StatsReading,
         Ticket,
     )
     from buildlimits.outcome_record_format import ChildSighting, Origin, StoreRecord
@@ -157,7 +158,7 @@ class PollResult:
     """
 
     now: float
-    result: Ticket | Pending | StatisticsText | QueryFailure
+    result: Ticket | Pending | StatsReading | ReadFailure | QueryFailure
     before_generation: Generation | GenerationFailure | None = None
     after_generation: Generation | GenerationFailure | None = None
     observed_at: dt.datetime | None = None

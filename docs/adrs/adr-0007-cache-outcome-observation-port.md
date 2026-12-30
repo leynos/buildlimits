@@ -3,7 +3,8 @@
 ## Status
 
 Proposed. This decision extends RFC 0002 with an evolutionary observation
-boundary. It authorizes no runtime change or predictor experiment by itself.
+boundary. The proposal alone authorizes no runtime change or predictor
+experiment. The dated revision below records its partial implementation.
 [ADR 005](adr-0005-cache-outcome-recording.md) remains the historical W1
 decision.
 
@@ -12,6 +13,19 @@ has been resolved by draft PR #43, which renumbered its kache execution record
 to ADR 006. This ADR keeps 007. The kache trial evidence has been refreshed
 against releases published after the first draft; the original 2026-11-03
 findings are retained where they remain true.
+
+Revision note (2026-12-30).
+[PR #172](https://github.com/leynos/buildlimits/pull/172) implements typed
+normalized readings within the existing `StatisticsPort`. The adapter selects
+supported sccache versions and decodes `StatsReading` or `ReadFailure`, while
+the recorder retains generation checks and attribution. Composition constructs
+the statistics child, generation probe and request labels together, then
+supplies them through `OutcomeDependencies`. This is a partial implementation
+of the proposed observation boundary. EP-O1 still owns the common
+`OutcomeObservationPort` contract and legacy projections. EP-O2 still owns
+wrapping and selecting the sccache observer behind that contract. EP-O3 still
+requires differential equivalence and performance acceptance. Those tasks
+remain open, as do the kache trials and G1 decision.
 
 ## Date
 
@@ -26,11 +40,19 @@ are complete in the [ExecPlan](../execplans/cache-hit-prediction.md);
 quiet-host latency acceptance and the owner's G1 decision remain outstanding.
 An abstraction change must neither discard that evidence nor release EP-M9.
 
-The existing `StatisticsPort` returns sccache statistics text and
-`ServerProcessPort` identifies and samples its server. These are useful test
-seams, but are not backend-neutral observation contracts: the recorder parses
-sccache 0.14.0 counters and applies sccache generation and attribution rules.
-The existing `OutcomeStorePort` already isolates asynchronous persistence.
+The original `StatisticsPort` returned sccache statistics text. The
+[normalized port](../developers-guide.md#72-cache-observation-ports) now
+returns validated cumulative counters or a bounded result. The adapter owns
+version selection and decoding. The recorder retains generation checks and
+window attribution. `ServerProcessPort` identifies and samples the server, and
+`OutcomeStorePort` isolates asynchronous persistence.
+
+The [kache observer in PR #120](https://github.com/leynos/buildlimits/pull/120)
+uses request evidence alone. When integrating it, select that path before
+constructing the counter observer in `supervisor_outcome_setup`. Leave the
+counter window closed. Ambiguous, missing and unmapped events must retain their
+distinct refusal reasons, as tracked in
+[issue #122](https://github.com/leynos/buildlimits/issues/122).
 
 Draft [PR #43](https://github.com/leynos/buildlimits/pull/43), inspected at head
 `2a074c52c70ebfd0171d96ef9262a84ea28358d3`, introduces `CacheBackend` for
@@ -76,9 +98,10 @@ references remain numbered 005 throughout.
   - Keep observation, normalization, prediction and scheduling policy as
     separately testable responsibilities.
 - Non-goals:
-  - Implementing the port or either adapter in this change. This record and
-    RFC 0002 are the deliverable; EP-O1 to EP-O3 and EP-K1 to EP-K3 hold the
-    implementation work.
+  - Completing the common port or either adapter under that contract. The
+    dated revision records normalized readings within `StatisticsPort`.
+    EP-O1 to EP-O3 and EP-K1 to EP-K3 retain the remaining implementation
+    and acceptance work.
   - Releasing G1, starting EP-M9 or authorizing EP-M9 or any advisory
     prediction, ordering or shadow behaviour.
   - Providing a universal cache API, a plugin registry, or a replacement for

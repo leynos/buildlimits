@@ -17,11 +17,10 @@ from outcome_shell_test_support import (
     OutcomeWorldOptions,
     make_outcome_world,
 )
-from outcome_test_helpers import STORE_EPOCH, stats_text
+from outcome_test_helpers import STORE_EPOCH, stats_reading
 from predict_test_helpers import predict_config
 
 from buildlimits import outcome_store_io
-from buildlimits.outcome_ports import StatisticsText
 from buildlimits.outcome_record_codec import decode_lines
 from buildlimits.outcome_record_format import (
     FORMAT_VERSION,
@@ -41,6 +40,7 @@ from buildlimits.predict.timing import audit
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
+    from buildlimits.outcome_ports import StatsReading
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor_outcomes import OutcomeShell
 
@@ -83,17 +83,17 @@ class _ColdThenWarm(CompletingStatistics):
     answers the same port interface, so the recorder cannot tell them apart.
     """
 
-    def poll(self, ticket: object, now: float) -> StatisticsText:
+    def poll(self, ticket: object, now: float) -> StatsReading:
         """Return the baseline, then the cold miss, then the warm hit.
 
         Returns
         -------
-        StatisticsText
+        StatsReading
             The scripted reading for this poll.
         """
         super().poll(typ.cast("typ.Any", ticket), now)
         index = min(self.polls, len(_READINGS)) - 1
-        return StatisticsText(stats_text(**_READINGS[index]))
+        return stats_reading(**_READINGS[index])
 
 
 def _run_two_invocations(tmp_path: Path) -> tuple[OutcomeRecord, ...]:

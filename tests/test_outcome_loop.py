@@ -15,12 +15,12 @@ from outcome_shell_test_support import (
     admitted_launch,
     make_outcome_world,
 )
-from outcome_test_helpers import stats_text
+from outcome_test_helpers import stats_reading
 
 from buildlimits.admission_state import GroupState
 from buildlimits.effects import Exit, ReturnToken, Terminate
 from buildlimits.nonblocking_child import ChildReaper, NonBlockingChild
-from buildlimits.outcome_ports import StatisticsText, Ticket
+from buildlimits.outcome_ports import ReadFailure, Ticket
 from buildlimits.outcome_queries import SccacheStatistics
 from buildlimits.outcome_recorder_types import Disabled, Querying
 
@@ -116,9 +116,9 @@ def _assert_timeout_cancels(
 class _ImmediateStatistics(PendingStatistics):
     """Return one complete reading so idle query scheduling can be measured."""
 
-    def __init__(self, text: str = stats_text()) -> None:
+    def __init__(self, failure: ReadFailure | None = None) -> None:
         """Configure the shared query fake to return complete statistics."""
-        super().__init__(StatisticsText(text))
+        super().__init__(failure or stats_reading())
 
 
 class _BlockingStatistics(_ImmediateStatistics):
@@ -206,7 +206,7 @@ def test_disabled_recorder_stops_sampling_and_reports_disabled(
     tmp_path: Path,
 ) -> None:
     """An unsupported reading disables further gate and sampling work."""
-    statistics = _ImmediateStatistics('{"version":"9.9.9","stats":{}}')
+    statistics = _ImmediateStatistics(ReadFailure("unsupported_version"))
     world, shell, tracer = _make_traced_world(tmp_path, statistics)
 
     shell.on_tick(0.0)

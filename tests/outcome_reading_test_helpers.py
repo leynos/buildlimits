@@ -19,7 +19,7 @@ from outcome_recorder_test_helpers import (
     complete_query,
     launch_payload,
     outcome_module,
-    stats_text,
+    stats_reading,
 )
 
 from buildlimits.outcome_record_format import OutcomeRecord, StoreRecord
@@ -98,7 +98,7 @@ def delayed_reading_rows(
     _state, output = complete_query(
         state,
         recorder,
-        stats_text(
+        stats_reading(
             compile_requests=len(completions),
             requests_executed=len(completions),
             cache_hits=len(completions),

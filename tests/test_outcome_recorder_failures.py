@@ -18,7 +18,6 @@ from outcome_recorder_test_helpers import (
     recorder_ticket,
     state_with_window,
     stats_reading,
-    stats_text,
 )
 
 if typ.TYPE_CHECKING:
@@ -34,45 +33,39 @@ def _reading_result(failure: str, recorder_ports: ModuleType) -> tuple[object, o
     result_by_failure = {
         "timeout": (recorder_ports.QueryFailure("timeout"), GENERATION),
         "read_error": (recorder_ports.QueryFailure("read_error"), GENERATION),
-        "parse_error": (recorder_ports.StatisticsText("not JSON"), GENERATION),
+        "parse_error": (recorder_ports.ReadFailure("parse_error"), GENERATION),
         "unsupported_version": (
-            recorder_ports.StatisticsText('{"version":"9.9.9","stats":{}}'),
+            recorder_ports.ReadFailure("unsupported_version"),
             GENERATION,
         ),
         "generation_unavailable": (
-            recorder_ports.StatisticsText(stats_text(compile_requests=1)),
+            stats_reading(compile_requests=1),
             generation_failure,
         ),
         "generation_changed": (
-            recorder_ports.StatisticsText(stats_text(compile_requests=1)),
+            stats_reading(compile_requests=1),
             changed_generation,
         ),
-        "empty_stats": (recorder_ports.StatisticsText(stats_text()), GENERATION),
+        "empty_stats": (stats_reading(), GENERATION),
         "counter_decreased": (
-            recorder_ports.StatisticsText(
-                stats_text(compile_requests=1, requests_executed=1, cache_hits=1)
-            ),
+            stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
             GENERATION,
         ),
         "ineligible_window": (
-            recorder_ports.StatisticsText(
-                stats_text(compile_requests=1, requests_executed=1, cache_hits=1)
-            ),
+            stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
             GENERATION,
         ),
         "count_mismatch": (
-            recorder_ports.StatisticsText(stats_text(compile_requests=1, cache_hits=1)),
+            stats_reading(compile_requests=1, cache_hits=1),
             GENERATION,
         ),
         "mixed_window": (
-            recorder_ports.StatisticsText(
-                stats_text(
-                    compile_requests=2,
-                    requests_executed=2,
-                    cache_hits=1,
-                    cache_misses=1,
-                    compilations=1,
-                )
+            stats_reading(
+                compile_requests=2,
+                requests_executed=2,
+                cache_hits=1,
+                cache_misses=1,
+                compilations=1,
             ),
             GENERATION,
         ),
@@ -189,6 +182,35 @@ def test_each_reading_failure_is_named_and_unattributed(
         )
 
 
+@pytest.mark.parametrize("reason", ["parse_error", "unsupported_version"])
+def test_typed_read_failure_controls_recorder_retry(reason: str) -> None:
+    """Retain malformed readings for retry and disable unsupported versions."""
+    recorder, querying, _ = begin_fresh_recorder_query()
+    previous = recorder_progress(querying)
+    state, _ = recorder.advance(
+        querying,
+        recorder.PollResult(
+            now=0.1,
+            result=outcome_module("outcome_ports").ReadFailure(reason),
+        ),
+    )
+    if reason == "unsupported_version":
+        assert isinstance(state, recorder.Disabled), (
+            "an unsupported version disables recording"
+        )
+    else:
+        assert isinstance(state, recorder.Idle), (
+            "a malformed reading retains the recorder for retry"
+        )
+        progress = recorder_progress(state)
+        assert progress.failure_count == previous.failure_count + 1, (
+            "a malformed reading increments the failure streak"
+        )
+        assert progress.last_failure == "parse_error", (
+            "the retry retains the malformed reading reason"
+        )
+
+
 def test_query_deadline_precedes_a_late_read_error() -> None:
     """Apply D13's timeout precedence when a port reports after its deadline."""
     recorder = outcome_module("outcome_recorder")
@@ -254,9 +276,7 @@ def test_generation_boundaries_distinguish_no_server_from_read_failure(
         state,
         recorder.PollResult(
             now=2.1,
-            result=ports.StatisticsText(
-                stats_text(compile_requests=1, requests_executed=1, cache_hits=1)
-            ),
+            result=stats_reading(compile_requests=1, requests_executed=1, cache_hits=1),
             after_generation=values[after_name],
         ),
     )

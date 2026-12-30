@@ -1,10 +1,11 @@
 """Parse sccache 0.14 statistics into immutable domain values."""
 
-import dataclasses as dc
 import json
 import typing as typ
 
 from buildlimits.json_values import json_mapping as _mapping
+from buildlimits.outcome_ports import ReadFailure as ReadFailure
+from buildlimits.outcome_ports import StatsReading as StatsReading
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -20,35 +21,6 @@ _SCALAR_COUNTERS = (
     "compile_fails",
 )
 _CACHE_COUNTERS = ("cache_hits", "cache_misses", "cache_errors")
-
-
-@dc.dataclass(frozen=True, slots=True)
-class StatsReading:
-    """Validated scalar counters from one supported sccache reading.
-
-    The three cache-result fields are sums of their ``counts`` maps;
-    ``adv_counts`` has a separate meaning and is deliberately excluded.
-    """
-
-    compile_requests: int
-    requests_unsupported_compiler: int
-    requests_not_compile: int
-    requests_not_cacheable: int
-    requests_executed: int
-    cache_hits: int
-    cache_misses: int
-    cache_errors: int
-    non_cacheable_compilations: int
-    compilations: int
-    compile_fails: int
-    version: str
-
-
-@dc.dataclass(frozen=True, slots=True)
-class ReadFailure:
-    """A statistics document that could not be admitted as a reading."""
-
-    reason: typ.Literal["parse_error", "unsupported_version"]
 
 
 def _integer(value: object) -> int:
