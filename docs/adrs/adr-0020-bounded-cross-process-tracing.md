@@ -236,6 +236,23 @@ durable audit history and exact reconstruction after crashes are out of scope.
    backlink remains an integration task because this change is limited to
    Buildlimits.
 
+### Verification of invariants
+
+Keep the named migration scenarios as parameterized tests. Add Hypothesis
+coverage for invariants over arbitrary frames, identifiers, groups, polls and
+event orderings. Target `tests/test_trace_join_properties.py` for exact-pair
+joins, conflicting duplicates and disconnects. Target
+`tests/test_trace_window_properties.py` for the 64-group bound, stale-group
+rejection and release of retired groups across generated poll sequences. Target
+`tests/test_trace_budget_properties.py` for span-start, send-rate and
+session-budget limits under generated event orderings.
+
+Use the repository's existing `modelcheck` and FizzBee tooling for lifecycle
+transition sequences that are clearer as a state machine, including recovery
+retries and group retirement. Keep the two-request recovery and restart cases
+as readable parameterized examples alongside those generated checks. Do not
+introduce proof obligations unless the design adds a lemma.
+
 ## Known risks and limitations
 
 A same-user sender can consume the diagnostic budget. Traces provide no
