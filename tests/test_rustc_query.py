@@ -7,6 +7,7 @@ import pytest
 from rustc_query_support import cargo_probe, temporary_executable
 
 from buildlimits.rustc_query import is_toolchain_query
+from buildlimits.rustc_query_workspace import WrapperIdentity, is_normalized_query
 
 _PRINT_KINDS = (
     "sysroot",
@@ -279,3 +280,69 @@ def test_dylint_rustflags_fail_closed(flags: str, expected: bool) -> None:
         )
         is expected
     ), "non-whitespace Dylint flags remain admitted"
+
+
+def test_relative_driver_uses_invocation_directory(tmp_path: Path) -> None:
+    """Both relative PATH entries and explicit paths start at the caller's cwd."""
+    temporary_executable(tmp_path / "tools" / "clippy-driver")
+    env = {"PATH": "tools", "RUSTC_WORKSPACE_WRAPPER": "./tools/clippy-driver"}
+    argv = ["clippy-driver", "rustc", "-vV"]
+    assert is_toolchain_query(argv, env, str(tmp_path)), "both paths name one file"
+    _assert_query_stays_admitted(argv, env, tmp_path / "other")
+
+
+@pytest.mark.parametrize(
+    ("argv", "identity", "expected"),
+    [
+        (("rustc", "-vV"), WrapperIdentity.UNVERIFIED, True),
+        (("clippy-driver", "rustc", "-vV"), WrapperIdentity.VERIFIED, True),
+        (("clippy-driver", "rustc", "-vV"), WrapperIdentity.NOT_CONFIGURED, False),
+        (("clippy-driver", "rustc", "-vV"), WrapperIdentity.UNVERIFIED, False),
+        (("other", "rustc", "-vV"), WrapperIdentity.VERIFIED, False),
+        (("dylint-driver", "rustc", "lib.rs"), WrapperIdentity.VERIFIED, False),
+        (("dylint-driver", "rustc", "--print=cfg"), WrapperIdentity.VERIFIED, True),
+        (("clippy-driver", "rustc"), WrapperIdentity.VERIFIED, False),
+    ],
+)
+def test_configured_query_policy(
+    argv: tuple[str, ...], identity: WrapperIdentity, expected: bool
+) -> None:
+    """Only supported wrapper shapes can use evidence from a configured path."""
+    assert (
+        is_normalized_query(
+            argv, identity, wrapper_configured=True, dylint_flags_present=False
+        )
+        is expected
+    ), "the verdict depends only on the supplied arguments and evidence"
+
+
+def test_unconfigured_driver_needs_no_path_evidence() -> None:
+    """Without a configured wrapper, the recognized driver grammar suffices."""
+    argv = ("clippy-driver", "rustc", "-vV")
+    assert is_normalized_query(
+        argv,
+        WrapperIdentity.NOT_CONFIGURED,
+        wrapper_configured=False,
+        dylint_flags_present=False,
+    ), "an unconfigured driver has no configured path to verify"
+
+
+def test_verified_dylint_driver_cannot_bypass_injected_flags() -> None:
+    """Path identity cannot account for extra compiler arguments."""
+    argv = ("dylint-driver", "rustc", "-vV")
+    assert not is_normalized_query(
+        argv,
+        WrapperIdentity.VERIFIED,
+        wrapper_configured=True,
+        dylint_flags_present=True,
+    ), "the injected arguments still require admission"
+
+
+@pytest.mark.parametrize("driver", ["clippy-driver", "dylint-driver"])
+@pytest.mark.parametrize("setting", ["", "   "])
+def test_empty_wrapper_setting_keeps_admission(driver: str, setting: str) -> None:
+    """An explicitly empty wrapper is configured but cannot be verified."""
+    env = {"RUSTC_WORKSPACE_WRAPPER": setting, "PATH": ""}
+    assert not is_toolchain_query((driver, "rustc", "-vV"), env, "/"), (
+        "a present but unresolved setting cannot authorize a bypass"
+    )

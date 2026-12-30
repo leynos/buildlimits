@@ -448,7 +448,7 @@ Each module owns one decision. This table is the single module inventory.
 | `utc_format`                                                                       | Pure canonical ISO 8601 UTC text with a trailing `Z`, and its parser, with no clock reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `retry_notice`                                                                     | The bounded line a command writes when it retries an unsettled reading                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `toolchain_env`                                                                    | Filesystem-only compiler lookup, loader-path repair and public `locate_executable` helper                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `rustc_query`, `rustc_query_grammar`, `rustc_query_workspace`, `rustc_cargo_probe` | Public dispatch and normalization; rustc argument grammar; wrapper identity; Cargo stdin grammar                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `rustc_query`, `rustc_query_grammar`, `rustc_query_workspace`, `rustc_cargo_probe` | Dispatch and identity observation; rustc grammar; pure bypass policy; Cargo stdin grammar                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `service`, `service_readiness`, `config`                                           | The supervisor entry point, `READY=1` and `STATUS=` notifications, and settings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `config_mode_keys`                                                                 | `foreign_key_error(values)`: the written-key rule for settings that only mean something under one cache mode or recording state; `config.from_mapping` runs it before range validation and raises `ConfigError` with the message it returns                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `config_retention`                                                                 | Retention settings, the `RetentionRule` alias and `retention_rules(header_floor)`; the old module-level `RETENTION_RULES` tuple is gone                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -2151,25 +2151,39 @@ Dylint and Cargo sources justifying each. Add a family there only after the
 same review. Never strip a flag, and never turn the grammar into a deny-list.
 
 The module boundaries follow those grammars: `rustc_query.py` exports
-`is_toolchain_query` and normalizes compiler argv; `rustc_query_workspace.py`
-verifies workspace-driver identity; `rustc_query_grammar.py` recognizes direct
-rustc version and print forms; `rustc_cargo_probe.py` owns Cargo's stdin probe
-grammar; and `rustc_probe_flags.py` owns the flags that grammar tolerates.
-These parsers remain private to adapter admission. They are not general
-validation helpers for compile commands.
+`is_toolchain_query` and normalizes compiler argv. This adapter acquires one
+`WrapperIdentity` observation per invocation. It passes the normalized
+arguments, identity and two booleans to `is_normalized_query` in
+`rustc_query_workspace.py`. The adapter sets `wrapper_configured` when the
+wrapper key is present, even when empty. It sets `dylint_flags_present` for
+non-blank or malformed flag values. The policy receives no environment mapping
+and performs no filesystem lookups.
+
+`rustc_query_grammar.py` recognizes direct rustc version and print forms;
+`rustc_cargo_probe.py` owns Cargo's stdin probe grammar; and
+`rustc_probe_flags.py` owns the flags that grammar tolerates. These parsers
+remain private to adapter admission. They are not general validation helpers
+for compile commands.
 
 The compiler identity is either a basename of `rustc`, or exactly one
 `clippy-driver` or `dylint-driver` followed by an inner executable whose
-basename is `rustc`. If `RUSTC_WORKSPACE_WRAPPER` is present, the classifier
+basename is `rustc`. Direct rustc queries use the argument grammar alone, even
+when `RUSTC_WORKSPACE_WRAPPER` is set.
+
+For a workspace-driver query with `RUSTC_WORKSPACE_WRAPPER` set, the adapter
 resolves both the configured wrapper and the invocation driver through the
 public `toolchain_env.locate_executable` helper, follows symlinks, and requires
-the same file. A missing, invalid or different resolved path keeps admission.
-Only when the variable is absent does the closed driver-name allow-list
-establish identity. Dylint with non-whitespace `DYLINT_RUSTFLAGS` remains
-admitted because the driver appends those unclassified arguments. Unknown or
-nested wrappers, argument files, input files, output redirection, compile
-indicators, unsupported print kinds, and any unconsumed argument also remain
-admitted.
+the same file. An empty or malformed setting, an unresolved path or a different
+file keeps the request subject to admission. Only when the variable is absent
+does the closed driver-name allow-list establish identity. The comparison uses
+the supplied working directory and `PATH`. It is never cached. A file or
+symlink may change between observation and execution, so this check cannot
+guarantee executable integrity.
+
+Dylint with non-whitespace `DYLINT_RUSTFLAGS` remains admitted because the
+driver appends those unclassified arguments. Unknown or nested wrappers,
+argument files, input files, output redirection, compile indicators,
+unsupported print kinds, and any unconsumed argument also remain admitted.
 
 The classifier strips leading caller `sccache` layers only to inspect the
 compiler identity. The exempt execution retains recognized workspace drivers
@@ -2252,7 +2266,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `rustc_query_host_observations.py`        | Compact host acceptance evidence and package-cache lock-wait observations                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `rustc_query_host_support.py`             | Private Cargo fixtures, held-token barriers and captured command output                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `rustc_query_probe_records.py`            | `ProbeRecord` and JSON-line parsing for completed timing-shim observations                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `rustc_query_support.py`                  | `cargo_probe` and `temporary_executable` for rustc query and property tests                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `rustc_query_support.py`                  | Shared query argument strategies, `cargo_probe` and `temporary_executable` for adapter and policy tests                                                                                                                                                                                                                                                                                                                                                                                                |
 | `rustc_query_timing_shim.py`              | Sibling-adapter timing shim with JSON-line probe records                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `package_cache_registry.py`               | `LoopbackRegistry` and `registry_project`: a one-crate sparse registry on loopback for package-cache scenarios                                                                                                                                                                                                                                                                                                                                                                                         |
 | `package_cache_probe_gate.py`             | `ProbeGate`, whose `install` writes a `RUSTC_WRAPPER` that parks each Cargo probe, and `sample_locks`, which briefly takes each free package-cache lock to see which are held                                                                                                                                                                                                                                                                                                                          |

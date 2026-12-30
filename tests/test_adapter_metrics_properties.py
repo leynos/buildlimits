@@ -8,7 +8,8 @@ from conftest import RecordingSink
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from rustc_query_support import (
-    _safe_query_arguments,
+    QUERY_RESTS,
+    SAFE_QUERY_STRATEGY,
     cargo_probe,
     path_spellings,
     temporary_executable,
@@ -18,40 +19,6 @@ from buildlimits.adapter_metrics import AdapterMetrics
 from buildlimits.metrics import MAX_COUNTER, Metrics
 from buildlimits.rustc_query import is_toolchain_query
 
-_QUERY_RESTS = [
-    "-V",
-    "--version",
-    "-vV",
-    "--verbose",
-    "--print=cfg",
-    "--print=sysroot",
-    "--print=file-names",
-    "--print=crate-root-lint-levels",
-    "-",
-    "--crate-name",
-    "___",
-    "--crate-type",
-    "bin",
-    "--print=split-debuginfo",
-    "--target",
-    "x86_64-unknown-linux-gnu",
-    "lib.rs",
-    "--emit=link",
-    "-o",
-    "@args",
-    "-Ctarget-cpu=native",
-    "native-static-libs",
-    "unknown-token",
-]
-_SAFE_QUERY_ARGS = [
-    ["-V"],
-    ["--version", "--verbose"],
-    ["-vV"],
-    ["--print=cfg"],
-    ["--print=target-features"],
-    ["--print=cfg", "--print=sysroot"],
-    cargo_probe("x86_64-unknown-linux-gnu"),
-]
 _COMPILE_INDICATORS = [
     "lib.rs",
     "--emit",
@@ -89,9 +56,6 @@ _EXEMPTABLE_PREFIXES = [
     ["sccache", "clippy-driver", "rustc"],
     ["sccache", "dylint-driver", "rustc"],
 ]
-_SAFE_QUERY_STRATEGY = st.one_of(
-    _safe_query_arguments(), st.sampled_from(_SAFE_QUERY_ARGS)
-)
 
 
 @given(
@@ -152,8 +116,8 @@ def test_invocation_history(
 
 @given(
     rest=st.one_of(
-        _SAFE_QUERY_STRATEGY,
-        st.lists(st.sampled_from(_QUERY_RESTS), max_size=20),
+        SAFE_QUERY_STRATEGY,
+        st.lists(st.sampled_from(QUERY_RESTS), max_size=20),
     )
 )
 @example(rest=["-vV"])
@@ -173,8 +137,8 @@ def test_workspace_wrapper_changes_only_compiler_identity(rest: list[str]) -> No
 
 @given(
     rest=st.one_of(
-        _SAFE_QUERY_STRATEGY,
-        st.lists(st.sampled_from(_QUERY_RESTS), max_size=16),
+        SAFE_QUERY_STRATEGY,
+        st.lists(st.sampled_from(QUERY_RESTS), max_size=16),
     ),
     wrapper=st.one_of(
         st.sampled_from([
@@ -208,8 +172,8 @@ def wrappers(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, Path
 
 @given(
     rest=st.one_of(
-        _SAFE_QUERY_STRATEGY,
-        st.lists(st.sampled_from(_QUERY_RESTS), max_size=16),
+        SAFE_QUERY_STRATEGY,
+        st.lists(st.sampled_from(QUERY_RESTS), max_size=16),
     )
 )
 @settings(suppress_health_check=[HealthCheck.function_scoped_fixture], deadline=None)
@@ -232,7 +196,7 @@ def _compile_indicator_case(
     draw: st.DrawFn,
 ) -> tuple[list[str], str, int, list[str], int]:
     """Generate an exempt query and insert a compile indicator at any index."""
-    query = draw(_SAFE_QUERY_STRATEGY)
+    query = draw(SAFE_QUERY_STRATEGY)
     indicator = draw(st.sampled_from(_COMPILE_INDICATORS))
     position = draw(st.integers(min_value=0, max_value=len(query)))
     prefix = draw(st.sampled_from(_TOTALITY_PREFIXES[1:]))
@@ -270,8 +234,8 @@ def test_compile_indicators_never_skip_admission(
 
 @given(
     argv=st.one_of(
-        _SAFE_QUERY_STRATEGY,
-        st.lists(st.sampled_from(_QUERY_RESTS), min_size=1, max_size=12),
+        SAFE_QUERY_STRATEGY,
+        st.lists(st.sampled_from(QUERY_RESTS), min_size=1, max_size=12),
     ),
     prefix=st.sampled_from(_COMPILER_PREFIXES),
     layers=st.integers(min_value=0, max_value=4),
@@ -291,7 +255,7 @@ def test_sccache_does_not_change_query_classification(
 @given(
     outer=st.sampled_from(["clippy-driver", "dylint-driver"]),
     inner=st.sampled_from(["clippy-driver", "dylint-driver"]),
-    query=_SAFE_QUERY_STRATEGY,
+    query=SAFE_QUERY_STRATEGY,
     layers=st.integers(min_value=0, max_value=4),
 )
 @example(outer="clippy-driver", inner="clippy-driver", query=["-vV"], layers=1)
