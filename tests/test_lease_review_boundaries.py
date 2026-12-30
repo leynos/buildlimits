@@ -4,7 +4,6 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from request_helpers import launch_pending
 
 from buildlimits import adapter_invocation, adapter_metrics, lease_custody
 from buildlimits.lease_custody import CustodyRefusal
@@ -105,9 +104,17 @@ def test_current_supervisor_accepts_legacy_compile_frame() -> None:
     """A pre-handoff adapter retains ordinary request semantics."""
     from buildlimits import protocol
 
-    entry = launch_pending(("/bin/true",), {}, cacheable=False)
-    request = protocol.decode_request(protocol.encode_request(entry.request)[4:])
+    # Captured from encode_request at 357acc3f, without the length prefix.
+    # A round trip through today's encoder could hide incompatible changes.
+    body = (
+        b'{"version": 1, "type": "compile", "argv": ["rustc", "--version"], '
+        b'"cwd": "/work", "env": {}, "umask": 18, "nice": 0, "rlimits": {}, '
+        b'"fd_targets": [0, 1, 2], "label": "legacy", "cacheable": false}'
+    )
+    request = protocol.decode_request(body)
     assert isinstance(request, protocol.CompileRequest), "retain legacy compilation"
+    assert request.argv == ("rustc", "--version"), "preserve the requested command"
+    assert request.fd_targets == (0, 1, 2), "preserve the legacy descriptor roles"
     assert not request.leased, "legacy requests never acquire strict custody"
 
 

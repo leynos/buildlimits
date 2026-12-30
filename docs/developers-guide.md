@@ -2233,7 +2233,7 @@ qualification. Hosted runners may reap orphaned processes, which invalidates
 the scenario that kills the launcher and observes its survivor. Use the
 reproducible checkout and launcher commands below on a disposable account whose
 manager permits that lifetime. The integration test pins rust-cleanup to
-`44adc54347f4fce8c8371053eacd842fc3385a96`. It checks the checkout revision,
+`9b436615f719b1033151b6b0b7280dda69bd2fc0`. It checks the checkout revision,
 working tree, launcher interpreter, editable source metadata and console entry
 point before running real scopes.
 
@@ -2244,11 +2244,25 @@ acceptance test from the Buildlimits checkout.
 RUST_CLEANUP_CHECKOUT="$HOME/src/rust-cleanup"
 git clone git@github.com:leynos/rust-cleanup.git "$RUST_CLEANUP_CHECKOUT"
 git -C "$RUST_CLEANUP_CHECKOUT" checkout --detach \
-  44adc54347f4fce8c8371053eacd842fc3385a96
+  9b436615f719b1033151b6b0b7280dda69bd2fc0
 make -C "$RUST_CLEANUP_CHECKOUT" build
 BUILD_LIMITS_LEASE_LAUNCHER="$RUST_CLEANUP_CHECKOUT/.venv/bin/rust-cleanup-lease" \
   make test-systemd-user
 ```
+
+For the legacy rollout check, use a fresh target and an unrelated stale control
+for each launcher and cleaner pair. Run an old launcher with the upgraded
+cleaner first. Then run the upgraded launcher in its default legacy mode with
+the old cleaner. In both cases the cleaner must reclaim the control, report the
+active target as `lease-held`, and reclaim that target only after the writer
+exits. The old launcher must reject `--lease-handoff v1` before starting a
+writer. These checks cover process-lifetime leases only. Never enable strict
+custody with an old cleaner or an unverified adapter.
+
+The consumer test in `tests/test_lease_review_boundaries.py` decodes a frame
+from the pre-handoff adapter at `357acc3f`. Preserve the historical input when
+changing the encoder. The reciprocal check uses the old supervisor decoder,
+which must refuse `compile-lease-v1` as an unknown request type.
 
 Exercise generated product lifetimes with
 `tests/test_lease_custody_state_machine.py`. Reuse its held-child, manager and

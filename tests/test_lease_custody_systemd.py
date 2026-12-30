@@ -1,7 +1,7 @@
 """Qualify RFC 0004 custody against real compiler scopes and a pinned launcher.
 
 BUILD_LIMITS_LEASE_LAUNCHER selects the clean rust-cleanup checkout pinned to
-44adc54347f4fce8c8371053eacd842fc3385a96. Tests also require a public user
+9b436615f719b1033151b6b0b7280dda69bd2fc0. Tests also require a public user
 manager and explicit host acceptance. The suite probes launcher identity,
 producer death, supervisor loss, surviving compiler locks and final drain
 against the buildlimits adapter and group custody boundaries.
@@ -13,15 +13,20 @@ import json
 import os
 import subprocess
 import sys
+import typing as typ
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 import pytest
 from harness_processes import kill_group, own_process
-from systemd_harness import Harness, systemd_user_marks, wait_for
+from restart_world import RestartWorld, stopping
+from systemd_harness import Harness, listening, systemd_user_marks, wait_for
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 _LAUNCHER = os.environ.get("BUILD_LIMITS_LEASE_LAUNCHER")
-_PINNED_RUST_CLEANUP_REVISION = "44adc54347f4fce8c8371053eacd842fc3385a96"
+_PINNED_RUST_CLEANUP_REVISION = "9b436615f719b1033151b6b0b7280dda69bd2fc0"
 pytestmark = [
     *systemd_user_marks("needs the public user manager"),
     pytest.mark.skipif(not _LAUNCHER, reason="requires the matching v1 launcher"),
@@ -120,10 +125,11 @@ def test_launcher_revision_check_rejects_a_mismatched_checkout(
         )
 
 
-def _assert_protected(root: Path) -> None:
-    """Every fenced inode must still exclude a cleaner."""
-    markers = tuple(root.rglob("*.pending"))
-    assert markers, "the custodian armed before release"
+def _assert_protected(root: Path, *, queued: bool = False) -> None:
+    """Probe producer locks before arm and persistent fences after arm."""
+    pattern = "*.lock" if queued else "*.pending"
+    markers = tuple(root.rglob(pattern))
+    assert markers, f"expected protected registry entries matching {pattern}"
     for marker in markers:
         with marker.open("rb") as cleaner, pytest.raises(BlockingIOError):
             fcntl.flock(cleaner, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -234,3 +240,106 @@ def _drain_unrelated(harness: Harness, root: Path) -> None:
         release.touch()
         assert wait_for(lambda: harness.status()["held"] == 1), "detached slot returns"
         _assert_protected(root)
+
+
+@contextlib.contextmanager
+def _queued_strict_writer(
+    harness: Harness, tmp_path: Path, launcher: str
+) -> cabc.Generator[tuple[subprocess.Popen[bytes], Path]]:
+    """Start a strict writer whose launch is observable if the queue releases it."""
+    marker = tmp_path / "strict-writer-started"
+    script = f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+    env = {
+        **harness.env,
+        "CARGO_TARGET_DIR": str(tmp_path / "target"),
+        "XDG_STATE_HOME": str(tmp_path / "state"),
+    }
+    with (
+        subprocess.Popen(
+            [
+                launcher,
+                "--lease-handoff",
+                "v1",
+                "--",
+                str(harness.adapter),
+                sys.executable,
+                "-c",
+                script,
+            ],
+            cwd=tmp_path,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        ) as process,
+        contextlib.ExitStack() as owned,
+    ):
+        yield own_process(owned, process), marker
+
+
+def _start_blocking_holder(
+    harness: Harness, root: Path
+) -> tuple[subprocess.Popen[bytes], Path]:
+    """Occupy the only admission slot until the test releases its marker."""
+    release = root / "release-holder"
+    script = f"while [ ! -e {release} ]; do sleep 0.1; done"
+    return harness.compile(script, cwd=root), release
+
+
+@pytest.mark.parametrize("ending", ["cancel", "restart"], ids=["cancel", "restart"])
+def test_queued_strict_request_ends_without_starting_or_leaking_work(
+    tmp_path: Path, matching_lease_launcher: str, ending: str
+) -> None:
+    """Cancel or restart a queued strict request without starting its writer."""
+    with contextlib.ExitStack() as stack:
+        harness = stack.enter_context(contextlib.closing(Harness(1)))
+        world = RestartWorld()
+        stack.callback(world.close)
+        harness.start()
+        holder, release = _start_blocking_holder(harness, tmp_path)
+        try:
+            assert wait_for(lambda: harness.status()["held"] == 1), harness.journal()
+            queued, writer = stack.enter_context(
+                _queued_strict_writer(harness, tmp_path, matching_lease_launcher)
+            )
+            assert wait_for(lambda: bool(harness.status()["queued"]), timeout=20), (
+                harness.journal(),
+                harness.status(),
+            )
+            assert queued.poll() is None, (
+                "the strict request is still waiting for its slot"
+            )
+            assert not writer.exists(), "a queued strict request has not started work"
+            _assert_protected(tmp_path, queued=True)
+
+            if ending == "cancel":
+                queued.terminate()
+                queued.communicate(timeout=30)
+                assert queued.returncode != 0, "cancellation ends the strict request"
+            else:
+                restart = world.restart(harness)
+                assert wait_for(lambda: stopping(harness), timeout=15), (
+                    harness.journal()
+                )
+                release.touch()
+                stdout, stderr = restart.communicate(timeout=90)
+                assert restart.returncode == 0, (stdout, stderr)
+                assert wait_for(lambda: listening(harness.runtime)), harness.journal()
+                _, request_error = queued.communicate(timeout=30)
+                assert queued.returncode != 0, (
+                    "restart refuses its one-shot strict request",
+                    request_error,
+                )
+                assert b"refused: restarting" in request_error.lower(), request_error
+
+            release.touch()
+            assert holder.wait(timeout=30) == 0, (
+                "the held request completed once released"
+            )
+            assert not writer.exists(), "the ended strict request must not replay"
+            assert wait_for(lambda: _released(tmp_path)), harness.journal()
+        finally:
+            release.touch()
+            if holder.poll() is None:
+                holder.terminate()
+                holder.wait(timeout=30)
