@@ -63,9 +63,9 @@ def is_normalized_query(
 ) -> bool:
     """Classify normalized arguments using the adapter's observations.
 
-    Require verified identity for a configured wrapper and no configuration
-    otherwise. Reject Dylint queries with injected flags. Direct rustc queries
-    depend only on the argument grammar.
+    Workspace-driver queries require matching wrapper identity. Reject Dylint
+    queries with injected flags. Direct rustc queries depend only on the
+    argument grammar.
 
     Parameters
     ----------
@@ -76,8 +76,9 @@ def is_normalized_query(
     identity : WrapperIdentity
         Observed identity of the wrapper for this invocation.
     wrapper_configured : bool
-        Whether wrapper configuration is present. When present, ``identity``
-        must be ``VERIFIED``. Otherwise, it must be ``NOT_CONFIGURED``.
+        Whether a workspace wrapper is configured. For workspace-driver
+        queries, ``identity`` must be ``VERIFIED`` when configured and
+        ``NOT_CONFIGURED`` otherwise. Direct rustc queries ignore both inputs.
     dylint_flags_present : bool
         Whether Dylint flags were injected. A Dylint workspace query is
         rejected when this is true. Other query shapes do not use this flag.
