@@ -91,6 +91,11 @@ class Harness:
         """Move the hand-driven clock forward."""
         self.now += seconds
 
+    def tick_after(self, seconds: float) -> None:
+        """Poll once after a delay, e.g. tick_after(1.0) advances one second."""
+        self.advance(seconds)
+        self.tick()
+
     def account(self) -> None:
         """Drive an opened transaction through its verified accounting.
 

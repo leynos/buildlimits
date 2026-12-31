@@ -12,6 +12,10 @@
   work fits within what the other cached groups can own, and a partial reading
   can release some of several draining tokens. The models remain coarse
   abstractions with release-fidelity exclusions.
+- **Amended:** 2026-12-27 by PR #105 and the
+  [ADR 012 addendum](../adrs/adr-0012-attributed-server-drain-release.md#addendum-a-surplus-must-settle-before-it-releases-2026-12-07).
+  The runtime waits for a stable surplus on a live service. The models still
+  abstract over the timing of release.
 - **Baseline:** `main` at `7445bf0` (PR #12), which carries the fixes for
   incidents 1, 2 and 4 (PR #9), for incident 3 (PR #10), and for the stale-path
   automatic stop that PR #10 left waiting for zero visible roots (PR #12)[^1].
@@ -124,14 +128,15 @@ scopes, then polls the server once a second: the drain probe,
 advances at most one phase step (`supervisor_polling._poll_server`). Only
 `ManagedSccache.drain_observation`, on a live service, lets
 `server_drain.drain_decision` attribute visible work to the cached groups that
-can still own it, and `Admission.release_drained` releases the surplus tokens;
-a token stays held for a visible tree no other cached group can cover.
-`accounted_drain`, on a verified stopped-and-empty service, releases what a
-transaction's stop has accounted for. A running transaction denies composition
-through `ServerWatch.hold_cache` and writes the restart barrier before it stops
-the cache. Every supervisor decision is therefore a pure transition over small
-state, executed atomically between observations of the outside world, which
-suits model checking.
+can still own it. `Admission.release_drained` returns a surplus token only
+after every live reading for five seconds selects it. A failed reading or loss
+of selection breaks that run. A token stays held for a visible tree no other
+cached group can cover. `accounted_drain`, on a verified stopped-and-empty
+service, releases what a transaction's stop has accounted for. A running
+transaction denies composition through `ServerWatch.hold_cache` and writes the
+restart barrier before it stops the cache. Every supervisor decision is
+therefore a pure transition over small state, executed atomically between
+observations of the outside world, which suits model checking.
 
 ## Goals and non-goals
 

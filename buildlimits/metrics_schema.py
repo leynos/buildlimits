@@ -22,6 +22,7 @@ EVENTS = frozenset({
     "request_finished",
     "gauges",
     "server_drain_released",
+    "server_drain_settle",
     "pool_failure",
     "health_changed",
     "internal_error",
@@ -156,6 +157,13 @@ GATE_REASONS = frozenset({
     "backing_off",
 })
 VOCABULARIES = {
+    "settle_reason": frozenset({
+        "selected",
+        "unselected",
+        "failed",
+        "settled",
+        "verified_empty",
+    }),
     "outcome": OUTCOMES,
     "reason": REASONS,
     "cancellation": frozenset({"none", "disconnect", "health"}),
@@ -237,6 +245,7 @@ VOCABULARIES = {
     }),
 }
 DURATIONS = frozenset({
+    "settle_seconds",
     "wait_seconds",
     "runtime_seconds",
     "accept_pause_seconds",
@@ -254,6 +263,10 @@ COUNTERS = frozenset({
     "connection_attempts",
     "failures",
     "released",
+    "settling",
+    "settle_started",
+    "settle_restarted",
+    "settle_released",
     "fd_retained",
     "fd_budget",
     "fd_high_water",

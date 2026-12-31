@@ -184,6 +184,7 @@ RULES: tuple[Rule, ...] = (
 # the vocabulary exhaustive: a new event is either ruled above or declared
 # routine here, never silently defaulted.
 ROUTINE_EVENTS = frozenset({
+    "server_drain_settle",
     "supervisor_started",
     "supervisor_stopped",
     "request_queued",

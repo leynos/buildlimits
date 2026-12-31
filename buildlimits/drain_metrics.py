@@ -1,18 +1,30 @@
-"""Observe fixed drain operations without deciding when work is safe to release."""
+"""Report drain operations, readability changes and committed token releases.
+
+This module retains operation-level counters and maps prepared release values
+to the diagnostic sinks. settlement_reporting delivers settlement transitions.
+Both reporters use diagnostic_delivery for sink failures. Reporting has no
+admission capability and delivery results never authorize control actions.
+"""
 
 import contextlib
 import typing as typ
 
 from buildlimits.cache_backend import LiveCacheWorkError
+from buildlimits.diagnostic_delivery import deliver
 from buildlimits.drain_summary import SuccessSummary
-from buildlimits.metrics import MAX_COUNTER, VOCABULARIES, Metrics, gauge_fields
+from buildlimits.journal_priority import Priority
+from buildlimits.metrics import (
+    MAX_COUNTER,
+    VOCABULARIES,
+    Metrics,
+    MetricsPort,
+    gauge_fields,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.admission_state import Counts
-    from buildlimits.metrics import MetricsPort
-    from buildlimits.server_drain import DrainState
+    from buildlimits import admission_state, drain_ports
 
 
 class DrainMetrics:
@@ -172,28 +184,45 @@ class DrainMetrics:
 
 def record_load_state(
     metrics: MetricsPort,
-    counts: cabc.Callable[[], Counts],
-    state: DrainState,
+    counts: cabc.Callable[[], admission_state.Counts],
     *,
+    was_unknown: bool,
     unknown: bool,
-) -> None:
-    """Emit one transition per change in server-load readability.
+) -> bool:
+    """Emit readability transitions, discarding rejected emissions.
 
     Parameters
     ----------
     metrics : MetricsPort
         The failure-isolated event sink.
-    counts : Callable[[], Counts]
+    counts : Callable[[], admission_state.Counts]
         Reads the admission gauges only when the state changes.
-    state : DrainState
-        The drain bookkeeping that remembers the last reading.
+    was_unknown : bool
+        The command's previously committed readability observation.
     unknown : bool
         Whether the latest cache reading failed.
+
+    Returns
+    -------
+    bool
+        Whether delivery succeeded, or no transition needed delivery.
     """
-    if unknown != state.load_unknown:
-        state.load_unknown = unknown
-        metrics.emit(
-            "cache_load_unknown",
-            **gauge_fields(counts()),
-            load_unknown=unknown,
-        )
+    if unknown == was_unknown:
+        return True
+    fields = gauge_fields(counts())
+    return deliver(
+        lambda: metrics.emit("cache_load_unknown", **fields, load_unknown=unknown)
+    )
+
+
+def record_release(
+    ports: drain_ports.DrainReportPorts,
+    fields: dict[str, int | float | str | bool],
+    line: str,
+) -> None:
+    """Deliver prepared release observations through independent sink boundaries.
+
+    For example, a rejected metric still permits the journal delivery.
+    """
+    deliver(lambda: ports.metrics.emit("server_drain_released", **fields))
+    deliver(lambda: ports.journal.write(line, priority=Priority.NOTICE))

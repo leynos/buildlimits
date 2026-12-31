@@ -11,6 +11,9 @@ rather than a catalogue of its wording.
 
 import typing as typ
 
+if typ.TYPE_CHECKING:
+    from buildlimits.settlement_transitions import SettlementReport
+
 from buildlimits.cache_backend import (
     CacheError,
     DrainObservation,
@@ -178,3 +181,24 @@ def classify(error: CacheError) -> FaultKind:
             return "stopped_populated"
         case _:
             return "manager"
+
+
+def settlement_lines(
+    report: SettlementReport, cache_name: str
+) -> tuple[str | None, ...]:
+    """Prepare wording for nonempty transitions before a release commits.
+
+    Returns
+    -------
+    tuple[str | None, ...]
+        One line per transition, absent for operations with no changed group.
+    """
+    cache = ascii(cache_name[:32])[1:-1]
+    return tuple(
+        f"{change.operation} cache_name={cache} groups={change.count} "
+        f"elapsed_seconds={change.elapsed:.3f} "
+        f"settling={report.current} reason={change.reason}"
+        if change.count
+        else None
+        for change in report.transitions
+    )

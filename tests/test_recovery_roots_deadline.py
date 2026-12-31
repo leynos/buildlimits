@@ -15,7 +15,11 @@ import typing as typ
 import pytest
 from cache_recovery_harness import hold_drained_group
 from cache_recovery_machines import scripted_machine, tick_phase
-from cache_recovery_scenarios import busy_supervisor, retained_counts
+from cache_recovery_scenarios import (
+    advance_to_root_grace,
+    busy_supervisor,
+    retained_counts,
+)
 
 from buildlimits.admission_state import Counts
 from buildlimits.recovery_roots import VisibleRootsGrace, roots_verdict
@@ -361,13 +365,7 @@ def test_supervisor_waits_for_replacement_after_refused_restart(
     """A refused restart cannot carry the first drain's grace to its successor."""
     with busy_supervisor(tmp_path, monkeypatch) as harness:
         groups = harness.supervisor.admission.groups
-        harness.tick()
-        harness.advance(STALE_SECONDS)
-        harness.tick()
-        del groups["g2"]
-        for _ in range(2):
-            harness.advance(1.0)
-            harness.tick()
+        advance_to_root_grace(harness, STALE_SECONDS)
         assert harness.described()["phase"] == "stopping", "the barrier is written"
 
         del groups["g1"]
