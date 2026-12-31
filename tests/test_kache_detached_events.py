@@ -360,7 +360,13 @@ def test_an_admitted_kache_request_names_its_backend(
     )
     owned.enter_context(contextlib.closing(supervisor))
 
-    effect_dispatch.record_admitted(supervisor, crate_pending(1), cached=cached)
+    effect_dispatch.record_admitted(
+        effect_dispatch.AdmissionObservation(
+            supervisor.settings.cache_mode, supervisor.backend.name, supervisor.metrics
+        ),
+        crate_pending(1),
+        cached=cached,
+    )
 
     [record] = sink.of_event("request_admitted")
     assert record["BUILD_LIMITS_CACHE_BACKEND"] == "kache", (

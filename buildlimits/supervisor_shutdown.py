@@ -16,6 +16,7 @@ still takes effect on the tick that follows.
 """
 
 import contextlib
+import dataclasses as dc
 import typing as typ
 
 from buildlimits import supervisor_observability, supervisor_signals
@@ -26,6 +27,8 @@ from buildlimits.metrics import exit_outcome
 from buildlimits.service_readiness import notify_status
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
 
@@ -93,33 +96,21 @@ def honour_graceful_request(supervisor: Supervisor) -> None:
         graceful_stop(supervisor)
 
 
-def fail_placement(supervisor: Supervisor, entry: Pending, group_id: str) -> None:
-    """Account for an unplaced group after honouring every pending stop.
+@dc.dataclass(frozen=True, slots=True)
+class PlacementFailure:
+    """Failure callbacks, e.g. honour a pending stop before applying refusal."""
 
-    The signal handler only records a graceful stop, so a placement that the
-    stop broke (``systemctl stop`` signals the ``busctl`` that creates the scope
-    when the unit's kill mode is ``control-group``) is seen before admission is
-    closing. Honouring stop requests before launch-failure effects means a
-    pending immediate stop cannot be skipped by a ``Shutdown`` from the failed
-    placement. A graceful stop makes the refusal ``restarting``, which the
-    adapter retries within its deadline, instead of a launch failure. The cause
-    stays in the journal, where :meth:`Groups.place` logged it; the requester is
-    not told of a launch error, because nothing ran. With no stop in progress,
-    the failure is reported as it always was.
+    honour_stop: cabc.Callable[[], None]
+    winding_down: cabc.Callable[[], bool]
+    launch_failed: cabc.Callable[[str], None]
 
-    Parameters
-    ----------
-    supervisor : Supervisor
-        The supervisor whose request could not be placed.
-    entry : Pending
-        The request whose compiler group could not be placed.
-    group_id : str
-        The admission group that was never launched.
-    """
-    honour_stop_request(supervisor)
-    if supervisor.admission.winding_down:
+
+def fail_placement(ports: PlacementFailure, entry: Pending, group_id: str) -> None:
+    """Honour stop before failure, e.g. graceful shutdown clears the exec error."""
+    ports.honour_stop()
+    if ports.winding_down():
         entry.exec_error = None
-    supervisor._apply(supervisor.admission.launch_failed(group_id))
+    ports.launch_failed(group_id)
 
 
 def settle_graceful_stop(supervisor: Supervisor) -> None:
@@ -266,7 +257,6 @@ def close(supervisor: Supervisor) -> None:
         if listener is not None:
             release.callback(listener.close)
         release.callback(supervisor_signals.release_signals, supervisor)
-        for running in supervisor.groups.running.values():
-            release.callback(running.child.close)
+        release.callback(supervisor.groups.close_children)
         release.callback(supervisor.outcomes.close, 1.0)
         release.callback(supervisor.requests.close_all)

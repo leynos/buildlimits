@@ -29,6 +29,10 @@
   format version 6, the `labelled` and `label_rate` fields and the shim and
   marker files), and what a rollback removes.
 
+- [Migrating to 0.4.0](migrating-to-0.4.0.md) describes compiler-scope probe
+  failures, retained tokens and the repeated journal records operators must
+  accept when adopting the lifecycle change in issue #144.
+
 ## Decisions
 
 - [ADR 001: graceful supervisor restart](adrs/adr-0001-graceful-supervisor-restart.md)

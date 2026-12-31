@@ -19,6 +19,7 @@ from buildlimits.cache_backend import CacheBackend, DirectCache
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Exit
 from buildlimits.pool import Token
+from buildlimits.request_labels import NO_LABELS
 from buildlimits.supervisor import Supervisor
 from buildlimits.supervisor_shutdown import settle_token_request
 from buildlimits.systemd import UserManager
@@ -28,6 +29,7 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from buildlimits.groups import Groups
+    from buildlimits.request_labels import LabelSource
 
 
 @dc.dataclass(slots=True)
@@ -55,6 +57,8 @@ class RecordingGroups:
         The compilers' slice the guard would scan, or ``None`` for no scope.
     guard : kache_guard.Strays
         The stray-process report the status document reads.
+    labels : LabelSource
+        No pending label reports during the scripted stop.
     terminate : collections.abc.Callable[[str], None]
         The termination entry point, bound in ``__post_init__`` to append to
         ``terminated`` instead of signalling a scope.
@@ -68,13 +72,22 @@ class RecordingGroups:
     backend: CacheBackend = dc.field(default_factory=DirectCache)
     slice_dir: Path | None = None
     guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
+    labels: LabelSource = NO_LABELS
     terminate: cabc.Callable[[str], None] = dc.field(init=False)
 
     def __post_init__(self) -> None:
         """Record a termination instead of signalling a scope."""
         self.terminate = self.terminated.append
 
-    def advance(self, draining: object) -> list[str]:
+    def retry_termination(self, group_id: str) -> None:
+        """Recover only a termination for a known group."""
+        if group_id in self.running:
+            self.terminate(group_id)
+
+    def close_children(self) -> None:
+        """Leave the scripted groups untouched because they own no handles."""
+
+    def signal_due_and_observe_empty(self, draining: object) -> list[str]:
         """Report no group as emptied."""
         del draining
         return []

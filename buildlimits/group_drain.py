@@ -1,63 +1,82 @@
-"""Observe group drain calls while their existing owners retain exit authority."""
+"""Apply drain policy through the ``ScopeControl`` and ``Deadline`` contracts.
 
-import functools as ft
+The policy uses the interfaces defined in :mod:`buildlimits.group_control`.
+It neither owns Linux scope resources nor returns admission tokens.
+"""
+
 import typing as typ
 
-from buildlimits import cgroups
+from buildlimits.group_control import Population
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.groups import Groups
+    from buildlimits.group_control import Deadline, ScopeControl, SignalControl
 
 
-def terminate(groups: Groups, group_id: str) -> None:
-    """Schedule escalation and invoke the existing termination exactly once.
+def terminate(
+    control: SignalControl, running: Deadline, now: float, grace: float
+) -> None:
+    """Arm before signalling so even a failed signal cannot extend grace.
 
-    Parameters
-    ----------
-    groups : Groups
-        Owner of compiler scopes, deadlines and the shared drain observer.
-    group_id : str
-        Internal group identity, never passed into metric fields.
+    For example, cancellation at 4 with grace 3 remains due at 7 on retry.
     """
-    running = groups.running.get(group_id)
-    if running is None:
-        return
     if running.kill_at is None:
-        running.kill_at = groups.clock() + groups.settings.cancel_grace_seconds
-    groups.drain_metrics.call(
-        "terminate", ft.partial(cgroups.terminate, running.scope_dir, force=False)
+        running.kill_at = now + grace
+    control.signal_scope(running.group_id, force=False)
+
+
+def escalate(control: SignalControl, running: Deadline, now: float) -> None:
+    """Signal an expired deadline once, retaining it if signalling fails."""
+    if running.kill_at is not None and now >= running.kill_at:
+        control.signal_scope(running.group_id, force=True)
+        running.kill_at = None
+
+
+def observe_empty(
+    control: ScopeControl, running: Deadline, draining: cabc.Container[str]
+) -> bool:
+    """Read only draining scopes, e.g. a running scope is never probed.
+
+    Returns
+    -------
+    bool
+        Whether a draining scope has verified empty membership.
+
+    Notes
+    -----
+    Propagates OSError from control operations and KeyError for a missing
+    registry entry. These originate in collaborators. The ScopeControl
+    protocol documents their Raises contract.
+    """
+    return (
+        running.group_id in draining
+        and control.observe_population(running.group_id) is Population.EMPTY
     )
 
 
-def advance(groups: Groups, draining: cabc.Container[str]) -> list[str]:
-    """Escalate due groups and retain tokens until a scope is verified empty.
-
-    Parameters
-    ----------
-    groups : Groups
-        Existing compiler-group owner.
-    draining : Container[str]
-        Internal identities admission awaits, excluded from observations.
+def signal_due_and_observe_empty(
+    control: ScopeControl,
+    records: cabc.Iterable[Deadline],
+    draining: cabc.Container[str],
+    now: float,
+) -> list[str]:
+    """Escalate each due record before probing that record's draining scope.
 
     Returns
     -------
     list[str]
-        Exactly the existing verified-empty group identities.
+        Verified empty draining scopes, in registry order.
+
+    Notes
+    -----
+    Propagates OSError from control operations and KeyError for a missing
+    registry entry. These originate in collaborators. The ScopeControl
+    protocol documents their Raises contract.
     """
-    now = groups.clock()
     emptied = []
-    for running in groups.running.values():
-        if running.kill_at is not None and now >= running.kill_at:
-            groups.drain_metrics.call(
-                "escalate", ft.partial(cgroups.terminate, running.scope_dir, force=True)
-            )
-            running.kill_at = None
-        if running.group_id in draining and not groups.drain_metrics.call(
-            "empty_check",
-            ft.partial(cgroups.is_populated, running.scope_dir),
-            pending=bool,
-        ):
+    for running in records:
+        escalate(control, running, now)
+        if observe_empty(control, running, draining):
             emptied.append(running.group_id)
     return emptied

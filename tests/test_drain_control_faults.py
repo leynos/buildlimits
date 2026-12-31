@@ -1,4 +1,8 @@
-"""Control diagnostics cannot lose already reaped exits or admission health."""
+"""Keep supervisor control faults from losing admission accounting.
+
+Scripted Groups and injected diagnostic failures exercise reaping, cancellation
+and unhealthy drain through the supervisor without changing token authority.
+"""
 
 import errno
 import os
@@ -112,7 +116,9 @@ def test_tick_reconciles_only_lost_cancellation_effects(
         monkeypatch.setattr(
             Groups, "terminate", lambda _groups, group_id: terminated.append(group_id)
         )
-        monkeypatch.setattr(Groups, "advance", lambda _groups, _draining: [])
+        monkeypatch.setattr(
+            Groups, "signal_due_and_observe_empty", lambda _groups, _draining: []
+        )
         instance._tick()
         assert terminated == ["cancelled"], (
             "reconciliation cannot interrupt normal work"

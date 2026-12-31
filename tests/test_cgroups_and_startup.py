@@ -1,12 +1,14 @@
 """Tests for control-group helpers and supervisor start-up."""
 
+import errno
 import itertools
 import os
 import signal
+import tempfile
 from pathlib import Path, PurePosixPath
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from buildlimits import cgroups, startup
@@ -14,6 +16,19 @@ from buildlimits.timing import Clock
 
 SLICE = "buildlimits-compilers.slice"
 _names = st.text(st.characters(categories=["L", "N"]), min_size=1, max_size=8)
+_event_text = st.text(
+    st.characters(min_codepoint=32, max_codepoint=126, blacklist_characters="\r\n"),
+    max_size=24,
+)
+_event_noise = st.lists(
+    st.one_of(
+        st.sampled_from(["frozen 0", "memory.current 0"]),
+        _event_text.map(lambda text: f"other:{text}"),
+    ),
+    max_size=5,
+)
+_event_whitespace = st.sampled_from(["", " ", "  ", "\t", " \t"])
+_event_separator = st.sampled_from([" ", "  ", "\t", " \t", "\t "])
 
 
 @given(st.lists(_names, max_size=5))
@@ -226,3 +241,154 @@ def test_the_singleton_lock_excludes_a_second_supervisor(tmp_path: Path) -> None
         )
     finally:
         os.close(held)
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        None,
+        "",
+        "frozen 0\n",
+        "populated 2\n",
+        "populated x\n",
+        "populated 0\npopulated 1\n",
+    ],
+)
+def test_unknown_population_never_proves_emptiness(
+    tmp_path: Path, events: str | None
+) -> None:
+    """Only a removed scope or one explicit population value proves state."""
+    group = tmp_path / "scope"
+    group.mkdir()
+    if events is not None:
+        (group / "cgroup.events").write_text(events)
+    with pytest.raises(OSError, match=r"No such file|population"):
+        cgroups.is_populated(group)
+
+
+@example(observation=("1", ["frozen 0"], "", " ", ""))
+@given(
+    observation=st.tuples(
+        st.sampled_from(["0", "1"]),
+        _event_noise,
+        _event_whitespace,
+        _event_separator,
+        _event_whitespace,
+    )
+)
+def test_population_observation_ignores_other_events_and_whitespace(
+    observation: tuple[str, list[str], str, str, str],
+) -> None:
+    """One recognized population value remains authoritative among other events."""
+    population, other_events, leading_whitespace, separator, trailing_whitespace = (
+        observation
+    )
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        group = Path(temporary_directory) / "scope"
+        group.mkdir()
+        population_line = (
+            f"{leading_whitespace}populated{separator}{population}{trailing_whitespace}"
+        )
+        (group / "cgroup.events").write_text(
+            "\n".join([*other_events, population_line]), encoding="ascii"
+        )
+
+        assert cgroups.is_populated(group) is (population == "1"), (
+            "one exact population value determines the result among other events"
+        )
+
+
+@given(
+    other_events=_event_noise,
+    population_observation=st.one_of(
+        st.none(),
+        st.sampled_from([
+            "populated",
+            "populated 2",
+            "populated x",
+            "populated 01",
+            "populated 0 extra",
+            "populated\t1 extra",
+        ]),
+        st.tuples(
+            st.sampled_from(["0", "1"]),
+            st.text(
+                st.characters(min_codepoint=33, max_codepoint=126),
+                min_size=1,
+                max_size=8,
+            ),
+        ).map(lambda parts: f"populated\t{parts[0]} {parts[1]}"),
+    ),
+)
+def test_malformed_population_observations_raise_eio(
+    other_events: list[str], population_observation: str | None
+) -> None:
+    """Missing or malformed population evidence cannot prove emptiness."""
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        group = Path(temporary_directory) / "scope"
+        group.mkdir()
+        events = [*other_events]
+        if population_observation is not None:
+            events.append(population_observation)
+        (group / "cgroup.events").write_text("\n".join(events), encoding="ascii")
+
+        with pytest.raises(
+            OSError, match="invalid cgroup population observation"
+        ) as error:
+            cgroups.is_populated(group)
+
+        assert error.value.errno == errno.EIO, "unknown population evidence raises EIO"
+
+
+@given(
+    other_events=_event_noise,
+    first_population=st.sampled_from(["0", "1"]),
+    second_population=st.sampled_from(["0", "1"]),
+    separator=_event_separator,
+)
+def test_duplicate_population_observations_raise_eio(
+    other_events: list[str],
+    first_population: str,
+    second_population: str,
+    separator: str,
+) -> None:
+    """Even matching duplicate population values are ambiguous evidence."""
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        group = Path(temporary_directory) / "scope"
+        group.mkdir()
+        population_lines = [
+            f"populated {first_population}",
+            f"populated{separator}{second_population}",
+        ]
+        (group / "cgroup.events").write_text(
+            "\n".join([*other_events, *population_lines]), encoding="ascii"
+        )
+
+        with pytest.raises(
+            OSError, match="invalid cgroup population observation"
+        ) as error:
+            cgroups.is_populated(group)
+
+        assert error.value.errno == errno.EIO, (
+            "duplicate population evidence raises EIO"
+        )
+
+
+def test_detached_events_require_confirmed_scope_removal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An open events file can outlive the kernel scope it describes."""
+    group = tmp_path / "ending.scope"
+    group.mkdir()
+
+    def detached(path: Path, **_kwargs: str) -> str:
+        """Model an events descriptor detached during a read."""
+        assert path == group / "cgroup.events", "read the selected scope"
+        raise OSError(errno.ENODEV, "detached events")
+
+    monkeypatch.setattr(Path, "read_text", detached)
+    with pytest.raises(OSError, match="detached events") as exc:
+        cgroups.is_populated(group)
+    assert exc.value.errno == errno.ENODEV, "a surviving scope is unverified"
+    group.rmdir()
+    assert not cgroups.is_populated(group), "the scope was removed during the read"

@@ -8,7 +8,9 @@ accounting, exit-status semantics and launch outcomes are exercised
 deterministically.
 """
 
+import contextlib
 import dataclasses as dc
+import io
 import socket
 import types
 import typing as typ
@@ -213,6 +215,7 @@ def test_an_immediate_stop_preempts_retry_after_a_failed_placement(
     assert pool.returned == [b"a"], "the failed placement returns its token once"
     assert not supervisor.admission.healthy, "SIGINT transitions admission to unhealthy"
     assert supervisor.exit_status == 0, "the immediate stop reaches shutdown"
+    assert record["BUILD_LIMITS_TRACE_OPERATION"] == "scope_placement", record
     assert record["BUILD_LIMITS_TRACE_OUTCOME"] == "launch_failed", (
         "an immediate stop retains the failed placement result"
     )
@@ -228,16 +231,13 @@ def test_an_immediate_stop_preempts_retry_after_a_failed_placement(
 def test_launch_notifies_before_release_or_abandons_disconnected_group(
     supervisor: Supervisor,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
     requester_present: bool,
 ) -> None:
     """A placement is announced before release or abandoned if its requester left."""
     order: list[str] = []
     running = types.SimpleNamespace(exec_error=None)
-    groups = FakeGroups(
-        order=order,
-        placed=running,
-    )
+    groups = FakeGroups(order=order, placed=running)
     supervisor.groups = typ.cast("Groups", groups)
     supervisor.requests.pending[1] = crate_pending(1)
     supervisor.admission.groups["g1"] = Group("g1", 1, b"a", cached=False)
@@ -250,12 +250,30 @@ def test_launch_notifies_before_release_or_abandons_disconnected_group(
         notified.append((request_id, reply))
 
     monkeypatch.setattr(supervisor.requests, "notify", _notify)
+    output = io.StringIO()
+    supervisor.routine_lines = dc.replace(supervisor.routine_lines, stream=output)
+    trace_path = tmp_path / "placement-journal.sock"
+    sink = JournalSink(trace_path)
+    supervisor.tracer = JournalTracer("supervisor", sink)
     client, connection = socket.socketpair()
-    with client, connection:
-        if requester_present:
-            supervisor.requests.pending[1].conn = connection
-        supervisor._launch(1, "g1", cached=False)
+    with journal_receiver(trace_path) as receiver, contextlib.redirect_stderr(output):
+        try:
+            with client, connection:
+                if requester_present:
+                    supervisor.requests.pending[1].conn = connection
+                supervisor._launch(1, "g1", cached=False)
+            record = journal_fields(receiver.recv(MAX_DATAGRAM_BYTES))
+        finally:
+            sink.close()
 
+    assert record["BUILD_LIMITS_TRACE_OPERATION"] == "scope_placement", record
+    assert record["BUILD_LIMITS_TRACE_OUTCOME"] == (
+        "admitted" if requester_present else "requester_gone"
+    ), "the composed span records release or requester loss"
+    assert record["BUILD_LIMITS_TRACE_FAILURE_CATEGORY"] == (
+        "none" if requester_present else "requester_unavailable"
+    ), "the emitted failure category belongs to this placement"
+    assert record["BUILD_LIMITS_TRACE_STOP_MODE"] == "none", record
     assert order[:2] == ["cache_notice", "notify"], "notice precedes notification"
     assert order[-1] == ("release" if requester_present else "abandon"), "wrong action"
     assert notified == [(1, Admitted("g1", False, ""))], "one admission reply"
@@ -263,7 +281,7 @@ def test_launch_notifies_before_release_or_abandons_disconnected_group(
         "a disconnected requester returns the group token once"
     )
     if requester_present:
-        assert "admitted request" not in capsys.readouterr().err, (
+        assert "admitted request" not in output.getvalue(), (
             "a routine admission is left to the metric records by default"
         )
 
@@ -272,8 +290,6 @@ def test_a_released_admission_is_written_as_a_routine_line(
     supervisor: Supervisor,
 ) -> None:
     """A successful release writes the admission through the routine setting."""
-    import io
-
     from buildlimits.journal_policy import RoutineLines, RoutineLineWriter
 
     out = io.StringIO()

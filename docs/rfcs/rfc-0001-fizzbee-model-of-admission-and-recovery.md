@@ -16,6 +16,10 @@
   [ADR 012 addendum](../adrs/adr-0012-attributed-server-drain-release.md#addendum-a-surplus-must-settle-before-it-releases-2026-12-07).
   The runtime waits for a stable surplus on a live service. The models still
   abstract over the timing of release.
+- **Amended:** 2026-12-30 by PR #177. Table 5 maps compiler-scope emptiness
+  to `group_drain.signal_due_and_observe_empty` and names the lifecycle control
+  boundary. Deadline escalation remains separate from verified empty evidence;
+  the model safety rules and fairness assumptions are unchanged.
 - **Baseline:** `main` at `7445bf0` (PR #12), which carries the fixes for
   incidents 1, 2 and 4 (PR #9), for incident 3 (PR #10), and for the stale-path
   automatic stop that PR #10 left waiting for zero visible roots (PR #12)[^1].
@@ -418,20 +422,27 @@ none. Four mechanisms resist drift.
 it, as Table 5 shows. An action is atomic exactly where the code runs within
 one event-loop callback or one ordered tick sub-step.
 
-| Model action    | Code                                        | Atomic unit                   |
-| --------------- | ------------------------------------------- | ----------------------------- |
-| Submit          | `Admission.submit`                          | Listener callback             |
-| TokenArrives    | `Admission.token_arrived`                   | Pool callback                 |
-| Cancel          | `Admission.cancel`                          | Connection callback           |
-| LeaderExits     | `Groups.reap`, `Admission.leader_exited`    | `SIGCHLD` callback            |
-| ScopeEmpties    | `Groups.advance`, `Admission.group_emptied` | Tick, before the server poll  |
-| DrainProbe      | `ServerWatch.release_drained_tokens`        | Server poll, first            |
-| RecoveryStep    | `CacheRecovery.tick`, one `_step`           | Server poll, after DrainProbe |
-| OperatorRequest | `CacheRecovery.request`                     | Connection callback           |
-| CacheRefresh    | `ServerWatch.refresh_cache_mode`            | Cache poll                    |
-| HealthFails     | `Admission.health_failed`                   | Pool failure or device poll   |
+| Model action    | Code                                                                  | Atomic unit                   |
+| --------------- | --------------------------------------------------------------------- | ----------------------------- |
+| Submit          | `Admission.submit`                                                    | Listener callback             |
+| TokenArrives    | `Admission.token_arrived`                                             | Pool callback                 |
+| Cancel          | `Admission.cancel`                                                    | Connection callback           |
+| LeaderExits     | `Groups.reap`, `Admission.leader_exited`                              | `SIGCHLD` callback            |
+| ScopeEmpties    | `group_drain.signal_due_and_observe_empty`, `Admission.group_emptied` | Tick, before the server poll  |
+| DrainProbe      | `ServerWatch.release_drained_tokens`                                  | Server poll, first            |
+| RecoveryStep    | `CacheRecovery.tick`, one `_step`                                     | Server poll, after DrainProbe |
+| OperatorRequest | `CacheRecovery.request`                                               | Connection callback           |
+| CacheRefresh    | `ServerWatch.refresh_cache_mode`                                      | Cache poll                    |
+| HealthFails     | `Admission.health_failed`                                             | Pool failure or device poll   |
 
 _Table 5: Model actions and the code they transcribe._
+
+The `ScopeEmpties` action corresponds to
+`group_drain.signal_due_and_observe_empty` reporting verified empty membership
+for a draining compiler group. Each record's due escalation is attempted before
+its membership observation. A deadline that is not yet due does not prevent an
+empty observation. Unknown membership or a failed probe cannot establish
+emptiness. Admission retains authority over token return and detached work.
 
 **Mechanical drift check.** Each supervisor action carries a
 `# maps: <dotted path>` comment. A pytest parses the model and fails if any
@@ -473,7 +484,8 @@ it was built to find has lost its discriminating power.
    means "no contradiction found", not refinement.
 
 **Update policy.** A pull request that changes `admission`, `admission_state`,
-`effects`, `groups`, `group_drain`, `server_watch`, `sccache`, `cache_recovery`,
+`effects`, `groups`, `group_control`, `group_scope`, `group_recovery`,
+`group_drain`, `server_watch`, `sccache`, `cache_recovery`,
 `recovery_starvation`, `recovery_barrier` or `supervisor_polling` must update
 the model and its correspondence comments, or state why the model is
 unaffected. Every model change runs the full check, known-bad configurations

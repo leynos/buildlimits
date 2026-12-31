@@ -1,5 +1,10 @@
-"""Effect handlers shared only with the supervisor event loop."""
+"""Bind admission effects to the supervisor and observe admitted requests.
 
+effect_handlers selects Supervisor callbacks for token, request and shutdown
+effects. record_admitted emits metrics from explicit observation inputs.
+"""
+
+import dataclasses as dc
 import typing as typ
 
 from buildlimits.admission_state import GroupState
@@ -19,6 +24,7 @@ from buildlimits.protocol import Queued
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits.metrics import MetricsPort
     from buildlimits.request_state import Pending
     from buildlimits.supervisor import Supervisor
 
@@ -58,13 +64,24 @@ def effect_handlers(
     }
 
 
-def record_admitted(supervisor: Supervisor, entry: Pending, *, cached: bool) -> None:
+@dc.dataclass(frozen=True, slots=True)
+class AdmissionObservation:
+    """Admission metric inputs, e.g. one kache backend and its metric sink."""
+
+    cache_mode: str
+    backend_name: str
+    metrics: MetricsPort
+
+
+def record_admitted(
+    inputs: AdmissionObservation, entry: Pending, *, cached: bool
+) -> None:
     """Observe placement before the admission reply releases the compiler.
 
     Parameters
     ----------
-    supervisor : Supervisor
-        Event-loop owner of admission gauges and cache policy.
+    inputs : AdmissionObservation
+        Cache policy and failure-isolated observation sink.
     entry : Pending
         Request successfully placed inside its compiler group.
     cached : bool
@@ -75,16 +92,16 @@ def record_admitted(supervisor: Supervisor, entry: Pending, *, cached: bool) -> 
         if cached
         else (
             "direct_fallback"
-            if is_cache(supervisor.settings.cache_mode) and entry.request.cacheable
+            if is_cache(inputs.cache_mode) and entry.request.cacheable
             else "direct"
         )
     )
     # Per-request records carry only request-specific fields; supervisor-wide
     # counters reach the journal through the periodic ``gauges`` snapshot.
-    supervisor.metrics.emit(
+    inputs.metrics.emit(
         "request_admitted",
         cache_path=entry.cache_path,
-        cache_backend=supervisor.backend.name,
+        cache_backend=inputs.backend_name,
         priority_class=entry.priority_class.value,
         wait_seconds=0.0 if entry.admitted is None else entry.admitted - entry.arrived,
     )

@@ -393,6 +393,7 @@ Each module owns one decision. This table is the single module inventory.
 | `request_observation`                                                                                                                                                         | The metric and journal dependencies one request table reports through                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `descriptor_policy`, `descriptor_budget`                                                                                                                                      | Pure budget arithmetic; OS sampling, retention accounting and status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `listener_pressure`                                                                                                                                                           | Listener backpressure after accept-time exhaustion                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `group_scope`, `group_control`                                                                                                                                                | Linux scope records and the application control contracts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `groups`, `group_drain`, `group_exec`, `group_recovery`                                                                                                                       | Compiler scopes; terminate, escalate and empty checks; the exec-failure read, written at error priority; consumed-exit recovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `compiler_shim`                                                                                                                                                               | Generates the per-compiler POSIX shell shim sccache runs; refuses rustup proxies (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `compiler_resolution`                                                                                                                                                         | Adapter-side resolution of a rustup proxy to its concrete compiler (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -404,7 +405,7 @@ Each module owns one decision. This table is the single module inventory.
 | `request_composer`                                                                                                                                                            | Finds the concrete compiler, installs its shim and builds a labelled request's argv and environment                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `request_collector`                                                                                                                                                           | Allocates, reads once and removes each labelled group's marker; owns `scope_unit`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `request_fallbacks`                                                                                                                                                           | The shared tally of requests left to the counter window, by closed reason                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `supervisor_placement`                                                                                                                                                        | Admitted compiler placement, terminal scope outcome and stop-mode classification                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `group_wiring`, `supervisor_placement`, `placement_observation`                                                                                                               | Explicit placement workflow and its separate tracing wrapper                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `launch`, `launch_setup`                                                                                                                                                      | Held launch child and bounded setup diagnostics                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `oom_rank`                                                                                                                                                                    | `raise_score` and `OomRanker`: raise a held launch child's `oom_score_adj` before release, never lowering it and journalling a failure once; ADR 016                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `relocation`, `descriptors`                                                                                                                                                   | Pure descriptor placement planner; inherited-descriptor cleanup and plan execution                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -635,6 +636,60 @@ key that belongs to the other backend and the mode that key requires.
 `config.from_mapping` calls it before range validation and turns a message into
 a `ConfigError`. Add a setting that only one cache mode can use to `_MODE_KEYS`
 there, not to `config.py`.
+
+### Compiler group ownership
+
+`group_wiring.compiler_groups` binds one Linux resource owner to the selector.
+Use the small protocols in `group_control` only for compiler groups. Placement
+returns an opaque held receipt. Composition also binds `PlacementInputs`, whose
+callbacks supply the guard observation, UTC sample and cache notice without
+exposing the group registry to the placement workflow.
+`supervisor_placement.LaunchPorts` supplies request lookup, notification,
+decision clocks, stop-mode observation and admission failure callbacks.
+Admission and release observations have separate callbacks.
+`placement_observation.observe` surrounds the workflow with tracing, including
+exceptional exits and the strongest stop mode observed during placement. The
+composition edge `supervisor_wiring.launch_group` binds those dependencies.
+`group_wiring.launch_group` receives explicit ports and a placement record with
+its control, observation inputs and span factory. `draining_groups` selects
+only admission records in `DRAINING` state. Notify the requester before
+release. A failed reply abandons the child, while failed release performs its
+own cleanup. The adapter owns descriptors, scope membership verification,
+compiler ranking, labels and shutdown cleanup throughout. Descriptor
+inheritance follows ADR 019. A lease is a separate lifetime contract and cannot
+be inferred from an admission token.
+
+`group_drain` reads one explicit timestamp per tick. The original group record
+holds the deadline. Repeated cancellation preserves it, and failed escalation
+leaves it armed. `group_scope.Scopes` borrows that registry for one pass. Its
+Linux probes propagate read errors to the existing retry loop.
+`Scopes.population` is a query with no metric emission. The composition edge
+supplies `ObservedScopes.observe_population` for drain passes, retaining
+attempt, failure and recovery metrics in the adapter. The domain control port
+contains signalling and population operations only. `Population` contains only
+`EMPTY` and `POPULATED`. Invalid or unavailable observations raise the original
+error and retain the group. The adapter never converts failed observations into
+evidence of emptiness. Neither an unknown observation nor successful signalling
+establishes emptiness.
+
+The lifecycle port reports leader exits separately from empty draining scopes.
+Its immutable `group_recovery.GroupEnding` result carries the captured facts
+without importing outcome setup or persistence. The outcome setup module
+re-exports that same record for existing recording callers.
+`group_recovery.empty_groups` accepts the draining identifiers and a
+`DrainControl`. Its `EmptyPorts` contains admission lookup, empty-transition
+and effect callbacks plus evidence collection. The composition root supplies
+these collaborators. The caller records each yielded ending immediately after
+its cleanup and admission effects, before advancing to the next group. Tests
+can therefore drive the lifecycle with admission and deterministic fakes,
+without a supervisor or selector. `tests/group_drain_helpers.py` delegates to
+the production drain sequence for these deterministic tests. Evidence
+collection is supplied separately to the recovery workflow, so it does not
+reach through the resource owner into its label collector. Only after a
+verified empty observation does the supervisor remove the group and report it
+to admission. Admission alone decides whether to return the token or retain it
+for detached work. Shutdown closes remaining child handles without making an
+empty observation.
 
 ## 5. Admission core
 
@@ -2378,7 +2433,8 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `harness_units.py`                        | User-manager readiness, acceptance marks, transient unit control, `stop_units` and unit properties                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `harness_config.py`                       | `KacheSettings` and `write_config`, the supervisor document a harness runs against                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `admission_operations.py`                 | `StepResult`, `first`, `first_uncancelled`, `cancel` and `step`: the one generated-operation driver both admission property modules sample                                                                                                                                                                                                                                                                                                                                                             |
-| `groups_helpers.py`                       | `FakeGroups` (with `on_place` and `advance`), a group registry that scripts whether placement succeeds                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `group_drain_helpers.py`                  | `advance_drain`: drive the production signal-due and empty-observation sequence through a deterministic scope-control adapter                                                                                                                                                                                                                                                                                                                                                                          |
+| `groups_helpers.py`                       | `FakeGroups` (with `on_place` and `signal_due_and_observe_empty`), a group registry that scripts whether placement succeeds                                                                                                                                                                                                                                                                                                                                                                            |
 | `kache_guard_helpers.py`                  | `fake_scope`, the `cache_processes` fixture, `observed_stray` and `journalled_lines` (a `JournalledLines` list that also keeps each line's priority) for the stray-process guard                                                                                                                                                                                                                                                                                                                       |
 | `kache_stand_in.py`                       | `StandInOptions`, `start_ready_kache`, `await_ready`, `assert_stand_in_is_running` and `stand_in_failure`: a kache-named stand-in held open by a pipe, the bundled start seams (source, name, arguments, timeout, start hook) and the diagnostics its failure paths carry                                                                                                                                                                                                                              |
 | `kache_harness_steps.py`                  | `KacheHarnessSteps`, the waiting and daemon steps the kache systemd scenarios share                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -3143,3 +3199,59 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
+
+The resource owner calls `group_drain.escalate` before
+`group_drain.observe_empty` for each record. Escalation consumes only
+successfully signalled deadlines. The emptiness query probes only draining
+scopes. The `ObservedScopes` adapter records the `empty_check` metric around
+that query, preserving the original result and exception.
+
+Placement guard composition binds the enabled flag, stray observer, slice
+directory and admitted scope paths to `kache_guard.refresh`. The callback does
+not retain the group resource owner. These inputs are sampled immediately
+before each placement. `ObservedScopes` reuses the Linux scope adapter solely
+for drain passes that require metrics. Direct `Scopes.population` calls remain
+queries without metric emission.
+
+The launch composition constructs named `LaunchPorts` from the event-loop
+owners. It supplies the stop-mode callback explicitly. Placement failure uses
+`PlacementFailure` callbacks for honouring stop requests, reading winding-down
+state and applying launch failure. Admission metrics use `AdmissionObservation`
+with cache mode, backend name and the metric sink. These records are internal
+placement collaborators. Reuse them for launch failure and admission
+observation, without passing the supervisor aggregate to those operations. Only
+the composition root binds event-loop stop flags and effect dispatch.
+
+The drain control command is `observe_population`. It records the attempt and
+its failure, pending or recovered result. The concrete `Scopes.population`
+query performs only a membership read. Its direct tests check metric absence,
+unchanged ownership and the identity of both OS and registry errors.
+
+`group_wiring.Placement` holds the narrow placement contract, observation
+inputs and optional span factory. Guard composition receives cache mode,
+in-scope capability, slice directory and scope paths explicitly. `Supervisor`
+supplies the stop observation and effect dispatcher through `LaunchControl`,
+and passes the labels callback explicitly for cleanup.
+
+`Groups.place` retains spawn, membership placement, OOM ranking and registry
+insertion because these steps share one held child and its failure cleanup. A
+failure must close that same child before registration or release. Splitting
+those responsibilities among owners would obscure their single lifetime.
+Deterministic admission, grace and escalation policy remains outside this Linux
+resource owner. The separate placement port supports scripted receipt tests
+while real-owner tests verify the Linux boundary and release failures.
+
+Cleanup yields each captured ending after resource removal and admission
+effects. The caller records it before requesting the next ending. This
+preserves the prior per-group order and prevents recorder failures from
+advancing cleanup of the next group. Outcome observation remains unable to
+authorize a token return.
+
+Termination and escalation require only `SignalControl`. The broader
+`ScopeControl` adds the population observation command for drain passes. This
+keeps a signal-only operation usable with the plain Linux scope adapter and
+prevents it from acquiring a metric-bearing observation dependency.
+
+Execution-outcome recovery receives the bound reader and pending-request map,
+so it cannot reach unrelated group-owner state. Draining selection likewise
+receives only the admission records it reads.

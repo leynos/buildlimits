@@ -4,21 +4,22 @@ Only the supervisor uses these operations. Admission remains the token owner;
 the OS group port retains processes until their scopes are verified empty.
 """
 
+import dataclasses as dc
 import typing as typ
 
-from buildlimits import supervisor_outcome_setup
 from buildlimits.admission import GroupState
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.admission import Admission, Effect
-    from buildlimits.groups import Groups
-    from buildlimits.supervisor import Supervisor
+    from buildlimits.admission import Admission, Effect, Group
+    from buildlimits.effects import Exit
+    from buildlimits.group_control import DrainControl, LeaderControl
+    from buildlimits.outcome_request_label import RequestEvidence
 
 
 def reap_leaders(
-    groups: Groups,
+    groups: LeaderControl,
     admission: Admission,
     diagnose: cabc.Callable[[str], None],
     apply: cabc.Callable[[list[Effect]], None],
@@ -27,7 +28,7 @@ def reap_leaders(
 
     Parameters
     ----------
-    groups : Groups
+    groups : LeaderControl
         OS group ownership and leader wait statuses.
     admission : Admission
         Token owner receiving every observed exit.
@@ -59,12 +60,12 @@ def reap_leaders(
         raise failure
 
 
-def retry_termination(groups: Groups, admission: Admission) -> None:
+def retry_termination(groups: LeaderControl, admission: Admission) -> None:
     """Reconcile lost termination effects for cancelled or draining scopes.
 
     Parameters
     ----------
-    groups : Groups
+    groups : LeaderControl
         OS process groups and their escalation deadlines.
     admission : Admission
         Explicit cancellation and draining state. Ordinary running groups and
@@ -73,33 +74,54 @@ def retry_termination(groups: Groups, admission: Admission) -> None:
     for group in admission.groups.values():
         if group.state not in {GroupState.RUNNING, GroupState.DRAINING}:
             continue
-        running = groups.running.get(group.group_id)
-        if running is None or running.kill_at is not None:
-            continue
         if group.state is GroupState.DRAINING or group.cancelled:
-            groups.terminate(group.group_id)
+            groups.retry_termination(group.group_id)
 
 
-def empty_groups(supervisor: Supervisor) -> None:
+@dc.dataclass(frozen=True, slots=True)
+class GroupEnding:
+    """The cache-window facts captured before admission removes a group."""
+
+    group_id: str
+    is_cached: bool
+    is_clean: bool
+    evidence: RequestEvidence | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class EmptyPorts:
+    """Admission and outcome callbacks, e.g. apply serves returned token effects."""
+
+    lookup: cabc.Callable[[str], Group]
+    emptied: cabc.Callable[[str], list[Effect]]
+    apply: cabc.Callable[[list[Effect]], None]
+    take_evidence: cabc.Callable[[str, Exit | None], RequestEvidence | None]
+
+
+def empty_groups(
+    draining: cabc.Set[str],
+    control: DrainControl,
+    ports: EmptyPorts,
+) -> cabc.Iterator[GroupEnding]:
     """Remove verified empty scopes, then report their captured outcome facts.
 
     The frozen ending is read before ``group_emptied`` can delete its
-    admission entry. Outcome observation runs only after the admission effects
-    have returned any token, so it has no authority over the next launch.
+    admission entry. The caller records each yielded ending immediately,
+    before advancing the iterator to another group.
+
+    Yields
+    ------
+    GroupEnding
+        Facts captured before removal, after successful admission effects.
     """
-    draining = {
-        group.group_id
-        for group in supervisor.admission.groups.values()
-        if group.state is GroupState.DRAINING
-    }
-    for group_id in supervisor.groups.advance(draining):
-        group = supervisor.admission.groups[group_id]
-        ending = supervisor_outcome_setup.GroupEnding(
+    for group_id in control.signal_due_and_observe_empty(draining):
+        group = ports.lookup(group_id)
+        ending = GroupEnding(
             group_id,
             is_cached=group.cached,
             is_clean=not group.may_orphan_server_work,
-            evidence=supervisor.groups.labels.take(group_id, group.exit),
+            evidence=ports.take_evidence(group_id, group.exit),
         )
-        supervisor.groups.remove(group_id)
-        supervisor._apply(supervisor.admission.group_emptied(group_id))
-        supervisor.outcomes.emptied(ending)
+        control.remove(group_id)
+        ports.apply(ports.emptied(group_id))
+        yield ending

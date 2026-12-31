@@ -13,13 +13,13 @@ from buildlimits import (
     config_priority,
     effect_dispatch,
     group_recovery,
+    group_wiring,
     startup,
     status,
     supervisor_accept,
     supervisor_observability,
     supervisor_outcome_setup,
     supervisor_outcomes,
-    supervisor_placement,
     supervisor_polling,
     supervisor_shutdown,
     supervisor_signals,
@@ -28,7 +28,7 @@ from buildlimits import (
 from buildlimits.admission import Admission
 from buildlimits.drain_loop import MAX_INTERNAL_FAILURES as MAX_INTERNAL_FAILURES
 from buildlimits.drain_loop import DrainLoop, LoopEffects
-from buildlimits.groups import Groups
+from buildlimits.effects import Launch
 from buildlimits.journal import log
 from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
@@ -46,6 +46,7 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.admission import Effect
     from buildlimits.cache_backend import CacheBackend
+    from buildlimits.groups import Groups
     from buildlimits.tracing import JournalTracer
 TICK_SECONDS = 0.1
 
@@ -61,10 +62,7 @@ class SupervisorTelemetry:
     tracer : JournalTracer | None
         Operation spans; absent disables tracing for embedded use and tests.
     routine_lines : RoutineLineWriter | None
-        The journal writer, holding the resolved routine-line setting and the
-        stream it governs; absent writes no routine line. The service entry
-        point resolves it from the start-up environment and passes it here, so
-        nothing below it consults the environment.
+        Startup-resolved journal writer; absent disables routine lines.
     """
 
     metrics: MetricsPort | None = None
@@ -84,8 +82,7 @@ class Supervisor:
     clock : Callable[[], float] | Clock
         Monotonic time; a Clock also supplies control-fault retry sleep.
     telemetry : SupervisorTelemetry | None
-        Failure-isolated metrics, operation spans and the journal's
-        routine-line setting; defaults to no tracing and no routine lines.
+        Optional metrics, spans and startup-resolved routine journal writer.
     """
 
     def __init__(
@@ -128,11 +125,10 @@ class Supervisor:
                 metrics=self.metrics, lines=self.routine_lines
             ),
         )
-        self.groups = Groups(
-            settings, self.manager, self.selector, self.clock, self.backend
+        self.groups = self._compiler_groups()
+        self.server, self.recovery = supervisor_wiring.watch_and_recovery(
+            self._cache_wiring(built)
         )
-        wiring = self._cache_wiring(built)
-        self.server, self.recovery = supervisor_wiring.watch_and_recovery(wiring)
         self.pool: TokenPool | None = None
         self.listener: socket.socket | None = None
         self.exit_status: int | None = None
@@ -160,18 +156,26 @@ class Supervisor:
         self.gauges = observers.gauges
         self._effect_handlers = effect_dispatch.effect_handlers(self)
 
+    def _compiler_groups(self) -> Groups:
+        """Bind compiler resources, e.g. sharing the event loop's selector.
+
+        Returns
+        -------
+        Groups
+            The configured resource owner.
+        """
+        inputs = group_wiring.CompilerInputs(
+            self.settings, self.manager, self.clock, self.backend
+        )
+        return group_wiring.compiler_groups(inputs, self.selector)
+
     def _cache_wiring(self, built: cache_backends.Backends) -> supervisor_wiring.Wiring:
-        """Share the selected backend pair between the watch and recovery.
+        """Share both backend instances, e.g. recovery drives ``built.managed``.
 
         Returns
         -------
         supervisor_wiring.Wiring
-            The existing supervisor ports and both adapters from one selection.
-
-        Examples
-        --------
-        ``self._cache_wiring(built).server`` is ``built.managed``, so recovery
-        always drives the very server the watch probes.
+            Ports sharing the selected backend pair.
         """
         return supervisor_wiring.Wiring(
             self.settings,
@@ -273,19 +277,8 @@ class Supervisor:
         )
         self._apply(effects)
 
-    def _failed_replies(self) -> None:
-        """Cancel disconnected requesters before any queued child can launch."""
-        while self.requests.failed_replies:
-            for request_id in tuple(self.requests.failed_replies):
-                self._cancel_pending(request_id)
-                self.requests.failed_replies.discard(request_id)
-
-    def _connection_ready(self, request_id: int) -> None:
-        """Cancel a request whose requester has gone away."""
-        entry = self.requests.disconnected(request_id)
-        if entry is None:
-            return
-        self._cancel_pending(request_id)
+    _failed_replies = supervisor_accept.failed_replies
+    _connection_ready = supervisor_accept.connection_ready
 
     def _cancel_pending(self, request_id: int) -> None:
         """Cancel admission before forgetting an ungrouped recorded requester."""
@@ -313,14 +306,23 @@ class Supervisor:
         supervisor_signals.watch_signals(self)
 
     _reap_leaders = supervisor_signals.reap_leaders
-    _exec_outcome = supervisor_placement.exec_outcome
+    _exec_outcome = supervisor_wiring.exec_outcome
 
     def _launch(self, request_id: int, group_id: str, *, cached: bool) -> None:
-        """Delegate scope placement to its focused workflow module."""
-        supervisor_placement.launch(self, request_id, group_id, cached=cached)
+        """Bind stop and dispatch ports, e.g. observe signals during placement."""
+        supervisor_wiring.launch_group(
+            self,
+            Launch(request_id, group_id, cached),
+            supervisor_wiring.LaunchControl(
+                lambda: group_wiring.stop_mode(
+                    lambda: self._stop_requested,
+                    lambda: self._graceful_stop_requested or self.admission.closing,
+                ),
+                self._apply,
+            ),
+        )
 
-    # The stop API is bound rather than defined, so the policy it shares lives
-    # in ``supervisor_shutdown`` beside its sibling ``supervisor_polling``.
+    # Stop policy is shared with polling through supervisor_shutdown.
     request_stop = supervisor_shutdown.request_stop
     request_graceful_stop = supervisor_shutdown.request_graceful_stop
     stop = supervisor_shutdown.stop
@@ -337,7 +339,7 @@ class Supervisor:
             self._reap_leaders()
         self.requests.prune_completed(self.admission.groups)
         group_recovery.retry_termination(self.groups, self.admission)
-        group_recovery.empty_groups(self)
+        supervisor_wiring.empty_groups(self, self._apply, self.groups.labels.take)
         now = self.clock()
         supervisor_polling.poll_services(self, now)
         supervisor_observability.sample(self, now)
