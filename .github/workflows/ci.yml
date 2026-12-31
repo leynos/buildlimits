@@ -29,12 +29,6 @@ jobs:
         with:
           python-version: '3.14'
 
-      - name: Set up Go for Actionlint
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version: '1.27.x'
-          cache: false
-
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
 
@@ -47,15 +41,14 @@ jobs:
           toolchain: stable
 
 
+      - name: Install the YAML lint tools
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@56b5ee0bdce16f04c9dab3a401be5a5fdedacd11
+
       - name: Install CLI tools
         run: |
           uv tool install mbake==1.4.6
           npm install -g markdownlint-cli2@0.22.1
-          sudo apt-get update
-          sudo apt-get install -y shellcheck
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           npm install -g @action-validator/core@0.6.0 @action-validator/cli@0.6.0
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Validate Makefile
         run: mbake validate Makefile

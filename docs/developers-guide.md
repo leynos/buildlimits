@@ -48,6 +48,7 @@ investigating a specific failure; reconcile with `make all` before committing.
 | `make check-fmt`             | Ruff 0.17.8 format check and mdtablefix 0.6.1 table check                                           |
 | `make fmt`                   | Applies Ruff formatting, import sorting and Markdown table fixes                                    |
 | `make lint`                  | Ruff, Interrogate (100%), Pylint and DF12 lints, Ambrleaks, Skylos, Vulture, duplication, actions   |
+| `make yamllint`              | `yamllint --strict` (1.38.0) over every tracked YAML file; part of `make lint`                      |
 | `make typecheck`             | `ty` 0.0.89 against the project interpreter (`--python .venv`)                                      |
 | `make test`                  | pytest under xdist over `tests/` and the package's doctests                                         |
 | `make test-systemd-user`     | The host acceptance scenarios marked `systemd_user`; see §11.4                                      |
