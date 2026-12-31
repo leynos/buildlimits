@@ -348,10 +348,9 @@ work, which is why the transaction and start-up still require it.
 
 [Issue #104](https://github.com/leynos/buildlimits/issues/104) reported a
 server-drain token returned while its group's orphaned compiler kept running.
-The admission Molecule scenario in dev-env-rocky starts one build, waits for
-its blocking compiler to spawn in the server, kills the build, and only then
-starts the next. Twice it ended with two compiler roots visible and one of two
-tokens held.
+The admission role's Molecule scenario starts one build, waits for its blocking
+compiler to spawn in the server, kills the build, and only then starts the
+next. Twice it ended with two compiler roots visible and one of two tokens held.
 
 The visible count did not lag. `proc_trees.count_children` reads the server's
 control group synchronously, and the fixture's compiler writes its own PID
