@@ -281,7 +281,7 @@ the first time, unless the pinned version or digest changes.
    reports `busy`. The service and timer are described under
    [Enforce retention without archiving](users-guide.md#enforce-retention-without-archiving).
 
-10. If you parse drain journal lines or alert on them, teach the parser to
+10. Where drain journal lines are parsed or drive alerts, teach the parser to
     accept the new `settle_started`, `settle_restarted` and `settle_released`
     info lines. Allow for the five-second settle period before alerting.
 

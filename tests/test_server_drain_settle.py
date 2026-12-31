@@ -9,12 +9,14 @@ hand clock and a scripted server, one poll per simulated second.
 
 import typing as typ
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from test_server_watch import FakeServer, _watch
 
 from buildlimits import drain_status, server_release
 from buildlimits.admission import Admission, GroupState, ReturnToken
+from buildlimits.cache_backend import CacheError, StoppedPopulatedCacheError
 from buildlimits.effects import Exit
 from buildlimits.sccache import SccacheError
 
@@ -51,7 +53,7 @@ def _killed_beside_a_runner() -> _Scene:
     return _Scene(watch, server, admission, now)
 
 
-def _poll(scene: _Scene, *, at: float, load: int | SccacheError) -> list[Effect]:
+def _poll(scene: _Scene, *, at: float, load: int | CacheError) -> list[Effect]:
     """Take one drain reading of ``load`` visible trees at instant ``at``."""
     assert at >= scene.now[0], "the hand clock is monotonic"
     scene.now[0] = at
@@ -214,6 +216,25 @@ def test_a_settling_surplus_keeps_the_last_classification() -> None:
     )
     assert ReturnToken(b"a") in _poll(scene, at=6.0, load=0), "the fall settled"
     assert scene.watch.drain.fault is None, "the release clears the fault"
+
+
+@pytest.mark.parametrize(
+    "error", [SccacheError("query failed"), StoppedPopulatedCacheError("populated")]
+)
+def test_a_settling_reading_clears_a_recovered_query_fault(error: CacheError) -> None:
+    """A successful reading ends a query fault even while its token still settles.
+
+    Such a fault says the cache cannot be read; keeping it would report a
+    failed drain check, and refuse ``build-limits-recover``, after the check
+    has succeeded.
+    """
+    scene = _sole_orphan()
+    assert not _poll(scene, at=0.0, load=error), "a failed check keeps the token"
+    assert scene.watch.drain.kind not in {None, "live_work"}, "a query fault stands"
+
+    assert not _poll(scene, at=1.0, load=0), "the fall has not settled"
+    assert scene.watch.drain.kind is None, "the successful reading ends the fault"
+    assert scene.watch.drain_fault is None, "status reports no failed check"
 
 
 def test_one_zero_reading_before_an_orphan_appears_keeps_its_token() -> None:

@@ -155,7 +155,9 @@ def assign_state(state: DrainState, prepared: PreparedRelease) -> None:
         state.kind = "live_work"
         state.action_kind = "live_work"
         state.fault_roots = prepared.decision.reading.active_compiles
-    elif prepared.decision.settling:
+    elif prepared.decision.settling and state.kind == "live_work":
+        # Keeping the classification preserves the staleness trigger's run; a
+        # query fault is not kept, because this reading answered the query.
         state.fault_roots = None
     else:
         clear_fault(state)

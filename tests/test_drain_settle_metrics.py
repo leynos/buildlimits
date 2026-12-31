@@ -5,6 +5,7 @@ including interrupted waits, committed releases and independent sink failures.
 """
 
 import dataclasses as dc
+import typing as typ
 
 import pytest
 from broken_stream import broken_stream
@@ -16,6 +17,11 @@ from buildlimits.effects import ReturnToken
 from buildlimits.journal_priority import Priority
 from buildlimits.sccache import SccacheError
 from buildlimits.server_drain import DrainState, release_drained_tokens
+
+if typ.TYPE_CHECKING:
+    from conftest import RecordingSink
+
+    from buildlimits.metrics import Metrics
 
 
 @pytest.mark.parametrize(
@@ -92,7 +98,9 @@ def test_failed_telemetry_preserves_the_release(
     assert fakes.age.resets == 1, "the release resets the retained age"
 
 
-def test_settle_batch_uses_fixed_metric_fields(metrics, metric_sink) -> None:
+def test_settle_batch_uses_fixed_metric_fields(
+    metrics: Metrics, metric_sink: RecordingSink
+) -> None:
     """The real emitter accepts one aggregate increment for two waiting groups."""
     ledger = FakeLedger({
         name: _drained(name, token) for name, token in [("g1", b"a"), ("g2", b"b")]

@@ -896,9 +896,10 @@ period, writing nothing. The resulting `server_release.Settlement` carries
 `Admission.release_drained`, `DrainMetrics`, the journal and
 `ServerWatch.drain`, the explicit `DrainState` that carries the retention,
 retry, guidance and `settling_since` fields. A failed reading clears
-`settling_since`, and a reading whose only held tokens are settling leaves the
-fault classification as it was, so it neither installs a zero-root proof nor
-breaks the live-work run the starvation trigger measures. The command takes one
+`settling_since`, and a reading whose only held tokens are settling leaves a
+live-work classification as it was, so it neither installs a zero-root proof
+nor breaks the live-work run the starvation trigger measures. A query fault is
+cleared, because the reading answered the query. The command takes one
 `DrainState` and one `DrainCommandPorts` bundle, which
 `ServerWatch.release_drained_tokens` assembles. Each bundle field is a narrow
 protocol from `buildlimits.drain_ports`: the cache probe, the admission ledger,
