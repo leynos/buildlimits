@@ -12,7 +12,7 @@ version rejects the message rather than guessing at its meaning.
 
 import dataclasses as dc
 
-from buildlimits import wire
+from buildlimits import lease_custody, wire
 from buildlimits.attributes import ProcessAttributes
 from buildlimits.framing import (
     MAX_FDS,
@@ -89,6 +89,8 @@ class CompileRequest:
     cacheable : bool
         Whether the invocation may run through the configured cache backend.
         Rustdoc invocations are not cacheable.
+    leased : bool
+        Whether the request carries the RFC 0004 strict custody role.
     """
 
     argv: tuple[str, ...]
@@ -98,6 +100,7 @@ class CompileRequest:
     fd_targets: tuple[int, ...]
     label: str
     cacheable: bool = True
+    leased: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -146,7 +149,7 @@ def encode_request(request: Request) -> bytes:
             payload = {"type": "recover"}
         case CompileRequest():
             payload = {
-                "type": "compile",
+                "type": "compile-lease-v1" if request.leased else "compile",
                 "argv": list(request.argv),
                 "cwd": request.cwd,
                 "env": request.env,
@@ -184,7 +187,7 @@ def decode_request(body: bytes) -> Request:
         return StatusRequest()
     if kind == "recover":
         return RecoverRequest()
-    if kind != "compile":
+    if not isinstance(kind, str) or kind not in {"compile", "compile-lease-v1"}:
         msg = f"unknown request type {kind!r}"
         raise ProtocolError(msg)
     return _checked(_compile_request(message))
@@ -221,6 +224,7 @@ def _compile_request(message: dict[str, object]) -> CompileRequest:
             ),
             label=wire.as_str(message["label"]),
             cacheable=wire.as_bool(message["cacheable"]),
+            leased=message["type"] == "compile-lease-v1",
         )
     except KeyError as error:
         msg = f"compile request lacks {error.args[0]!r}"
@@ -244,8 +248,24 @@ def _checked(request: CompileRequest) -> CompileRequest:
     if not request.argv:
         msg = "compile request has an empty argument vector"
         raise ProtocolError(msg)
+    if request.cacheable and not lease_custody.cache_permitted(
+        cacheable=request.cacheable, strict=request.leased
+    ):
+        msg = "lease custody requires a direct compiler"
+        raise ProtocolError(msg)
     targets = request.fd_targets
-    if len(set(targets)) != len(targets) or min(targets, default=0) < 0:
+    if not _valid_descriptor_targets(targets):
         msg = "descriptor targets must be distinct and non-negative"
         raise ProtocolError(msg)
     return request
+
+
+def _valid_descriptor_targets(targets: tuple[int, ...]) -> bool:
+    """Check descriptor target uniqueness and the supported numeric range.
+
+    Returns
+    -------
+    bool
+        Whether every target is distinct and non-negative.
+    """
+    return len(set(targets)) == len(targets) and min(targets, default=0) >= 0

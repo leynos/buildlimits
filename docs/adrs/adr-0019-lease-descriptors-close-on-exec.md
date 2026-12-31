@@ -87,3 +87,19 @@ this adapter, which has no registry to check against, could not validate.
   descriptors must read them from Cargo's environment, above the adapter.
 - A nested build under an adapter takes its own leases through its own
   launcher; it does not share the outer ones.
+
+## Addendum on strict lease custody
+
+The maintainer jointly ratified
+[RFC 0004](../rfcs/rfc-0004-resource-lease-handoff.md) for
+[Buildlimits #138](https://github.com/leynos/buildlimits/issues/138) and
+[rust-cleanup #70](https://github.com/leynos/rust-cleanup/issues/70), subject
+to review and integration checks. This decision covers the opt-in v1 handoff.
+It leaves the legacy close-on-exec rule in force. It does not authorize
+deployment.
+
+Strict mode requires a verified adapter, a matching supervisor and upgraded
+cleaners. The producer's custodian must protect the scope before the held child
+can start. The adapter marks the offered descriptors close-on-exec and keeps
+their numbers out of the compiler environment. Cacheable strict frames are
+refused because independently dispatched work can outlive the scope.

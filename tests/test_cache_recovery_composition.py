@@ -170,7 +170,8 @@ def _account_as_the_server_stops(
     # The first tick writes the barrier; the second has the stop accepted.
     for _phase in ("quiescing", "stopping"):
         harness.tick()
-    listener.close()
+    with listener:
+        pass
     path.unlink()
     harness.cache.active = False
     harness.tick()  # accounting: the verified stop returns the drained token

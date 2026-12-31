@@ -17,8 +17,8 @@ the test makes itself. Only then is the query allowed to run.
 import collections.abc as cabc
 import os
 import subprocess
-import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from directory_state_test_helpers import snapshot_tree
@@ -39,22 +39,9 @@ fails_as = { L3 = "lasso" }
 """A file declaring both a configuration and an exclusion, so every query reads."""
 
 
-def _refuse(*_args: object, **_kwargs: object) -> typ.NoReturn:
-    """Refuse a call the adapter was not allowed to make.
-
-    Parameters
-    ----------
-    *_args : object
-        The positional arguments of the refused call, ignored.
-    **_kwargs : object
-        The keyword arguments of the refused call, ignored.
-
-    Raises
-    ------
-    AssertionError
-        Always. The query under test may only read the directory.
-    """
-    raise AssertionError("the configuration adapter started a process")
+_refuse = mock.Mock(
+    side_effect=AssertionError("the configuration adapter started a process")
+)
 
 
 @pytest.mark.parametrize(

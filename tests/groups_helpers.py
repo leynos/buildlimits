@@ -6,6 +6,10 @@ that: it wants to say whether placement succeeds and to watch the order of the
 effects around it. This module holds that double so the effect tests and the
 guard tests can share one definition rather than drift apart.
 
+The live placement tests also share ``FakeHeldChild``,
+``RecordingScopeManager`` and ``placing_groups``. Those fixtures drive the real
+registry while keeping fork, scope and custody effects under test control.
+
 ``settings`` and ``backend`` are the two members the stray-process guard reads
 to decide whether it has anything to read at all. Their defaults are the
 detached case, so a launch that is not about the guard never touches the slice.
@@ -17,16 +21,20 @@ from pathlib import Path
 
 from buildlimits import kache_guard
 from buildlimits.config import SupervisorConfig
+from buildlimits.groups import Groups, PlacementFailure
 from buildlimits.sccache import ManagedSccache
 from buildlimits.utc_text import utc_now
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import datetime as dt
+    import selectors
 
     from buildlimits.cache_backend import CacheBackend
+    from buildlimits.group_placement import CustodyArm
     from buildlimits.groups import Running
     from buildlimits.requesters import Pending
+    from buildlimits.systemd import UserManager
 
 
 def refuse_fork(_spec: object) -> None:
@@ -42,6 +50,71 @@ def refuse_fork(_spec: object) -> None:
         Always, standing in for resource exhaustion at fork.
     """
     raise OSError(11, "Resource temporarily unavailable")
+
+
+class FakeHeldChild:
+    """Record abandonment for a placement child whose barrier stays closed."""
+
+    # Above the kernel's largest ``pid_max``, so no process can own this PID.
+    pid = 4_194_305
+
+    def __init__(self) -> None:
+        """Start with an unreleased child."""
+        self.abandoned = False
+        self.abandon_calls = 0
+
+    def abandon(self) -> None:
+        """Record cleanup of the held launch child."""
+        self.abandoned = True
+        self.abandon_calls += 1
+
+
+class RecordingScopeManager:
+    """Record transient scope creation requests for placement tests."""
+
+    def __init__(self) -> None:
+        """Start with an empty list of scope requests."""
+        self.calls: list[tuple[str, int, str]] = []
+
+    def start_scope(self, unit: str, pid: int, slice_unit: str) -> None:
+        """Record the scope, child and parent slice provided to systemd."""
+        self.calls.append((unit, pid, slice_unit))
+
+
+def placing_groups(
+    selector: selectors.BaseSelector,
+    manager: object | None = None,
+    *,
+    scope_dir: Path = Path("/sys/fs/cgroup/compilers.slice"),
+    custody_arm: CustodyArm | None = None,
+) -> Groups:
+    """Build real Groups with replaceable system and custody ports.
+
+    Returns
+    -------
+    Groups
+        A real registry with replaceable system and custody ports.
+
+    Examples
+    --------
+    A recording manager can drive one placement attempt::
+
+        groups = placing_groups(selector, RecordingScopeManager())
+        assert groups.slice_dir is not None
+    """
+    groups = Groups(
+        SupervisorConfig(),
+        typ.cast(
+            "UserManager",
+            manager if manager is not None else RecordingScopeManager(),
+        ),
+        selector,
+        lambda: 0.0,
+    )
+    groups.slice_dir = scope_dir
+    if custody_arm is not None:
+        groups.custody_arm = custody_arm
+    return groups
 
 
 @dc.dataclass(slots=True)
@@ -89,7 +162,9 @@ class FakeGroups:
     running: dict[str, object] = dc.field(default_factory=dict)
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
 
-    def place(self, entry: Pending, group_id: str, *, cached: bool) -> object | None:
+    def place(
+        self, entry: Pending, group_id: str, *, cached: bool
+    ) -> Running | PlacementFailure | object:
         """Report the scripted placement outcome, admitting ``entry`` on success.
 
         Parameters
@@ -105,14 +180,16 @@ class FakeGroups:
 
         Returns
         -------
-        object or None
-            The scripted placement result.
+        Running | PlacementFailure | object
+            The scripted placement result; ``None`` input is translated into a
+            typed generic placement failure for the real supervisor handler.
         """
         del cached
         # The real registry blocks here while systemd creates the scope.
         self.on_place()
-        if self.placed is not None:
-            entry.group_id = group_id
+        if self.placed is None:
+            return PlacementFailure("scripted placement failure")
+        entry.group_id = group_id
         return self.placed
 
     def cache_notice(self, entry: Pending, *, cached: bool) -> str:

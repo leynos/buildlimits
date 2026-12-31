@@ -28,6 +28,9 @@
   outcome archiver and segmented store, per-request cache-outcome labels (store
   format version 6, the `labelled` and `label_rate` fields and the shim and
   marker files), and what a rollback removes.
+- [Migrating to 0.3.0](migrating-to-0.3.0.md) covers the experimental RFC 0004
+  resource lease handoff, matching producer, cleaner, supervisor and adapter
+  revisions, strict cache bypass, and the fence-safe rollback sequence.
 
 ## Decisions
 
@@ -164,3 +167,5 @@
   package-cache lock hazard and its measured span, the fail-closed query
   contract and its host evidence. It replaces issue #27's reference to a
   nonexistent RFC path.
+- [RFC 0004: Resource lease handoff](rfcs/rfc-0004-resource-lease-handoff.md)
+  proposes independent custody for supervised writers and records a lock probe.

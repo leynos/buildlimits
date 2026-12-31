@@ -38,23 +38,32 @@ from buildlimits.protocol import (
 _text = st.text(st.characters(codec="utf-8") | st.sampled_from(["\udcff", "\udc80"]))
 _limits = st.tuples(st.integers(-1, 2**40), st.integers(-1, 2**40))
 
-compile_requests = st.builds(
-    CompileRequest,
-    argv=st.lists(_text, min_size=1, max_size=6).map(tuple),
-    cwd=_text,
-    env=st.dictionaries(_text, _text, max_size=5),
-    attributes=st.builds(
-        ProcessAttributes,
-        umask=st.integers(0, 0o777),
-        nice=st.integers(-20, 19),
-        rlimits=st.dictionaries(
-            st.sampled_from(["RLIMIT_NOFILE", "RLIMIT_CORE"]), _limits
+
+@st.composite
+def _compile_requests(draw: st.DrawFn) -> CompileRequest:
+    """Draw protocol-valid compile requests, including strict leases."""
+    leased = draw(st.booleans())
+    return CompileRequest(
+        argv=tuple(draw(st.lists(_text, min_size=1, max_size=6))),
+        cwd=draw(_text),
+        env=draw(st.dictionaries(_text, _text, max_size=5)),
+        attributes=ProcessAttributes(
+            umask=draw(st.integers(0, 0o777)),
+            nice=draw(st.integers(-20, 19)),
+            rlimits=draw(
+                st.dictionaries(
+                    st.sampled_from(["RLIMIT_NOFILE", "RLIMIT_CORE"]), _limits
+                )
+            ),
         ),
-    ),
-    fd_targets=st.lists(st.integers(0, 64), unique=True, max_size=6).map(tuple),
-    label=_text,
-    cacheable=st.booleans(),
-)
+        fd_targets=tuple(draw(st.lists(st.integers(0, 64), unique=True, max_size=6))),
+        label=draw(_text),
+        cacheable=draw(st.booleans()) if not leased else False,
+        leased=leased,
+    )
+
+
+compile_requests = _compile_requests()
 
 replies = st.one_of(
     st.builds(Queued, position=st.integers(0, 1000)),
@@ -100,6 +109,35 @@ def test_recover_request_round_trips() -> None:
     assert decode_request(encode_request(RecoverRequest())[4:]) == RecoverRequest(), (
         "a recovery request round-trips with no payload"
     )
+
+
+@pytest.mark.parametrize(
+    ("leased", "frame_type"),
+    [(False, "compile"), (True, "compile-lease-v1")],
+    ids=["ordinary", "strict-lease"],
+)
+def test_compile_frame_type_marks_strict_requests(
+    leased: bool, frame_type: str
+) -> None:
+    """The versioned frame type makes strict handoff explicit on the wire."""
+    request = CompileRequest(
+        argv=("rustc",),
+        cwd="/",
+        env={},
+        attributes=ProcessAttributes(0o22, 0, {}),
+        fd_targets=(),
+        label="crate",
+        cacheable=False,
+        leased=leased,
+    )
+    encoded = encode_request(request)[4:]
+
+    assert json.loads(encoded)["type"] == frame_type, (
+        "strict and ordinary request types remain distinct"
+    )
+    decoded = decode_request(encoded)
+    assert isinstance(decoded, CompileRequest), "the compile frame retains its type"
+    assert decoded.leased is leased, "the decoded request retains its strict lease role"
 
 
 @given(st.dictionaries(_text, st.integers(), max_size=4))
@@ -159,6 +197,8 @@ def _compile_payload(**overrides: object) -> bytes:
         {"umask": True},
         {"rlimits": {"RLIMIT_NOFILE": [1]}},
         {"cacheable": "yes"},
+        {"type": "compile-lease-v1", "cacheable": True},
+        {"type": "compile-lease-v2", "cacheable": False},
     ],
 )
 def test_invalid_compile_fields_are_rejected(overrides: dict[str, object]) -> None:

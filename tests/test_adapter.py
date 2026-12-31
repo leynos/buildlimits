@@ -33,7 +33,7 @@ _ADMITTED = "/user.slice/buildlimits-compilers.slice/buildlimits-1-g1.scope"
     [
         (_ADMITTED, {}, True),
         ("/user.slice/other.scope", {}, False),
-        (None, {}, False),
+        (None, {}, None),
         (
             "/user.slice/custom.slice/buildlimits-1-g1.scope",
             {"BUILD_LIMITS_COMPILERS_SLICE": "custom.slice"},
@@ -47,7 +47,7 @@ def test_in_admitted_scope(
     path: str | None,
     env: dict[str, str],
     *,
-    expected: bool,
+    expected: bool | None,
 ) -> None:
     """Only a scope under the configured compilers slice counts as admitted."""
     own = None if path is None else PurePosixPath(path)

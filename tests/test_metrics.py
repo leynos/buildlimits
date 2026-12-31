@@ -8,7 +8,14 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from buildlimits.effects import Exit
-from buildlimits.metrics import MAX_COUNTER, Metrics, exit_outcome, refusal_reason
+from buildlimits.metrics import (
+    MAX_COUNTER,
+    OUTCOMES,
+    Metrics,
+    bounded_field,
+    exit_outcome,
+    refusal_reason,
+)
 
 
 def test_metrics_drop_individual_fields_without_leaking(metric_sink) -> None:
@@ -72,12 +79,36 @@ def test_exit_classification(exit_: Exit, expected: str) -> None:
         ("bad-request", "bad_request"),
         ("attributes", "attributes"),
         ("descriptors", "descriptors"),
+        ("lease-custody-refused", "lease_custody_refused"),
+        ("lease-custody-timeout", "lease_custody_timeout"),
+        ("lease-custody-unavailable", "lease_custody_unavailable"),
         ("/secret/error", "other"),
     ],
 )
 def test_refusal_mapping(reason: str, expected: str) -> None:
     """Unknown reasons collapse to a single bounded category."""
     assert refusal_reason(reason) == expected, "refusal normalized"
+
+
+def test_adapter_refusal_categories_stay_in_the_closed_schema() -> None:
+    """Strict adapter endings and failure categories remain bounded tokens."""
+    assert {"busy_refused", "restarting"} <= OUTCOMES, (
+        "strict adapter outcomes are registered"
+    )
+    for category in (
+        "restart_refusal",
+        "supervisor_unavailable",
+        "invalid_offer",
+        "descriptor_unavailable",
+        "custodian_unavailable",
+        "nested_lease_refused",
+    ):
+        assert bounded_field("failure_category", category) == category, (
+            "every adapter category is allowed by the fixed schema"
+        )
+    assert bounded_field("failure_category", "/secret/path") is None, (
+        "free-form failure details are rejected"
+    )
 
 
 def test_sink_and_warning_failures_are_isolated() -> None:

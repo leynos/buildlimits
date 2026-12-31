@@ -1,9 +1,14 @@
 """Total policy ceilings and temporary descriptor retention remain distinct."""
 
+import dataclasses as dc
+
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from buildlimits.attributes import AttributePlan, ProcessAttributes
-from buildlimits.protocol import CompileRequest
+from buildlimits.protocol import CompileRequest, encode_request
+from buildlimits.request_connections import truncation_refusal
 from buildlimits.request_validation import (
     CompileContext,
     CompileRefusal,
@@ -29,12 +34,13 @@ def _request(targets: tuple[int, ...], nice: int = 0) -> CompileRequest:
     ("available", "budget", "reason"),
     [(3, 3, "descriptors"), (3, 4, "busy"), (4, 4, None), (0, 0, "busy")],
 )
+@pytest.mark.parametrize("leased", [False, True])
 def test_total_budget_and_available_headroom_have_distinct_outcomes(
-    available: int, budget: int, reason: str | None
+    available: int, budget: int, reason: str | None, *, leased: bool
 ) -> None:
     """Count the request socket at exact total and available budget boundaries."""
     result = prepare_compile(
-        _request((8, 9, 10)),
+        dc.replace(_request((8, 9) if leased else (8, 9, 10)), leased=leased),
         3,
         DescriptorHeadroom(available, budget),
         context=CompileContext(0, {"RLIMIT_NOFILE": (64, 128)}),
@@ -92,4 +98,23 @@ def test_attribute_limits_are_planned_from_the_explicit_sample() -> None:
     assert isinstance(result, CompileRefusal), "unreachable attributes refuse admission"
     assert result.reason == "attributes", (
         "caller soft limits must not be silently capped"
+    )
+
+
+@given(target_count=st.integers(min_value=1, max_value=16))
+def test_truncated_strict_offer_counts_control_at_the_budget_boundary(
+    target_count: int,
+) -> None:
+    """The strict control right adds one to every generated target count."""
+    request = dc.replace(_request(tuple(range(target_count))), leased=True)
+    body = encode_request(request)[4:]
+
+    without_control = truncation_refusal(body, budget=target_count + 1)
+    with_control = truncation_refusal(body, budget=target_count + 2)
+
+    assert without_control.reason == "descriptors", (
+        "target rights, connection and strict control exceed the smaller budget"
+    )
+    assert with_control.reason == "busy", (
+        "one more budget slot admits the connection and control descriptors"
     )
