@@ -23,6 +23,7 @@
   {"event": "request_finished", "fields": {"outcome": "exec_failed", "reason": "launch_failed"}, "priority": "err"},
   {"event": "cache_quiesce", "fields": {"quiesce_outcome": "refused"}, "priority": "warning"},
   {"event": "cache_quiesce", "fields": {"quiesce_outcome": "timed_out"}, "priority": "warning"},
+  {"event": "server_drain_settle", "fields": {"settle_started": 1}, "priority": "info"},
   {"event": "server_drain_released", "fields": {"released": 1}, "priority": "notice"},
   {"event": "outcome_store", "fields": {"store_operation": "append", "store_reason": "save_failed"}, "priority": "err"},
   {"event": "outcome_store", "fields": {"store_operation": "seal", "store_reason": "seal_failed"}, "priority": "err"},

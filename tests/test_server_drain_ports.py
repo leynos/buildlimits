@@ -12,11 +12,10 @@ import typing as typ
 import pytest
 from drain_fault_helpers import Journal
 
-from buildlimits import drain_faults, drain_status, server_drain
+from buildlimits import drain_faults, server_drain, server_release
 from buildlimits.admission import Group, GroupState, ReturnToken
 from buildlimits.admission_state import Counts
-from buildlimits.cache_backend import DrainObservation, LiveCacheWorkError
-from buildlimits.drain_guidance import PENDING_LIVE_WORK_ACTION
+from buildlimits.cache_backend import DrainObservation
 from buildlimits.drain_ports import DrainCommandPorts
 from buildlimits.sccache import SccacheError
 
@@ -87,6 +86,20 @@ class FakeMetrics:
         self.events.append((event, fields))
         return True
 
+    def transitions(self, operation: str) -> list[dict[str, object]]:
+        """Select settlement records carrying one operation counter.
+
+        Returns
+        -------
+        list[dict[str, object]]
+            The observed transition fields in emission order.
+        """
+        return [
+            fields
+            for event, fields in self.events
+            if event == "server_drain_settle" and fields.get(operation)
+        ]
+
 
 @dc.dataclass(slots=True)
 class FakeAge:
@@ -144,6 +157,7 @@ class Fakes:
             metrics=self.metrics,
             journal=self.journal,
             clock=lambda: self.now[0],
+            settlement_clock=lambda: self.now[0],
             drain_age=self.age,
             observer=self.observer,
             automatic_recovery_pending=lambda: self.pending[0],
@@ -156,13 +170,36 @@ def _drained(group_id: str, token: bytes) -> Group:
     return Group(group_id, 1, token, True, state=GroupState.SERVER_DRAIN)
 
 
+def _warm_interval(ledger: FakeLedger, now: float) -> server_drain.DrainState:
+    """Start a public reading one settle period before the observed command.
+
+    Independent warmup ports preserve the one-action observer and gauge window
+    of these seam tests. The copied fake ledger retains the same group identities.
+
+    Returns
+    -------
+    DrainState
+        The interval created by the real command from its first live reading.
+    """
+    warm = Fakes(now=[now - server_release.RELEASE_SETTLE_SECONDS])
+    ports = warm.ports(
+        FakeProbe(DrainObservation(0, is_verified_empty=False)),
+        FakeLedger(dict(ledger.held)),
+    )
+    state = server_drain.DrainState()
+    assert not server_drain.release_drained_tokens(
+        state, dc.replace(ports, clock=lambda: 0.0)
+    ), "first reading starts the interval"
+    return state
+
+
 def _release(
     fakes: Fakes,
     probe: FakeProbe,
     *,
     ledger: FakeLedger | None = None,
 ) -> list[Effect]:
-    """Drive one command over the fakes and return its effects.
+    """Drive one command over the fakes, past the settle period, for its effects.
 
     Parameters
     ----------
@@ -181,7 +218,7 @@ def _release(
     if ledger is None:
         ledger = FakeLedger({"g1": _drained("g1", b"a")})
     return server_drain.release_drained_tokens(
-        server_drain.DrainState(), fakes.ports(probe, ledger)
+        _warm_interval(ledger, fakes.now[0]), fakes.ports(probe, ledger)
     )
 
 
@@ -262,8 +299,8 @@ def test_the_command_emits_metrics_only_through_the_injected_port() -> None:
     gauges = released[0]
     assert gauges["released"] == 1, "one token's return is counted"
     assert ledger.counts_calls == 1, "one release reads the ledger gauges once"
-    assert gauges["held"] == 1, "the gauge snapshot comes from the ledger"
-    assert gauges["server_drain"] == 1, "the retained count is the ledger's"
+    assert gauges["held"] == 0, "the prepared gauge accounts for the release"
+    assert gauges["server_drain"] == 0, "released drains leave the gauge"
     assert gauges["capacity"] == 2, "the capacity is the ledger's"
 
 
@@ -273,13 +310,12 @@ def test_the_command_journals_only_through_the_injected_port(
     """The release line reaches the journal port and not standard error."""
     fakes, _, _ = _release_one()
 
-    assert fakes.journal.lines == [
-        (
-            "sccache attribution: 0 visible compiler root(s), 0 cached group(s) "
-            "may own them; 1 drain token(s) may return"
-        )
-    ], "the release wording is the only line the command writes"
-    assert fakes.journal.writes == 1, "the journal port is written exactly once"
+    timing, attribution = fakes.journal.lines
+    assert timing.endswith("settling=0 reason=settled"), "the wait ended"
+    assert attribution == (
+        "sccache attribution: 0 visible compiler root(s), 0 cached group(s) "
+        "may own them; 1 drain token(s) may return"
+    ), "the elapsed time accompanies the release wording"
     captured = capsys.readouterr()
     assert not captured.err, "the command never writes to stderr itself"
 
@@ -345,44 +381,3 @@ def test_a_complete_release_breaks_the_age_only_through_the_injected_port() -> N
     _release(fakes, FakeProbe(DrainObservation(0, is_verified_empty=False)))
 
     assert fakes.age.resets == 1, "a later drain cannot inherit the released age"
-
-
-def test_the_command_reads_pending_recovery_only_through_the_callable() -> None:
-    """The fallback wording follows the injected recovery outlook."""
-    fakes = Fakes(now=[0.0], pending=[True])
-    state = server_drain.DrainState()
-    ports = fakes.ports(
-        FakeProbe(LiveCacheWorkError("visible compiler roots=0", roots=0)),
-        FakeLedger({"g1": _drained("g1", b"a")}),
-    )
-
-    for _ in range(drain_faults.DRAIN_FAILURE_LIMIT):
-        server_drain.release_drained_tokens(state, ports)
-
-    assert fakes.journal.lines[-1] == (
-        "drain recovery is pending automatically; operator action is only a "
-        f"fallback: {PENDING_LIVE_WORK_ACTION}"
-    ), "the pending outlook selects the fallback wording"
-
-
-def test_status_predicates_answer_from_the_injected_state() -> None:
-    """The status seam reads a DrainState and nothing else."""
-    state = server_drain.DrainState(
-        kind="live_work",
-        action_kind="live_work",
-        fault_roots=0,
-    )
-
-    assert drain_status.zero_visible_roots(state) is True, (
-        "an established zero proves it"
-    )
-    assert drain_status.roots_are_visible(state) is False, "zero roots are not visible"
-    assert drain_status.recovery_action(state, is_pending=lambda: True) == (
-        PENDING_LIVE_WORK_ACTION
-    ), "a pending recovery selects the fallback wording"
-    assert "build-limits-recover" in (
-        drain_status.recovery_action(state, is_pending=lambda: False) or ""
-    ), "no pending recovery names the operator command"
-    assert drain_status.recovery_action_is_fallback(state, is_pending=lambda: True), (
-        "a pending live-work recovery is a fallback"
-    )

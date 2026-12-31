@@ -36,7 +36,12 @@ class AdmissionReleasePort(typ.Protocol):
         ...
 
     def release_drained(self, groups: cabc.Sequence[Group]) -> list[Effect]:
-        """Release exactly the server-drain groups a decision selected."""
+        """Remove supplied current server-drain identities synchronously.
+
+        Return one token per removed group. The command validates identities
+        before preparing diagnostics, and no collaborator may change the
+        ledger between preparation and this call.
+        """
         ...
 
 
@@ -79,6 +84,15 @@ class JournalPort(typ.Protocol):
 
 
 @dc.dataclass(frozen=True, slots=True)
+class DrainReportPorts:
+    """The sinks and bounded cache name needed by diagnostic reporting alone."""
+
+    metrics: MetricsPort
+    journal: JournalPort
+    cache_name: str
+
+
+@dc.dataclass(frozen=True, slots=True)
 class DrainCommandPorts:
     """The narrow collaborators one drain command acts through.
 
@@ -103,6 +117,10 @@ class DrainCommandPorts:
         the journal wording for its guidance.
     cache_name : str
         The configured cache's name for journal and status wording.
+    settlement_clock : Callable[[], float]
+        Time for settlement and interrupted-interval reporting. Retry gates use clock.
+        Diagnostic delivery booleans are intentionally discarded by the command.
+        Lost emissions are observations and never retried as control operations.
     """
 
     probe: DrainProbePort
@@ -110,10 +128,16 @@ class DrainCommandPorts:
     metrics: MetricsPort
     journal: JournalPort
     clock: cabc.Callable[[], float]
+    settlement_clock: cabc.Callable[[], float]
     drain_age: DrainAgePort
     observer: DrainObserverPort
     automatic_recovery_pending: cabc.Callable[[], bool]
     cache_name: str
+
+    @property
+    def reporting(self) -> DrainReportPorts:
+        """Capture reporting capabilities without ledger or control operations."""
+        return DrainReportPorts(self.metrics, self.journal, self.cache_name)
 
 
 @dc.dataclass(frozen=True, slots=True)

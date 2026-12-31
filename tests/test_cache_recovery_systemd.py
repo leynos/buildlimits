@@ -1,7 +1,12 @@
-"""Opt-in systemd acceptance for attributed and recovered sccache work."""
+"""Opt-in systemd acceptance for attributed and recovered sccache work.
+
+It validates server_drain and cache recovery against real user-systemd scopes,
+processes and jobserver tokens through the opt-in harness.
+"""
 
 import collections.abc as cabc
 import json
+from pathlib import Path
 
 import pytest
 import test_cache_recovery_systemd_readiness_steps as readiness_steps
@@ -200,3 +205,47 @@ def _barrier_blocks_start(recovery_world: RecoveryWorld) -> None:
             sort_keys=True,
         )
     )
+
+
+def test_waiting_owner_cannot_absorb_an_orphan(
+    recovery_world: RecoveryWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second client owns no compiler while blocked on its jobserver."""
+    harness = recovery_world.harness
+    observed = harness.runtime / "owner-poll"
+    start_cached = harness._start_cached
+
+    def observe_poll(argv: list[str]) -> None:
+        """Install the observer in this fixture supervisor alone."""
+        probe = Path(__file__).with_name("fixtures") / "observe_owner_poll.py"
+        waiting = harness.work / "jobserver-1.waiting"
+        argv[-1] = (
+            f"import runpy; runpy.run_path({str(probe)!r})['observe']("
+            f"{str(waiting)!r}, {str(observed)!r}, "
+            f"{str(harness.runtime / 'supervisor.toml')!r})"
+        )
+        start_cached(argv)
+
+    monkeypatch.setattr(harness, "_start_cached", observe_poll)
+    harness.start()
+    _blocking_build(recovery_world)
+    _release_slot(recovery_world)
+    _killed_while_running(recovery_world)
+    assert wait_for(lambda: harness.status()["admission"]["server_drain"] == 1), (
+        harness.journal()
+    )
+
+    second = recovery_world.start_waiting_build("sleep 300")
+    # The observer takes its reading after acceptance and before spawn.
+    assert wait_for(observed.exists), harness.journal()
+    assert harness.server_children() == 1, harness.journal()
+    assert harness.status()["held"] == 2, harness.journal()
+    recovery_world.release_jobserver(1)
+    assert wait_for(lambda: harness.server_children() == 2), harness.journal()
+    recovery_world.cancelled.append(second)
+    kill_group(second)
+    assert second.wait(timeout=30) == -9, "the second client was cancelled"
+    assert wait_for(lambda: harness.status()["admission"]["server_drain"] == 2), (
+        harness.journal()
+    )
+    assert harness.free_tokens() == 0, "both visible orphans need cover"
