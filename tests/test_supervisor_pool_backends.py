@@ -127,6 +127,8 @@ def test_local_pool_identity_loss_reaches_supervisor_readiness() -> None:
     with _supervisor_with_pool(pool, "local") as supervisor:
         pool.close()
         _check_identity_fault(supervisor)
+        reason = str(supervisor.status()["health_reason"])
+        assert reason == "the local pool budget is no longer usable", reason
 
 
 def test_replaced_guildmaster_device_reaches_supervisor_readiness(

@@ -85,6 +85,7 @@ def test_grant_reuse_after_unlaunched_request(pool: PoolPort, ending: str) -> No
 def test_local_pool_fails_closed_after_close() -> None:
     """Closing a local pool invalidates readiness and prevents fresh grants."""
     selected = LocalPool(1)
+    selected.request()
     selected.close()
     assert not selected.budget_is_valid(), "a closed pool cannot report readiness"
     with pytest.raises(OSError, match="closed"):

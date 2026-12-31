@@ -7,6 +7,7 @@ and effect handling can be exercised deterministically.
 """
 
 import collections.abc as cabc
+import dataclasses as dc
 import os
 import subprocess
 import typing as typ
@@ -218,6 +219,7 @@ def test_tick_detects_a_replaced_device(
 ) -> None:
     """Replacement reports failure before health changes, without later duplicates."""
     supervisor.metrics = metrics
+    supervisor.settings = dc.replace(supervisor.settings, pool_backend="guildmaster")
     pool = FakePool(wake_fd=-1, same_device=False)
     supervisor.pool = typ.cast("TokenPool", pool)
     supervisor._next_health_poll = -1.0

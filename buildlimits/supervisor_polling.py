@@ -69,7 +69,11 @@ def _poll_pool(supervisor: Supervisor, now: float) -> None:
     else:
         if budget_is_valid:
             return
-        failure_reason = f"{supervisor.settings.device} was replaced"
+        failure_reason = (
+            "the local pool budget is no longer usable"
+            if supervisor.settings.pool_backend == "local"
+            else f"{supervisor.settings.device} was replaced"
+        )
     if supervisor.admission.healthy:
         supervisor._metric("pool_failure", operation="device")
     supervisor._unhealthy(failure_reason)

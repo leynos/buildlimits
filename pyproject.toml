@@ -1,7 +1,7 @@
 [project]
 name = "buildlimits"
 version = "0.1.0"
-description = "Machine-wide admission for concurrent Cargo compilation through guildmaster."
+description = "Admission control for concurrent Cargo compilation, with local or guildmaster token pools."
 readme = "README.md"
 requires-python = ">=3.14"
 license = { text = "ISC" }

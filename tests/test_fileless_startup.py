@@ -43,6 +43,7 @@ def test_fileless_service_starts_and_closes_its_local_pool(
     )
     manager = UserManager(runner)
     created: list[Supervisor] = []
+    pools: list[LocalPool] = []
 
     def construct(
         settings: SupervisorConfig, *, telemetry: SupervisorTelemetry
@@ -56,6 +57,7 @@ def test_fileless_service_starts_and_closes_its_local_pool(
         """Observe real startup resources before requesting an idle stop."""
         instance = created[0]
         assert isinstance(instance.pool, LocalPool), "fileless startup uses local slots"
+        pools.append(instance.pool)
         assert instance.listener is not None, "startup exposes its real listener"
         instance.request_graceful_stop()
 
@@ -72,5 +74,6 @@ def test_fileless_service_starts_and_closes_its_local_pool(
         for number, handler in previous.items():
             signal.signal(number, handler)
     assert len(created) == 1, "construct one production supervisor"
+    assert not pools[0].budget_is_valid(), "shutdown closes the local pool"
     assert "per supervisor" in capsys.readouterr().err, "announce the local budget"
     assert not (tmp_path / "absent.toml").exists(), "startup does not create config"
