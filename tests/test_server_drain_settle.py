@@ -34,18 +34,24 @@ class _Scene(typ.NamedTuple):
     now: list[float]
 
 
+def _admitted_through_the_cache(count: int) -> Admission:
+    """Admit ``count`` cached groups, holding tokens ``a``, ``b`` and so on."""
+    admission = Admission(cached=True)
+    for index in range(count):
+        admission.submit(index + 1, cacheable=True)
+        admission.token_arrived(
+            bytes([ord("a") + index]), cache_permitted=CachePermission.PERMITTED
+        )
+    return admission
+
+
 def _killed_beside_a_runner() -> _Scene:
     """Admit g1 and g2 through the cache, then kill g1 into server drain.
 
     g2 stays running, so the capacity rule credits it with one tree whether or
     not its compile has spawned yet.
     """
-    admission = Admission(cached=True)
-    for index in range(2):
-        admission.submit(index + 1, cacheable=True)
-        admission.token_arrived(
-            bytes([ord("a") + index]), cache_permitted=CachePermission.PERMITTED
-        )
+    admission = _admitted_through_the_cache(2)
     admission.leader_exited("g1", Exit(signal=9))
     admission.group_emptied("g1")
     server = FakeServer(load=0)
@@ -111,12 +117,7 @@ def test_a_real_fall_returns_the_token_once_it_has_settled() -> None:
 
 def test_a_settling_surplus_releases_the_oldest_token_first() -> None:
     """Two trees beside three drained groups settle into g1's release alone."""
-    admission = Admission(cached=True)
-    for index in range(3):
-        admission.submit(index + 1, cacheable=True)
-        admission.token_arrived(
-            bytes([ord("a") + index]), cache_permitted=CachePermission.PERMITTED
-        )
+    admission = _admitted_through_the_cache(3)
     for group_id in ("g1", "g2", "g3"):
         admission.leader_exited(group_id, Exit(signal=9))
         admission.group_emptied(group_id)
