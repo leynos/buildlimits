@@ -165,6 +165,7 @@ def swap_after_validation(
     """
 
     def replace_after_validation(path: Path) -> int | None:
+        """Return the validated descriptor, swapping the directory afterwards."""
         descriptor = validate(path)
         if descriptor is not None and path == directory:
             directory.rename(moved)

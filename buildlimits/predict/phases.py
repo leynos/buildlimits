@@ -107,6 +107,7 @@ class _Placement:
         timing: TimingAudit,
         assigned: list[Phase | None],
     ) -> None:
+        """Start a pass that writes phases into ``assigned``."""
         self.events = events
         self.timing = timing
         self.assigned = assigned
