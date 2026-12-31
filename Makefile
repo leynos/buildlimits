@@ -174,7 +174,7 @@ INTERROGATE_TARGETS ?= $(PYTHON_TARGETS)
 # on such a row, because the rounded percentage can pass a lone gap.
 INTERROGATE_FLAGS ?= -vv --fail-under 100
 
-interrogate: ## Enforce complete Python docstring coverage
+interrogate: check-python-sources ## Enforce complete Python docstring coverage
 	@report="$$($(INTERROGATE) $(INTERROGATE_FLAGS) $(INTERROGATE_TARGETS))"; \
 	  status=$$?; \
 	  printf '%s\n' "$$report"; \

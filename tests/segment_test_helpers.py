@@ -165,7 +165,13 @@ def swap_after_validation(
     """
 
     def replace_after_validation(path: Path) -> int | None:
-        """Return the validated descriptor, swapping the directory afterwards."""
+        """Validate ``path``, then swap the directory for a symlink.
+
+        Returns
+        -------
+        int | None
+            The descriptor the real validator returned.
+        """
         descriptor = validate(path)
         if descriptor is not None and path == directory:
             directory.rename(moved)
