@@ -8,10 +8,14 @@ from unittest import mock
 import pytest
 from test_drain_release_transaction import _settling_scene
 
-from buildlimits import drain_guidance, server_drain
+from buildlimits import drain_guidance, server_drain, server_release
+from buildlimits.cache_backend import DrainObservation
 from buildlimits.effects import ReturnToken
+from buildlimits.sccache import SccacheError
 
 if typ.TYPE_CHECKING:
+    from test_server_drain_ports import FakeProbe
+
     from buildlimits.admission import Admission
 
 
@@ -105,3 +109,40 @@ def test_last_drain_disappearance_reports_interrupted_settlement_once() -> None:
     recorded = list(fakes.metrics.events)
     assert not server_drain.release_drained_tokens(state, ports), "absence stays quiet"
     assert fakes.metrics.events == recorded, "clear the run after one interruption"
+
+
+@pytest.mark.parametrize("interruption", ["failed probe", "no drain", "unselected"])
+def test_failed_reporting_never_revives_an_interrupted_settlement(
+    interruption: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An interrupted interval ends even when describing its end raises."""
+    ledger, fakes, ports, state = _settling_scene()
+    group = ledger.groups["g1"]
+    probe = typ.cast("FakeProbe", ports.probe)
+    surplus = probe.outcome
+    fakes.now[0] = 3.0
+    match interruption:
+        case "failed probe":
+            probe.outcome = SccacheError("unreadable")
+        case "no drain":
+            ledger.groups.clear()
+        case _:
+            probe.outcome = DrainObservation(1, is_verified_empty=False)
+    with monkeypatch.context() as patch:
+        _fail_preparation(patch, ledger, "settlement wording")
+        with pytest.raises(ValueError, match="bad preparation"):
+            server_drain.release_drained_tokens(state, ports)
+    assert not state.settling_since, "the disqualifying reading ends the interval"
+
+    probe.outcome = surplus
+    ledger.groups["g1"] = group
+    restart = 6.0
+    fakes.now[0] = restart
+    assert not server_drain.release_drained_tokens(state, ports), (
+        "time before the interruption earns no credit"
+    )
+    assert ledger.groups.keys() == {"g1"}, "the token stays held while it settles"
+    fakes.now[0] = restart + server_release.RELEASE_SETTLE_SECONDS
+    assert server_drain.release_drained_tokens(state, ports) == [ReturnToken(b"a")], (
+        "one unbroken interval after the interruption releases the token"
+    )

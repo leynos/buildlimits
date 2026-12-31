@@ -908,13 +908,16 @@ and the pending-recovery callable. `ServerWatch` holds no forwarding bound
 method, property alias or `ClassVar` binding for the policy. The status
 predicates live in `buildlimits.drain_status` and take a `DrainState` plus the
 pending-recovery callable; the status document and the recovery wiring call
-them explicitly. A reading that still leaves tokens held records the live-work
-fault with its root count for the trigger; a failed reading records its own
-kind and backs off. A release journals the observed roots and owners, and emits
-`server_drain_released`. `drain_guidance.retention_message` and
-`drain_guidance.release_line` build that wording; both distinguish a verified
-stopped-and-empty proof from a live reading with visible compiler roots, and
-neither performs I/O.
+them explicitly. A reading that leaves tokens held because visible work exceeds
+what the owners cover records the live-work fault with its root count for the
+trigger. A reading that holds tokens only while their surplus settles records
+no new live-work fault. A failed reading records its own kind and backs off.
+Any of these ends the settle period of a group it does not select, even when
+preparing or reporting the result raises. A release journals the observed roots
+and owners, and emits `server_drain_released`.
+`drain_guidance.retention_message` and `drain_guidance.release_line` build that
+wording; both distinguish a verified stopped-and-empty proof from a live
+reading with visible compiler roots, and neither performs I/O.
 
 `settlement_transitions.prepare_settlement(previous, *, now, selection, reason)`
 classifies reporting transitions without adapter types or I/O.

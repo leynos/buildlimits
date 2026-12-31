@@ -147,9 +147,10 @@ def settled(
     """Return the selected groups whose surplus has held for ``settle`` seconds.
 
     Releases stay oldest first: a group still settling holds back every newer
-    one behind it, for at most the settle period, since each selection is a
-    prefix of the server-drain groups and a reading that drops an older group
-    drops every newer one too.
+    one behind it. Each selection is a prefix of the server-drain groups, so a
+    reading that drops an older group drops every newer one too. An older group
+    that enters server drain later starts its own settle period, so a newer
+    group can wait longer than one period.
 
     Parameters
     ----------

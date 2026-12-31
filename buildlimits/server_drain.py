@@ -118,6 +118,24 @@ class DrainDecision:
         """The number of tokens the decision selects."""
         return len(self.releases)
 
+    def still_selected(
+        self, since: server_release.SettleStarts
+    ) -> server_release.SettleStarts:
+        """Keep only the settle periods that this reading did not interrupt.
+
+        Parameters
+        ----------
+        since : SettleStarts
+            The settle periods running before this reading.
+
+        Returns
+        -------
+        SettleStarts
+            The periods whose groups this reading selected again.
+        """
+        selected = self.settling.keys() | {group.group_id for group in self.releases}
+        return {key: start for key, start in since.items() if key in selected}
+
 
 def drain_decision(
     read: cabc.Callable[[], DrainObservation],
@@ -204,13 +222,7 @@ def release_drained_tokens(
         group.state is GroupState.SERVER_DRAIN for group in ports.ledger.groups.values()
     )
     if not waiting:
-        drain_transaction.report_interruption(
-            ports.reporting,
-            state.settling_since,
-            ports.settlement_clock(),
-            cause="unselected",
-        )
-        state.settling_since = {}
+        _end_settlement(state, ports, cause="unselected")
         drain_transaction.clear_fault(state)
         return []
     if ports.clock() < state.next_poll:
@@ -233,15 +245,30 @@ def release_drained_tokens(
     return _apply_decision(state, decision, ports)
 
 
+def _end_settlement(
+    state: DrainState,
+    ports: DrainCommandPorts,
+    *,
+    cause: typ.Literal["failed", "unselected"],
+) -> None:
+    """End every settle period, then report the interruption.
+
+    The periods end first, so a report that raises cannot leave an old start
+    for a later reading to credit.
+    """
+    ended = state.settling_since
+    state.settling_since = {}
+    drain_transaction.report_interruption(
+        ports.reporting, ended, ports.settlement_clock(), cause=cause
+    )
+
+
 def _interrupt_failed_probe(
     state: DrainState, error: CacheError, ports: DrainCommandPorts
 ) -> None:
     """Report an interrupted interval and explicitly assign failed-read state."""
     # An unknown load is not a low one, so it ends every settle period.
-    drain_transaction.report_interruption(
-        ports.reporting, state.settling_since, ports.settlement_clock(), cause="failed"
-    )
-    state.settling_since = {}
+    _end_settlement(state, ports, cause="failed")
     drain_metrics.record_load_state(
         ports.metrics,
         ports.ledger.counts,
@@ -271,7 +298,12 @@ def _apply_decision(
         The committed token returns, unaffected by diagnostic delivery failure.
     """
     # Fallible preparation precedes ownership changes. Reporting follows commitment.
-    prepared = drain_transaction.prepare(state, decision, ports)
+    try:
+        prepared = drain_transaction.prepare(state, decision, ports)
+    except Exception:
+        # A release that is still selected keeps its mature period for the retry.
+        state.settling_since = decision.still_selected(state.settling_since)
+        raise
     effects = drain_transaction.commit(ports, prepared)
     drain_transaction.assign_state(state, prepared)
     drain_transaction.report(ports.reporting, prepared)

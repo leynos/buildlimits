@@ -293,10 +293,12 @@ cancellation are unchanged. Token accounting changes in one respect. A cached
 group's `SERVER_DRAIN` token now returns when attribution shows the visible
 work fits within what the other cached groups can own and that live surplus
 persists across successful readings for five seconds. This adds five seconds to
-an ordinary live release, plus any delay until the next poll. A failed reading
-or a reading that loses the surplus restarts that interval. Verified
-stopped-and-empty evidence still releases immediately. The server does not need
-to stop (the "Drain release" row above and the
+an ordinary live release, plus any delay until the next poll. Tokens return
+oldest group first, so a group waits longer if an older group starts to settle
+while it waits. A failed reading or a reading that loses the surplus restarts
+the interval. Do not use five seconds plus one poll as an alert deadline.
+Verified stopped-and-empty evidence still releases immediately. The server does
+not need to stop (the "Drain release" row above and the
 [users' guide](users-guide.md#recover-a-retained-managed-cache)).
 
 The `server_drain_settle` metric counts groups under the matching info-line

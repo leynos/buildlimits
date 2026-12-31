@@ -373,7 +373,9 @@ returns a group that `releasable` selects only once every successful reading for
 of selections began. A reading that does not select a group ends its run, and a
 failed reading ends every run, because an unknown load is not a low one. The
 rule still releases the oldest selected groups first: a group still settling
-holds back every newer group behind it, for at most the settle period.
+holds back every newer group behind it. An older group that enters server drain
+later starts its own settle period, so a newer group can wait longer than one
+period.
 
 A verified stopped-and-empty reading releases at once. That reading is the
 strict proof that no accepted request can start work, so a settle period would
