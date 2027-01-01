@@ -369,7 +369,11 @@ and every tick drains the list.
 The writer coalesces results with one operation and reason between drains, so
 two failed appends give one record with `store_discarded` of 2. That stays: it
 bounds the memory a failing store can take, and `store_discarded` keeps every
-lost row. Such a record is never a summary.
+lost row. Such a record is never a summary. The writer counts the operations
+each result stands for, and every `outcome_store` record, in either mode,
+writes that number as `store_events`. `record_shape` stays 2: a reader of that
+shape already weights every record by `store_events` and takes an absent field
+as one, which is right for journals from before this change.
 
 At stop the supervisor closes the writer, drains its results and only then
 writes the last summaries. The close is bounded at one second (D17). A worker

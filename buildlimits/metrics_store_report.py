@@ -10,11 +10,12 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.metrics_records import Record
 
-_SUMMARY_FIELDS = frozenset({"store_events", "scope_placements", "selections"})
+_SUMMARY_FIELDS = frozenset({"record_shape", "scope_placements", "selections"})
 _EDGE_NOTE = (
     "summarized counts belong to the time their summary was written, so each "
     "window edge can be off by up to one summary interval (60 seconds), or by "
-    "longer after the journal refused records"
+    "longer after the journal refused records; a summary not yet written is "
+    "not counted"
 )
 
 

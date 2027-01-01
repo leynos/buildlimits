@@ -66,7 +66,8 @@ class StoreResult:
     """One completed writer operation and its bounded counters.
 
     ``seconds`` is set only for a clean operation slow enough to keep a record
-    of its own; coalesced results leave it at zero.
+    of its own; coalesced results leave it at zero. ``events`` is how many
+    writer operations the result stands for.
     """
 
     operation: StoreOperation
@@ -74,6 +75,7 @@ class StoreResult:
     records: int
     discarded: int
     seconds: float = 0.0
+    events: int = 1
 
 
 type SaltSource = cabc.Callable[[], Salt | StoreFailure]

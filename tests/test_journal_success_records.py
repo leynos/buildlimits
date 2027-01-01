@@ -115,8 +115,11 @@ def test_every_unclean_store_result_is_written_at_once(reason, discarded) -> Non
     _store(telemetry, reason=reason, discarded=discarded)
     _store(telemetry, reason=reason, discarded=discarded)
     assert len(_events(sink)) == 2, "each unclean result is its own record"
-    assert all("BUILD_LIMITS_STORE_EVENTS" not in r for r in _events(sink)), (
-        "an individual record stands for itself"
+    assert [r["BUILD_LIMITS_STORE_EVENTS"] for r in _events(sink)] == ["1", "1"], (
+        "each says how many operations it stands for"
+    )
+    assert all("BUILD_LIMITS_RECORD_SHAPE" not in r for r in _events(sink)), (
+        "neither is a summary"
     )
 
 

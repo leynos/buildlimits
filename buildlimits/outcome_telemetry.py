@@ -150,7 +150,7 @@ class OutcomeTelemetry:
     def store_result(self, result: StoreResult) -> None:
         """Publish one aggregated asynchronous writer result, or count it."""
         if self._summarize and _is_routine(result):
-            self._stores.add(result.operation, result.records)
+            self._stores.add(result.operation, result.records, result.events)
             return
         is_slow = result.seconds >= SLOW_SECONDS
         self._metrics.emit(
@@ -159,6 +159,7 @@ class OutcomeTelemetry:
             store_reason=result.reason,
             store_records=result.records,
             store_discarded=result.discarded,
+            store_events=result.events,
             **({"store_seconds": result.seconds} if is_slow else {}),
         )
 

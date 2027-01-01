@@ -2427,32 +2427,36 @@ operation. `journal_success_records = "summary"` changes four families:
   counted in the next `gauges` record, as `scope_placements` with the longest
   of them in `scope_placement_seconds_max`;
 - clean outcome-store results are summed into one `outcome_store` record per
-  operation each minute and at stop, with `store_events` saying how many
-  results it stands for;
+  operation each minute and at stop;
 - the `admission_selection` span is not written. It recorded whether the host
   was quiet enough to read cache statistics; the decisions are counted each
   minute in `outcome_reading`, as `selections`, of which `selections_quiet`
   found the host quiet; and
 - `shim_rank_fallback` and `rank_report_failure` are not written. Each later
   `gauges` record carries the running `shim_rank_fallbacks` and
-  `rank_report_failures` totals once they are above zero. The warning for each
-  reason is written as before.
+  `rank_report_failures` totals once they are above zero. The first of each
+  kind is still logged as a warning. The reason, operation and category of each
+  occurrence are journalled only with `journal_success_records = "each"`.
 
 Other failures, refusals, retries, discarded rows, and placements or store
 operations of a second or more are still written as they happen. Apart from
 slow clean ones, store results with the same operation and reason that finish
 between two reads of the writer share one record, and its `store_discarded`
 counts every row lost. The record of a slow clean store operation carries
-`store_seconds`.
+`store_seconds`. Every `outcome_store` record, in either mode, carries
+`store_events`, the number of store operations it stands for; a record without
+it was written by an earlier version and stands for one.
 
 A summary belongs to the time it was written, not to when its operations ran. A
-`--since` window therefore counts a summary whole or not at all, and each of
-its edges can be off by up to one summary interval (60 seconds for store and
-decision counts, as for the gauge snapshots). That bound holds while the
-journal accepts records. Counts it refuses are kept and added to a later
-summary, which can then stand for a longer period. `build-limits-metrics` says
-so in `summary_window_note` when its window holds summaries. Totals over a
-whole workload are unaffected.
+query window can differ at each edge by what one summary holds: a summary
+written just inside the window includes operations from before its start, and
+one not yet written is missing from it. A `--since` window therefore counts a
+summary whole or not at all, and each of its edges can be off by up to one
+summary interval (60 seconds for store and decision counts, as for the gauge
+snapshots). That bound holds while the journal accepts records. Counts it
+refuses are kept and added to a later summary, which can then stand for a
+longer period. `build-limits-metrics` says so in `summary_window_note` when its
+window holds summaries. Totals over a whole workload are unaffected.
 
 When the supervisor stops it waits up to one second for the store writer, then
 reports what the writer finished. If the writer is still working, it writes one

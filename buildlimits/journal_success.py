@@ -66,10 +66,10 @@ class StoreTally:
         """
         return bool(self._pending)
 
-    def add(self, operation: str, records: int) -> None:
-        """Count one clean result and the rows it wrote."""
-        events, total = self._pending.get(operation, (0, 0))
-        self._pending[operation] = (events + 1, total + records)
+    def add(self, operation: str, records: int, events: int = 1) -> None:
+        """Count one clean result's operations and the rows they wrote."""
+        counted, total = self._pending.get(operation, (0, 0))
+        self._pending[operation] = (counted + events, total + records)
 
     def publish(self, metrics: MetricsPort) -> None:
         """Write one record per operation, keeping any the transport refused."""

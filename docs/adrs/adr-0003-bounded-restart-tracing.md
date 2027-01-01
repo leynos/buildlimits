@@ -106,10 +106,13 @@ running totals, so they are summarized:
 | `shim_rank_fallback`  | `shim_rank_fallbacks` (ranking section), read from `gauges` in summary mode; `shim_rank_reason` is read by no command       | none                           | routine priority                      |
 | `rank_report_failure` | `rank_report_failures` (ranking section), read from `gauges` in summary mode; operation and category are read by no command | none                           | routine priority                      |
 
-In summary mode the reason, operation and category are not journalled. The
-once-only warning line, written when each is first seen, names them and does
-not wait for a summary. A supervisor that crashes loses what was counted since
-its last `gauges` record, and a refused record is covered by the next one.
+Ranking occurrences are journalled one by one only with
+`journal_success_records = "each"`. In summary mode the first of each kind is
+logged as a warning, which does not wait for a summary, and all are counted in
+`gauges`. A supervisor that crashes loses what was counted since its last
+`gauges` record, and a refused record is covered by the next one. A query
+window differs at each edge by what one summary holds, also when that summary
+is not yet written; totals match over a whole workload.
 
 The queries in the users' guide select by unit, source or priority, and none
 names one of these events.

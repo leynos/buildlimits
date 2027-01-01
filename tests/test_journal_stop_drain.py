@@ -170,7 +170,8 @@ def test_two_failed_appends_before_a_drain_give_one_record(
         if fields["store_operation"] == "append"
     ]
     assert [fields["store_discarded"] for fields in failed] == [2], "both counted"
-    assert "store_events" not in failed[0], "a failure is never a summary"
+    assert failed[0]["store_events"] == 2, "and says how many operations it is"
+    assert "record_shape" not in failed[0], "a failure is never a summary"
 
 
 @pytest.mark.parametrize(
@@ -226,7 +227,7 @@ def test_a_slow_store_operation_is_written_one_by_one(
         for fields in _stores(world, "none")
         if fields["store_operation"] == "append"
     ]
-    assert ("store_events" in append) is (seconds < SLOW_SECONDS), "kept apart"
+    assert ("record_shape" in append) is (seconds < SLOW_SECONDS), "kept apart"
     assert append.get("store_seconds", 0.0) == pytest.approx(seconds), "timed"
 
 

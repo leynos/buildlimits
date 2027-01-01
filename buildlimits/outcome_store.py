@@ -182,8 +182,8 @@ class StoreWriter(OutcomeStorePort):
             pending, self._pending_results = self._pending_results, {}
             slow, self._slow_results = self._slow_results, []
         coalesced = (
-            StoreResult(operation, reason, records, discarded)
-            for (operation, reason), (records, discarded) in pending.items()
+            StoreResult(operation, reason, records, discarded, events=events)
+            for (operation, reason), (records, discarded, events) in pending.items()
         )
         return (*coalesced, *slow)
 
@@ -312,21 +312,24 @@ class StoreWriter(OutcomeStorePort):
     ) -> None:
         """Coalesce results into a fixed operation/reason vocabulary map."""
         key = (operation, reason)
-        # Only the worker publishes clean results, so ``_began`` is its own.
-        is_clean = reason == "none" and not discarded
         seconds = 0.0
-        if is_clean:
-            # One queued item can finish several operations; time each alone.
+        # ``_began`` is the worker's own. Other threads publish failures and
+        # must not move it. Every result the worker publishes ends one
+        # operation and starts the next, as one queued item can finish several.
+        if threading.current_thread() is self._thread:
             now = self._monotonic()
-            seconds, self._began = now - self._began, now
+            elapsed, self._began = now - self._began, now
+            if reason == "none" and not discarded:
+                seconds = elapsed
         with self._result_lock:
             if seconds >= SLOW_SECONDS:
                 self._slow_results.append(
                     StoreResult(operation, reason, records, discarded, seconds)
                 )
                 return
-            previous = self._pending_results.get(key, (0, 0))
+            previous = self._pending_results.get(key, (0, 0, 0))
             self._pending_results[key] = (
                 previous[0] + records,
                 previous[1] + discarded,
+                previous[2] + 1,
             )
