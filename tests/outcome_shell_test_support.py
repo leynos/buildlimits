@@ -305,6 +305,8 @@ def _world_settings(tmp_path: Path, options: OutcomeWorldOptions) -> SimpleNames
         ),
         cache_outcomes="record" if options.recording else "off",
         cache_mode="sccache",
+        # Shell tests assert each writer result; summaries have their own tests.
+        journal_success_records="each",
         # The status retention section derives its limits from these fields,
         # so the fake settings must carry a complete policy.
         cache_outcomes_max_age_days=_policy_value(
