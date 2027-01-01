@@ -11,6 +11,7 @@ convention in ``docs/repository-layout.md``: ``test_*.py`` modules hold tests,
 anything else here holds helpers.
 """
 
+import string
 import typing as typ
 
 from hypothesis import strategies as st
@@ -62,7 +63,13 @@ exists assertion ReachesOne:
 """
 """A model with frontmatter, two tagged actions and three assertions."""
 
-IDENTIFIER = st.from_regex(r"[A-Z][A-Za-z0-9]{0,6}", fullmatch=True)
+# ``[A-Z][A-Za-z0-9]{0,6}``, sampled rather than built from a regex: the
+# regex's character classes cost a second on a cold Hypothesis cache.
+IDENTIFIER = st.builds(
+    lambda head, tail: head + "".join(tail),
+    st.sampled_from(string.ascii_uppercase),
+    st.lists(st.sampled_from(string.ascii_letters + string.digits), max_size=6),
+)
 """A name shaped like a model constant, an action or a fairness tag."""
 
 LEVEL = st.sampled_from(["weak", "strong", "unfair"])

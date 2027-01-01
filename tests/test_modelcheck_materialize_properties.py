@@ -21,10 +21,10 @@ from hypothesis import strategies as st
 # never contain a second ``# maps:`` or ``# fairness:`` the materializer would
 # be entitled to rewrite. Newlines are excluded too, so the noise stays one
 # line.
-_NOISE = st.characters(min_codepoint=32, max_codepoint=126).filter(
-    lambda character: character != ":"
-)
-_NOISE_LINE = st.text(alphabet=_NOISE, max_size=40).map(lambda text: f"# {text}\n")
+# Sampling a fixed string keeps Hypothesis from building its Unicode tables,
+# which made the first draw slow enough under load to fail ``too_slow``.
+_NOISE = st.sampled_from([chr(code) for code in range(32, 127) if chr(code) != ":"])
+_NOISE_LINE = st.lists(_NOISE, max_size=40).map(lambda text: f"# {''.join(text)}\n")
 """A comment line that carries no annotation."""
 
 
