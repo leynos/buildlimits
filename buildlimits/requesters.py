@@ -43,6 +43,7 @@ from buildlimits.request_connections import check_peer as check_peer
 from buildlimits.request_connections import close_quietly as close_quietly
 from buildlimits.request_connections import listen as listen
 from buildlimits.request_connections import send_quietly as send_quietly
+from buildlimits.request_disconnect import drop_if_gone
 from buildlimits.request_observation import ObservationGuard, RequestObservation
 from buildlimits.request_validation import (
     CompileContext,
@@ -260,21 +261,7 @@ class Requests:
         Pending | None
             The disconnected request, or ``None`` while connected.
         """
-        entry = self.pending.get(request_id)
-        if entry is None or entry.conn is None:
-            return None
-        try:
-            data = entry.conn.recv(1)
-        except BlockingIOError:
-            return None
-        except OSError:
-            data = b""
-        if data:
-            # The protocol has nothing more for the client to send.
-            return None
-        entry.cancellation = "disconnect"
-        drop_recorded(self.selector, entry)
-        return entry
+        return drop_if_gone(self.selector, self.pending.get(request_id))
 
     def notify(self, request_id: int, reply: Reply) -> None:
         """Send a progress reply, ignoring a requester that has gone.

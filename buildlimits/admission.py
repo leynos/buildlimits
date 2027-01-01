@@ -14,11 +14,11 @@ import collections.abc as cabc
 import dataclasses as dc
 
 from buildlimits.admission_cancellation import cancellation_effects
+from buildlimits.admission_closing import Closing
 from buildlimits.admission_selection import Priority
 from buildlimits.admission_state import (
     CachePermission,
     Counts,
-    Gauges,
     Group,
     GroupState,
 )
@@ -56,7 +56,7 @@ __all__ = [
 
 
 @dc.dataclass(slots=True)
-class Admission(Gauges):
+class Admission(Closing):
     """The supervisor's admission state.
 
     Parameters
@@ -107,6 +107,17 @@ class Admission(Gauges):
         self, request_id: RequestId, *, cacheable: bool = True, preferred: bool = False
     ) -> list[Effect]:
         """Queue a new request.
+
+        Parameters
+        ----------
+        request_id : RequestId
+            A request identifier unique for the supervisor's lifetime.
+        cacheable : bool
+            Whether the request may run through the configured cache.
+            Rustdoc invocations are not cacheable.
+        preferred : bool
+            Whether the request may be admitted ahead of older ones, within
+            ``priority.max_bypass``; it changes the order of admission only.
 
         Returns
         -------
@@ -198,6 +209,11 @@ class Admission(Gauges):
     def remove_requests(self, request_ids: set[int]) -> set[int]:
         """Remove queued requests and their ledgers through the sole removal path.
 
+        Parameters
+        ----------
+        request_ids : set[int]
+            The requests to forget if they are still queued.
+
         Returns
         -------
         set[int]
@@ -213,6 +229,11 @@ class Admission(Gauges):
     def cancel(self, request_id: RequestId) -> list[Effect]:
         """Cancel a request whose requester disconnected.
 
+        Parameters
+        ----------
+        request_id : RequestId
+            The cancelled request.
+
         Returns
         -------
         list[Effect]
@@ -223,6 +244,11 @@ class Admission(Gauges):
 
     def cancel_many(self, request_ids: set[int]) -> list[Effect]:
         """Cancel a cohort and return one update of the surviving queue.
+
+        Parameters
+        ----------
+        request_ids : set[int]
+            The cancelled requests, queued or running.
 
         Returns
         -------
@@ -242,6 +268,13 @@ class Admission(Gauges):
 
     def leader_exited(self, group_id: GroupId, exit_: Exit) -> list[Effect]:
         """Record that a group's leading process ended.
+
+        Parameters
+        ----------
+        group_id : GroupId
+            The group whose leader ended.
+        exit_ : Exit
+            How it ended.
 
         Returns
         -------
@@ -318,23 +351,6 @@ class Admission(Gauges):
             effects.append(ReturnToken(group.token))
         return effects + self._maybe_shutdown()
 
-    def health_failed(self) -> list[Effect]:
-        """Stop admitting, refuse the queue, and drain every group.
-
-        Returns
-        -------
-        list[Effect]
-            Refusals for waiting requests, terminations for running groups,
-            and a shutdown when nothing remains.
-        """
-        self.healthy = False
-        effects = self._refuse_waiting("unhealthy")
-        for group in self.groups.values():
-            if group.state is GroupState.RUNNING:
-                group.cancelled = True
-                effects.append(Terminate(group.group_id))
-        return effects + self._maybe_shutdown()
-
     def _positions(self) -> list[Effect]:
         """Tell every waiting request its new position.
 
@@ -358,44 +374,3 @@ class Admission(Gauges):
             self.token_requested = True
             return [RequestToken()]
         return []
-
-    def begin_closing(self) -> list[Effect]:
-        """Stop launching and let every running group finish; idempotent.
-
-        Returns
-        -------
-        list[Effect]
-            Nothing while groups remain; otherwise the refusal of what waits.
-        """
-        if self.closing:
-            return []
-        self.closing = True
-        return self._maybe_shutdown()
-
-    def _maybe_shutdown(self) -> list[Effect]:
-        """Signal shutdown once an unhealthy or closing supervisor has drained.
-
-        Returns
-        -------
-        list[Effect]
-            Nothing while groups remain or the supervisor is open; otherwise
-            what waits is refused as ``restarting`` (nothing ran for it, so its
-            requester may retry), then a shutdown.
-        """
-        if self.admitting or self.groups:
-            return []
-        return [*self._refuse_waiting("restarting"), Shutdown()]
-
-    def _refuse_waiting(self, reason: str) -> list[Effect]:
-        """Refuse and forget every waiting request.
-
-        Returns
-        -------
-        list[Effect]
-            One refusal per waiting request.
-        """
-        refused: list[Effect] = [Refuse(rid, reason) for rid in self.queue]
-        self.queue.clear()
-        self.cacheable.clear()
-        self.priority.clear()
-        return refused

@@ -97,7 +97,7 @@ def _poll_cache(supervisor: Supervisor, now: float) -> None:
 class _PoolMetric(typ.Protocol):
     """Record a pool failure with a bounded operation label."""
 
-    def __call__(self, event: str, *, operation: str) -> object:
+    def __call__(self, event: str, /, *, operation: str) -> object:
         """Count an operation failure, for example a failed pool read."""
         ...
 
@@ -137,6 +137,20 @@ def deliver(delivery: PoolDelivery, token: bytes) -> None:
             token, cache_permitted=domain.CachePermission.observed(allowed=permitted)
         )
     )
+
+
+def collect_pool(supervisor: Supervisor) -> None:
+    """Dispatch whatever the pool has granted or failed to grant."""
+    if supervisor.pool is None:
+        return
+    delivery = PoolDelivery(
+        supervisor.admission,
+        supervisor.server,
+        supervisor._apply,
+        supervisor.emit_metric,
+        supervisor._unhealthy,
+    )
+    pool_events(delivery, supervisor.pool.collect_grants())
 
 
 def pool_events(delivery: PoolDelivery, events: list[PoolEvent]) -> None:

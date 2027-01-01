@@ -40,7 +40,7 @@ from buildlimits.journal import log
 from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
 from buildlimits.journal_success import Summaries
-from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
+from buildlimits.metrics import Metrics, gauge_fields
 from buildlimits.requesters import RequestObservation, Requests, listen
 from buildlimits.service_readiness import notify_ready
 from buildlimits.supervisor_telemetry import SupervisorTelemetry as SupervisorTelemetry
@@ -55,7 +55,6 @@ if typ.TYPE_CHECKING:
     from buildlimits.admission import Effect
     from buildlimits.cache_backend import CacheBackend
     from buildlimits.pool_port import PoolPort
-    from buildlimits.tracing import JournalTracer
 TICK_SECONDS = 0.1
 
 
@@ -265,15 +264,7 @@ class Supervisor:
     def _pool_events(self) -> None:
         """Cancel failed requesters before dispatching newly available grants."""
         self._failed_replies()
-        if self.pool is not None:
-            delivery = supervisor_polling.PoolDelivery(
-                self.admission,
-                self.server,
-                self._apply,
-                self.emit_metric,
-                self._unhealthy,
-            )
-            supervisor_polling.pool_events(delivery, self.pool.collect_grants())
+        supervisor_polling.collect_pool(self)
 
     def _watch_signals(self) -> None:
         """Wake the event loop on SIGCHLD through a self-pipe."""
