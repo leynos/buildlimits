@@ -385,11 +385,13 @@ merged, are in
 [ADR 003](adr-0003-bounded-restart-tracing.md#readers-of-the-per-request-records).
 
 A replay of a tenth of a 20-minute sample (342 compiles, 259 clean appends and
-116 quiet-point decisions, with the unchanged per-request records) fell from
-1,767 records and 646,911 bytes of fields to 1,053 records and 357,033 bytes:
-40 per cent fewer records and 45 per cent fewer field bytes. The base revision,
-`292b3fae`, writes the same 1,767 records as `each`: 5.17 per compile, against
-3.08 with summaries.
+116 quiet-point decisions, with the unchanged per-request records) was run on
+`main` at `8ea05630` and on this change. `main` writes 1,767 records and
+646,911 bytes of fields, 5.17 records per compile. This change writes 1,053
+records and 357,033 bytes, 3.08 per compile: 40 per cent fewer records and 45
+per cent fewer field bytes. With `journal_success_records = "each"` it writes
+the same 1,767 records as `main` and 655,717 bytes, the difference being
+`store_events`.
 
 ## Goals and non-goals
 
