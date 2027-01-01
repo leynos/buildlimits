@@ -19,6 +19,8 @@ _READING_COUNTERS = (
     "readings_failed",
     "child_samples_taken",
     "child_sample_failures",
+    "selections",
+    "selections_quiet",
 )
 
 
@@ -177,8 +179,12 @@ class OutcomeTelemetry:
         )
 
     def selection(self, *, is_quiet: bool) -> None:
-        """Trace one due quiet-point decision without adding identifiers."""
-        if self._tracer is None or self._summarize:
+        """Count or trace one due quiet-point decision, without identifiers."""
+        if self._summarize:
+            self._pending["selections"] += 1
+            self._pending["selections_quiet"] += int(is_quiet)
+            return
+        if self._tracer is None:
             return
         span = self._tracer.start("admission_selection")
         if span is not None:

@@ -2422,14 +2422,17 @@ operation. `journal_success_records = "summary"` changes three families:
   operation each minute and at stop, with `store_events` saying how many
   results it stands for; and
 - the `admission_selection` span is not written. It recorded whether the host
-  was quiet enough to read cache statistics, which `outcome_reading` already
-  counts.
+  was quiet enough to read cache statistics; the decisions are counted each
+  minute in `outcome_reading`, as `selections`, of which `selections_quiet`
+  found the host quiet.
 
 Failures, refusals, retries, discarded rows and placements of a second or more
 are still written one by one. A supervisor that crashes loses the success
-counts it had not yet reported, up to 60 seconds of them. To diagnose a problem
-that needs every record, set `journal_success_records = "each"` in
-`supervisor.toml` and restart the supervisor.
+counts it had not yet reported. While the journal accepts records that is at
+most about 60 seconds of them; counts the journal refuses are kept and sent
+later, so a longer refusal puts more at risk. To diagnose a problem that needs
+every record, set `journal_success_records = "each"` in `supervisor.toml` and
+restart the supervisor.
 
 Use this version's `build-limits-metrics` to read these records. An older one
 counts each summary as a single store result, and does not say so. This version

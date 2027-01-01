@@ -1719,8 +1719,9 @@ changes no row shape; it only admits the `request` attribution, and
 `OutcomeTelemetry` maps reducer outputs to those metrics and owns the bounded
 `statistics_read` span. `outcome_reading` is transition-only: it carries a
 changed `outcome_reason` or `gate_reason` label, while the counters `readings`,
-`readings_skipped`, `readings_failed`, `child_samples_taken` and
-`child_sample_failures` accumulate and are reported by one summary per minute
+`readings_skipped`, `readings_failed`, `child_samples_taken`,
+`child_sample_failures` and, when success records are summarized, `selections`
+and `selections_quiet` accumulate and are reported by one summary per minute
 and one forced summary at shutdown. Labels and counters never share an event,
 so report totals are exact sums and a steady failing loop costs two events a
 minute rather than one per reading. The recorder's pure transitions stay in

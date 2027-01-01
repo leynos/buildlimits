@@ -324,6 +324,8 @@ COUNTERS = frozenset({
     "recovery_roots_deadline_stops",
     "readings",
     "readings_skipped",
+    "selections",
+    "selections_quiet",
     "readings_failed",
     "window_groups",
     "store_records",

@@ -10,18 +10,25 @@ from conftest import RecordingSink
 from groups_helpers import FakeGroups, admit_group
 from hypothesis import given
 from hypothesis import strategies as st
+from outcome_shell_test_support import (
+    FakeWriter,
+    OutcomeWorldOptions,
+    make_outcome_world,
+)
 
 from buildlimits.config import ConfigError, SupervisorConfig, from_mapping, validate
 from buildlimits.metrics import Metrics
 from buildlimits.metrics_query import Window
 from buildlimits.metrics_records import SUPERVISOR_UNIT, _decode
 from buildlimits.metrics_report import report
+from buildlimits.outcome_ports import StoreResult
 from buildlimits.outcome_telemetry import READING_SUMMARY_SECONDS, OutcomeTelemetry
 from buildlimits.predict.observer_accounting import observer_accounting
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    from pathlib import Path
 
     from buildlimits.metrics import MetricsPort
     from buildlimits.metrics_records import Record
@@ -179,14 +186,55 @@ def test_summary_and_each_give_the_same_totals(steps) -> None:
 def test_the_quiet_point_span_is_written_only_when_asked_for() -> None:
     """The one-second gate decision has no reader and is covered by counters."""
     started: list[str] = []
-    tracer = typ.cast("JournalTracer", types.SimpleNamespace(start=started.append))
+
+    def start(name: str) -> object:
+        """Return a span that records how it ended."""
+        return types.SimpleNamespace(
+            finish=lambda *, outcome: started.append(f"{name}:{outcome}")
+        )
+
+    tracer = typ.cast("JournalTracer", types.SimpleNamespace(start=start))
+    sinks = {}
     for summarize in (True, False):
+        sinks[summarize] = RecordingSink()
         telemetry = OutcomeTelemetry(
-            Metrics(RecordingSink()), tracer, summarize=summarize
+            Metrics(sinks[summarize]), tracer, summarize=summarize
         )
         telemetry.selection(is_quiet=False)
         telemetry.selection(is_quiet=True)
-    assert started == ["admission_selection"] * 2, "only the each mode traces"
+        telemetry.selection(is_quiet=False)
+        telemetry.flush(0.0, force=True)
+    assert started == [
+        "admission_selection:cancelled",
+        "admission_selection:completed",
+        "admission_selection:cancelled",
+    ], "only the each mode traces"
+    (counted,) = sinks[True].records
+    assert counted["BUILD_LIMITS_SELECTIONS"] == "3", "every decision is counted"
+    assert counted["BUILD_LIMITS_SELECTIONS_QUIET"] == "1", "quiet ones apart"
+    assert not sinks[False].records, "the spans already tell each mode"
+
+
+def test_the_real_shell_summarizes_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The setting reaches the telemetry the production shell builds."""
+    writer = FakeWriter()
+    pending = [StoreResult("append", "none", 2, 0)]
+    monkeypatch.setattr(writer, "results", lambda: (pending.pop(),) if pending else ())
+    options = OutcomeWorldOptions(
+        writer=writer,
+        record_mode=SupervisorConfig().journal_success_records,
+    )
+    world = make_outcome_world(tmp_path, options)
+    world.shell.on_tick(0.0)
+    world.shell.close()
+    stores = [
+        fields for event, fields in world.metrics.events if event == "outcome_store"
+    ]
+    assert [fields.get("store_events") for fields in stores] == [1], (
+        "the clean result arrives as a summary"
+    )
 
 
 class _Span:
