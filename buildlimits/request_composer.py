@@ -260,8 +260,9 @@ class _CompilerComposer(abc.ABC):
         Returns
         -------
         ComposedLaunch
-            :class:`Labelled` once the shim and marker exist, or
-            :class:`Unlabelled` with the reason counted.
+            :class:`Labelled` once the shim and marker exist,
+            :class:`RankedLaunch` from a ranking composer whose shim needs no
+            marker, or :class:`Unlabelled` with the reason counted.
         """
         clean = {k: v for k, v in env.items() if k not in _INTERNAL_VARIABLES}
         original = tuple(argv)

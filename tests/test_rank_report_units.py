@@ -69,9 +69,10 @@ def test_generated_append_and_poll_points_keep_the_lifetime_budget(
             written.extend(chunk)
 
             for _ in range(poll_count):
+                expected = min(len(written), previous_length + 512, 1024)
                 returned.extend(channel.take_new().data)
+                assert len(returned) == expected, "each poll reads what is due"
                 assert len(returned) <= 1024, "the lifetime report budget is fixed"
-                assert len(returned) >= previous_length, "consumption never goes back"
                 assert returned == written[: len(returned)], (
                     "consumption remains a prefix of bytes actually written"
                 )

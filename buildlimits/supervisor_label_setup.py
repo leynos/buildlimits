@@ -23,6 +23,7 @@ if typ.TYPE_CHECKING:
     from buildlimits.admission_state import Counts
     from buildlimits.metrics import MetricsPort
     from buildlimits.oom_rank import OomRanker
+    from buildlimits.request_fallbacks import FallbackCounter
     from buildlimits.request_labels import LabelSource
 
 
@@ -77,8 +78,17 @@ def _ranking(setup: LabelSetup) -> Ranking | None:
     )
 
 
-def ranking_only(setup: LabelSetup | None) -> LabelSource:
+def ranking_only(
+    setup: LabelSetup | None, fallbacks: FallbackCounter | None = None
+) -> LabelSource:
     """Keep ranking independent of recording availability.
+
+    Parameters
+    ----------
+    setup : LabelSetup | None
+        Composition inputs, or no cached label policy.
+    fallbacks : FallbackCounter | None
+        A tally already being reported, which the new source keeps filling.
 
     Returns
     -------
@@ -90,7 +100,7 @@ def ranking_only(setup: LabelSetup | None) -> LabelSource:
     ranking = _ranking(setup)
     if ranking is None:
         return NO_LABELS
-    return RankingOnly(setup.runtime_dir, ranking=ranking)
+    return RankingOnly(setup.runtime_dir, ranking=ranking, fallbacks=fallbacks)
 
 
 def recording_labels(setup: LabelSetup | None) -> LabelSource:

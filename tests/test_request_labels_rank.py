@@ -77,6 +77,24 @@ def test_ranking_only_carries_no_marker_and_is_not_labelled(tmp_path: Path) -> N
     assert Path(plan.argv[0]).name == "rustc", "the compiler is still the shim"
 
 
+@pytest.mark.parametrize(
+    "is_recording", [True, False], ids=["recording", "ranking-only"]
+)
+def test_configured_ranking_replaces_forged_variables(
+    tmp_path: Path, *, is_recording: bool
+) -> None:
+    """With ranking on, the shim gets the supervisor's score and report."""
+    forged = {OOM_VARIABLE: "1", OOM_REPORT_VARIABLE: "/etc/passwd"}
+    plan = _labels(tmp_path, is_recording=is_recording).prepare_and_compose(
+        (str(concrete_rustc(tmp_path)), "-vV"), forged, "g1", "/"
+    )
+
+    assert plan.env[OOM_VARIABLE] == "650", "the configured score"
+    assert plan.env[OOM_REPORT_VARIABLE] == str(
+        tmp_path / "runtime" / "oom-rank.report"
+    ), "the configured report"
+
+
 def test_a_callers_ranking_variables_are_never_forwarded(tmp_path: Path) -> None:
     """A caller cannot choose its own score or point the report elsewhere."""
     forged = {OOM_VARIABLE: "1", OOM_REPORT_VARIABLE: "/etc/passwd"}
@@ -92,9 +110,9 @@ def test_a_callers_ranking_variables_are_never_forwarded(tmp_path: Path) -> None
 
 def test_ranking_only_does_no_file_system_work_until_a_request(tmp_path: Path) -> None:
     """A supervisor that records nothing creates no directory at start-up."""
-    _labels(tmp_path, is_recording=False)
+    _labels(tmp_path, is_recording=False).start()
 
-    assert not (tmp_path / "runtime").exists(), "construction is free of side effects"
+    assert not (tmp_path / "runtime").exists(), "neither step touches the disk"
 
 
 def _prepared_report(

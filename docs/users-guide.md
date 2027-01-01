@@ -321,8 +321,10 @@ carrying the running count in `oom_rank_refusals` and the bounded
 (the compile exited before it could be ranked), `invalid` (the score file held
 no number) or `other`. `build-limits-metrics` totals them as
 `oom_rank_failure_count` and splits them by reason in `oom_rank_failures` under
-`transitions`. A host that shows a steady `denied` count is running its
-compiles at the inherited score.
+`transitions`. A refused write from the cache-miss shim is not split by cause:
+it is counted as `other`, including a permission refusal, and an unusable score
+as `invalid`. A host that shows a steady `denied` count is running its compiles
+at the inherited score.
 
 The supervisor emits a metric at warning priority for the first observed
 refusal and each hundredth refusal. The other metric records use info priority.

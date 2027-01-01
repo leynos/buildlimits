@@ -326,9 +326,10 @@ class RankingOnly(_ShimSource):
         runtime_dir: Path,
         *,
         ranking: Ranking,
+        fallbacks: FallbackCounter | None = None,
     ) -> None:
         """Use only the ranking channel for this supervisor."""
-        counter = FallbackCounter()
+        counter = FallbackCounter() if fallbacks is None else fallbacks
         composer = RankingComposer(runtime_dir / "shims", counter)
         super().__init__(
             _ShimRequests(
@@ -365,6 +366,7 @@ class RequestLabels(_ShimSource):
                 ranking=policy.ranking,
             )
         )
+        self.fallback_counter = counter
         self.start = collector.start
         self.discard = collector.discard
         self.take = collector.take

@@ -14,6 +14,7 @@ from buildlimits.compiler_shim import MARKER_VARIABLE, OOM_REPORT_VARIABLE, OOM_
 from buildlimits.config import SupervisorConfig
 from buildlimits.oom_rank import warning_ranker
 from buildlimits.request_labels import NO_LABELS
+from buildlimits.supervisor_label_setup import LabelSetup, recording_labels
 from buildlimits.supervisor_observability import label_setup
 from buildlimits.supervisor_outcome_setup import build_shell, start_labels
 
@@ -140,3 +141,17 @@ def test_marker_start_failure_preserves_ranking(tmp_path: Path) -> None:
     Path(launch.env[OOM_REPORT_VARIABLE]).write_bytes(b"other\n")
     supervisor.groups.labels.report_refusals()
     observer.assert_called_once_with("other", 1)
+
+
+def test_a_ranking_replacement_keeps_counting_in_the_recorders_tally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Status reads the first source's tally, so the replacement must share it."""
+    setup = LabelSetup(tmp_path, 650, 4242, mock.Mock(), mock.Mock(), mock.Mock())
+    recording = recording_labels(setup)
+    monkeypatch.setattr(recording, "start", mock.Mock(side_effect=OSError))
+
+    replacement = start_labels(recording, setup)
+    replacement.prepare_and_compose(("/usr/bin/true",), {}, "g1", "/")
+
+    assert sum(recording.fallbacks.values()) == 1, "the recorder sees the fallback"

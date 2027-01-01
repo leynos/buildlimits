@@ -314,7 +314,7 @@ def start_labels(
                 sink(
                     f"request labels disabled: {type(error).__name__} preparing markers"
                 )
-        return ranking_only(setup)
+        return ranking_only(setup, getattr(labels, "fallback_counter", None))
     return labels
 
 

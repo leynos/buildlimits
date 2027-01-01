@@ -83,8 +83,8 @@ def base_score() -> int:
         The score, with room above it for a test's own raise.
     """
     score = int(Path("/proc/self/oom_score_adj").read_text(encoding="ascii"))
-    if score > oom_rank.MAX_SCORE - _SCORE_HEADROOM:
-        pytest.skip("the test process is already ranked at the top")
+    if not oom_rank.MIN_SCORE <= score <= oom_rank.MAX_SCORE - _SCORE_HEADROOM:
+        pytest.skip("the inherited score leaves no valid target above it")
     return score
 
 
