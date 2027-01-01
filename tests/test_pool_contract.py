@@ -126,7 +126,7 @@ def test_health_boundary_preserves_unobservable_device_cause(
         settings=SimpleNamespace(device="/dev/guild"),
         pool=_UnobservablePool(),
         admission=SimpleNamespace(healthy=True),
-        _metric=lambda event, **fields: metrics.append((event, fields)),
+        emit_metric=lambda event, **fields: metrics.append((event, fields)),
         _unhealthy=reasons.append,
     )
 

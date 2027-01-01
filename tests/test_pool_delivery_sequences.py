@@ -26,7 +26,7 @@ def _delivery(supervisor: Supervisor) -> PoolDelivery:
         supervisor.admission,
         supervisor.server,
         supervisor._apply,
-        supervisor._metric,
+        supervisor.emit_metric,
         supervisor._unhealthy,
     )
 

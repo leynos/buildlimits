@@ -3,7 +3,29 @@
 import pytest
 
 from buildlimits.compiler_argv import compiler_argv
-from buildlimits.heartbeat import Heartbeat, crate_label, heartbeat_seconds
+from buildlimits.heartbeat import (
+    Heartbeat,
+    crate_label,
+    heartbeat_seconds,
+    waiting_reason,
+)
+
+
+@pytest.mark.parametrize("stage", ["draining", "slow", "blocked"])
+def test_heartbeat_reports_stop_stage_and_clears_it_after_restart(stage: str) -> None:
+    """Queued heartbeat text reflects the stop and clears after admission resets."""
+    now = [0.0]
+    beat = Heartbeat("crate", 1.0, clock=lambda: now[0])
+    beat.queued(2, stage)
+    now[0] = 2.0
+    assert f"supervisor stop ({stage})" in str(
+        beat.tick(waiting_for=beat.waiting_for)
+    ), "the heartbeat names the current stop stage"
+    beat.queued(1, "")
+    now[0] = 4.0
+    assert "a compile slot" in str(beat.tick(waiting_for=beat.waiting_for)), (
+        "restart clears the stop reason"
+    )
 
 
 def test_heartbeats_follow_the_phase() -> None:
@@ -82,3 +104,9 @@ def test_a_callers_own_cache_layer_is_removed(
 ) -> None:
     """The supervisor, not the caller, decides whether a cache runs."""
     assert compiler_argv(argv) == expected, "the caller's own cache layer is stripped"
+
+
+@pytest.mark.parametrize("stage", ["", "none", "unknown", "secret\npath"])
+def test_unknown_stop_stages_have_only_the_normal_wait_reason(stage: str) -> None:
+    """Unrecognized stage text never reaches the diagnostic."""
+    assert waiting_reason(stage) == "a compile slot", "bounded adapter wording"

@@ -77,7 +77,7 @@ def _poll_pool(supervisor: Supervisor, now: float) -> None:
             else f"{supervisor.settings.device} was replaced"
         )
     if supervisor.admission.healthy:
-        supervisor._metric("pool_failure", operation="device")
+        supervisor.emit_metric("pool_failure", operation="device")
     supervisor._unhealthy(failure_reason)
 
 
@@ -97,7 +97,7 @@ def _poll_cache(supervisor: Supervisor, now: float) -> None:
 class _PoolMetric(typ.Protocol):
     """Record a pool failure with a bounded operation label."""
 
-    def __call__(self, event: str, *, operation: str) -> None:
+    def __call__(self, event: str, *, operation: str) -> object:
         """Count an operation failure, for example a failed pool read."""
         ...
 

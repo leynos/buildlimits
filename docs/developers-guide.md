@@ -380,12 +380,20 @@ Each module owns one decision. This table is the single module inventory.
 | `config_priority`                                                                                                                                                             | Validation and effective bypass bound for the admission-priority settings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `supervisor_accept`                                                                                                                                                           | Uses supplied read and pause callbacks with `Admission`; submits a pending entry with `preferred=entry.is_gating` and returns effects for `Supervisor` to apply                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `admission_state`                                                                                                                                                             | Group lifecycle values; the identifier-free `Counts` snapshot and the `Gauges` read-only views                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `supervisor_telemetry`                                                                                                                                                        | Defines `SupervisorTelemetry`, the optional metrics, tracer and routine-line ports for `Supervisor` construction.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `supervisor`                                                                                                                                                                  | Event loop that carries out admission's effects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `supervisor_polling`                                                                                                                                                          | Polls services. `deliver` returns the unassigned grant if permission sampling fails                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `supervisor_signals`, `supervisor_shutdown`                                                                                                                                   | `SIGCHLD` self-pipe wake-up; graceful and immediate stop sequencing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `stop_report_wiring`, `supervisor_stop_report`, `stop_watch`, `stop_bounds`                                                                                                   | `ReportPort`, stage scheduling and report orchestration                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `failure_boundary`                                                                                                                                                            | Captures the exception class for diagnostics without retaining sensitive messages                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `stop_report_transport`                                                                                                                                                       | Broadcasts staged queue positions and collects delivery failure classes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `stop_report_policy`                                                                                                                                                          | `waiting_line`: counts-only stop wording                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `stop_report_publication`                                                                                                                                                     | `ReportSinks`, independent journal and metric writes, and bounded failure records                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `supervisor_requests`                                                                                                                                                         | Admission cancellation and connection retirement in one `cancel_and_retire_failed` batch                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `admission_cancellation`                                                                                                                                                      | Pure cancellation effect selection; `Admission.cancel_many` owns cancellation state                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `supervisor_outcome_setup`, `supervisor_outcomes`                                                                                                                             | Resource-free disabled shell and failure-isolated recording shell. `is_gate_due(progress, now, next_gate_at)` decides when the baseline gate may fire and replaces `supervisor_outcomes._is_gate_due`: with a baseline it is false until a launch in the attribution window has ended, and then it waits for the later of the recorder's next read and the gate time. `mint_generation()` returns a random 32-character lowercase hexadecimal token per supervisor process, path-free and host-free; `launch_payload(entry, salt, generation)` is the single constructor of a cached launch's `LaunchPayload`, including its `supervisor_generation` |
 | `supervisor_wiring`                                                                                                                                                           | Builds the cache watch and recovery machine, including their late-resolved mutual probes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `supervisor_observability`                                                                                                                                                    | Wires pressure, gauges and drain observation. `before_effects` samples committed changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `supervisor_observability`                                                                                                                                                    | Composes cached pressure, periodic gauges and drain observation for existing owners                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `effect_dispatch`                                                                                                                                                             | Effect handlers and their metric and health mappings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `requesters`, `pending_request`                                                                                                                                               | Connections, queued requests and replies; recorded request data                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `request_connections`                                                                                                                                                         | Unrecorded sockets, received rights and refusals                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -813,6 +821,107 @@ failure remains `launch-failed`. A pending immediate stop is consumed before
 the failed placement can emit `Shutdown`: `SIGINT` refuses queued requests as
 `unhealthy` and prevents adapters from retrying the failed placement.
 
+### Reporting a long stop
+
+`stop_watch` holds the pure schedule: `StopBounds.from_drain_timeout()` derives
+the slow bound (one drain timeout), the blocked bound (five) and the report
+interval (`min(60, drain / 2)`) from the one configured drain timeout, and
+`StopWatch` keeps the start and the next report time. `stop_bounds` supplies
+the blocked-stage factor and maximum repeat interval.
+`tests/test_stop_bounds_contract.py` checks the schedule against the configured
+drain timeout and adapter patience. Both shutdown commands call
+`supervisor_shutdown._begin_stop` to record the first stop time. It then asks
+`stop_report_wiring.begin` to bind the outputs and call
+`stop_report_wiring.start` for the initial queue notification. Its callback
+counts ordinary notification exceptions by class, so a failed notification does
+not prevent later attempts. Each class produces a `notify` failure count. An
+ordinary exception while writing the initial graceful-stop line is recorded as
+`publish`. The supervisor delegates each tick to `stop_report_wiring.tick`.
+After accounting succeeds or raises an ordinary exception, the supervisor
+attempts stop progress while the watch has started and `exit_status` is unset.
+If accounting failed, the drain loop receives that same exception even if the
+progress attempt also fails. The narrow port supplies the state check and the
+supplied sinks contain ordinary publication faults. Process-level interrupts
+propagate.
+
+`stop_report_wiring.report_port`, bound as `Supervisor._report_port`, composes a
+`ReportPort` for one event-loop turn. Use this port only for staged broadcasts
+and stop reporting. It supplies the watch, clock, admission counts reader,
+queue and notification callable. Bind it inside the protected reporting attempt
+after accounting, so a report sees the current queue. Shutdown control starts
+the watch before binding any reporting outputs, so a transient setup fault
+cannot lose or restart the stop deadline. Initiation uses
+`stop_report_wiring.begin` to protect both bindings and initial publication
+before continuing the requested admission transition, even if reporting fails.
+`stop_report_wiring.sinks` supplies one shared sink binding for stop start-up
+and each tick. The port cannot release tokens or terminate groups. The separate
+`ReportSinks` supply journal and metric writers. `OutputBinding` defers sink
+construction until the protected attempt and supplies the journal fallback when
+construction fails. It belongs only to stop wiring. The metric writer is
+supplied explicitly. Publication reads one counts snapshot for both the line
+and progress metric gauges. An unexpected ordinary fault dispatching a report
+produces a bounded `publish` diagnostic. Queue position updates use a separate
+read-only stage callable in `effect_dispatch`. They neither claim a report nor
+construct its sinks.
+
+`supervisor_stop_report.report_due(port, sinks)` claims the schedule and
+dispatches the due stage to two adapters. `stop_report_policy.waiting_line`
+formats the line. For each reportable stage,
+`stop_report_publication.priority_for` looks up the `stop_progress` rule in
+`journal_priority` so the line and metric use the same priority.
+`supervisor_stop_report.render_and_publish` calls that formatter and passes the
+rendered line to the publication adapter, which attempts both sinks and records
+bounded failures. Then `supervisor_stop_report.notify_stage` broadcasts the
+stage and counts delivery failures by exception class. The existing exception
+capture lives in the neutral `failure_boundary` module for report, publication
+and transport adapters. This module owns only bounded exception-class capture
+and has no reporting policy. `failure_boundary.FailureBoundary` catches
+ordinary exceptions from each sink independently. An explicit `False` metric
+result becomes a `MetricRejectedError` diagnostic. Each report failure is
+recorded without replacing the original accounting error. Status reads the
+stage without claiming the report and shows `none` outside a stop. No report
+terminates a group or sets an exit status.
+
+`stop_report_transport.notify_waiters` sends `Queued(position, stage)` to each
+queued adapter. It returns each ordinary exception class after all reachable
+waiters have had a turn. The stop-report unit records those classes through its
+explicit sinks. The domain formatter `stop_report_policy.waiting_line` includes
+the status command hint in its wording. `Requests.notify` uses `timeout=0.0`
+for these replies so a stalled adapter cannot delay reporting or other queue
+progress. `Heartbeat.queued(position, stage)` refreshes the position and names
+the stop in heartbeat lines. The adapter passes the reason explicitly to
+`Heartbeat.tick(waiting_for=...)`. An ordinary frame clears the previous stop
+reason ([ADR 018](adrs/adr-0018-bounded-supervisor-stop-reporting.md)).
+
+Failed-reply cleanup uses
+`supervisor_requests.cancel_and_retire_failed(requests, state)` to cancel a
+cohort and return admission effects for the supervisor to apply. The batch
+closes ungrouped requesters and acknowledges the captured failures before
+returning effects, so the caller cannot publish queue updates before
+retirement. It delegates admission changes to `Admission.cancel_many`, which
+owns queue and priority-ledger removal through `Admission.remove_requests` and
+marks group cancellation. The pure
+`admission_cancellation.cancellation_effects` selects termination and queue
+notification effects without mutating state. Keep ordinary disconnects on the
+scalar cancellation API; batch failed replies before processing another
+compiler-pool event so surviving positions are published once.
+
+Stop commands receive the journal writer at the supervisor boundary. The
+publication adapter owns initial announcement failures. The report unit claims
+and dispatches stages while requester transport builds queue replies through
+`replies.queued_reply`. The decoder rejects unknown stages and normalizes
+omitted legacy values to `none`, matching status and metric observations.
+Normal queue frames continue to omit the optional field. `supervisor_telemetry`
+holds the new observation bundle for `supervisor`.
+
+The dedicated `stop_report_transport` unit owns stage-bearing queue delivery.
+It returns failure classes and has no connection-cleanup responsibility.
+`supervisor_stop_report.can_report` owns eligibility after stop start and
+before exit. Wiring binds collaborators and delegates that decision. The
+shutdown command records intent and starts the watch before the wiring
+constructs the sinks. A later successful tick therefore uses the original
+deadline even if the first notification failed.
+
 ## 7. Launching a compiler
 
 `Groups.place` builds a `launch.LaunchSpec` and calls `launch.spawn_held`,
@@ -1176,7 +1285,7 @@ integer.
 | adapter → supervisor  | `compile`    | `argv`, `cwd`, `env`, `umask`, `nice`, `rlimits`, `fd_targets`, `label`, `cacheable` |
 | client → supervisor   | `status`     | none                                                                                 |
 | operator → supervisor | `recover`    | none                                                                                 |
-| supervisor → adapter  | `queued`     | `position`                                                                           |
+| supervisor → adapter  | `queued`     | `position`, optional `stop_stage`                                                    |
 | supervisor → adapter  | `admitted`   | `group`, `cached`, `notice`                                                          |
 | supervisor → adapter  | `finished`   | `code`, `signal`                                                                     |
 | supervisor → client   | `refused`    | `reason`, `message`                                                                  |
@@ -1184,6 +1293,10 @@ integer.
 | supervisor → operator | `recovering` | `state`, the recovery transaction document                                           |
 
 _Table 3: Protocol messages._
+
+Ordinary queue frames omit `stop_stage`, which decodes as `none`. During a stop
+the supervisor sends `draining`, `slow` or `blocked`. The value `none` denotes
+normal operation and is never sent as a queue stage.
 
 `framing` receives with `recvmsg`, an exact `CMSG_LEN` ancillary buffer and
 `MSG_CMSG_CLOEXEC`. One five-second deadline covers the whole frame. On
@@ -1209,9 +1322,13 @@ and the connection always closes.
 capacity, held tokens, the queue, groups, health, whether the supervisor is
 `restarting` (closing for a graceful stop), the last `drain_fault` and its
 `drain_fault_kind` (`live_work`, `stopped_populated` or `manager`), the
-`descriptors` gauges and the `cache_recovery` transaction document. A readable
-live reading that still leaves a token held records a `live_work` fault naming
-the visible roots and the cached groups that could own them; attribution has
+`descriptors` gauges, the `stop_stage` field and the `cache_recovery`
+transaction document. `stop_stage` is `none` outside a stop, then `draining`,
+`slow` or `blocked` as the stop progresses. `status._stop_stage` derives the
+value from the stop watch, and `status.describe` includes it in the document.
+
+A live reading that leaves a token held records a `live_work` fault naming the
+visible roots and the cached groups that could own them; attribution has
 already returned every token below that capacity. The automatic recovery
 trigger requires the fault and then accepts either the prompt zero-root proof
 or the retained-drain staleness proof described below; under sccache the stale
@@ -1414,7 +1531,23 @@ records and source trust (`present_samples` and `of_event` select report
 inputs), and `metrics_report`, `metrics_pressure_report` and
 `metrics_priority_report` aggregate their respective report sections.
 High-water values are producer-lifetime maxima; drain counters are cumulative
-snapshots and are never summed.
+snapshots and are never summed. The metrics schema accepts `none`, `draining`,
+`slow` and `blocked` for `stop_stage`. Long-stop reports emit `stop_progress`
+only at `slow` or `blocked`, with elapsed `stop_seconds`.
+`journal_priority.RULES` assigns `warning` to `slow` and `err` to `blocked`.
+Exceptions that escape a report step emit `stop_progress_failed` with the closed
+`stop_progress_reason` tokens `claim`, `render`, `publish` or `notify`, and a
+capped `stop_progress_failure_count`. The warning journal line contains only
+the operation and exception class; it omits exception text and identifiers. The
+individual journal and metric sinks keep their own best-effort handling for
+`OSError`.
+
+Ordinary queued-reply send failures are still added to
+`Requests.failed_replies` for normal cancellation cleanup. At stop start and on
+each periodic report, the supervisor uses the same notification path. It
+attempts every queued adapter even when an earlier send raises an ordinary
+exception. After the last attempt it reports the unexpected failures under
+`notify`, grouped by exception class.
 
 Per-request records carry only request-specific fields. `request_admitted`
 holds the cache path, backend and `priority_class`; `request_finished` holds
@@ -1877,12 +2010,6 @@ error is escaped to ASCII and then limited to 240 characters. `as_document`
 turns a reading into the `units` object of the status document, and
 `UnitReader` names the zero-argument callable that produces a reading.
 
-`status_cli.main(argv, query, units)` takes both seams explicitly. `query`
-defaults to `status_client.query` and `units` to `unit_faults.read_units`; the
-two are independent. `units=None` reads no units, which a test that supplies
-its own `query` passes so that its double never reaches the machine's user
-manager.
-
 `request_observation.RequestObservation` bundles the places one request reports
 a terminal outcome: `metrics` is the failure-isolated emitter and `lines` is
 the supervisor's `RoutineLineWriter`. Every field defaults to `None`, and
@@ -2307,6 +2434,8 @@ limit once queued, but gives up after `BUILD_LIMITS_UNAVAILABLE_SECS` when no
 supervisor answers; a pre-recording `busy` refusal is retried with jittered
 backoff under that deadline, through `timing.RetryWait`.
 
+### Adapter retry and unavailability
+
 A supervisor restart is invisible to a request that was not yet admitted. The
 supervisor refuses what waits as `restarting` when it stops, and a connection
 that closes or resets before `Admitted` means the same: nothing ran, so
@@ -2501,13 +2630,15 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `fake_cache_processes.py`                 | `start_bound` and `kill_and_reap`: the fake sccache and kache stand-ins' start-and-stop pair                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `kache_unit_files.py`                     | `start_kache_daemon`, the separately managed daemon a kache scenario points its groups at                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `kache_stray_fixture.py`                  | `stray_kache_scope`, `remove` and `named_kache_binary(directory, *, source, name)`: a kache-named process parked in a scope admission never held; the program to copy is required, and no coreutils applet is implied or provided by default                                                                                                                                                                                                                                                           |
+| `graceful_stop_helpers.py`                | `RecordingGroups` and `build_running` for supervisor stop scenarios with one running group and one waiting request                                                                                                                                                                                                                                                                                                                                                                                     |
 | `harness_status.py`                       | `HarnessStatus`, the status document, readiness and drain-fault queries                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `restart_world.py`                        | `RestartWorld.supervisor_draining_in(slots, drain_timeout)` starts a cached supervisor with the chosen stop-reporting timeout                                                                                                                                                                                                                                                                                                                                                                          |
 | `status_render_states.py`                 | Fixed status documents and their expected summary lines for the status-render tests                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `host_check_marks.py`                     | `HostCheck`, `host_check_marks`, `decoded_document` and `end_process`: the collection and teardown rule both host checks share                                                                                                                                                                                                                                                                                                                                                                         |
 | `sccache_host.py`                         | `sccache_host_marks` and private-server helpers for the opt-in real-binary check                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `kache_host.py`                           | `kache_host_marks`, a private daemon and the event and counter readers for the opt-in real-kache check                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `sccache_stats.py`                        | Test-only sccache 0.14.0 counter validation and redacted replay-window fixtures                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `systemd_harness.py`                      | Host acceptance `Harness`; `compile` and arbitrary-argv `invoke` share session and pipe handling                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `systemd_harness.py`                      | Host acceptance `Harness`; `compile` and arbitrary-argv `invoke` share session and pipe handling. `HarnessOptions.drain_timeout_seconds` controls when stop reports become slow and blocked                                                                                                                                                                                                                                                                                                            |
 | `cache_outcome_harness.py`                | Cacheable fake-rustc requests, scripted statistics and outcome-store observations                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `cache_outcome_sighting_systemd_steps.py` | Real-manager child-sighting and H2 replay scenario steps                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `systemd_harness_tokens.py`               | Read-only FIFO token counts for systemd acceptance tests                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -3199,7 +3330,14 @@ reason when the code it names changes.
   reports its two fake-port close-log fragments without unit names. The timing
   work added three kinds of entry: the type-checking preamble family, which
   names every module that guards its standard-library and domain annotations
-  behind `if typ.TYPE_CHECKING`; the store-to-snapshot import prelude shared by
+  behind `if typ.TYPE_CHECKING`; this is the matching import-preamble family
+  used by those allow entries. Two stop-report pairs have separate narrow
+  import-preamble allowances: `tests/test_supervisor_startup.py` with
+  `tests/graceful_stop_helpers.py` share supervisor, systemd and typing imports
+  to build a supervisor, while `tests/test_stop_blocked_systemd.py` with
+  `tests/test_restart_during_placement_systemd.py` share restart-world helper
+  and systemd-mark imports. Only imports match in each pair; no scenario logic
+  is shared. The store-to-snapshot import prelude shared by
   `tests/sccache_outcome_extraction.py` and `tests/predict_store_helpers.py`;
   and the row-builder call `tests/test_predict_evaluation.py` makes into
   `tests/test_predict_independence.py`'s helper. The prediction suites'

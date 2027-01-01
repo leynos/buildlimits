@@ -147,7 +147,7 @@ class OomRanker:
     proc_root : Path
         The ``/proc`` the scores are written through; a test injects a
         stand-in so no in-process placement can touch a live process.
-    failure_observer : Callable[[str, int], None] | None
+    failure_observer : Callable[[str, int], object] | None
         Called with the bounded :func:`failure_reason` and the running count
         of failures on every failed ranking, not only the first, so a metric
         can count them and bound how many it raises to a warning.
@@ -157,7 +157,7 @@ class OomRanker:
 
     log: cabc.Callable[[str], None]
     proc_root: Path = DEFAULT_PROC_ROOT
-    failure_observer: cabc.Callable[[str, int], None] | None = None
+    failure_observer: cabc.Callable[[str, int], object] | None = None
     failures: int = 0
     _launch_warned: bool = dc.field(default=False, init=False)
     _observer_warned: bool = dc.field(default=False, init=False)
@@ -220,7 +220,7 @@ class OomRanker:
 def warning_ranker(
     *,
     proc_root: Path = DEFAULT_PROC_ROOT,
-    failure_observer: cabc.Callable[[str, int], None] | None = None,
+    failure_observer: cabc.Callable[[str, int], object] | None = None,
 ) -> OomRanker:
     """Build a ranker that writes its one line to the journal at warning.
 
@@ -232,7 +232,7 @@ def warning_ranker(
     ----------
     proc_root : Path
         The ``/proc`` the scores are written through.
-    failure_observer : Callable[[str, int], None] | None
+    failure_observer : Callable[[str, int], object] | None
         Called with the bounded failure reason and the running count of
         failures on every failed ranking.
 

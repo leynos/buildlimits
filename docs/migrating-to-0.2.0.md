@@ -33,6 +33,11 @@ less. A new variable, `BUILD_LIMITS_ROUTINE_LINES`, restores the routine lines.
 An operator who only runs the supervisor and never reads its journal by hand
 still has nothing to do.
 
+Supervisor stop reporting is additive. Slow and blocked stops add status,
+metrics, and journal details. The supervisor continues waiting until running
+work is accounted for, regardless of report stage. See
+[A stop that takes long](users-guide.md#a-stop-that-takes-long).
+
 A compile now normally ranks above the control plane for the kernel's OOM
 killer. The supervisor tries to raise each admitted compile's `oom_score_adj` to
 `compiler_oom_score_adj`, which defaults to 800, before the compiler is
@@ -96,6 +101,7 @@ behaviour is described under
 | OOM ranking        | A compile inherits its launcher's `oom_score_adj` | Raised where possible to `compiler_oom_score_adj` (default 800)                                                                      |
 | Priority admission | FIFO admission only                               | Adds optional `admission_priority` (`off` by default, or `gating`) and `priority_max_bypass` (default 4, range 1 to 1000)            |
 | Cache labels       | Counter-window labels only                        | Adds per-request labels, store format version 6 and the `labelled` and `label_rate` fields                                           |
+| Stop reporting     | No staged stop progress                           | Adds `stop_stage`, `stop_progress` and staged status, metrics and journal reporting; slow and blocked stops do not cancel work       |
 
 _Table 1: What 0.2.0 adds._
 

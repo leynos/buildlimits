@@ -199,6 +199,23 @@ STATES: dict[str, tuple[dict[str, object], str]] = {
         },
         "capacity 4, held 0, healthy, compiling directly",
     ),
+    **{
+        f"{stage}-stop": (
+            {
+                "capacity": 1,
+                "held": 1,
+                "healthy": True,
+                "caching": True,
+                "groups": [_RUNNING],
+                "stop_stage": stage,
+            },
+            (
+                f"stop {stage}: waiting for compiler groups to finish accounting, and "
+                "the journal names the counts"
+            ),
+        )
+        for stage in ("slow", "blocked")
+    },
     "unhealthy": (
         {"capacity": 4, "held": 1, "healthy": False, "caching": True},
         "UNHEALTHY",

@@ -13,6 +13,7 @@ import collections
 import collections.abc as cabc
 import dataclasses as dc
 
+from buildlimits.admission_cancellation import cancellation_effects
 from buildlimits.admission_selection import Priority
 from buildlimits.admission_state import (
     CachePermission,
@@ -107,17 +108,6 @@ class Admission(Gauges):
     ) -> list[Effect]:
         """Queue a new request.
 
-        Parameters
-        ----------
-        request_id : RequestId
-            A request identifier unique for the supervisor's lifetime.
-        cacheable : bool
-            Whether the request may run through the configured cache.
-            Rustdoc invocations are not cacheable.
-        preferred : bool
-            Whether the request may be admitted ahead of older ones, within
-            ``priority.max_bypass``; it changes the order of admission only.
-
         Returns
         -------
         list[Effect]
@@ -205,42 +195,53 @@ class Admission(Gauges):
             *self._maybe_shutdown(),
         ]
 
+    def remove_requests(self, request_ids: set[int]) -> set[int]:
+        """Remove queued requests and their ledgers through the sole removal path.
+
+        Returns
+        -------
+        set[int]
+            Requests actually removed, excluding running or unknown requests.
+        """
+        queued = request_ids.intersection(self.queue)
+        self.queue = type(self.queue)(key for key in self.queue if key not in queued)
+        for key in queued:
+            del self.cacheable[key]
+            self.priority.forget(key)
+        return queued
+
     def cancel(self, request_id: RequestId) -> list[Effect]:
         """Cancel a request whose requester disconnected.
-
-        Parameters
-        ----------
-        request_id : RequestId
-            The cancelled request.
 
         Returns
         -------
         list[Effect]
-            Nothing for a waiting request, which is simply removed; a
-            termination for a running group, which keeps its token until
-            it drains.
+            Surviving waiters receive updated positions. A running group
+            receives termination and retains its token until it drains.
         """
-        if request_id in self.queue:
-            self.queue.remove(request_id)
-            del self.cacheable[request_id]
-            self.priority.forget(request_id)
-            return self._positions()
-        for group in self.groups.values():
-            if group.request_id == request_id and not group.cancelled:
-                group.cancelled = True
-                if group.state is GroupState.RUNNING:
-                    return [Terminate(group.group_id)]
-        return []
+        return self.cancel_many({request_id})
+
+    def cancel_many(self, request_ids: set[int]) -> list[Effect]:
+        """Cancel a cohort and return one update of the surviving queue.
+
+        Returns
+        -------
+        list[Effect]
+            Terminations preserve group tokens until ordinary collection.
+        """
+        queued = self.remove_requests(request_ids)
+        owned = [
+            group
+            for group in self.groups.values()
+            if group.request_id in request_ids and not group.cancelled
+        ]
+        effects = cancellation_effects(owned, self.queue if queued else ())
+        for group in owned:
+            group.cancelled = True
+        return effects
 
     def leader_exited(self, group_id: GroupId, exit_: Exit) -> list[Effect]:
         """Record that a group's leading process ended.
-
-        Parameters
-        ----------
-        group_id : GroupId
-            The group whose leader ended.
-        exit_ : Exit
-            How it ended.
 
         Returns
         -------

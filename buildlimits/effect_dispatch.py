@@ -1,4 +1,8 @@
-"""Effect handlers shared only with the supervisor event loop."""
+"""Apply Admission effects at the supervisor's operating-system boundary.
+
+The event loop delegates launch, notification and termination effects here so
+the Admission state machine can remain independent of process and service I/O.
+"""
 
 import typing as typ
 
@@ -14,17 +18,16 @@ from buildlimits.effects import (
     Shutdown,
     Terminate,
 )
-from buildlimits.protocol import Queued
+from buildlimits.replies import queued_reply
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.request_state import Pending
-    from buildlimits.supervisor import Supervisor
+    from buildlimits import protocol, request_state, stop_watch, supervisor
 
 
 def effect_handlers(
-    supervisor: Supervisor,
+    supervisor: supervisor.Supervisor,
 ) -> dict[type, cabc.Callable[[typ.Any], None]]:
     """Map each effect type to the method that carries it out.
 
@@ -45,7 +48,10 @@ def effect_handlers(
             effect.request_id, effect.group_id, cached=effect.cached
         ),
         NotifyQueued: lambda effect: supervisor.requests.notify(
-            effect.request_id, Queued(effect.position)
+            effect.request_id,
+            _queue_reply(
+                lambda: supervisor.stop_watch.stage(supervisor.clock()), effect.position
+            ),
         ),
         NotifyFinished: lambda effect: supervisor.requests.finish(
             effect.request_id, effect.exit
@@ -58,7 +64,9 @@ def effect_handlers(
     }
 
 
-def record_admitted(supervisor: Supervisor, entry: Pending, *, cached: bool) -> None:
+def record_admitted(
+    supervisor: supervisor.Supervisor, entry: request_state.Pending, *, cached: bool
+) -> None:
     """Observe placement before the admission reply releases the compiler.
 
     Parameters
@@ -90,7 +98,7 @@ def record_admitted(supervisor: Supervisor, entry: Pending, *, cached: bool) -> 
     )
 
 
-def mark_health_cancellations(supervisor: Supervisor) -> None:
+def mark_health_cancellations(supervisor: supervisor.Supervisor) -> None:
     """Preserve first cancellation causes and already ended leader results.
 
     Parameters
@@ -107,3 +115,17 @@ def mark_health_cancellations(supervisor: Supervisor) -> None:
         group = supervisor.admission.groups.get(entry.group_id)
         if group is not None and group.state is GroupState.RUNNING:
             entry.cancellation = "health"
+
+
+def _queue_reply(
+    read_stage: cabc.Callable[[], stop_watch.StopStage | None], position: int
+) -> protocol.Queued:
+    """Attach the current stop stage to a queue-position update.
+
+    Returns
+    -------
+    Queued
+        Position and the stop stage sampled in the same event-loop turn.
+    """
+    stage = read_stage()
+    return queued_reply(position, stage)

@@ -1499,6 +1499,13 @@ The two duration variables take seconds. A value that does not parse, or is not
 a finite positive number, is ignored as if it were unset, so a mistyped setting
 falls back to the default instead of failing the build.
 
+If a supervisor restart interrupts a request that was already queued, the
+adapter starts a fresh unavailability window because that time was spent
+waiting for admission. A restart refusal without an interrupted queued request
+keeps the original deadline. The
+[adapter retry rules](developers-guide.md#adapter-retry-and-unavailability)
+describe this distinction.
+
 ### Build-tree leases
 
 rust-cleanup's `rust-cleanup-lease` launcher holds a lock on each build tree
@@ -2075,6 +2082,50 @@ stops or restarts the cache by itself. The cache's restart barrier stays:
 ConditionPathExists=!%t/buildlimits/cache-recovery
 ```
 
+### A stop that takes long
+
+A graceful stop (`systemctl stop` or `restart`) waits for every running
+compiler group to finish and be accounted for, and nothing cancels it. That
+includes work a finished cached build left in the cache server, so a stop can
+outlast the longest compile. The supervisor says so instead of hanging
+silently, staged from the configured drain timeout (120 seconds by default):
+
+| Stop has lasted | `stop_stage` | Journal priority | What the supervisor writes                          |
+| --------------- | ------------ | ---------------- | --------------------------------------------------- |
+| under 1 timeout | `draining`   | none             | Nothing; this is a normal graceful stop.            |
+| 1 timeout       | `slow`       | warning          | A `stop slow` line and a `stop_progress` record.    |
+| 5 timeouts      | `blocked`    | err              | A `stop blocked` line and a `stop_progress` record. |
+
+Each `stop_progress` record names the current stage in `stop_stage` and reports
+the elapsed time since the stop began in `stop_seconds`. For example,
+`stop_stage=slow` and `stop_seconds=120` mean the stop has lasted two minutes.
+
+While the stop is slow or blocked the report repeats every 60 seconds, or every
+half drain timeout when that is shorter. Each line counts running, draining and
+server-drain groups and the tokens they hold; it never names a request. During
+a slow or blocked supervisor stop, queued adapters name the stop and its stage
+in their heartbeat lines. They keep waiting while the supervisor accounts for
+retained compiler work. The status command describes the accounting wait for
+graceful and immediate stops.
+
+Stop-reporting failures are isolated. The supervisor writes a warning with the
+failed operation and exception class, then records `stop_progress_failed` with
+`stop_progress_reason` (`claim`, `render`, `publish` or `notify`) and
+`stop_progress_failure_count`. The count is one for a failed operation, or
+aggregates multiple unexpected notification errors. The diagnostic omits
+exception text and request or group identifiers. A queued adapter that has gone
+away still uses the normal failed-reply cleanup path; its send failure is not
+counted as a stop-report failure. A failed journal write still allows the
+supervisor to send the progress metric. A rejected metric appears as
+`MetricRejectedError` in the journal when logging is available.
+
+`build-limits-status` shows the same stage as `stop_stage` (`none` outside a
+stop) and leads with a `stop blocked` or `stop slow` line. Nothing is killed
+because a stop is blocked: wait for the groups to finish, or send `SIGINT` as
+shown above to cancel them.
+[ADR 018](adrs/adr-0018-bounded-supervisor-stop-reporting.md) records the
+decision.
+
 ## Recover a retained managed cache
 
 An interrupted cached build can leave accepted work inside the managed sccache
@@ -2582,6 +2633,8 @@ state is written at info (6).
 | `drain_progress`        | `drain_state` = `recovered`                                                                              | notice   | A drain fault cleared.                                                                                                        |
 | `server_drain_released` | always                                                                                                   | notice   | Tokens held for detached work were returned.                                                                                  |
 | `health_changed`        | `health` = `unhealthy`                                                                                   | warning  | Admission is blocked by an unhealthy state.                                                                                   |
+| `stop_progress`         | `stop_stage` = `blocked`                                                                                 | err      | A stop has waited five drain timeouts; an operator must look.                                                                 |
+| `stop_progress_failed`  | always                                                                                                   | warning  | A stop diagnostic failed; check `stop_progress_reason` and `stop_progress_failure_count`.                                     |
 | `cache_reachability`    | `reachable` = `0`                                                                                        | warning  | The cache became unreachable and builds compile directly.                                                                     |
 | `pool_failure`          | always                                                                                                   | warning  | A pool read, return, poll or device check failed, or cache permission could not be observed (`operation="cache_permission"`). |
 | `observation_failure`   | always                                                                                                   | warning  | An observation raised an exception. Control effects continue.                                                                 |

@@ -95,6 +95,10 @@
   records why proc-macro and build-script compiles are admitted ahead of older
   ordinary compiles by bounded bypass, how they are classified, and why the
   behaviour ships behind a default-off switch for issue #109.
+- [ADR 018: bounded supervisor stop reporting](adrs/adr-0018-bounded-supervisor-stop-reporting.md)
+  records why a stop keeps its infinite timeout, how it is staged from the
+  drain timeout into slow and blocked reports, and the numbers that tie it to
+  start-up and the adapters, for issue #111.
 - [ADR 019: lease descriptors close on exec](adrs/adr-0019-lease-descriptors-close-on-exec.md)
   records why the adapters mark rust-cleanup lease descriptors close-on-exec,
   why they keep their own copies, and why they then remove

@@ -64,6 +64,9 @@ def describe(supervisor: Supervisor) -> dict[str, object]:
         "held": admission.tokens_held(),
         "healthy": admission.healthy,
         "restarting": admission.winding_down,
+        # How far a stop has outlasted the drain timeout; ``none`` outside a
+        # stop, so a reader can tell "not stopping" from "not reporting".
+        "stop_stage": _stop_stage(supervisor, now),
         "health_reason": supervisor.health_reason,
         "drain_fault": supervisor.server.drain_fault,
         "drain_fault_kind": supervisor.server.drain_fault_kind,
@@ -130,6 +133,18 @@ def _pool_configuration(supervisor: Supervisor) -> dict[str, object]:
         "cache_mode": supervisor.settings.cache_mode,
         "caching": supervisor.admission.cached,
     }
+
+
+def _stop_stage(supervisor: Supervisor, now: float) -> str:
+    """Name the stop's stage, or ``none`` outside a stop.
+
+    Returns
+    -------
+    str
+        One of ``none``, ``draining``, ``slow`` or ``blocked``.
+    """
+    stage = supervisor.stop_watch.stage(now)
+    return "none" if stage is None else stage.value
 
 
 def _admission_document(
