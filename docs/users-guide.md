@@ -172,14 +172,14 @@ Check the configured path and permissions before assuming it was replaced.
 Neither mode counts unwrapped compilers.
 
 Before upgrading, check the deployed configuration on every supervisor,
-including the templates in df12-ansible and dev-env-rocky. For installations
-without a file that rely on the shared device, create an empty file first.
-Drain all participating builds and detached cache work and stop all affected
-supervisors. Install the new version and set the backend explicitly before
-restarting. Old versions reject the new key. Check `build-limits-status --json`
-on each supervisor before resuming work. Repeat the drain and stop before
-changing capacity or backend. To roll back, restore the shared device, old
-configuration and old package together.
+including the templates in df12-ansible and in any site playbook. For
+installations without a file that rely on the shared device, create an empty
+file first. Drain all participating builds and detached cache work and stop all
+affected supervisors. Install the new version and set the backend explicitly
+before restarting. Old versions reject the new key. Check
+`build-limits-status --json` on each supervisor before resuming work. Repeat
+the drain and stop before changing capacity or backend. To roll back, restore
+the shared device, old configuration and old package together.
 
 Local status reports `pool_backend` as `local`, `pool_scope` as `supervisor`,
 `capacity_source` as `enforced` and `device` as null. Guildmaster reports
