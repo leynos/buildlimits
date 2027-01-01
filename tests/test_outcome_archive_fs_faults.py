@@ -194,6 +194,7 @@ def test_a_final_directory_owned_by_another_user_is_refused(
     ))
 
     def _foreign_final(candidate: int) -> os.stat_result:
+        """Report the final directory as owned by another user."""
         return foreign if candidate == descriptor else real_fstat(candidate)
 
     monkeypatch.setattr(

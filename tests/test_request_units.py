@@ -194,6 +194,7 @@ def test_locate_reports_a_file_system_failure_instead_of_a_missing_compiler(
     compiler = _compiler(tmp_path, "stable")
 
     def refuse(self: Path, *_args: object, **_kwargs: object) -> os.stat_result:
+        """Deny every ``stat`` call."""
         message = "permission denied"
         raise PermissionError(message)
 
