@@ -87,7 +87,7 @@ def test_a_score_is_raised_and_never_lowered(
 def test_a_target_of_zero_raises_only_a_negative_score(
     proc_root: Path, inherited: int, expected: str
 ) -> None:
-    """The lowest setting leaves every score a user process starts with alone."""
+    """The lowest setting leaves a score of zero or more alone."""
     path = _score_file(proc_root, CHILD_PID, inherited)
 
     oom_rank.raise_score(CHILD_PID, 0, proc_root=proc_root)

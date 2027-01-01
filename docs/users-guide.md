@@ -274,8 +274,10 @@ rank a compile below the control plane and needs privilege. A score is only
 ever raised, so a value at or below the score that a compile inherits changes
 nothing for that compile. A compile that the supervisor launches inherits the
 supervisor's score; one that the sccache server launches inherits the server's.
-With `0`, a compile keeps any score of zero or more that it inherits, and a
-negative one is still raised to zero.
+With `0`, a compile that the supervisor launches keeps any score of zero or
+more that it inherits, and a negative one is still raised to zero. A compile
+that the server launches for a cache miss is not ranked at all with `0`, and
+keeps even a negative score.
 
 This applies in every cache mode: `direct`, `kache`, and `sccache` for the
 client the group runs and for any compile that runs there while the server is

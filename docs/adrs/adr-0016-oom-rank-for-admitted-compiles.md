@@ -101,7 +101,7 @@ compile an sccache server runs on a cache miss.
   plane and needs privilege, so it is refused at load. A value at or below the
   score a compile inherits changes nothing for it: the supervisor's score for
   the launch child, the cache server's for a miss. A target of 0 still raises a
-  negative inherited score to 0.
+  launch child's negative inherited score to 0, and turns miss ranking off.
 - A failed write returns `False`, never raises, and is journalled once per
   supervisor process:
   `group <id>: cannot raise oom_score_adj to <n>: <reason>;
@@ -190,10 +190,10 @@ in `sccache` mode, whether or not outcomes are recorded. Operators see:
   records.
 
 Setting `compiler_oom_score_adj = 0` installs no shim unless outcome recording
-is on, which restores the previous behaviour exactly. It also stops raising the
-launch child, because a score of 0 raises nothing above the supervisor's own.
-There is no setting that ranks the launch child but leaves the shim out; kache
-and direct modes never use the shim.
+is on, which restores the previous behaviour exactly. The launch child then
+keeps the supervisor's score, unless that is negative: a score of 0 raises
+nothing else. There is no setting that ranks the launch child but leaves the
+shim out; kache and direct modes never use the shim.
 
 ### Reporting boundaries (30 December 2026)
 
