@@ -6,10 +6,14 @@ from unittest import mock
 import pytest
 from rustc_query_support import cargo_probe
 
-from buildlimits import adapter, adapter_metrics
+from buildlimits import adapter, adapter_invocation, adapter_metrics
+from buildlimits.metrics import Metrics
+from buildlimits.protocol import Exit
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from conftest import RecordingSink
 
 
 class _ExecedError(Exception):
@@ -80,11 +84,21 @@ def test_query_dispatch_strips_the_caller_cache_and_preserves_driver_and_environ
     _forbid_admission(monkeypatch, "exempt query must bypass admission")
     execvpe = mock.Mock(side_effect=_ExecedError)
     monkeypatch.setattr(adapter.os, "execvpe", execvpe)
+    metrics = Metrics(journal, source="adapter")
+    clock_calls: list[float] = []
+
+    def clock() -> float:
+        """Record access to the caller's monotonic clock port."""
+        clock_calls.append(23.0)
+        return 23.0
+
     with pytest.raises(_ExecedError):
         adapter._main(
             [layer, "clippy-driver", "rustc", "-vV"],
             cacheable=True,
-            exempt_queries=True,
+            options=adapter.MainOptions(
+                exempt_queries=True, metrics=metrics, clock=clock
+            ),
         )
 
     command, argv, env = execvpe.call_args.args
@@ -93,12 +107,38 @@ def test_query_dispatch_strips_the_caller_cache_and_preserves_driver_and_environ
         ("clippy-driver", "rustc", "-vV"),
     ), "the caller cache client is removed while the verified driver remains"
     assert env is effective_env, "the effective environment is shared with exec"
-    assert events == ["metric", "close"], "summary is recorded before failed exec"
+    assert events == ["metric"], "the caller's port records before failed exec"
     assert execvpe.call_count == 1, "the verified compiler receives the query"
     assert len(journal.records) == 1, "one exemption record is emitted"
     assert journal.records[0]["BUILD_LIMITS_OUTCOME"] == "exempt", (
         "the summary records the exemption"
     )
+    assert clock_calls == [23.0], "the exempt-query summary uses the injected clock"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (True, True, True, adapter.MainDecision.ADMITTED),
+        (False, True, True, adapter.MainDecision.EXEMPT_QUERY),
+        (False, False, True, adapter.MainDecision.REQUEST_ADMISSION),
+        (False, True, False, adapter.MainDecision.REQUEST_ADMISSION),
+    ],
+    ids=["admitted-precedes-query", "exempt", "disabled", "unsafe-query"],
+)
+def test_main_decision_returns_the_selected_adapter_path(
+    monkeypatch: pytest.MonkeyPatch,
+    case: tuple[bool, bool, bool, adapter.MainDecision],
+) -> None:
+    """The dispatcher returns one explicit result for each policy outcome."""
+    admitted, exempt_queries, is_query, expected = case
+    decision = adapter._main_decision(
+        admitted=admitted,
+        is_query=is_query,
+        exempt_queries=exempt_queries,
+    )
+
+    assert decision is expected, "the caller gets a typed dispatch decision"
 
 
 def test_admitted_scope_keeps_precedence_over_query_exemption(
@@ -107,24 +147,59 @@ def test_admitted_scope_keeps_precedence_over_query_exemption(
     """Already-admitted work keeps its original argv and emits no summary."""
     argv = ["rustc", "-vV"]
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: True)
+    monkeypatch.setattr(adapter, "is_toolchain_query", pytest.fail)
     monkeypatch.setattr(
-        adapter,
-        "is_toolchain_query",
-        pytest.fail,
-    )
-    monkeypatch.setattr(
-        adapter,
+        adapter_invocation,
         "AdapterMetrics",
         pytest.fail,
     )
     execvpe = mock.Mock(side_effect=_ExecedError)
     monkeypatch.setattr(adapter.os, "execvpe", execvpe)
     with pytest.raises(_ExecedError):
-        adapter._main(argv, cacheable=True, exempt_queries=True)
+        adapter._main(
+            argv,
+            cacheable=True,
+            options=adapter.MainOptions(exempt_queries=True),
+        )
     command, args, _env = execvpe.call_args.args
     assert (command, tuple(args)) == ("rustc", tuple(argv)), (
         "the admitted path preserves the original arguments"
     )
+
+
+def test_scope_read_failure_is_reported_at_adapter_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unavailable scope read fails closed before query or admission work."""
+    monkeypatch.setattr(
+        adapter.cgroups,
+        "own_path",
+        lambda: None,
+    )
+    monkeypatch.setattr(adapter, "is_toolchain_query", pytest.fail)
+    monkeypatch.setattr(adapter, "run", pytest.fail)
+    errors: list[str] = []
+    monkeypatch.setattr(adapter, "_stderr", errors.append)
+
+    status = adapter._main(
+        ["rustc", "-vV"],
+        cacheable=True,
+        options=adapter.MainOptions(exempt_queries=True, control=7),
+    )
+
+    assert status == adapter.FAILURE_STATUS, "an unreadable scope cannot be guessed"
+    assert errors == ["build-limits: scope unavailable"], "report the boundary error"
+
+
+def test_main_decision_only_uses_supplied_query_results() -> None:
+    """Decision selection does not read process state or mutate its inputs."""
+    results = {"admitted": False, "is_query": True, "exempt_queries": True}
+    original = results.copy()
+
+    decision = adapter._main_decision(**results)
+
+    assert decision is adapter.MainDecision.EXEMPT_QUERY, "select from supplied facts"
+    assert results == original, "classification values remain untouched"
 
 
 @pytest.mark.parametrize(
@@ -141,19 +216,47 @@ def test_unexempt_invocations_use_normal_admission(
 ) -> None:
     """The default and every classifier near miss use the admitted runner."""
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: False)
-    captured: list[adapter.Invocation] = []
-
-    def record(invocation: adapter.Invocation) -> int:
-        """Capture the request rather than opening a supervisor connection."""
-        captured.append(invocation)
-        return 17
-
-    monkeypatch.setattr(adapter, "run", record)
-    assert adapter._main(argv, cacheable=True, exempt_queries=exempt_queries) == 17, (
+    journal = _install_journal(monkeypatch, [])
+    runner = mock.Mock(return_value=Exit(code=17))
+    monkeypatch.setattr(adapter, "_request_once", runner)
+    options = adapter.MainOptions(exempt_queries=exempt_queries)
+    assert adapter._main(argv, cacheable=True, options=options) == 17, (
         "normal admission result passes through"
     )
-    assert len(captured) == 1 and captured[0].argv == argv, (
-        "the original argv reaches the normal runner"
+    (record,) = journal.records
+    assert record["BUILD_LIMITS_OUTCOME"] == "completed", "normal admission completed"
+    invocation = runner.call_args.args[0]
+    assert invocation.argv == argv, "the original argv reaches the normal runner"
+
+
+def test_main_measures_strict_admission_with_its_clock(
+    monkeypatch: pytest.MonkeyPatch, metric_sink: RecordingSink
+) -> None:
+    """Strict entry records the wait measured by its caller's monotonic clock."""
+    monkeypatch.setattr(adapter, "in_admitted_scope", lambda _env: False)
+    monkeypatch.setattr(adapter, "toolchain_environment", lambda _argv, _env, _cwd: {})
+    now = 17.0
+    result = Exit(code=17)
+
+    def request(*_args: object, **_kwargs: object) -> Exit:
+        """Simulate two seconds waiting for the terminal compiler status."""
+        nonlocal now
+        now += 2.0
+        return result
+
+    monkeypatch.setattr(adapter, "_request_once", request)
+    status = adapter._main(
+        ["rustc", "x.rs"],
+        cacheable=True,
+        options=adapter.MainOptions(
+            control=42,
+            clock=lambda: now,
+            metrics=Metrics(metric_sink, source="adapter"),
+        ),
+    )
+    assert status == result.code, "the strict compiler result passes through"
+    assert metric_sink.records[0]["BUILD_LIMITS_WAIT_SECONDS"] == "2.000", (
+        "the strict wait uses the injected clock"
     )
 
 
@@ -172,7 +275,11 @@ def test_exempt_exec_failure_keeps_diagnostic_and_emits_once(
     execvpe = mock.Mock(side_effect=FileNotFoundError(2, "No such file or directory"))
     monkeypatch.setattr(adapter.os, "execvpe", execvpe)
     assert (
-        adapter._main(["rustc", "-vV"], cacheable=True, exempt_queries=True)
+        adapter._main(
+            ["rustc", "-vV"],
+            cacheable=True,
+            options=adapter.MainOptions(exempt_queries=True),
+        )
         == adapter.FAILURE_STATUS
     ), "the existing exec failure status is retained"
     assert capsys.readouterr().err.startswith("build-limits: "), (
@@ -204,7 +311,9 @@ def test_target_probe_with_estate_flags_is_recorded_as_exempt(
 
     with pytest.raises(_ExecedError):
         adapter._main(
-            ["sccache", "/t/rustc", *arguments], cacheable=True, exempt_queries=True
+            ["sccache", "/t/rustc", *arguments],
+            cacheable=True,
+            options=adapter.MainOptions(exempt_queries=True),
         )
 
     assert execvpe.call_args.args[1] == ("/t/rustc", *arguments), (
@@ -214,3 +323,18 @@ def test_target_probe_with_estate_flags_is_recorded_as_exempt(
         "exempt"
     ], "the probe is counted once as an exempt outcome"
     assert events == ["metric", "close"], "summary is recorded before exec"
+
+
+def test_unavailable_scope_preserves_ordinary_admission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ordinary work retains admission when its own cgroup cannot be read."""
+    monkeypatch.setattr(adapter.cgroups, "own_path", lambda: None)
+    calls: list[object] = []
+    monkeypatch.setattr(
+        adapter, "run", lambda invocation, **_kw: calls.append(invocation) or 0
+    )
+    assert adapter._main(["rustc", "crate.rs"], cacheable=False) == 0, (
+        "ordinary work still requests admission"
+    )
+    assert len(calls) == 1, "unavailable observation does not bypass admission"

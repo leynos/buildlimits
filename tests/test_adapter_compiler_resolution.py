@@ -13,9 +13,13 @@ if typ.TYPE_CHECKING:
 def _capture_runs(monkeypatch: pytest.MonkeyPatch) -> list[adapter.Invocation]:
     """Replace the adapter's run with a recorder that always succeeds."""
     captured: list[adapter.Invocation] = []
-    monkeypatch.setattr(
-        adapter, "run", lambda invocation: captured.append(invocation) or 0
-    )
+
+    def record(invocation: adapter.Invocation, **_options: object) -> int:
+        """Capture the request while accepting the optional metrics port."""
+        captured.append(invocation)
+        return 0
+
+    monkeypatch.setattr(adapter, "run", record)
     return captured
 
 

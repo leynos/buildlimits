@@ -3,6 +3,7 @@
 import subprocess
 import sys
 import typing as typ
+from unittest import mock
 
 import pytest
 
@@ -38,13 +39,11 @@ def test_find_rustup_prefers_the_explicit_override(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``BUILD_LIMITS_RUSTUP`` is used without consulting ``PATH``."""
-
-    def fail_which(*_args: object, **_kwargs: object) -> None:
-        """Fail the test if PATH lookup is attempted."""
-        msg = "shutil.which must not be called"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(rustdoc.shutil, "which", fail_which)
+    monkeypatch.setattr(
+        rustdoc.shutil,
+        "which",
+        mock.Mock(side_effect=AssertionError("shutil.which must not be called")),
+    )
     assert rustdoc._find_rustup(ENV) == ENV["BUILD_LIMITS_RUSTUP"], (
         "the explicit override wins"
     )

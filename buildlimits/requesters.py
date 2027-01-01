@@ -1,32 +1,21 @@
-"""Own requester connections and descriptors until the final reply.
+"""Own requester connections and received rights until the final reply.
 
-Requests.observe() uses RequestObservation and ObservationGuard to protect
-finish, terminal reply and metric work.
+The adapter checks offered roles, request validation checks counts, targets and
+budgets, and placement checks the control socket before taking Pending's rights.
+Requests.observe() guards finish, terminal reply and metric work.
 """
 
 import os
 import typing as typ
 
-from buildlimits import attributes
+from buildlimits import attributes, protocol
 from buildlimits.descriptor_budget import DescriptorBudget
 from buildlimits.descriptors import close_all
 from buildlimits.framing import DescriptorTruncationError
 from buildlimits.journal import finished_line, log
 from buildlimits.journal_policy import RoutineLineWriter, is_routine_finish
-from buildlimits.metrics import Metrics, exit_outcome, refusal_reason
+from buildlimits.metrics import Metrics, exit_outcome
 from buildlimits.pending_request import Pending as Pending
-from buildlimits.protocol import (
-    CompileRequest,
-    Exit,
-    Finished,
-    ProtocolError,
-    RecoverRequest,
-    Refused,
-    Reply,
-    StatusRequest,
-    decode_request,
-    recv_frame,
-)
 from buildlimits.request_connections import (
     answer_recover,
     answer_status,
@@ -118,8 +107,7 @@ class Requests:
         int
             Descriptors retained by pending requests, independently of tokens.
         """
-        entries = self.pending.values()
-        return sum(len(e.fds) + int(e.conn is not None) for e in entries)
+        return sum(entry.retained for entry in self.pending.values())
 
     def prune_completed(self, groups: cabc.Container[str]) -> None:
         """Retain descriptions only while admission still owns their tokens.
@@ -165,19 +153,19 @@ class Requests:
             conn.settimeout(REQUEST_READ_TIMEOUT)
             check_peer(conn)
             self.descriptors.recheck_if_idle(self.retained, receiving=1)
-            frame = recv_frame(
+            frame = protocol.recv_frame(
                 conn, max_fds=self.descriptors.receipt_ceiling(self.retained)
             )
             if frame is None:
                 conn.close()
                 return None
             body, fds = frame
-            request = decode_request(body)
+            request = protocol.decode_request(body)
         except DescriptorTruncationError as error:
             refusal = truncation_refusal(error.body, self.descriptors.budget)
             self._rejected(refusal.reason)
             return refuse_unrecorded(conn, fds, refusal)
-        except (ProtocolError, OSError) as error:
+        except (protocol.ProtocolError, OSError) as error:
             reject_connection(conn, fds, error, log)
             return None
         except BaseException:
@@ -187,23 +175,24 @@ class Requests:
             raise
         with unrecorded(conn, fds):
             match request:
-                case StatusRequest():
+                case protocol.StatusRequest():
                     return answer_status(conn, fds, status)
-                case RecoverRequest():
+                case protocol.RecoverRequest():
                     answer_recover(conn, fds, self.recovery)  # None refuses.
                     return None
-                case CompileRequest():
+                case protocol.CompileRequest():
                     return self._admit(conn, request, fds)
 
     def _admit(
-        self, conn: socket.socket, request: CompileRequest, fds: list[int]
+        self, conn: socket.socket, request: protocol.CompileRequest, fds: list[int]
     ) -> Pending | None:
         """Record a validated compile request, or refuse and reclaim it.
 
         Returns
         -------
         Pending | None
-            The recorded request, or ``None`` after refusal.
+            The owner of the connection, target rights and any ``control_fd``.
+            ``None`` follows refusal, once unrecorded rights are reclaimed.
         """
         self.descriptors.recheck_if_idle(self.retained, receiving=1 + len(fds))
         plan = prepare_compile(
@@ -218,9 +207,19 @@ class Requests:
         )
         if isinstance(plan, CompileRefusal):
             self._rejected(plan.reason)
-            return refuse_unrecorded(conn, fds, Refused(plan.reason, plan.message))
+            return refuse_unrecorded(
+                conn, fds, protocol.Refused(plan.reason, plan.message)
+            )
         request_id = self._next_request
-        entry = Pending(request_id, conn, request, fds, plan, arrived=self.clock())
+        entry = Pending(
+            request_id,
+            conn,
+            request,
+            fds[: len(request.fd_targets)],
+            plan,
+            arrived=self.clock(),
+            control_fd=fds[len(request.fd_targets)] if request.leased else None,
+        )
         try:
             self._record(entry)
         except OSError, ValueError, KeyError:
@@ -228,7 +227,9 @@ class Requests:
             return refuse_unrecorded(
                 conn,
                 fds,
-                Refused("busy", "cannot register request connection; retry admission"),
+                protocol.Refused(
+                    "busy", "cannot register request connection; retry admission"
+                ),
             )
         self._next_request += 1
         return entry
@@ -275,27 +276,27 @@ class Requests:
         drop_recorded(self.selector, entry)
         return entry
 
-    def notify(self, request_id: int, reply: Reply) -> None:
+    def notify(self, request_id: int, reply: protocol.Reply) -> None:
         """Send a progress reply, ignoring a requester that has gone.
 
         Parameters
         ----------
         request_id : int
             The request to reply to.
-        reply : Reply
+        reply : protocol.Reply
             The reply.
         """
         if (entry := self.pending.get(request_id)) is not None:
             self._reply(entry, reply)
 
-    def finish(self, request_id: int, exit_: Exit) -> None:
+    def finish(self, request_id: int, exit_: protocol.Exit) -> None:
         """Report a group's result and forget its request.
 
         Parameters
         ----------
         request_id : int
             The request the group served.
-        exit_ : Exit
+        exit_ : protocol.Exit
             How the group's leader ended.
         """
         entry = self.pending.get(request_id)
@@ -309,9 +310,9 @@ class Requests:
             }
         try:
             if entry.exec_error is not None:
-                self._reply(entry, Refused("exec-failed", entry.exec_error))
+                self._reply(entry, protocol.Refused("exec-failed", entry.exec_error))
             else:
-                self._reply(entry, Finished(exit_))
+                self._reply(entry, protocol.Finished(exit_))
             with self.observe("finished_line"):
                 runtime = self.clock() - (entry.admitted or entry.arrived)
                 self.lines.write(
@@ -342,12 +343,12 @@ class Requests:
         message = entry.exec_error or f"the supervisor refused: {reason}"
         refusal = "exec-failed" if entry.exec_error is not None else reason
         try:
-            self._reply(entry, Refused(refusal, message))
+            self._reply(entry, protocol.Refused(refusal, message))
         finally:
             self._finished(
                 entry,
                 outcome="exec_failed" if entry.exec_error is not None else "refused",
-                reason=refusal_reason(refusal),
+                reason=refusal,
             )
 
     def cancel_queued(self, request_id: int) -> None:
@@ -390,10 +391,9 @@ class Requests:
         if entry is None:
             return
         drop_recorded(self.selector, entry)
-        fds, entry.fds = entry.fds, []
-        close_all(fds)
+        close_all(entry.take_rights())
 
-    def _reply(self, entry: Pending, reply: Reply) -> None:
+    def _reply(self, entry: Pending, reply: protocol.Reply) -> None:
         """Send a recorded reply and reclaim failed connections."""
         if not send_recorded(entry, reply, REQUEST_READ_TIMEOUT):
             drop_recorded(self.selector, entry)

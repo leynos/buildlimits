@@ -7,10 +7,13 @@ signal cancellation are covered in ``test_adapter.py``.
 import os
 import socket
 import typing as typ
+from pathlib import Path
+from unittest import mock
 
 import pytest
+from adapter_doubles import assert_strict_request
 
-from buildlimits import adapter, adapter_metrics
+from buildlimits import adapter, adapter_execution, adapter_metrics
 from buildlimits.adapter import AdapterError
 from buildlimits.attributes import AttributeCaptureError
 from buildlimits.framing import ProtocolError, encode_frame
@@ -22,13 +25,13 @@ from buildlimits.protocol import (
     Queued,
     Refused,
     encode_reply,
+    recv_frame,
 )
 from buildlimits.rustdoc import RustdocError
 from buildlimits.timing import Clock, RetryWait
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
 
 class _ExecedError(Exception):
@@ -97,6 +100,60 @@ def test_run_returns_the_exit_code_after_queued_and_admitted(
     assert "demo" not in str(record) and "x.rs" not in str(record), "no identifiers"
 
 
+def test_strict_run_sends_the_control_right_after_compiler_targets(
+    monkeypatch: pytest.MonkeyPatch,
+    supervisor_end: socket.socket,
+    tmp_path: Path,
+    metric_sink,
+) -> None:
+    """Strict runs bypass retry and keep custody out of compiler targets."""
+    target_path = tmp_path / "target"
+    target_path.touch()
+    target = os.open(target_path, os.O_RDONLY)
+    control, producer = socket.socketpair(type=socket.SOCK_SEQPACKET)
+    try:
+        monkeypatch.setattr(
+            adapter.descriptors,
+            "inheritable_descriptors",
+            lambda *, exclude: [target],
+        )
+
+        monkeypatch.setattr(
+            adapter_execution,
+            "_retry_request",
+            mock.Mock(side_effect=AssertionError("strict requests do not retry")),
+        )
+        clock_calls: list[float] = []
+
+        def clock() -> float:
+            """Return deterministic increasing monotonic timestamps."""
+            value = float(len(clock_calls) + 1)
+            clock_calls.append(value)
+            return value
+
+        supervisor_end.sendall(encode_reply(Finished(exit=Exit(code=0))))
+        status = adapter.run_strict_once(
+            adapter.Invocation(["rustc", "x.rs"], cacheable=False, env={}),
+            control=control.fileno(),
+            clock=clock,
+            metrics=Metrics(metric_sink, source="adapter"),
+        )
+
+        frame = recv_frame(supervisor_end)
+        assert frame is not None, "the strict request reaches the supervisor"
+        assert status == 0, "the compiler result passes through"
+        assert_strict_request(frame, (target,), control)
+        assert clock_calls, "strict timing reads the injected clock"
+        assert (
+            metric_sink.records[0]["BUILD_LIMITS_WAIT_SECONDS"]
+            == f"{clock_calls[-1] - clock_calls[0]:.3f}"
+        ), "the terminal summary uses the same injected clock"
+    finally:
+        os.close(target)
+        control.close()
+        producer.close()
+
+
 @pytest.mark.parametrize(
     ("frames", "error", "message"),
     [
@@ -153,12 +210,13 @@ def _admitted_with_exec(
     monkeypatch.setattr(adapter, "in_admitted_scope", lambda env: True)
     monkeypatch.setattr(adapter.os, "execvpe", execvpe)
 
-    def fail_run(*_a: object, **_kw: object) -> int:
-        """Fail the test if the request/reply exchange is reached."""
-        msg = "run() must not be called when already admitted"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(adapter, "run", fail_run)
+    monkeypatch.setattr(
+        adapter,
+        "run",
+        mock.Mock(
+            side_effect=AssertionError("run() must not be called when already admitted")
+        ),
+    )
 
 
 def test_main_executes_directly_when_already_admitted(
@@ -273,10 +331,20 @@ def test_entry_points_hand_their_compiler_to_main(
     captured: dict[str, object] = {}
 
     def fake_main(
-        argv: list[str], *, cacheable: bool, exempt_queries: bool = False
+        argv: list[str],
+        *,
+        cacheable: bool,
+        options: adapter.MainOptions,
+        environment: cabc.Mapping[str, str],
     ) -> int:
         """Record the arguments _main received."""
-        captured.update(argv=argv, cacheable=cacheable, exempt_queries=exempt_queries)
+        assert environment == os.environ, "ordinary caller environment is preserved"
+        assert options.control is None, "ordinary invocations have no lease channel"
+        captured.update(
+            argv=argv,
+            cacheable=cacheable,
+            exempt_queries=options.exempt_queries,
+        )
         return 7
 
     monkeypatch.setattr(adapter, "_main", fake_main)

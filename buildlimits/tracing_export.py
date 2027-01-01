@@ -1,47 +1,19 @@
-"""Export bounded tracing records to the native journal transport."""
+"""Adapt bounded internal trace observations to journal and OpenTelemetry spans.
+
+The tracer binds operation, outcome and stop-mode vocabularies from
+trace_schema instead of defining separate wire tokens. It emits fixed
+categories through journal observation and the optional OpenTelemetry adapter;
+tracing supplies the application-facing entry points.
+"""
 
 import typing as typ
+
+from buildlimits import trace_schema
+from buildlimits.trace_schema import TRACE_OPERATIONS as OPERATIONS
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-OPERATIONS = frozenset({
-    "scope_placement",
-    "adapter_restart_retry",
-    "statistics_read",
-    "admission_selection",
-    "outcome_store_load",
-    "outcome_store_save",
-    "outcome_store_compact",
-})
-OUTCOMES = frozenset({
-    "admitted",
-    "restarting",
-    "launch_failed",
-    "requester_gone",
-    "release_failed",
-    "retry_exhausted",
-    "failed",
-    "cancelled",
-    "unknown",
-    "completed",
-})
-FAILURE_CATEGORIES = frozenset({
-    "none",
-    "scope_placement",
-    "launch_release",
-    "restart_refusal",
-    "supervisor_unavailable",
-    "adapter_error",
-    "requester_unavailable",
-    "cancelled",
-    "internal_error",
-    "unknown",
-    "statistics_query",
-    "store_io",
-    "salt",
-})
-STOP_MODES = frozenset({"none", "graceful", "immediate", "unknown"})
 MAX_TRACE_COUNT = 1_000_000
 MAX_RETRY_ATTEMPT = MAX_TRACE_COUNT
 MAX_DURATION_MS = 86_400_000
@@ -117,9 +89,9 @@ def _bounded_attributes(attributes: cabc.Mapping[str, object]) -> dict[str, str 
     """
     bounded: dict[str, str | int] = {}
     vocabularies = {
-        "outcome": OUTCOMES,
-        "failure_category": FAILURE_CATEGORIES,
-        "stop_mode": STOP_MODES,
+        "outcome": trace_schema.TRACE_OUTCOMES,
+        "failure_category": trace_schema.FAILURE_CATEGORIES,
+        "stop_mode": trace_schema.TRACE_STOP_MODES,
     }
     for name, vocabulary in vocabularies.items():
         value = attributes.get(name)

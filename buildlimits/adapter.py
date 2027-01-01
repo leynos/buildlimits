@@ -5,87 +5,103 @@ Cargo calls rustc as ``<adapter> <compiler> <arguments...>`` and rustdoc as
 attributes and descriptors. Compiler streams remain unchanged; heartbeats use
 stderr. Nested tools reuse admission through ``/proc/self/cgroup`` membership;
 only the supervisor creates scopes and kills survivors before restart admission.
-Run ``python -m buildlimits.adapter <compiler> <arguments...>`` for diagnosis.
 """
 
-import functools
+import dataclasses as dc
+import enum
 import os
 import signal as signal
 import sys
 import typing as typ
 from pathlib import Path
 
-from buildlimits import attributes, cgroups, config, descriptors
+from buildlimits import attributes, cgroups, config
+from buildlimits import descriptors as descriptors
 from buildlimits.adapter_connection import SYSTEM_DIALLER as SYSTEM_DIALLER
 from buildlimits.adapter_connection import AdapterError as AdapterError
 from buildlimits.adapter_connection import Dialler as Dialler
-from buildlimits.adapter_connection import SupervisorClosedError
 from buildlimits.adapter_connection import connect as connect
+from buildlimits.adapter_connection import send_compile_request
 from buildlimits.adapter_connection import unix_socket as unix_socket
-from buildlimits.adapter_invocation import AdmissionAttempt, Invocation, Progress
+from buildlimits.adapter_execution import (
+    DEFAULT_UNAVAILABLE_SECONDS as DEFAULT_UNAVAILABLE_SECONDS,
+)
+from buildlimits.adapter_execution import RequestContext as RequestContext
+from buildlimits.adapter_execution import (
+    StrictExecutionOptions as StrictExecutionOptions,
+)
+from buildlimits.adapter_execution import run as _run_with_retry_policy
+from buildlimits.adapter_execution import run_strict_once as _run_strict_once_policy
 from buildlimits.adapter_invocation import BusyError as BusyError
+from buildlimits.adapter_invocation import (
+    Invocation,
+    LeasePreflightFailure,
+    consume_handoff_environment,
+    dispatch_admitted,
+    exec_exempt_query,
+    record_exempt_query,
+    should_use_cache,
+)
 from buildlimits.adapter_invocation import RestartingError as RestartingError
-from buildlimits.adapter_invocation import refusal as _refusal
-from buildlimits.adapter_metrics import AdapterMetrics
-from buildlimits.adapter_replies import next_reply as _next_reply
-from buildlimits.adapter_retry import retry_request as _retry_request
+from buildlimits.adapter_invocation import prepare_handoff as _prepare_handoff
+from buildlimits.adapter_metrics import (
+    note_nested_lease_refusal,
+    record_rejection,
+)
+from buildlimits.adapter_replies import await_result as _await_result
 from buildlimits.adapter_signals import _reproduce as _reproduce
-from buildlimits.adapter_signals import observe_signals
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.compiler_resolution import prepare_request_environment
-from buildlimits.framing import DescriptorSendPressureError
-from buildlimits.heartbeat import (
-    Heartbeat,
-    crate_label,
-    heartbeat_seconds,
-    positive_seconds,
-)
 from buildlimits.heartbeat import write_line as _stderr
 from buildlimits.lease_fds import release_and_warn as _release_leases
 from buildlimits.protocol import (
-    Admitted,
-    CompileRequest,
-    Finished,
     ProtocolError,
-    Queued,
-    Refused,
-    encode_request,
-    send_frame,
 )
 from buildlimits.rustc_query import is_toolchain_query
 from buildlimits.rustdoc import RustdocError, resolve_rustdoc
-from buildlimits.timing import SYSTEM_RETRY_WAIT, RetryWait
+from buildlimits.timing import SYSTEM_CLOCK, SYSTEM_RETRY_WAIT, RetryWait
 from buildlimits.toolchain_env import toolchain_environment
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import socket
 
     from buildlimits.metrics import MetricsPort
-    from buildlimits.protocol import Exit, Reply
+    from buildlimits.protocol import Exit
 
-DEFAULT_UNAVAILABLE_SECONDS = 300.0
 DEFAULT_COMPILERS_SLICE = "buildlimits-compilers.slice"
 USAGE_STATUS = 2
 FAILURE_STATUS = 1
 
 
-def in_admitted_scope(env: cabc.Mapping[str, str]) -> bool:
-    """Decide whether this process already runs inside an admitted scope.
+class MainDecision(enum.Enum):
+    """Select the adapter path before applying its effects."""
 
-    Parameters
-    ----------
-    env : Mapping[str, str]
-        The environment, which may name a non-default compilers slice.
+    ADMITTED = "admitted"
+    EXEMPT_QUERY = "exempt_query"
+    REQUEST_ADMISSION = "request_admission"
+
+
+@dc.dataclass(frozen=True, slots=True)
+class MainOptions:
+    """Optional dispatch and observability inputs for ``_main``."""
+
+    exempt_queries: bool = False
+    control: int | None = None
+    metrics: MetricsPort | None = None
+    clock: cabc.Callable[[], float] = SYSTEM_CLOCK.now
+
+
+def in_admitted_scope(env: cabc.Mapping[str, str]) -> bool | None:
+    """Decide whether this process already runs inside an admitted scope.
 
     Returns
     -------
-    bool
-        Whether the process's own control group is a compiler scope.
+    bool | None
+        Membership, or None when the scope observation is unavailable.
     """
     own = cgroups.own_path()
     if own is None:
-        return False
+        return None
     slice_unit = env.get("BUILD_LIMITS_COMPILERS_SLICE", DEFAULT_COMPILERS_SLICE)
     return cgroups.is_admitted_scope(own, slice_unit)
 
@@ -96,17 +112,7 @@ def run(
     retry: RetryWait = SYSTEM_RETRY_WAIT,
     metrics: MetricsPort | None = None,
 ) -> int:
-    """Run one compiler invocation under admission.
-
-    Parameters
-    ----------
-    invocation : Invocation
-        The compiler's argument vector, whether it may be cached, and the
-        environment to send and to read the adapter settings from.
-    retry : RetryWait
-        Monotonic time, sleeper and jitter for descriptor-pressure retries.
-    metrics : MetricsPort | None
-        Silent summary port; absent means native journal emission.
+    """Run an ordinary compiler invocation with bounded restart retries.
 
     Returns
     -------
@@ -121,31 +127,59 @@ def run(
     KeyboardInterrupt
         If the interpreter interrupts the invocation.
     """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from admission helpers.
-    env = invocation.env
-    clock = retry.clock.now
-    heartbeat = Heartbeat(
-        crate_label(invocation.argv), heartbeat_seconds(env), clock=clock
+    return _run_with_retry_policy(
+        invocation,
+        retry=retry,
+        metrics=metrics,
+        request_once=_request_once,
     )
-    unavailable = positive_seconds(
-        env, ("BUILD_LIMITS_UNAVAILABLE_SECS",), DEFAULT_UNAVAILABLE_SECONDS
+
+
+def run_strict_once(
+    invocation: Invocation,
+    *,
+    control: int,
+    metrics: MetricsPort | None = None,
+    clock: cabc.Callable[[], float] = SYSTEM_RETRY_WAIT.clock.now,
+) -> int:
+    """Run one strict lease invocation without retrying its custody offer.
+
+    Parameters
+    ----------
+    invocation : Invocation
+        Compiler argv, effective environment and cache policy.
+    control : int
+        The validated custody socket, transferred after compiler target rights.
+    metrics : MetricsPort | None
+        Optional output for the adapter's bounded terminal record.
+    clock : Callable[[], float]
+        Monotonic clock used by the one-shot request and terminal summary.
+
+    Returns
+    -------
+    int
+        The compiler's exit status.
+
+    Raises
+    ------
+    AdapterError
+        If the supervisor cannot be reached or refuses the request.
+    BusyError
+        If the strict request encounters descriptor pressure before recording.
+    KeyboardInterrupt
+        If the interpreter interrupts the invocation.
+    """  # ruff: ignore[extraneous-docstring-exception] - AdapterError propagates from admission helpers.
+    return _run_strict_once_policy(
+        invocation,
+        options=StrictExecutionOptions(control=control, metrics=metrics),
+        request_once=_request_once,
+        clock=clock,
     )
-    summary = AdapterMetrics(clock, heartbeat.phase_started, metrics)
-    try:
-        with observe_signals(summary.interrupted):
-            attempt = AdmissionAttempt(heartbeat.clock() + unavailable, summary)
-            request = functools.partial(_request_once, invocation, heartbeat, attempt)
-            exit_ = _retry_request(request, heartbeat, attempt, retry)
-            summary.finish()
-            return _reproduce(exit_)
-    except KeyboardInterrupt:
-        summary.interrupted()
-        raise
-    finally:
-        summary.finish()
 
 
 def _request_once(
-    invocation: Invocation, heartbeat: Heartbeat, attempt: AdmissionAttempt
+    invocation: Invocation,
+    context: RequestContext,
 ) -> Exit:
     """Recapture caller descriptors for one bounded admission attempt.
 
@@ -159,6 +193,7 @@ def _request_once(
     AdapterError
         If descriptor capture and encoding exhaust the admission deadline.
     """
+    attempt, heartbeat = context.attempt, context.heartbeat
     deadline, summary = attempt.deadline, attempt.summary
     env = dict(invocation.env)
     try:
@@ -172,144 +207,21 @@ def _request_once(
         summary.outcome = "connect_timeout"
         raise
     with conn:
-        _send_compile_request(conn, invocation, heartbeat, attempt)
+        send_compile_request(
+            conn,
+            invocation,
+            context,
+        )
         return _await_result(conn, heartbeat, attempt, deadline=deadline)
 
 
-def _send_compile_request(
-    conn: socket.socket,
-    invocation: Invocation,
-    heartbeat: Heartbeat,
-    attempt: AdmissionAttempt,
-) -> None:
-    """Encode and send one admission request within its deadline.
-
-    Raises
-    ------
-    AdapterError
-        If the deadline expires before the request is sent.
-    BusyError
-        If descriptor transfer is refused before any bytes are queued.
-    RestartingError
-        If the supervisor connection is lost while sending the request.
-    """
-    fds = descriptors.inheritable_descriptors(exclude={conn.fileno()})
-    request = CompileRequest(
-        argv=tuple(invocation.argv),
-        cwd=str(Path.cwd()),
-        env=dict(invocation.env),
-        attributes=attributes.capture(),
-        fd_targets=tuple(fds),
-        label=heartbeat.label,
-        cacheable=invocation.cacheable,
-    )
-    frame = encode_request(request)
-    remaining = attempt.deadline - heartbeat.clock()
-    if remaining <= 0:
-        msg = "compile admission request deadline expired"
-        raise AdapterError(msg)
-    conn.settimeout(remaining)
-    try:
-        send_frame(conn, frame, fds)
-    except DescriptorSendPressureError as error:
-        raise BusyError(str(error)) from error
-    except ConnectionError as error:
-        msg = f"the build-limits supervisor went away: {error}"
-        raise RestartingError(msg) from error
-    finally:
-        conn.settimeout(None)
-
-
-def _await_result(
-    conn: socket.socket,
-    heartbeat: Heartbeat,
-    attempt: AdmissionAttempt,
+def _main(
+    argv: list[str],
     *,
-    deadline: float | None = None,
-) -> Exit:
-    """Relay progress until the supervisor reports the result.
-
-    Returns
-    -------
-    Exit
-        How the compiler ended.
-
-    Raises
-    ------
-    AdapterError
-        If the supervisor refuses the request or replies out of turn.
-    BusyError
-        If descriptor pressure refuses a request before it is recorded.
-    RestartingError
-        If the supervisor restarts before the compiler was admitted.
-    """  # ruff: ignore[extraneous-docstring-exception] - raised via _refusal's result.
-    summary = attempt.summary
-    progress = Progress()
-    while True:
-        reply = _reply_or_restart(conn, heartbeat, deadline, progress)
-        match reply:
-            case None:
-                continue
-            case Queued(position=position):
-                deadline = None
-                progress.recorded = True
-                heartbeat.ahead = position
-            case Admitted(notice=notice):
-                deadline = None
-                progress.recorded = progress.admitted = True
-                attempt.admitted()
-                heartbeat.admitted()
-                summary.admission(heartbeat.phase_started)
-                _stderr(
-                    f"[build-limits] {heartbeat.label}: {notice}" if notice else None
-                )
-            case Finished(exit=exit_):
-                summary.outcome = "completed"
-                return exit_
-            case Refused():
-                error = _refusal(reply, progress)
-                if not isinstance(error, (BusyError, RestartingError)):
-                    summary.outcome = "refused"
-                raise error
-            case other:
-                msg = f"unexpected reply {other!r}"
-                raise AdapterError(msg)
-
-
-def _reply_or_restart(
-    conn: socket.socket,
-    heartbeat: Heartbeat,
-    deadline: float | None,
-    progress: Progress,
-) -> Reply | None:
-    """Wait for one reply, treating a lost supervisor as a restart before admission.
-
-    Before admission nothing ran, so the request is safe to resubmit; after it
-    the compiler may have, and the build must fail.
-
-    Returns
-    -------
-    Reply | None
-        The reply, or ``None`` when a heartbeat fell due first.
-
-    Raises
-    ------
-    SupervisorClosedError
-        If the supervisor is lost after the compiler was admitted.
-    RestartingError
-        If the supervisor is lost before admission.
-    """  # ruff: ignore[extraneous-docstring-exception] - Progress builds it.
-    try:
-        if deadline is None:
-            return _next_reply(conn, heartbeat)
-        return _next_reply(conn, heartbeat, deadline=deadline)
-    except SupervisorClosedError as error:
-        if progress.admitted:
-            raise
-        raise progress.restart(str(error)) from error
-
-
-def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> int:
+    cacheable: bool,
+    options: MainOptions = MainOptions(),
+    environment: cabc.Mapping[str, str] | None = None,
+) -> int:
     """Run an adapter entry point.
 
     Returns
@@ -321,23 +233,26 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
         _stderr("build-limits: no compiler given")
         return USAGE_STATUS
     try:
-        # One effective environment serves all paths, so a launch under
-        # admission and either direct exec see the same compiler lookup.
         cwd = str(Path.cwd())
-        env = toolchain_environment(argv, os.environ, cwd)
-        if in_admitted_scope(env):
-            os.execvpe(argv[0], argv, env)  # ruff: ignore[start-process-with-no-shell] - already admitted; become the compiler.
-        if exempt_queries and is_toolchain_query(argv, env, cwd):
-            heartbeat = Heartbeat(crate_label(argv), heartbeat_seconds(env))
-            AdapterMetrics(heartbeat.clock, heartbeat.phase_started).exempted()
-            compiler = compiler_argv(tuple(argv))
-            os.execvpe(compiler[0], compiler, env)  # ruff: ignore[start-process-with-no-shell] - query is proven not to compile; become rustc directly.
+        source = os.environ if environment is None else environment
+        env = toolchain_environment(argv, source, cwd)
+        decision = _observe_dispatch(argv, env, cwd, options)
+        if decision is not MainDecision.REQUEST_ADMISSION:
+            _perform_dispatch(argv, env, decision, options)
+        cacheable = should_use_cache(
+            cacheable=cacheable, has_lease=options.control is not None
+        )
         if cacheable:
-            # The supervisor wraps a concrete compiler, never a rustup proxy
-            # (ADR 014 D2); only the adapter can ask the proxy in the
-            # caller's own directory and environment.
             env = prepare_request_environment(compiler_argv(tuple(argv)), env, cwd)
-        return run(Invocation(argv, cacheable, env))
+        invocation = Invocation(argv, cacheable, env)
+        if options.control is None:
+            return run(invocation, metrics=options.metrics)
+        return run_strict_once(
+            invocation,
+            control=options.control,
+            metrics=options.metrics,
+            clock=options.clock,
+        )
     except (
         AdapterError,
         attributes.AttributeCaptureError,
@@ -348,33 +263,135 @@ def _main(argv: list[str], *, cacheable: bool, exempt_queries: bool = False) -> 
         return FAILURE_STATUS
 
 
+def _observe_dispatch(
+    argv: list[str], env: dict[str, str], cwd: str, options: MainOptions
+) -> MainDecision:
+    """Read classification inputs before applying the pure dispatch policy.
+
+    Returns
+    -------
+    MainDecision
+        Existing scope, eligible query or normal admission.
+
+    Raises
+    ------
+    AdapterError
+        A strict invocation's own scope cannot be observed.
+    """
+    admitted = in_admitted_scope(env)
+    if admitted is None and options.control is not None:
+        message = "scope unavailable"
+        raise AdapterError(message)
+    admitted = bool(admitted)
+    is_query = (
+        not admitted and options.exempt_queries and is_toolchain_query(argv, env, cwd)
+    )
+    return _main_decision(
+        admitted=admitted, is_query=is_query, exempt_queries=options.exempt_queries
+    )
+
+
+def _perform_dispatch(
+    argv: list[str],
+    env: dict[str, str],
+    decision: MainDecision,
+    options: MainOptions,
+) -> None:
+    """Apply a decision that bypasses supervised request admission."""
+    match decision:
+        case MainDecision.ADMITTED:
+            note_nested_lease_refusal(
+                options.clock, options.control, metrics=options.metrics
+            )
+            dispatch_admitted(argv, env, options.control)
+        case MainDecision.EXEMPT_QUERY:
+            record_exempt_query(argv, env, metrics=options.metrics, clock=options.clock)
+            exec_exempt_query(argv, env)
+        case MainDecision.REQUEST_ADMISSION:
+            return
+
+
+def _main_decision(
+    *,
+    admitted: bool,
+    is_query: bool,
+    exempt_queries: bool,
+) -> MainDecision:
+    """Choose whether this invocation reuses, bypasses or requests admission.
+
+    Returns
+    -------
+    MainDecision
+        The selected dispatch path.
+    """
+    if admitted:
+        return MainDecision.ADMITTED
+    if exempt_queries and is_query:
+        return MainDecision.EXEMPT_QUERY
+    return MainDecision.REQUEST_ADMISSION
+
+
 def rustc_main() -> int:
     """Run the ``RUSTC_WRAPPER`` adapter.
 
     Returns
     -------
     int
-        The compiler's exit status.
+        Compiler exit status.
     """
-    _release_leases()
-    return _main(sys.argv[1:], cacheable=True, exempt_queries=True)
+    return _entry(rustdoc=False)
 
 
-def rustdoc_main() -> int:
-    """Run the ``RUSTDOC`` adapter.
+def _entry(
+    *,
+    rustdoc: bool,
+    metrics: MetricsPort | None = None,
+    clock: cabc.Callable[[], float] = SYSTEM_RETRY_WAIT.clock.now,
+) -> int:
+    """Prepare lease inheritance before resolving either compiler.
 
     Returns
     -------
     int
-        Rustdoc's exit status.
+        Adapter exit status.
     """
-    _release_leases()
-    try:
-        real = resolve_rustdoc(os.environ, str(Path.cwd()))
-    except RustdocError as error:
-        _stderr(f"build-limits: {error}")
+    handoff = _prepare_handoff(os.environ)
+    if isinstance(handoff, LeasePreflightFailure):
+        record_rejection(clock, handoff.value, metrics=metrics)
+        _stderr(f"build-limits: {handoff.message}")
         return FAILURE_STATUS
-    return _main([real, *sys.argv[1:]], cacheable=False, exempt_queries=False)
+    # ADR 019 consumes legacy numbers in-process before they can be reused.
+    # A strict offer excludes legacy numbers and only travels on the wire.
+    if handoff is None:
+        _release_leases()
+    env = dict(os.environ)
+    consume_handoff_environment(env, handoff)
+    control = None if handoff is None else handoff.control
+    argv = sys.argv[1:]
+    if rustdoc:
+        try:
+            argv.insert(0, resolve_rustdoc(env, str(Path.cwd())))
+        except RustdocError as error:
+            _stderr(f"build-limits: {error}")
+            return FAILURE_STATUS
+    options = MainOptions(
+        exempt_queries=not rustdoc and control is None,
+        control=control,
+        metrics=metrics,
+        clock=clock,
+    )
+    return _main(argv, cacheable=not rustdoc, options=options, environment=env)
+
+
+def rustdoc_main() -> int:
+    """Run the rustdoc adapter.
+
+    Returns
+    -------
+    int
+        Compiler exit status.
+    """
+    return _entry(rustdoc=True)
 
 
 if __name__ == "__main__":

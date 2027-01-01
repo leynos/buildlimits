@@ -107,6 +107,41 @@ def test_export_dispatches_through_the_injected_sink(
         sink.close()
 
 
+@pytest.mark.parametrize(
+    "failure_category",
+    [
+        "lease_custody_refused",
+        "lease_custody_timeout",
+        "lease_custody_unavailable",
+        "restart_refusal",
+        "supervisor_unavailable",
+        "invalid_offer",
+        "descriptor_unavailable",
+        "custodian_unavailable",
+        "nested_lease_refused",
+    ],
+)
+def test_fixed_failure_categories_survive_bounded_trace_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_category: str
+) -> None:
+    """The fixed journal schema preserves each declared failure category."""
+    sink = JournalSink(tmp_path / "journal.sock")
+    emitted = mock.Mock()
+    monkeypatch.setattr(sink, "emit_trace", emitted)
+    try:
+        span = JournalTracer("supervisor", sink).start("scope_placement")
+        assert span is not None, "scope placement is a known operation"
+        span.finish(outcome="launch_failed", failure_category=failure_category)
+    finally:
+        sink.close()
+
+    assert emitted.call_count == 1, "the failure category reaches the journal sink"
+    record = emitted.call_args.args[0]
+    assert record["BUILD_LIMITS_TRACE_FAILURE_CATEGORY"] == failure_category, (
+        "the journal keeps the bounded custody category"
+    )
+
+
 def test_journal_export_failure_does_not_escape_span_completion(
     tmp_path: Path,
 ) -> None:

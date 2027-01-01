@@ -1,15 +1,13 @@
 """The frozen vocabulary and field-kind catalogue for admission telemetry.
 
-Every measurement the supervisor or adapter may publish is named here, with
-the kind that fixes how it is validated: a token from a closed set, a capped
-count or duration, or a boolean. :mod:`buildlimits.metrics` owns the boundary
-that reads this catalogue; keeping the tables separate means the accepted
-vocabulary can be reviewed as data, without the validation logic around it.
-
-Nothing here imports anything, so accepted token sets stay data-only. The
-outcome domain's ``typ.Literal`` aliases mirror the cache-result, outcome,
-store, evaluation and gate tables below.
+Every measurement the supervisor or adapter may publish is named here with the kind that
+fixes how it is validated: a closed-set token, a capped count or duration, or a boolean.
+:mod:`buildlimits.metrics` validates against this catalogue, kept separate so the
+vocabulary can be reviewed as data. Only :mod:`buildlimits.trace_schema`'s failure
+categories are imported. The outcome ``typ.Literal`` aliases mirror these tables.
 """
+
+from buildlimits.trace_schema import FAILURE_CATEGORIES
 
 MAX_COUNTER = 10**12
 EVENTS = frozenset({
@@ -53,6 +51,8 @@ OUTCOMES = frozenset({
     "signalled",
     "unknown",
     "refused",
+    "busy_refused",
+    "restarting",
     "cancelled",
     "exec_failed",
     "connect_timeout",
@@ -71,6 +71,9 @@ REASONS = frozenset({
     "exec_failed",
     "other",
     "busy",
+    "lease_custody_refused",
+    "lease_custody_timeout",
+    "lease_custody_unavailable",
 })
 # Outcome-recording vocabularies are fixed here before their journal events are
 # introduced. The pure outcome modules use the same accepted tokens.
@@ -189,6 +192,7 @@ VOCABULARIES = {
     }),
     "outcome": OUTCOMES,
     "reason": REASONS,
+    "failure_category": FAILURE_CATEGORIES,
     "cancellation": frozenset({"none", "disconnect", "health"}),
     "cache_path": frozenset({"direct", "cached", "direct_fallback"}),
     # Which backend an admission was composed with. It is a field of its own
@@ -359,6 +363,7 @@ COUNTERS = frozenset({
     "rank_report_failures",
 })
 BOOLEANS = frozenset({
+    "strict_uncached_admission",
     "reachable",
     "load_unknown",
     "fd_budget_known",

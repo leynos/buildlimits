@@ -129,7 +129,7 @@ def test_outcome_report_counts_attribution_and_reasons() -> None:
 
 def test_outcome_tracing_vocabulary_is_registered() -> None:
     """The releasable schema-only plateau recognizes later span operations."""
-    from buildlimits.tracing_export import FAILURE_CATEGORIES, OPERATIONS, OUTCOMES
+    from buildlimits import trace_schema
 
     assert {
         "statistics_read",
@@ -137,8 +137,10 @@ def test_outcome_tracing_vocabulary_is_registered() -> None:
         "outcome_store_load",
         "outcome_store_save",
         "outcome_store_compact",
-    } <= OPERATIONS, "recording span operations are fixed"
-    assert {"statistics_query", "store_io", "salt"} <= FAILURE_CATEGORIES, (
-        "recording failure categories are fixed"
+    } <= trace_schema.TRACE_OPERATIONS, "recording span operations are fixed"
+    assert {"statistics_query", "store_io", "salt"} <= (
+        trace_schema.FAILURE_CATEGORIES
+    ), "recording failure categories are fixed"
+    assert "completed" in trace_schema.TRACE_OUTCOMES, (
+        "recording completion is a known span outcome"
     )
-    assert "completed" in OUTCOMES, "recording completion is a known span outcome"

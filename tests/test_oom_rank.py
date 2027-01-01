@@ -27,7 +27,7 @@ from test_users_guide_examples import _marked_example
 
 from buildlimits import cgroups, config, launch, oom_rank
 from buildlimits.config import SupervisorConfig
-from buildlimits.groups import Groups
+from buildlimits.groups import Groups, Running
 
 if typ.TYPE_CHECKING:
     from buildlimits.requesters import Pending
@@ -301,7 +301,9 @@ def test_placement_ranks_the_launch_child_at_the_configured_score(
     ranker = _RecordingRanker()
     groups, entry = _placed(selector, monkeypatch, ranker)
 
-    assert groups.place(entry, "g1", cached=cached) is not None, "the group was placed"
+    assert isinstance(groups.place(entry, "g1", cached=cached), Running), (
+        "the group was placed"
+    )
     assert ranker.calls == [_Request(CHILD_PID, 650, "g1")], ranker.calls
 
 
@@ -315,7 +317,7 @@ def test_a_failed_ranking_does_not_stop_the_compile(
 
     running = groups.place(entry, "g1", cached=cached)
 
-    assert running is not None, "an unranked compile is still admitted"
+    assert isinstance(running, Running), "an unranked compile is still admitted"
     assert "g1" in groups.running, "the group is tracked as running"
     assert ranker.calls, "the ranking was attempted"
 
@@ -328,7 +330,9 @@ def test_a_placement_raises_the_held_child_through_the_injected_proc_root(
     groups, entry = _placed(selector, monkeypatch, _RecordingRanker())
     groups.oom_ranker = oom_rank.warning_ranker(proc_root=proc_root)
 
-    assert groups.place(entry, "g1", cached=False) is not None, "the group was placed"
+    assert isinstance(groups.place(entry, "g1", cached=False), Running), (
+        "the group was placed"
+    )
     assert path.read_text(encoding="ascii").strip() == "650", (
         "the held child was raised to the configured score"
     )

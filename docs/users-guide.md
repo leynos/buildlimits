@@ -1508,8 +1508,9 @@ mark those descriptors close-on-exec before they start anything. Without that,
 an `sccache` client that auto-starts its server would hand the lock to the
 daemon, which outlives the build, and the tree would stay protected from
 cleanup forever. Cargo and the launcher keep their own copies, so the lease
-still holds for as long as the build runs. The compiler started by an adapter
-does not see the descriptors either.
+still holds while either retains a copy. If every holder exits, surviving
+writers have no protection from this mechanism. The compiler started by an
+adapter does not see the descriptors either.
 
 Only the descriptors the variable names change, and only descriptors 3 and
 above. An entry that is not a decimal number in that range is ignored, and the
@@ -1521,6 +1522,32 @@ without a warning.
 The adapters then remove `RUST_CLEANUP_LEASE_FDS` from the environment they
 pass on, so a nested build cannot mistake a reused descriptor number for a
 lease.
+
+### Experimental resource lease handoff
+
+The [RFC 0004](rfcs/rfc-0004-resource-lease-handoff.md) trial requires a
+matched producer, cleaner, supervisor and adapter. Verify each revision before
+selecting `rust-cleanup-lease --lease-handoff v1 -- build-limits-rustc`
+followed by the compiler and arguments. Only directly invoked adapters and
+contained writers qualify. Never wrap Cargo itself in this mode. Older adapters
+can forward unknown rights. Mixed offers fail. Strict requests bypass caches,
+including detached cache services, and stop on failed acknowledgement. Drain
+all producer fences before rollback. Never remove a fence based on slot counts.
+
+An invalid or mixed descriptor offer prints
+`build-limits: invalid resource lease offer`; a descriptor or control-channel
+inspection failure prints `build-limits: resource lease custodian unavailable`.
+Placement spans distinguish `lease_custody_refused`, `lease_custody_timeout` and
+`lease_custody_unavailable` from ordinary scope-creation failures.
+
+After the producer acknowledges `armed`, Buildlimits does not monitor the
+custodian's later lifetime. Rust-cleanup reports unresolved post-arm custody in
+its `lease-custody-pending` state and keeps the persistent fence in place.
+Before using rust-cleanup's manual fence recovery, verify that the original
+scope reports `populated 0` or has been removed. Keep the fence while the scope
+is populated or its state is ambiguous; token return and supervisor restart are
+not drain evidence. See [the 0.3.0 migration guide](migrating-to-0.3.0.md) for
+upgrade and rollback order.
 
 ## Choose a cache backend
 
@@ -1665,6 +1692,8 @@ jittered backoff under the same unavailability deadline and prints one waiting
 line. Once a request is queued, it keeps reporting progress and stays
 cancellable. A persistent refusal is an infrastructure error before admission;
 the adapter never bypasses admission to execute that compile request directly.
+An experimental strict lease invocation is one-shot: it records a busy refusal
+and fails without retrying that request.
 
 A request whose complete, valid declaration needs more descriptors than the
 known total budget receives a final `descriptors` refusal naming the required
@@ -2386,7 +2415,15 @@ supervisor starts, and adapter outcomes and connection attempts.
 
 Adapter outcomes include `exempt` for a recognized toolchain query. The adapter
 records that outcome before exec without wait or runtime fields, so exempt
-queries add no samples to the admission wait or runtime distributions.
+queries add no samples to the admission wait or runtime distributions. Strict
+lease refusals use `busy_refused` or `restarting` outcomes. Their
+`adapter_finished` records carry a fixed `failure_category` for restart
+refusal, supervisor unavailability or an early lease-offer rejection; arbitrary
+error text, paths and descriptor numbers are never included. Inspect the
+placement span for `lease_custody_refused`, `lease_custody_timeout` or
+`lease_custody_unavailable`. The request metric reports the broader
+`launch_failed` or `restarting` reason when placement fails. A recorded exec
+error takes precedence and reports `exec_failed`.
 
 When outcome telemetry exists in the selected window, the report includes
 observed cache-result counts, attribution coverage, reading reasons and skipped
@@ -2881,3 +2918,9 @@ BUILD_LIMITS_MODEL_CHECK=1 uv run pytest -n 0 -m fizzbee tests
 
 Model authoring, the split into two halves and the developer's guide's account
 of the materializer are in the [developer's guide](developers-guide.md) §11.6.
+
+Strict lease admissions record `strict_uncached_admission=1` on their admission
+metric. The cache report counts these in `strict_uncached_admissions`,
+including non-cacheable compilers and direct cache mode. This measures strict
+admissions rather than lost cache opportunities. Older records without the
+field add zero. Strict custody always runs the contained compiler directly.

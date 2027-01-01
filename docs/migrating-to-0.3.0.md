@@ -1,7 +1,10 @@
 # Migration guide: v0.2.0 to v0.3.0
 
 This guide covers the local token-pool changes planned for v0.3.0 in the
-roadmap. [ADR 021](adrs/adr-0021-token-pools.md) records the decision.
+roadmap and the opt-in resource lease handoff added in the same version.
+[ADR 021](adrs/adr-0021-token-pools.md) records the token-pool decision, and
+[RFC 0004](rfcs/rfc-0004-resource-lease-handoff.md) records the lease handoff
+contract.
 
 ## Who should read this
 
@@ -9,6 +12,10 @@ Operators of a buildlimits supervisor. A supervisor started without a
 configuration file now enforces a local budget of its own instead of taking
 tokens from Guildmaster. A configuration file without `pool_backend` continues
 to select Guildmaster.
+
+Operators who intend to enable strict lease handoff should also read section 5.
+Existing legacy `RUST_CLEANUP_LEASE_FDS` launches keep their current behaviour;
+strict handoff is an experimental path that operators enable explicitly.
 
 ## Impact at a glance
 
@@ -18,6 +25,7 @@ to select Guildmaster.
 | Recommended       | Configuration file | Set `pool_backend = "guildmaster"` to record the shared device  |
 | Optional          | Local budget       | Set `pool_backend = "local"` and remove `device`                |
 | Review if enabled | Status readers     | Allow a null `device` and the additive pool fields              |
+| Optional          | Lease handoff      | Upgrade all four participants before enabling strict offers     |
 
 _Table 1: Obligations when moving from v0.2.0 to v0.3.0._
 
@@ -75,6 +83,29 @@ undercounts store operations without saying so. Anything that counts
 `scope_placement` spans must set `journal_success_records = "each"` or read the
 `gauges` record. The same applies to anything that counts `shim_rank_fallback`
 or `rank_report_failure` records, which were added for ranking cache misses.
+
+## 5. Enable strict lease handoff, if wanted
+
+Strict handoff requires matching producer, cleaner, supervisor and adapter
+revisions. Upgrade buildlimits and rust-cleanup together, then verify the
+selected revisions before enabling the producer option. An older adapter can
+forward unknown inheritable descriptors, so do not enable strict offers until
+the adapter and supervisor both support RFC 0004.
+
+Use the direct `rust-cleanup-lease --lease-handoff v1 -- build-limits-rustc`
+entry point for one contained compiler invocation, followed by the compiler and
+its arguments. Do not wrap Cargo itself. Strict requests bypass shared caches,
+including detached cache services, and fail closed if custody is refused or its
+acknowledgement is lost. The guarantee applies to contained, uncached writers;
+a slot count does not prove that a lease can be released.
+
+The operator-facing sequence and limitations are in the
+[users' guide](users-guide.md#experimental-resource-lease-handoff).
+
+To roll back, disable new strict launches first. Drain all producer fences
+before rolling back either project; never remove a fence based only on
+admission or cache-slot counts. Keep legacy lease launches on their existing
+path during migration.
 
 ## What does not need to change
 

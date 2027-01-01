@@ -12,6 +12,8 @@ backend it uses, and it changes nothing it is given: the decision comes back in
 import dataclasses as dc
 import typing as typ
 
+from buildlimits import launch
+from buildlimits.cache_modes import is_cache
 from buildlimits.compiler_argv import compiler_argv
 from buildlimits.compiler_resolution import UNRESOLVED_VARIABLE
 
@@ -82,6 +84,51 @@ def compose_launch(
     plan = labels.prepare_and_compose(argv, request.env, entry.group_id, request.cwd)
     composed_argv, env = backend.compose(plan.argv, _without_resolution_note(plan.env))
     return LaunchCommand(composed_argv, env, plan.is_labelled)
+
+
+def launch_spec(entry: Pending, command: LaunchCommand) -> launch.LaunchSpec:
+    """Build the launch spec from a composed command and compiler targets.
+
+    The strict custody channel remains owned by placement.
+
+    Returns
+    -------
+    launch.LaunchSpec
+        Launch child configuration.
+    """
+    request = entry.request
+    return launch.LaunchSpec(
+        argv=command.argv,
+        env=command.env,
+        cwd=request.cwd,
+        received_fds=tuple(entry.fds),
+        fd_targets=request.fd_targets,
+        plan=entry.plan,
+    )
+
+
+def cache_notice(
+    cache_mode: str,
+    backend: CacheBackend,
+    entry: Pending,
+    *,
+    cached: bool,
+) -> str:
+    """Explain when a request that wanted caching must run directly.
+
+    Rustdoc and configured direct mode never meant to be cached, and a cached
+    group is serving the request as asked. Only the remaining case -- a request
+    that wanted a cache and did not get one -- has anything to tell the build.
+
+    Returns
+    -------
+    str
+        A line for the build's standard error, or an empty string.
+    """
+    wanted = entry.request.cacheable and is_cache(cache_mode)
+    if cached or not wanted:
+        return ""
+    return backend.fallback_notice()
 
 
 def _without_resolution_note(env: cabc.Mapping[str, str]) -> dict[str, str]:

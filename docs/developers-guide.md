@@ -330,6 +330,7 @@ sequenceDiagram
     participant Supervisor
     participant Pool as LocalPool or Guildmaster
     participant Scope as compiler scope
+    participant Custodian as producer custodian
     participant Compiler
     Cargo->>Adapter: rustc arguments
     Adapter->>Adapter: Check admitted scope, then classify exact query
@@ -340,7 +341,11 @@ sequenceDiagram
         Adapter->>Supervisor: compile request and passed descriptors
         Supervisor->>Pool: read one token
         Supervisor->>Scope: fork held child, start transient scope
-        Supervisor->>Scope: release child once placed
+        alt Strict compile-lease-v1 request
+            Supervisor->>Custodian: arm custody with cgroup.events descriptor
+            Custodian-->>Supervisor: exact armed acknowledgement
+        end
+        Supervisor->>Scope: release child after placement and any required arming
         Scope-->>Supervisor: scope empties
         Supervisor->>Pool: return token
         Supervisor-->>Adapter: finished with exit status
@@ -349,15 +354,17 @@ sequenceDiagram
 ```
 
 _Figure 1: Query dispatch and direct execution or admission of compile
-requests._
+requests, including the strict lease custody gate._
 
 Cargo runs `build-limits-rustc <compiler> <arguments...>` as `RUSTC_WRAPPER`, or
 `build-limits-rustdoc <arguments...>` as `RUSTDOC`. The adapter connects to
 `$XDG_RUNTIME_DIR/buildlimits/supervisor.sock`, sends a compile request
 carrying its inheritable descriptors, and relays the result. The supervisor
-queues the request, reads one token for it, forks a held launch child, moves
-that child into a new transient scope under `buildlimits-compilers.slice`, and
-releases it to execute the compiler. It returns the token once the scope has no
+queues the request, reads one token for it, forks a held launch child and moves
+that child into a new transient scope under `buildlimits-compilers.slice`.
+Ordinary requests can then release the child. Strict `compile-lease-v1`
+requests first arm the producer custodian and require its exact `armed`
+acknowledgement. The supervisor returns the token once the scope has no
 processes left. Before requesting admission, `adapter._main` preserves the
 already-admitted-scope check and then classifies the rustc entry point. Only an
 exact query match runs directly outside a scope; every compile or uncertain
@@ -387,20 +394,20 @@ Each module owns one decision. This table is the single module inventory.
 | `supervisor_wiring`                                                                                                                                                           | Builds the cache watch and recovery machine, including their late-resolved mutual probes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `supervisor_observability`                                                                                                                                                    | Wires pressure, gauges and drain observation. `before_effects` samples committed changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `effect_dispatch`                                                                                                                                                             | Effect handlers and their metric and health mappings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `requesters`, `pending_request`                                                                                                                                               | Connections, queued requests and replies; recorded request data                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `requesters`, `pending_request`                                                                                                                                               | Connections, queued requests, placement timestamps via `Pending.stamp_placement`, and replies; recorded request data                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `request_connections`                                                                                                                                                         | Unrecorded sockets, received rights and refusals                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `request_validation`, `requester_metrics`                                                                                                                                     | Pure validation over explicit context; terminal metric fields                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `request_state`                                                                                                                                                               | Compatibility re-export of `pending_request.Pending`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `request_observation`                                                                                                                                                         | The metric and journal dependencies one request table reports through                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `descriptor_policy`, `descriptor_budget`                                                                                                                                      | Pure budget arithmetic; OS sampling, retention accounting and status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `listener_pressure`                                                                                                                                                           | Listener backpressure after accept-time exhaustion                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `groups`, `group_drain`, `group_exec`, `group_recovery`                                                                                                                       | Compiler scopes; terminate, escalate and empty checks; the exec-failure read, written at error priority; consumed-exit recovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `groups`, `group_placement`, `group_drain`, `group_exec`, `group_recovery`                                                                                                    | Compiler scopes; held placement, terminate, escalate and empty checks; the exec-failure read, written at error priority; consumed-exit recovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `compiler_shim`                                                                                                                                                               | Format 9 concrete compiler shim, marker publication and cache-miss OOM ranking through `BUILD_LIMITS_OOM_SCORE_ADJ` and `BUILD_LIMITS_OOM_REPORT`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `compiler_resolution`                                                                                                                                                         | Adapter-side resolution of a rustup proxy to its concrete compiler (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `request_marker`                                                                                                                                                              | Parses and bounds the per-request marker files the shim writes (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `outcome_request_label`                                                                                                                                                       | Pure classification of one request from argv class, exit and shim evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `outcome_recorder_request`                                                                                                                                                    | Reducer path for request-labelled launches, outside the counter window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `group_compose`                                                                                                                                                               | `LaunchCommand` and `compose_launch`: compose a launch from a label source and a cache backend, reserving the marker; `LaunchCommand.is_labelled` is what `Groups.place` records                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `group_compose`                                                                                                                                                               | `LaunchCommand`, `compose_launch`, `launch_spec` and `cache_notice`; compose launches, build specs and report cache fallback; `Groups.place` records `LaunchCommand.is_labelled`                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `rank_report_channel`                                                                                                                                                         | Prepares bounded primary and reserve files and returns typed read evidence and failures without logging                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `rank_refusal_parser`                                                                                                                                                         | Pure partial-record parsing into the existing bounded reason vocabulary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `rank_refusal_reporter`                                                                                                                                                       | Counts through the injected ranker and offers bounded warnings through its constructor-injected sink                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -429,9 +436,12 @@ Each module owns one decision. This table is the single module inventory.
 | `bus_properties`, `systemd`                                                                                                                                                   | Validated public-bus fallback for unit queries; transient scopes and unit jobs through `busctl`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `cgroups`, `startup`, `proc_trees`                                                                                                                                            | Control-group reads, the restart barrier, diagnostic process trees and shared `/proc` identity parsing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `protocol`, `replies`, `framing`, `frame_payload`, `wire`                                                                                                                     | Versioned JSON frames with passed descriptors                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `adapter`, `adapter_*`, `heartbeat`, `rustdoc`, `timing`                                                                                                                      | Cargo-facing entry points, restart handling, signal handling, progress and rustdoc                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `adapter_invocation`, `adapter_retry`                                                                                                                                         | Invocation state and deadline-preserving busy and restart retries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `adapter`, `adapter_connection`, `adapter_invocation`, `adapter_replies`, `adapter_retry`, `heartbeat`, `rustdoc`, `timing`                                                   | Cargo-facing entry points; `send_compile_request` handles admission, `BusyError` and `RestartingError`; `await_result` reads replies; progress, signals and rustdoc                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `adapter_execution`, `adapter_invocation`, `adapter_retry`                                                                                                                    | Per-attempt request context and explicit ordinary-retry or strict one-shot execution policies; invocation state, direct dispatch and deadline-preserving retries                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `lease_fds`                                                                                                                                                                   | Marks rust-cleanup lease descriptors close-on-exec at adapter start-up                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `lease_handoff`, `lease_offer`, `lease_custody`, `lease_custody_transport`                                                                                                    | Validates lease descriptors and close-on-exec flags; delegates producer custody wire exchange and scope arming to the transport module                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `metrics_schema`, `trace_schema`                                                                                                                                              | `trace_schema` defines FAILURE_CATEGORIES, TRACE_OPERATIONS, TRACE_OUTCOMES and TRACE_STOP_MODES for tracing_export; `metrics_schema` takes the failure categories into its field catalogue.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `adapter_metrics`                                                                                                                                                             | Emit bounded refusal summaries with record_rejection and note_nested_lease_refusal; finish adapter summaries with AdapterMetrics.finish(failure_category=…).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `tracing`, `tracing_export`, `tracing_sdk_export`                                                                                                                             | Bounded spans, the fixed journal schema and synchronous native-journal export                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `outcome_telemetry`                                                                                                                                                           | Maps recorder effects to bounded metrics and spans                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `outcome_replay`, `outcome_replay_scoring`                                                                                                                                    | H2 and H3 report types with their threshold verdicts, and the streaming folds that count their evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -812,14 +822,31 @@ the failed placement can emit `Shutdown`: `SIGINT` refuses queued requests as
 
 ## 7. Launching a compiler
 
+`Groups.place` returns `Running | PlacementFailure`. `Running` carries the
+placed group. `PlacementFailure` carries a bounded `message` and a domain
+`refusal`, defaulting to `ScopeRefusal.FAILED`. By the time placement fails,
+the launcher has abandoned any held child and released its launch resources.
+The caller passes the supervisor, entry and group ID to
+`supervisor_shutdown.fail_placement` to apply the shutdown state. Separately,
+the caller maps `placed.refusal` to the metrics category, using the custody
+refusal value for custody failures and `scope_placement` otherwise.
+
 `Groups.place` builds a `launch.LaunchSpec` and calls `launch.spawn_held`,
 which forks a child that waits on a barrier pipe. The supervisor starts a
 transient scope for the child's PID and waits until `/proc/PID/cgroup` names
-it, because `StartTransientUnit` returns before the move. Only then does
-`Groups.release` let the child continue. In the child,
-`launch._become_compiler` disables the inherited wake-up descriptor, closes
-unrelated inherited descriptors, applies the relocation plan within the
-reachable hard `RLIMIT_NOFILE`, then applies the caller's attributes.
+it, because `StartTransientUnit` returns before the move. For a strict request,
+after membership is confirmed, placement binds the scope and control descriptor
+into an arming operation. It supplies that operation, the strict flag and
+control availability to `lease_custody.arm_request_custody`. The policy invokes
+the bound operation to ask the producer custodian to watch the placed scope.
+`Groups.release` lets the child continue only after membership is confirmed and
+the custodian returns the exact `armed` acknowledgement. Ordinary requests need
+only confirmed membership. See §10.2 and
+[RFC 0004](rfcs/rfc-0004-resource-lease-handoff.md) for the custody protocol
+and refusal handling. In the child, `launch._become_compiler` disables the
+inherited wake-up descriptor, closes unrelated inherited descriptors, applies
+the relocation plan within the reachable hard `RLIMIT_NOFILE`, then applies the
+caller's attributes.
 
 When the fork or pipe set-up fails, `launch.spawn_failure(spec, error)` builds
 the diagnostic that is logged and refused to the caller. It is bounded and
@@ -1167,19 +1194,26 @@ frame. A frame may be at most 8 MiB and carry at most 253 descriptors. `wire`
 converts decoded values without coercion, so a boolean is never accepted as an
 integer.
 
-| Direction             | Message      | Fields                                                                               |
-| --------------------- | ------------ | ------------------------------------------------------------------------------------ |
-| adapter → supervisor  | `compile`    | `argv`, `cwd`, `env`, `umask`, `nice`, `rlimits`, `fd_targets`, `label`, `cacheable` |
-| client → supervisor   | `status`     | none                                                                                 |
-| operator → supervisor | `recover`    | none                                                                                 |
-| supervisor → adapter  | `queued`     | `position`                                                                           |
-| supervisor → adapter  | `admitted`   | `group`, `cached`, `notice`                                                          |
-| supervisor → adapter  | `finished`   | `code`, `signal`                                                                     |
-| supervisor → client   | `refused`    | `reason`, `message`                                                                  |
-| supervisor → client   | `status`     | `state`, the status document                                                         |
-| supervisor → operator | `recovering` | `state`, the recovery transaction document                                           |
+| Direction             | Message            | Fields                                                                               |
+| --------------------- | ------------------ | ------------------------------------------------------------------------------------ |
+| adapter → supervisor  | `compile`          | `argv`, `cwd`, `env`, `umask`, `nice`, `rlimits`, `fd_targets`, `label`, `cacheable` |
+| adapter → supervisor  | `compile-lease-v1` | The `compile` fields; the decoded request has `leased = true`                        |
+| client → supervisor   | `status`           | none                                                                                 |
+| operator → supervisor | `recover`          | none                                                                                 |
+| supervisor → adapter  | `queued`           | `position`                                                                           |
+| supervisor → adapter  | `admitted`         | `group`, `cached`, `notice`                                                          |
+| supervisor → adapter  | `finished`         | `code`, `signal`                                                                     |
+| supervisor → client   | `refused`          | `reason`, `message`                                                                  |
+| supervisor → client   | `status`           | `state`, the status document                                                         |
+| supervisor → operator | `recovering`       | `state`, the recovery transaction document                                           |
 
 _Table 3: Protocol messages._
+
+A `compile-lease-v1` frame carries exactly one custody right after the ordinary
+`fd_targets` rights. The supervisor separates that final right into
+`Pending.control_fd`; only `Pending.fds` reaches the launch child. Descriptor
+budgets still count the control right. Strict requests are rejected if they ask
+for caching.
 
 `framing` receives with `recvmsg`, an exact `CMSG_LEN` ancillary buffer and
 `MSG_CMSG_CLOEXEC`. One five-second deadline covers the whole frame. On
@@ -2316,14 +2350,40 @@ the compiler may have run. `adapter_replies` reads one reply and reports a
 closed or reset connection, or a reply cut off mid-frame
 (`framing.TruncatedFrameError`), as `SupervisorClosedError`.
 
-`adapter._main` accepts the keyword-only `exempt_queries` switch, defaulting to
-`False`; `rustc_main` enables it and `rustdoc_main` disables it explicitly.
-After the admitted-scope check, the rustc path calls
-`rustc_query.is_toolchain_query(argv, env, cwd)`. A match records the
-outcome-only exemption and execs `groups.compiler_argv(argv)` with the shared
-effective environment. An unrecognized vector goes through
-`run(Invocation(argv, cacheable, env))`. Exempt exec failures keep the ordinary
-adapter diagnostic prefix and failure status, and do not emit a second summary.
+Both compiler entry points call `adapter_invocation.prepare_handoff` before
+resolving the compiler. It returns `None` for an ordinary invocation, a
+`LeaseHandoff` after marking accepted descriptors close-on-exec, or a
+`LeasePreflightFailure` for an invalid or unavailable offer. The entry point
+records preflight rejections through the supplied metrics port and clock. On
+success it copies the environment, removes both strict offer variables from the
+copy and supplies that copy to rustdoc resolution and `_main`. Legacy release
+still removes stale descriptor numbers from the adapter's own environment under
+ADR 019. A later invocation could otherwise mark a reused descriptor
+close-on-exec.
+
+`adapter._main` accepts a `MainOptions` value for dispatch and observability.
+`MainDecision` selects `ADMITTED`, `EXEMPT_QUERY` or `REQUEST_ADMISSION` before
+applying effects. `rustc_main` enables toolchain-query exemptions only without
+a strict offer, and `rustdoc_main` disables them. After the admitted-scope
+check, the rustc path calls `rustc_query.is_toolchain_query(argv, env, cwd)`. A
+match records the outcome-only exemption through `record_exempt_query`, then
+execs through `exec_exempt_query` with the shared effective environment.
+`MainOptions.metrics` supplies the port for query and nested-refusal events.
+`MainOptions.clock` supplies the clock for exempt-query heartbeats, strict
+admission and nested-lease refusal recording.
+
+An unrecognized vector creates `Invocation(argv, cacheable, env)` after applying
+`adapter_invocation.should_use_cache`. `adapter.run` delegates to
+`adapter_execution.run`, which shares one `RequestContext` across the physical
+attempts of the bounded retry policy. Strict requests use
+`adapter.run_strict_once`, which delegates to
+`adapter_execution.run_strict_once` and makes one request attempt with the
+custody descriptor separate from `Invocation`. The adapter passes the control
+descriptor and optional metrics port together in `StrictExecutionOptions` only
+at the one-shot policy boundary. The execution module shares heartbeat,
+deadline and terminal-summary setup while keeping the two policies explicit.
+Exempt exec failures keep the ordinary adapter diagnostic prefix and failure
+status, and do not emit a second summary.
 
 ### 10.1. The adapter's environment contract
 
@@ -2339,10 +2399,15 @@ the rustup source.
 Keep these rules when changing it:
 
 - `adapter._main` computes the effective environment once and passes it to the
-  already-admitted `os.execvpe`, the exempt `os.execvpe`, and
-  `run(Invocation(argv, cacheable, env))`, so all three launch paths use the
-  same environment. `Invocation` defaults its `env` to a snapshot of
-  `os.environ`; `_request_once` copies the mapping it is given and does not read
+  already-admitted `os.execvpe`, the exempt `os.execvpe` and the admission
+  request, so all three launch paths use the same environment. An
+  already-admitted invocation uses `adapter_invocation.dispatch_admitted`; an
+  eligible rustc toolchain query is classified before the separate metric and
+  exec operations. `should_use_cache` is the single cache policy for ordinary
+  and strict requests. Strict custody stays outside `Invocation` and is passed
+  explicitly to `run_strict_once`, which makes one request attempt.
+  `Invocation` defaults its `env` to a snapshot of `os.environ`;
+  `_request_once` copies the mapping it is given and does not read
   `os.environ`. The query classifier receives this explicit mapping and the
   single `cwd` snapshot; it never reads process environment implicitly.
 - The helper must not run the compiler or rustup, because the compiler is what
@@ -2356,6 +2421,135 @@ Keep these rules when changing it:
   its rustlib path.
 
 ### 10.2. Lease descriptors
+
+Use the fixed `trace_schema.FAILURE_CATEGORIES` vocabulary for every failure
+category. Retain the complete set of `none`, `scope_placement`,
+`launch_release`, `restart_refusal`, `supervisor_unavailable`, `adapter_error`,
+`requester_unavailable`, `cancelled`, `internal_error`, `unknown`,
+`statistics_query`, `store_io`, `salt`, `lease_custody_refused`,
+`lease_custody_timeout`, `lease_custody_unavailable`, `invalid_offer`,
+`descriptor_unavailable`, `custodian_unavailable` and `nested_lease_refused`.
+Record `restart_refusal` at the adapter restart retry and
+`supervisor_unavailable` when connecting fails. Record `invalid_offer` when
+parsing or validating the strict offer, `descriptor_unavailable` when its
+descriptor cannot be prepared, and `custodian_unavailable` when the producer
+socket is unavailable. Record `nested_lease_refused` on nested strict entry.
+Preserve the `busy_refused` and `restarting` strict adapter outcomes. Scope
+placement records the three `lease_custody_*` reasons. The adapter receives a
+broader launch refusal, so its terminal summary cannot identify the specific
+custody failure.
+
+[RFC 0004](rfcs/rfc-0004-resource-lease-handoff.md) defines the experimental
+strict handoff. The adapter receives `BUILD_RESOURCE_LEASE_FDS=v1:7,9` with one
+to sixteen distinct lock descriptors, and `BUILD_RESOURCE_LEASE_CONTROL=v1:10`
+with one connected Unix `SOCK_SEQPACKET` control socket.
+`lease_offer.parse_descriptor_offer` checks only text, including the version,
+canonical decimal syntax and descriptor bounds;
+`lease_offer.inspect_descriptor_roles` performs read-only kernel queries
+through an injectable inspector for regular-file locks, distinct inodes and the
+control socket type. `lease_offer.read_handoff` returns a typed handoff without
+changing descriptor flags or the caller's environment. A legacy
+`RUST_CLEANUP_LEASE_FDS` value cannot accompany a strict offer. Invalid or
+mixed offers fail before any inheritance flags change.
+
+The protocol carries the control right last, after compiler-target rights.
+`requesters` splits it into the named `Pending.control_fd` field at receipt;
+the ordinary `Pending.fds` list contains compiler targets only. Both roles
+count against descriptor receipt and retention budgets, but the control socket
+never reaches the compiler. The adapter explicitly calls
+`adapter_invocation.mark_handoff_close_on_exec`, then calls
+`adapter_invocation.consume_handoff_environment` to remove both strict
+variables from the private environment passed to the compiler.
+
+`Groups.place` returns `Running | PlacementFailure` and delegates the held
+launch to `group_placement.place`. `PlacementFailure` carries `message` and a
+typed domain `refusal`; `supervisor_placement` maps this to scope placement or
+the bounded strict-custody refusals `lease_custody_refused`,
+`lease_custody_timeout` and `lease_custody_unavailable`. A refused placement
+has already abandoned the held child. The caller passes the supervisor, entry
+and group ID to `fail_placement`, checks the stop mode again and then maps the
+refusal to its metrics category. Placement applies returned descriptor changes
+to the pending request and waits up to five seconds for cgroup membership. Only
+after membership is confirmed does `lease_custody.arm_request_custody` invoke
+the injected `Groups.custody_arm` operation for a strict request. Supply scope
+membership through `Groups.membership_wait` and held-child creation through
+`PlacementPorts.spawn`, so placement can be exercised without host calls. Its
+default implementation, `lease_custody_transport.arm_custody`, returns a typed
+`CustodyRefusal` on failure. The transport opens the placed scope's
+`cgroup.events` descriptor, sends the arming packet with that descriptor, and
+accepts only the exact `armed` acknowledgement before barrier release.
+`lease_offer` owns parsing and descriptor-role inspection. `adapter_invocation`
+marks validated descriptors close-on-exec.
+`lease_custody.arm_request_custody(*, has_control, strict, arm)` selects
+eligibility using values and a zero-argument operation. Placement binds the
+scope path and descriptor inside that operation. Product-bound descriptor tests
+exercise failed duplication through `lease_offer.inspect_descriptor_roles`. The
+last-holder flock test covers the kernel locking probe, not the custody
+lifecycle. Custody refusals use bounded `lease_custody_refused`,
+`lease_custody_timeout` or `lease_custody_unavailable` categories on the
+`scope_placement` span. The placement journal line remains useful for detail,
+while the span preserves the category if that write fails.
+
+Strict requests use `compile-lease-v1`, are non-cacheable and make one request
+attempt. The producer's custodian owns the persistent fences; Buildlimits does
+not infer their lifetime from admission tokens. Keep this check inside
+placement, before the launch barrier opens. For cross-project tests set
+`BUILD_LIMITS_LEASE_LAUNCHER` to the `rust-cleanup-lease` installed in the
+matching clean editable checkout. Keep this as opt-in external systemd
+qualification. Hosted runners may reap orphaned processes, which invalidates
+the scenario that kills the launcher and observes its survivor. Use the
+reproducible checkout and launcher commands below on a disposable account whose
+manager permits that lifetime. The integration test pins rust-cleanup to
+`9b436615f719b1033151b6b0b7280dda69bd2fc0`. It checks the checkout revision,
+working tree, launcher interpreter, editable source metadata and console entry
+point before running real scopes.
+
+For example, prepare the pinned companion checkout and run the cross-project
+acceptance test from the Buildlimits checkout.
+
+```sh
+RUST_CLEANUP_CHECKOUT="$HOME/src/rust-cleanup"
+git clone https://github.com/leynos/rust-cleanup.git "$RUST_CLEANUP_CHECKOUT"
+git -C "$RUST_CLEANUP_CHECKOUT" checkout --detach \
+  9b436615f719b1033151b6b0b7280dda69bd2fc0
+make -C "$RUST_CLEANUP_CHECKOUT" build
+BUILD_LIMITS_LEASE_LAUNCHER="$RUST_CLEANUP_CHECKOUT/.venv/bin/rust-cleanup-lease" \
+  make test-systemd-user
+```
+
+Run the mixed-version tests with two clean editable installations. Keep the
+pinned checkout above. Use a second clone at the last pre-handoff revision
+tested here. Give both installations short paths so that their console scripts
+invoke Python directly. A generated shell wrapper can occupy a closed
+descriptor before Python starts.
+
+```sh
+LEGACY_CHECKOUT="$HOME/src/rust-cleanup-legacy"
+git clone https://github.com/leynos/rust-cleanup.git "$LEGACY_CHECKOUT"
+git -C "$LEGACY_CHECKOUT" checkout --detach 089e79547e2e78707fc9a27dcc1867e7cf24d269
+make -C "$LEGACY_CHECKOUT" build
+BUILD_LIMITS_LEASE_LAUNCHER="$RUST_CLEANUP_CHECKOUT/.venv/bin/rust-cleanup-lease" \
+BUILD_LIMITS_LEASE_LEGACY_LAUNCHER="$LEGACY_CHECKOUT/.venv/bin/rust-cleanup-lease" \
+  make test-systemd-user
+```
+
+For the legacy rollout check, use a fresh target and an unrelated stale control
+for each launcher and cleaner pair. Run an old launcher with the upgraded
+cleaner first. Then run the upgraded launcher in its default legacy mode with
+the old cleaner. In both cases the cleaner must reclaim the control, report the
+active target as `lease-held`, and reclaim that target only after the writer
+exits. The old launcher must reject `--lease-handoff v1` before starting a
+writer. These checks cover process-lifetime leases only. Never enable strict
+custody with an old cleaner or an unverified adapter.
+
+The consumer test in `tests/test_lease_review_boundaries.py` decodes a frame
+from the pre-handoff adapter at `357acc3f`. Preserve the historical input when
+changing the encoder. The reciprocal check uses the old supervisor decoder,
+which must refuse `compile-lease-v1` as an unknown request type.
+
+Exercise generated product lifetimes with
+`tests/test_lease_custody_state_machine.py`. Reuse its held-child, manager and
+producer doubles from `tests/lease_custody_state_machine_helpers.py`.
 
 `lease_fds.close_on_exec(env)` reads `RUST_CLEANUP_LEASE_FDS` (the format
 rust-cleanup's `lease_handoff.child_environment` writes: comma-separated
@@ -3364,3 +3558,23 @@ operation label. The first fault per operation per supervisor also writes a
 warning naming the error class. Neither channel carries the exception text. The
 guard shares the request table's warning budget and metrics port. Keep control
 effects outside it so a failed observation cannot skip a grant return.
+
+### Strict custody descriptor policy
+
+`lease_custody.descriptor_count` owns the extra control-right budget.
+Validation and truncated receipt use the target count. Request recording splits
+compiler descriptors at that target count after validation, and retention uses
+the same policy with the observed control-right presence. Connection
+descriptors remain a separate retention cost. `lease_custody.cache_permitted`
+owns the no-detached-cache rule, shared by adapter composition, wire
+compatibility validation and supervisor request validation. Wire validation
+preserves the existing refusal for an incompatible strict frame.
+`CustodyRefusal` belongs to the policy module. The transport maps socket and
+scope-file failures into that vocabulary and the composition root supplies the
+arming operation.
+
+Adapter dispatch distinguishes an unavailable own-cgroup observation from a
+confirmed outside-scope result. An ordinary invocation preserves its existing
+query-exemption or admission policy when the observation is unavailable. A
+strict lease invocation reports `scope unavailable` and fails before dispatch,
+since it cannot establish that it is outside an already admitted scope.

@@ -22,7 +22,7 @@ from request_helpers import crate_pending
 from supervisor_helpers import supervisor
 
 from buildlimits.config import SupervisorConfig
-from buildlimits.groups import Groups
+from buildlimits.groups import Groups, PlacementFailure
 from buildlimits.supervisor_outcome_setup import mint_generation
 
 if typ.TYPE_CHECKING:
@@ -157,9 +157,9 @@ def test_placement_stamps_only_an_entry_that_has_no_decision(
         marked_groups, marked = placing(lambda: 99.0, lambda: LATER_AT)
         marked.admitted = 1.5
         marked.admitted_at = DECISION_AT
-        assert marked_groups.place(marked, "g1", cached=False) is None, (
-            "the child cannot actually spawn in this test"
-        )
+        assert isinstance(
+            marked_groups.place(marked, "g1", cached=False), PlacementFailure
+        ), "the child cannot actually spawn in this test"
         assert marked.admitted == pytest.approx(1.5), (
             "the recorded monotonic decision survives placement"
         )
@@ -168,9 +168,9 @@ def test_placement_stamps_only_an_entry_that_has_no_decision(
         )
 
         unmarked_groups, unmarked = placing(lambda: 7.0, lambda: DECISION_AT)
-        assert unmarked_groups.place(unmarked, "g2", cached=False) is None, (
-            "the child cannot actually spawn in this test"
-        )
+        assert isinstance(
+            unmarked_groups.place(unmarked, "g2", cached=False), PlacementFailure
+        ), "the child cannot actually spawn in this test"
         assert unmarked.admitted == pytest.approx(7.0), (
             "the monotonic decision time was filled in"
         )

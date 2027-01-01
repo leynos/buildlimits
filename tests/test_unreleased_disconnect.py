@@ -4,6 +4,7 @@ import errno
 import socket
 import typing as typ
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from descriptor_helpers import open_fds
@@ -13,7 +14,7 @@ from request_helpers import compile_request, recorded_request
 from buildlimits import launch
 from buildlimits.admission import CachePermission
 from buildlimits.config import SupervisorConfig
-from buildlimits.groups import Groups, Running
+from buildlimits.groups import Groups, PlacementFailure, Running
 from buildlimits.supervisor import Supervisor
 
 if typ.TYPE_CHECKING:
@@ -125,12 +126,12 @@ def test_parent_spawn_failure_names_bounded_program(
         )
         groups.slice_dir = tmp_path
 
-        def fail(_spec: launch.LaunchSpec) -> HeldChild:
-            """Inject descriptor exhaustion before creating any child."""
-            raise OSError(errno.EMFILE, "injected pressure")
-
-        monkeypatch.setattr(launch, "spawn_held", fail)
-        assert groups.place(entry, "g1", cached=False) is None, (
+        monkeypatch.setattr(
+            launch,
+            "spawn_held",
+            mock.Mock(side_effect=OSError(errno.EMFILE, "injected pressure")),
+        )
+        assert isinstance(groups.place(entry, "g1", cached=False), PlacementFailure), (
             "failed spawn creates no compiler group"
         )
         assert entry.exec_error is not None, "the request carries bounded setup context"

@@ -1,9 +1,9 @@
-"""The operating-system side of admitted compiler groups.
+"""Track compiler groups and orchestrate their launch, custody and drain.
 
-:class:`Groups` launches each admitted request's compiler in its own
-transient scope, reaps group leaders, terminates groups and notices when a
-scope has emptied. Admission decides when each of these happens; this module
-only performs them and reports what the operating system did.
+``Groups.place`` composes a held launch, then delegates scope placement and
+``arm_request_custody`` to :mod:`buildlimits.group_placement`. A successful
+custody acknowledgement is required after scope membership and before the
+child's barrier is released. Placement refusal returns ``PlacementFailure``.
 """
 
 import contextlib
@@ -12,19 +12,32 @@ import os
 import selectors
 import typing as typ
 
-from buildlimits import cgroups, group_drain, group_exec, kache_guard, launch
+from buildlimits import (
+    cgroups,
+    group_drain,
+    group_exec,
+    group_placement,
+    kache_guard,
+    launch,
+)
 from buildlimits.cache_backend import CacheBackend, DirectCache
-from buildlimits.cache_modes import is_cache
-from buildlimits.descriptors import close_all
 from buildlimits.drain_metrics import DrainMetrics
 from buildlimits.effects import Exit
-from buildlimits.group_compose import compose_launch
+from buildlimits.group_compose import cache_notice, compose_launch
+from buildlimits.group_compose import launch_spec as build_launch_spec
+from buildlimits.group_placement import (
+    PlacementFailure,
+    PlacementPorts,
+    PlacementRequest,
+    PlacementResult,
+    Running,
+)
 from buildlimits.journal import log
 from buildlimits.journal_priority import Priority
+from buildlimits.lease_custody_transport import arm_custody
 from buildlimits.oom_rank import OomRanker, warning_ranker
 from buildlimits.request_collector import scope_unit
 from buildlimits.request_labels import NO_LABELS
-from buildlimits.systemd import SystemdError
 from buildlimits.utc_text import utc_now
 
 if typ.TYPE_CHECKING:
@@ -37,36 +50,6 @@ if typ.TYPE_CHECKING:
     from buildlimits.request_labels import LabelSource
     from buildlimits.requesters import Pending
     from buildlimits.systemd import UserManager
-
-SCOPE_MOVE_TIMEOUT = 5.0
-
-
-@dc.dataclass(slots=True)
-class Running:
-    """The operating-system side of an admitted group.
-
-    Attributes
-    ----------
-    group_id : str
-        The admission group identifier.
-    request_id : int
-        The request it serves.
-    scope_dir : Path
-        The scope's control-group directory.
-    child : launch.HeldChild
-        The launch child, later the group's leader.
-    kill_at : float | None
-        When to escalate a termination to ``SIGKILL``.
-    exec_error : str | None
-        Bounded setup diagnostic retained when a held launch is abandoned.
-    """
-
-    group_id: str
-    request_id: int
-    scope_dir: Path
-    child: launch.HeldChild
-    kill_at: float | None = None
-    exec_error: str | None = None
 
 
 @dc.dataclass(slots=True)
@@ -108,6 +91,10 @@ class Groups:
         Per-request shim and marker state, or a source that never labels.
     process_id : int
         The supervisor's process identifier, which names its scopes and markers.
+    membership_wait : Callable[[int, str, float], bool]
+        Confirm the held child joined the selected scope before custody arming.
+    custody_arm : Callable[[Path, int], CustodyRefusal | None]
+        Narrow port for acknowledging strict custody after scope placement.
     """
 
     settings: SupervisorConfig
@@ -123,8 +110,12 @@ class Groups:
     oom_ranker: OomRanker = dc.field(default_factory=warning_ranker)
     labels: LabelSource = NO_LABELS
     process_id: int = dc.field(default_factory=os.getpid)
+    custody_arm: group_placement.CustodyArm = arm_custody
+    membership_wait: group_placement.MembershipWait | None = None
 
-    def place(self, entry: Pending, group_id: str, *, cached: bool) -> Running | None:
+    def place(
+        self, entry: Pending, group_id: str, *, cached: bool
+    ) -> Running | PlacementFailure:
         """Start a held launch child for a request and move it into a scope.
 
         The child waits at its barrier until :meth:`release`, so nothing of
@@ -141,10 +132,10 @@ class Groups:
 
         Returns
         -------
-        Running | None
-            The placed group, or ``None`` when the child or its scope could
-            not be made, in which case any child has been abandoned and the
-            caller must account for the failed launch.
+        Running | PlacementFailure
+            The placed group, or a bounded refusal when the child, scope or
+            strict custody could not be established. Any held child is already
+            abandoned when a refusal is returned.
 
         Raises
         ------
@@ -154,46 +145,40 @@ class Groups:
         if self.slice_dir is None:
             msg = "groups cannot be placed before the supervisor has started"
             raise RuntimeError(msg)
-        entry.group_id = group_id
-        # The launch handler marks the admission decision first. A direct caller
-        # that did not is stamped here, before the fork; a marked entry is never
-        # re-stamped, since a later read would describe placement.
-        if entry.admitted is None:
-            entry.admitted = self.clock()
-        if entry.admitted_at is None:
-            entry.admitted_at = self.wall_clock()
+        entry.stamp_placement(group_id, self.clock, self.wall_clock)
         command = compose_launch(self.labels, self.backend, entry, cached=cached)
         entry.is_request_labelled = command.is_labelled
         spec = self.launch_spec(entry, command)
-        try:
-            child = launch.spawn_held(spec)
-        except OSError as error:
-            # The request's descriptors stay with it and close when the
-            # caller refuses it.
-            entry.exec_error = launch.spawn_failure(spec, error)
-            log(f"group {group_id}: {entry.exec_error}", priority=Priority.ERR)
-            self.labels.discard(group_id)
-            return None
-        fds, entry.fds = entry.fds, []
-        close_all(fds)
         unit = scope_unit(group_id, self.process_id)
-        problem = self._place_in_scope(child, unit)
-        if problem is not None:
-            self.labels.discard(group_id)
-            entry.exec_error = child.abandon()
-            log(
-                f"group {group_id}: {problem}"
-                + (f"; {entry.exec_error}" if entry.exec_error else ""),
-                priority=Priority.ERR,
-            )
-            return None
-        # Rank the child while it waits at its barrier, so the compiler and
-        # whatever it forks inherit the score. A refusal must not cost the build
-        # its compile: the ranker reports it, so the flag is not branched on.
-        self.oom_ranker.rank(
-            child.pid, self.settings.compiler_oom_score_adj, group_id=group_id
+        scope_dir = self.slice_dir / unit
+        result = group_placement.place(
+            PlacementRequest(entry, spec, group_id, unit, scope_dir),
+            PlacementPorts(
+                self.manager,
+                self.settings.compilers_slice,
+                self.membership_wait or cgroups.wait_for_membership,
+                self.custody_arm,
+                self.oom_ranker,
+                self.settings.compiler_oom_score_adj,
+                launch.spawn_held,
+            ),
         )
-        running = Running(group_id, entry.request_id, self.slice_dir / unit, child)
+        _apply_placement_updates(entry, result)
+        if isinstance(result.outcome, PlacementFailure):
+            self.labels.discard(group_id)
+            # The caller records a bounded span even if this journal write fails.
+            detail = (
+                f"; {entry.exec_error}"
+                if entry.exec_error and entry.exec_error != result.outcome.message
+                else ""
+            )
+            with contextlib.suppress(OSError):
+                log(
+                    f"group {group_id}: {result.outcome.message}{detail}",
+                    priority=Priority.ERR,
+                )
+            return result.outcome
+        running = result.outcome
         self.running[group_id] = running
         return running
 
@@ -245,11 +230,13 @@ class Groups:
             self.running.pop(running.group_id, None)
             self.labels.discard(running.group_id)
             detail = f"; {running.exec_error}" if running.exec_error else ""
-            log(
-                f"group {running.group_id}: launch release failed: "
-                f"{type(error).__name__}{detail}",
-                priority=Priority.ERR,
-            )
+            with contextlib.suppress(OSError):
+                log(
+                    f"group {running.group_id}: launch release failed: "
+                    f"{type(error).__name__}{detail}",
+                    priority=Priority.ERR,
+                )
+            # supervisor_placement records launch_release on the bounded span.
             return False
         return True
 
@@ -322,74 +309,31 @@ class Groups:
 
     @staticmethod
     def launch_spec(entry: Pending, command: LaunchCommand) -> launch.LaunchSpec:
-        """Build the launch child's specification; it changes nothing.
-
-        Parameters
-        ----------
-        entry : Pending
-            The admitted request; only read.
-        command : LaunchCommand
-            The composed command, from :func:`group_compose.compose_launch`.
+        """Build a launch spec from the composed command.
 
         Returns
         -------
         launch.LaunchSpec
-            What the launch child will run.
+            Child configuration.
         """
-        request = entry.request
-        return launch.LaunchSpec(
-            argv=command.argv,
-            env=command.env,
-            cwd=request.cwd,
-            received_fds=tuple(entry.fds),
-            fd_targets=request.fd_targets,
-            plan=entry.plan,
-        )
+        return build_launch_spec(entry, command)
 
     def cache_notice(self, entry: Pending, *, cached: bool) -> str:
-        """Explain an uncached group that the configuration meant to cache.
-
-        The line names the decision rather than diagnosing it: a group compiles
-        directly both while the server cannot be reached and while a recovery
-        holds the cache out of service, and calling the second case
-        *unreachable* would tell the operator to look for a fault that is not
-        there. What the build can act on is that this compilation is not cached.
-
-        Parameters
-        ----------
-        entry : Pending
-            The admitted request.
-        cached : bool
-            Whether the group runs through the configured cache backend.
+        """Return the cache fallback notice.
 
         Returns
         -------
         str
-            A line for the build's standard error, or an empty string.
+            Notice, or empty string.
         """
-        # Rustdoc and configured direct mode never meant to be cached, and a
-        # cached group is serving the request as asked. Only the remaining case
-        # -- a request that wanted a cache and did not get one -- has anything
-        # to tell the build.
-        wanted = entry.request.cacheable and is_cache(self.settings.cache_mode)
-        if cached or not wanted:
-            return ""
-        return self.backend.fallback_notice()
+        cache_mode = self.settings.cache_mode
+        return cache_notice(cache_mode, self.backend, entry, cached=cached)
 
-    def _place_in_scope(self, child: launch.HeldChild, unit: str) -> str | None:
-        """Move a held child into a new scope and confirm that it moved.
 
-        Returns
-        -------
-        str | None
-            ``None`` once the child is inside the scope, otherwise the reason
-            it is not.
-        """
-        try:
-            self.manager.start_scope(unit, child.pid, self.settings.compilers_slice)
-            joined = cgroups.wait_for_membership(child.pid, unit, SCOPE_MOVE_TIMEOUT)
-        except (SystemdError, OSError) as error:
-            return str(error)
-        if not joined:
-            return f"the launch child did not join {unit}"
-        return None
+def _apply_placement_updates(entry: Pending, result: PlacementResult) -> None:
+    """Apply explicit descriptor ownership and execution updates from placement."""
+    if result.updates.transferred_descriptors:
+        entry.fds = []
+        entry.control_fd = None
+    if result.updates.updates_exec_error:
+        entry.exec_error = result.updates.exec_error
