@@ -33,17 +33,18 @@ less. A new variable, `BUILD_LIMITS_ROUTINE_LINES`, restores the routine lines.
 An operator who only runs the supervisor and never reads its journal by hand
 still has nothing to do.
 
-A compile now ranks above the control plane for the kernel's OOM killer. The
-supervisor raises each admitted compile's `oom_score_adj` to
+A compile now normally ranks above the control plane for the kernel's OOM
+killer. The supervisor tries to raise each admitted compile's `oom_score_adj` to
 `compiler_oom_score_adj`, which defaults to 800, before the compiler is
-released, so under memory pressure the kernel prefers a compile to the
-supervisor and the cache server. The default needs no operator action, and a
-host that wants another score sets `compiler_oom_score_adj` between 0 and 1000.
-If the host refuses the write, the compile still runs at its inherited score
-and the supervisor writes one journal line, `cannot raise oom_score_adj`; the
-`oom_rank_failure` event counts each refusal observed through the bounded
-report and reserve channels. After both channels are consumed, later refusals
-may go unreported. See
+released. Under memory pressure this makes a compile a more likely victim than
+the supervisor and the cache server, but it is a preference, not a guarantee:
+the kernel also weighs each process's memory use. The default needs no operator
+action, and a host that wants another score sets `compiler_oom_score_adj`
+between 0 and 1000. If the host refuses the write, the compile still runs at
+its inherited score and the supervisor writes one journal line,
+`cannot raise oom_score_adj`; the `oom_rank_failure` event counts each refusal
+observed through the bounded report and reserve channels. After both channels
+are consumed, later refusals may go unreported. See
 [Rank compiles for the OOM killer](users-guide.md#rank-compiles-for-the-oom-killer)
 and [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md).
 
@@ -92,7 +93,7 @@ behaviour is described under
 | Status units       | Supervisor state only                             | Adds failed `buildlimits-*` units and pending jobs (`units` in `--json`)                                                             |
 | Journal switch     | None                                              | Adds `BUILD_LIMITS_ROUTINE_LINES`                                                                                                    |
 | Prediction         | None                                              | Adds opt-in `predict-dataset` and `predict-benchmark`                                                                                |
-| OOM ranking        | A compile inherits its launcher's `oom_score_adj` | Raised to `compiler_oom_score_adj` (default 800) before release                                                                      |
+| OOM ranking        | A compile inherits its launcher's `oom_score_adj` | Raised where possible to `compiler_oom_score_adj` (default 800)                                                                      |
 | Priority admission | FIFO admission only                               | Adds optional `admission_priority` (`off` by default, or `gating`) and `priority_max_bypass` (default 4, range 1 to 1000)            |
 | Cache labels       | Counter-window labels only                        | Adds per-request labels, store format version 6 and the `labelled` and `label_rate` fields                                           |
 

@@ -829,32 +829,33 @@ missing program.
 
 While the child waits, `Groups.place` also calls `OomRanker.rank` for its pid.
 The child's `oom_score_adj` is raised to `compiler_oom_score_adj` (default 800)
-so the kernel's OOM killer prefers a compile to the supervisor and the cache
-server, which run at the user manager's floor of 100. The score is inherited by
-everything the compiler forks. The write is never fatal: a failure returns
-`False`, is journalled once per supervisor process, and is passed to the
-ranker's `failure_observer` every time, with two arguments: the bounded reason
-(`failure_reason`) and the running count of refusals. `OomRanker` takes its
-`log` writer as an argument, and `warning_ranker()` builds a ranker whose
-writer logs at warning, so no writer is bound at import. The supervisor wires
-the ranker's `failure_observer` to the `oom_rank_failure` metric, which carries
-them as `oom_rank_reason` and `oom_rank_refusals`. In sccache mode, a generated
-compiler shim attempts the same ranking for cache-miss compiles, which are
-children of the sccache server rather than the admitted launch child. Cache
-hits do not run the real compiler through this path. If compiler resolution or
-shim installation fails, sccache remains enabled and a miss inherits the
-server's score. If the shim cannot write the requested score, the miss also
-continues at its inherited score. The supervisor records a bounded refusal
-reason in one warning per supervisor and increments `oom_rank_failure` for each
-observed refusal. Setup failures have their own once-per-reason warnings. The
-metric uses warning priority for the first and each hundredth refusal; other
-observed refusals use info priority. The shim's report is read in bounded
-pieces up to its file-size cap, with a one-refusal reserve signal after
-saturation. Format 9 uses ASCII `invalid` or `other` records terminated by a
-newline, without process IDs, paths or compiler stderr. Each poll reads up to
-512 bytes, retains a partial record and continues to the 1 KiB lifetime cap.
-The one-byte reserve is truncated to signal one append failure. Losing both
-channels, or exhausting the report and reserve, can hide later refusals. See
+where it can be, so that the kernel's OOM killer is more likely to pick a
+compile than the supervisor or the cache server, which run at the user
+manager's floor of 100. The score is inherited by everything the compiler
+forks. The write is never fatal: a failure returns `False`, is journalled once
+per supervisor process, and is passed to the ranker's `failure_observer` every
+time, with two arguments: the bounded reason (`failure_reason`) and the running
+count of refusals. `OomRanker` takes its `log` writer as an argument, and
+`warning_ranker()` builds a ranker whose writer logs at warning, so no writer
+is bound at import. The supervisor wires the ranker's `failure_observer` to the
+`oom_rank_failure` metric, which carries them as `oom_rank_reason` and
+`oom_rank_refusals`. In sccache mode, a generated compiler shim attempts the
+same ranking for cache-miss compiles, which are children of the sccache server
+rather than the admitted launch child. Cache hits do not run the real compiler
+through this path. If compiler resolution or shim installation fails, sccache
+remains enabled and a miss inherits the server's score. If the shim cannot
+write the requested score, the miss also continues at its inherited score. The
+supervisor records a bounded refusal reason in one warning per supervisor and
+increments `oom_rank_failure` for each observed refusal. Setup failures have
+their own once-per-reason warnings. The metric uses warning priority for the
+first and each hundredth refusal; other observed refusals use info priority.
+The shim's report is read in bounded pieces up to its file-size cap, with a
+one-refusal reserve signal after saturation. Format 9 uses ASCII `invalid` or
+`other` records terminated by a newline, without process IDs, paths or compiler
+stderr. Each poll reads up to 512 bytes, retains a partial record and continues
+to the 1 KiB lifetime cap. The one-byte reserve is truncated to signal one
+append failure. Losing both channels, or exhausting the report and reserve, can
+hide later refusals. See
 [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md) and
 [ADR 014](adrs/adr-0014-per-request-cache-outcome-labels.md). The `/proc` the
 score is written through is the ranker's `proc_root` field, so a test injects a

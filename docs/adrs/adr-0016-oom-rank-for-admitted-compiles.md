@@ -161,7 +161,8 @@ preserves cache availability and is reported once per reason.
 - Ranking does not depend on recording. `RequestLabels` takes a `Ranking` and a
   process ID for recording. `RankingOnly` creates no marker, labels nothing,
   and does no file system work until its first request. A
-  `compiler_oom_score_adj` of 0 would raise nothing, so it installs no shim.
+  `compiler_oom_score_adj` of 0 turns cache-miss ranking off, so it installs no
+  shim unless outcome recording needs one.
 - The shim format moves to 9, so a changed script gets a new path and a live
   shim is never rewritten.
 
@@ -249,8 +250,9 @@ is complete. An operator verifies a live compile by reading
 
 ## Consequences
 
-- Under memory pressure the kernel prefers any compile that runs in a group's
-  scope, and everything it forks, to the supervisor and the cache server.
+- Under memory pressure a ranked compile that runs in a group's scope, and
+  everything it forks, is a more likely victim than the supervisor and the
+  cache server. The kernel also weighs memory use, so this is a preference.
 - A cache hit costs nothing: the client in the scope is ranked, and it does no
   compilation.
 - Raising a score is permitted only for same-user processes, so the supervisor
