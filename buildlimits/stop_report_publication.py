@@ -41,6 +41,15 @@ def publish(
 ) -> tuple[type[Exception], ...]:
     """Attempt independent sinks and return bounded exception classes.
 
+    Parameters
+    ----------
+    report : RenderedReport
+        The stage, elapsed seconds and journal line to publish.
+    journal_writer : Callable[..., None]
+        Writes the line at the stage's priority.
+    metric : Callable[..., bool]
+        Records ``stop_progress``; ``False`` counts as a failure.
+
     Returns
     -------
     tuple[type[Exception], ...]
@@ -93,7 +102,17 @@ def record_journal_failure(
     reason: _FailureReason,
     error_type: type[BaseException],
 ) -> None:
-    """Use the journal even when the metric writer could not be bound."""
+    """Use the journal even when the metric writer could not be bound.
+
+    Parameters
+    ----------
+    journal : Callable[..., None]
+        Writes the diagnostic; its own failure is suppressed.
+    reason : {"claim", "render", "publish", "notify"}
+        The stop-report operation that failed.
+    error_type : type[BaseException]
+        The failure's class; its message is never written.
+    """
     with contextlib.suppress(Exception):
         journal(
             f"stop report {reason} failed ({error_type.__name__})",
@@ -108,7 +127,19 @@ def record_failure(
     *,
     count: int = 1,
 ) -> None:
-    """Record an identifier-free stop-report failure to independent sinks."""
+    """Record an identifier-free stop-report failure to independent sinks.
+
+    Parameters
+    ----------
+    sinks : ReportSinks
+        The journal and metric writers, each attempted separately.
+    reason : {"claim", "render", "publish", "notify"}
+        The stop-report operation that failed.
+    error_type : type[BaseException]
+        The failure's class; its message is never written.
+    count : int
+        How many failures this record stands for, capped at the counter limit.
+    """
     record_journal_failure(sinks.journal_writer, reason, error_type)
     with contextlib.suppress(Exception):
         fields = {} if sinks.counts is None else gauge_fields(sinks.counts())
@@ -144,7 +175,15 @@ def priority_for(stage: StopStage) -> Priority:
 
 
 def announce(sinks: ReportSinks, message: str) -> None:
-    """Publish the initial stop announcement and contain a failed writer."""
+    """Publish the initial stop announcement and contain a failed writer.
+
+    Parameters
+    ----------
+    sinks : ReportSinks
+        The writers; a failed announcement is recorded through them.
+    message : str
+        The line that says the stop has begun.
+    """
     boundary = FailureBoundary()
     with boundary:
         sinks.journal_writer(message)

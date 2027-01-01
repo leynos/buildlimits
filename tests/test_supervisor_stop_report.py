@@ -126,18 +126,18 @@ def test_a_stop_past_the_drain_timeout_warns_with_counts_only(world: World) -> N
     """The first line is a warning that names counts and points at status."""
     _begin_stop(world)
     world.tick_at(DRAIN)
-    assert world.lines_at(Priority.WARNING) == [_expected("slow", 120)], (
-        "one warning line states what the stop awaits"
-    )
+    assert world.lines_at(Priority.WARNING) == [_expected("slow", 120)], "counts"
     assert world.lines_at(Priority.ERR) == [], "slow is not yet an error"
 
 
 def test_the_report_repeats_on_the_interval_and_not_between(world: World) -> None:
     """Reports come once per interval, however often the loop ticks."""
     _begin_stop(world)
+    written = {}
     for second in (DRAIN, DRAIN + 10, DRAIN + 59, DRAIN + 60, DRAIN + 61):
         world.tick_at(second)
-    assert len(world.lines) == 2, "one report at the bound and one a minute later"
+        written[second - DRAIN] = len(world.lines)
+    assert list(written.values()) == [1, 1, 1, 2, 2], "next one a minute later"
 
 
 def test_a_stop_past_five_drain_timeouts_is_an_error(world: World) -> None:

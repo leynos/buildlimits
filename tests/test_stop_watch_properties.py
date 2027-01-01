@@ -2,6 +2,7 @@
 
 import itertools
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
@@ -91,6 +92,23 @@ def test_report_claims_wait_for_the_warning_and_respect_the_interval(
         )
         if previous_stage is next_stage
     ), "repeated reports respect the interval"
+
+
+@pytest.mark.parametrize("drain", [2, 30, 120, 300])
+def test_slow_reminders_repeat_at_the_derived_interval(drain: int) -> None:
+    """Every drain budget reminds at its own interval until the stop blocks."""
+    bounds = StopBounds.from_drain_timeout(float(drain))
+    watch = StopWatch(bounds)
+    watch.begin(0.0)
+
+    claimed = [
+        second
+        for second in range(5 * drain)
+        if watch.claim_due_stage(float(second)) is not None
+    ]
+
+    step = min(60, drain // 2)
+    assert claimed == list(range(drain, 5 * drain, step)), "no late or missed reminder"
 
 
 def test_blocked_stage_transition_is_immediate_between_slow_reminders() -> None:

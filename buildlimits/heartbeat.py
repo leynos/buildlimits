@@ -111,6 +111,11 @@ def heartbeat_seconds(env: cabc.Mapping[str, str]) -> float:
 def waiting_reason(stage: str) -> str:
     """Translate a validated stage, e.g. slow to the supervisor stop reason.
 
+    Parameters
+    ----------
+    stage : str
+        The validated stop stage, or ``none``.
+
     Returns
     -------
     str
@@ -157,6 +162,13 @@ class Heartbeat:
 
         For example, an ordinary queue update after a restart clears the
         previous supervisor's stop reason.
+
+        Parameters
+        ----------
+        position : int
+            Requests ahead of this one.
+        stage : str
+            The validated stop stage the supervisor sent, or ``none``.
         """
         self.ahead = position
         self.waiting_for = waiting_reason(stage)

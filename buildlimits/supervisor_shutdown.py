@@ -26,9 +26,11 @@ from buildlimits import (
 )
 from buildlimits.admission_state import GroupState
 from buildlimits.effects import Exit
+from buildlimits.failure_boundary import FailureBoundary
 from buildlimits.journal import log
 from buildlimits.metrics import exit_outcome
 from buildlimits.service_readiness import notify_status
+from buildlimits.stop_report_publication import record_journal_failure
 from buildlimits.supervisor_label_polling import drain_labels
 
 if typ.TYPE_CHECKING:
@@ -41,6 +43,7 @@ TOKEN_SETTLE_POLLS = 30
 TOKEN_SETTLE_SECONDS = 0.01
 _STATUS = "Stopping: waiting for running compiler groups to finish"
 _GRACEFUL_STOP = "stopping: finishing running compiler groups before exit"
+_IMMEDIATE_STOP = "stopping: draining every compiler group before exit"
 
 
 def request_stop(supervisor: Supervisor) -> None:
@@ -75,7 +78,12 @@ def _begin_stop(
     For example, escalation preserves the original graceful stop deadline.
     """
     supervisor._stopping = True
-    supervisor.stop_watch.begin(supervisor.clock())
+    # A clock that fails leaves the stop unreported; it must still happen.
+    started = FailureBoundary()
+    with started:
+        supervisor.stop_watch.begin(supervisor.clock())
+    if started.error_type is not None:
+        record_journal_failure(journal, "claim", started.error_type)
     stop_report_wiring.begin(
         supervisor._report_port,
         stop_report_wiring.OutputBinding(
@@ -180,9 +188,9 @@ def stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:
     supervisor : Supervisor
         The supervisor to drain.
     """
-    _begin_stop(supervisor, journal)
+    announcement = _IMMEDIATE_STOP if supervisor.admission.healthy else None
+    _begin_stop(supervisor, journal, announcement)
     if supervisor.admission.healthy:
-        journal("stopping: draining every compiler group before exit")
         effects = supervisor.admission.health_failed()
         supervisor.emit_metric("health_changed", health="stopping")
         supervisor._apply(effects)

@@ -2092,7 +2092,7 @@ silently, staged from the configured drain timeout (120 seconds by default):
 
 | Stop has lasted | `stop_stage` | Journal priority | What the supervisor writes                          |
 | --------------- | ------------ | ---------------- | --------------------------------------------------- |
-| under 1 timeout | `draining`   | none             | Nothing; this is a normal graceful stop.            |
+| under 1 timeout | `draining`   | none             | No progress report; this is a normal graceful stop. |
 | 1 timeout       | `slow`       | warning          | A `stop slow` line and a `stop_progress` record.    |
 | 5 timeouts      | `blocked`    | err              | A `stop blocked` line and a `stop_progress` record. |
 

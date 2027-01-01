@@ -23,7 +23,9 @@ def _batches(draw: st.DrawFn) -> tuple[Admission, set[int]]:
     split = draw(st.integers(0, len(requests)))
     admission = Admission()
     for request in requests[:split]:
-        admission.submit(request, preferred=draw(st.booleans()))
+        admission.submit(
+            request, cacheable=draw(st.booleans()), preferred=draw(st.booleans())
+        )
         admission.priority.bypass[request] = draw(st.integers(0, 3))
     for request in requests[split:]:
         key = f"g{request}"
@@ -71,6 +73,7 @@ def test_batch_preserves_order_and_terminates_once(
     survivors = [rid for rid in admission.queue if rid not in failed]
     removed = len(survivors) != len(admission.queue)
     preferred = admission.priority.preferred - failed
+    policies = {rid: admission.cacheable[rid] for rid in survivors}
     expected = _expected_terminations(admission, failed)
     expected_groups = {
         group_id: dc.replace(
@@ -80,9 +83,7 @@ def test_batch_preserves_order_and_terminates_once(
     }
     effects = admission.cancel_many(failed)
     assert list(admission.queue) == survivors, "survivors retain their relative order"
-    assert set(admission.cacheable) == set(survivors), (
-        "only waiters retain cache policy"
-    )
+    assert admission.cacheable == policies, "survivors keep their own cache policy"
     assert admission.priority.preferred == preferred, "forget cancelled preferences"
     assert set(admission.priority.bypass) == set(survivors), "forget cancelled bypasses"
     notices = [effect for effect in effects if isinstance(effect, NotifyQueued)]
