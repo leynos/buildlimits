@@ -41,7 +41,15 @@ def _ignore_failure(_failure: ReportFailure, /) -> None:
 
 @dc.dataclass(frozen=True, slots=True)
 class LabelPolicy:
-    """Optional ranking and fallback tally shared by one recording source."""
+    """Optional ranking and fallback tally shared by one recording source.
+
+    Attributes
+    ----------
+    ranking : Ranking | None
+        Ranks wrapped compiles, or None to leave them unranked.
+    fallbacks : FallbackCounter | None
+        A tally to keep filling, or None for a new one.
+    """
 
     ranking: Ranking | None = None
     fallbacks: FallbackCounter | None = None
@@ -67,6 +75,17 @@ class LabelSource(typ.Protocol):
 
         The result says whether the request is labelled; the caller records
         that on its own state.
+
+        Parameters
+        ----------
+        argv : Sequence[str]
+            The compiler invocation.
+        env : Mapping[str, str]
+            The request's environment.
+        group_id : str | None
+            The admission group, or None when the launch has none.
+        cwd : str
+            The request's working directory.
         """
         ...
 
@@ -89,7 +108,13 @@ class LabelSource(typ.Protocol):
         """Observe late diagnostics from detached compiles."""
 
     def report_failure(self, failure: ReportFailure, /) -> None:
-        """Report a typed fault through this source's warning owner."""
+        """Report a typed fault through this source's warning owner.
+
+        Parameters
+        ----------
+        failure : ReportFailure
+            The fault that report_refusals() returned.
+        """
 
     def discard(self, group_id: str, /) -> None:
         """Forget a group that never ran."""
@@ -115,6 +140,17 @@ class NoLabels:
         /,
     ) -> ComposedLaunch:
         """Leave the request exactly as the caller sent it, reserving nothing.
+
+        Parameters
+        ----------
+        argv : Sequence[str]
+            The compiler invocation, returned unchanged.
+        env : Mapping[str, str]
+            The request's environment, returned as a copy.
+        _group_id : str | None
+            Unused.
+        _cwd : str
+            Unused.
 
         Returns
         -------
@@ -247,7 +283,17 @@ class RankingOnly(_ShimSource):
         ranking: Ranking,
         fallbacks: FallbackCounter | None = None,
     ) -> None:
-        """Use only the ranking channel for this supervisor."""
+        """Use only the ranking channel for this supervisor.
+
+        Parameters
+        ----------
+        runtime_dir : Path
+            The supervisor's runtime directory, which holds the shims.
+        ranking : Ranking
+            Ranks wrapped compiles and reports refusals.
+        fallbacks : FallbackCounter | None
+            A tally to keep filling, or None for a new one.
+        """
         counter = FallbackCounter() if fallbacks is None else fallbacks
         composer = RankingComposer(runtime_dir / "shims", counter)
         super().__init__(
@@ -273,7 +319,17 @@ class RequestLabels(_ShimSource):
         *,
         policy: LabelPolicy | None = None,
     ) -> None:
-        """Bind marker commands without touching the runtime directory."""
+        """Bind marker commands without touching the runtime directory.
+
+        Parameters
+        ----------
+        runtime_dir : Path
+            The supervisor's runtime directory, for shims and markers.
+        process_id : int
+            The supervisor's process ID, which the marker collector uses.
+        policy : LabelPolicy | None
+            Optional ranking and a shared fallback tally.
+        """
         policy = policy or LabelPolicy()
         collector = MarkerCollector(runtime_dir / "markers", process_id)
         counter = FallbackCounter() if policy.fallbacks is None else policy.fallbacks

@@ -20,7 +20,13 @@ if typ.TYPE_CHECKING:
 
 
 def poll_labels(labels: LabelSource) -> None:
-    """Report observations and delegate any channel fault to the warning owner."""
+    """Report observations and delegate any channel fault to the warning owner.
+
+    Parameters
+    ----------
+    labels : LabelSource
+        The source whose refusals and channel faults are delivered.
+    """
     failure = labels.report_refusals()
     if failure is not None:
         labels.report_failure(failure)
@@ -32,6 +38,11 @@ def drain_labels(labels: LabelSource) -> None:
     Two bounded reads cover the entire report even if the last periodic poll
     never ran. The overflow flag is consumed only once by the channel. This
     command neither admits work nor waits for writers beyond that budget.
+
+    Parameters
+    ----------
+    labels : LabelSource
+        The source to drain before the terminal record.
     """
     for _ in range((REPORT_BYTES + POLL_BYTES - 1) // POLL_BYTES):
         poll_labels(labels)

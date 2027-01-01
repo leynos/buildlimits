@@ -161,7 +161,15 @@ class OomRanker:
     _observer_warned: bool = dc.field(default=False, init=False)
 
     def observe_failure(self, reason: str) -> None:
-        """Count a launch refusal or an observed shim refusal."""
+        """Count a launch refusal or an observed shim refusal.
+
+        Parameters
+        ----------
+        reason : str
+            A bounded refusal reason, as failure_reason() gives (such as
+            ``denied``, ``gone``, ``invalid`` or ``other``). Each call adds
+            one to the shared :attr:`failures` counter.
+        """
         self.failures += 1
         if self.failure_observer is not None:
             try:

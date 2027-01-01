@@ -48,7 +48,15 @@ class World:
     """A private sccache server, cache, shim root and request labeller."""
 
     def __init__(self, root: Path, labels: LabelSource | None = None) -> None:
-        """Start a private server on a private socket and cache directory."""
+        """Start a private server on a private socket and cache directory.
+
+        Parameters
+        ----------
+        root : Path
+            The private directory for the server, cache and shims.
+        labels : LabelSource | None
+            The label source, or None to record outcomes.
+        """
         self.root = root
         self.env = {
             "PATH": os.environ["PATH"],
@@ -131,7 +139,15 @@ class World:
     def start(
         self, request: _Request, *, stderr: int = subprocess.DEVNULL
     ) -> subprocess.Popen[bytes]:
-        """Launch one request through the shim and the real client."""
+        """Launch one request through the shim and the real client.
+
+        Parameters
+        ----------
+        request : _Request
+            The request to launch.
+        stderr : int
+            Where the client's standard error goes.
+        """
         plan = self.labels.prepare_and_compose(
             request.argv, self.env, request.group_id, "/"
         )
@@ -163,7 +179,13 @@ class World:
 
 @pytest.fixture
 def world(tmp_path: Path) -> cabc.Iterator[World]:
-    """Provide a private sccache world and stop its server afterwards."""
+    """Provide a private sccache world and stop its server afterwards.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Holds the world.
+    """
     instance = World(tmp_path)
     try:
         yield instance

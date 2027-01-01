@@ -8,6 +8,14 @@ and delivers those reasons after this pure parser retains incomplete bytes.
 def parse_refusals(pending: bytes, data: bytes) -> tuple[bytes, tuple[str, ...]]:
     r"""Retain an incomplete record and classify every complete record.
 
+    Parameters
+    ----------
+    pending : bytes
+        The incomplete suffix that the previous call returned; empty on
+        the first call.
+    data : bytes
+        The bytes consumed from the report since that call.
+
     Returns
     -------
     tuple[bytes, tuple[str, ...]]

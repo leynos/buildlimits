@@ -33,19 +33,50 @@ class LabelMetrics:
 
     Reuse is scoped to label diagnostics. This adapter does not publish periodic
     gauges, retain snapshots or change admission, and needs no supervisor owner.
+
+    Attributes
+    ----------
+    port : MetricsPort
+        Where events are delivered.
+    counts : Callable[[], Counts]
+        Reads the current admission counts.
     """
 
     port: MetricsPort
     counts: cabc.Callable[[], Counts]
 
     def emit(self, event: str, **fields: object) -> None:
-        """Deliver one label observation with its current admission snapshot."""
+        """Deliver one label observation with its current admission snapshot.
+
+        Parameters
+        ----------
+        event : str
+            The metric event name.
+        **fields : object
+            The event's own fields.
+        """
         self.port.emit(event, **gauge_fields(self.counts()), **fields)
 
 
 @dc.dataclass(frozen=True, slots=True)
 class LabelSetup:
-    """Only the resources required by marker and miss-ranking composition."""
+    """Only the resources required by marker and miss-ranking composition.
+
+    Attributes
+    ----------
+    runtime_dir : Path
+        The supervisor's runtime directory.
+    score : int
+        The configured target; zero disables miss ranking.
+    process_id : int
+        The supervisor's process ID.
+    ranker : OomRanker
+        Owns the refusal total.
+    emit : Callable[..., None]
+        Receives metric events.
+    warning_sink : Callable[[str], None]
+        Receives operator warnings.
+    """
 
     runtime_dir: Path
     score: int
@@ -105,6 +136,11 @@ def ranking_only(
 
 def recording_labels(setup: LabelSetup | None) -> LabelSource:
     """Build the unstarted recording source.
+
+    Parameters
+    ----------
+    setup : LabelSetup | None
+        Composition inputs, or no cached label policy.
 
     Returns
     -------

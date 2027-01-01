@@ -111,7 +111,17 @@ class Unlabelled:
 
 @dc.dataclass(frozen=True, slots=True)
 class RankedLaunch:
-    """A marker-free request routed through a ranking shim."""
+    """A marker-free request routed through a ranking shim.
+
+    Attributes
+    ----------
+    argv : tuple[str, ...]
+        The invocation, with the shim in place of the compiler.
+    env : dict[str, str]
+        The request's environment, without a marker path.
+    shim : Path
+        The installed shim.
+    """
 
     argv: tuple[str, ...]
     env: dict[str, str]
@@ -312,7 +322,17 @@ class ShimComposer(_CompilerComposer):
     def __init__(
         self, shims: Path, markers: MarkerSource, fallbacks: FallbackCounter
     ) -> None:
-        """Bind recording markers alongside shared compiler installation."""
+        """Bind recording markers alongside shared compiler installation.
+
+        Parameters
+        ----------
+        shims : Path
+            The directory shims are installed under.
+        markers : MarkerSource
+            Reserves the marker a labelled request reports to.
+        fallbacks : FallbackCounter
+            Counts requests left unwrapped.
+        """
         super().__init__(shims, fallbacks)
         self._marker_source = markers
 

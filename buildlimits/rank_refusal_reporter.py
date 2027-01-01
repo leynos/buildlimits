@@ -52,7 +52,19 @@ class RefusalReporter:
         sink: cabc.Callable[[str], None],
         emit: cabc.Callable[..., None] | None = None,
     ) -> None:
-        """Bind effects without creating report files."""
+        """Bind effects without creating report files.
+
+        Parameters
+        ----------
+        score : int
+            The configured target, named in the refusal warning.
+        ranker : OomRanker | None
+            Owns the refusal total. Without it each refusal is counted as one.
+        sink : Callable[[str], None]
+            Receives each rendered warning. An ``OSError`` from it is ignored.
+        emit : Callable[..., None] | None
+            Receives metric events and their fields, or None to record none.
+        """
         self._score = score
         self._ranker = ranker
         self._sink = sink
@@ -62,7 +74,17 @@ class RefusalReporter:
         self._fallback_count = 0
 
     def warn_once(self, key: str, **fields: object) -> None:
-        """Offer a rendered warning once under its closed owner-selected key."""
+        """Offer a rendered warning once under its closed owner-selected key.
+
+        Parameters
+        ----------
+        key : str
+            Identifies one warning. The text before any ``:`` selects the
+            message (``prepare``, ``poll``, ``fallback`` or ``refusal``); a
+            key already used offers nothing.
+        **fields : object
+            The values that message formats, besides ``score``.
+        """
         if key not in self._warned:
             self._warned.add(key)
             message = _WARNINGS[key.partition(":")[0]].format(
@@ -72,17 +94,35 @@ class RefusalReporter:
                 self._sink(message)
 
     def preparation_failed(self, category: str = "other") -> None:
-        """Count unavailable preparation and offer its separate warning."""
+        """Count unavailable preparation and offer its separate warning.
+
+        Parameters
+        ----------
+        category : str
+            ``missing``, ``denied`` or ``other``.
+        """
         self._record_channel("prepare", category)
         self.warn_once("prepare", category=category)
 
     def report_failure(self, failure: ReportFailure) -> None:
-        """Count channel faults while bounding the operator diagnostic."""
+        """Count channel faults while bounding the operator diagnostic.
+
+        Parameters
+        ----------
+        failure : ReportFailure
+            The channel operation that failed and its category.
+        """
         self._record_channel(failure.operation, failure.category)
         self.warn_once("poll", operation=failure.operation, category=failure.category)
 
     def fallback(self, reason: str) -> None:
-        """Count unwrapped ranked launches independently of outcome recording."""
+        """Count unwrapped ranked launches independently of outcome recording.
+
+        Parameters
+        ----------
+        reason : str
+            The closed reason a launch could not be wrapped.
+        """
         self._fallback_count += 1
         self._record(
             "shim_rank_fallback",
@@ -92,7 +132,14 @@ class RefusalReporter:
         self.warn_once("fallback:" + reason, reason=reason)
 
     def observe(self, reason: str) -> None:
-        """Count each observed refusal before offering its first diagnostic."""
+        """Count each observed refusal before offering its first diagnostic.
+
+        Parameters
+        ----------
+        reason : str
+            ``invalid`` or ``other``, as the parser classifies a refusal
+            record.
+        """
         count = 1
         if self._ranker is not None:
             self._ranker.observe_failure(reason)

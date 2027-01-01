@@ -265,6 +265,11 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
     Nothing here touches the marker directory: the label source it returns is
     not yet started, and the caller starts it with :func:`start_labels`.
 
+    Parameters
+    ----------
+    supervisor : Supervisor
+        Supplies the settings and label resources.
+
     Returns
     -------
     OutcomeWiring
@@ -299,6 +304,13 @@ def start_labels(
     setup: LabelSetup | None,
 ) -> LabelSource:
     """Prepare markers and return the source that survived startup.
+
+    Parameters
+    ----------
+    labels : LabelSource
+        The unstarted source.
+    setup : LabelSetup | None
+        Inputs for the replacement source and its warning.
 
     Returns
     -------

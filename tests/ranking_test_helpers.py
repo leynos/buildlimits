@@ -17,6 +17,13 @@ if typ.TYPE_CHECKING:
 def ranking_harness(factory: HarnessFactory, sink: RecordingSink) -> Harness:
     """Build a supervisor with real label wiring and a recorded metric sink.
 
+    Parameters
+    ----------
+    factory : HarnessFactory
+        Builds the harness and owns its cleanup.
+    sink : RecordingSink
+        Receives the supervisor's metric records.
+
     Returns
     -------
     Harness

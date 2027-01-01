@@ -32,7 +32,15 @@ class RankedWorld(World):
     """A private world whose compiler records the score each compile started at."""
 
     def __init__(self, root: Path, ranking: Ranking | None) -> None:
-        """Start the server, then put a recording wrapper in front of rustc."""
+        """Start the server, then put a recording wrapper in front of rustc.
+
+        Parameters
+        ----------
+        root : Path
+            The private directory for the server, cache and shims.
+        ranking : Ranking | None
+            How to rank compiles, or None not to.
+        """
         super().__init__(
             root,
             (
@@ -69,7 +77,13 @@ class RankedWorld(World):
         return self.run(self.request(project))
 
     def rerank(self, score: int) -> None:
-        """Compose later requests with a different score, over the same cache."""
+        """Compose later requests with a different score, over the same cache.
+
+        Parameters
+        ----------
+        score : int
+            The target for later requests.
+        """
         ranking = Ranking(score, self.root / "oom-rank.report")
         self.labels = RankingOnly(self.root / "runtime", ranking=ranking)
 
@@ -84,7 +98,13 @@ type MakeWorld = cabc.Callable[..., RankedWorld]
 
 @pytest.fixture
 def make_world(tmp_path: Path) -> cabc.Iterator[MakeWorld]:
-    """Provide a factory for private worlds, stopping every server afterwards."""
+    """Provide a factory for private worlds, stopping every server afterwards.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Holds one directory per world.
+    """
     worlds: list[RankedWorld] = []
 
     def build(name: str, score: int | None) -> RankedWorld:

@@ -23,7 +23,15 @@ if typ.TYPE_CHECKING:
 
 @dc.dataclass(frozen=True, slots=True)
 class RefusalBatch:
-    """Observed reasons and a channel fault before counting or delivery."""
+    """Observed reasons and a channel fault before counting or delivery.
+
+    Attributes
+    ----------
+    reasons : tuple[str, ...]
+        One closed reason for each observed refusal.
+    failure : ReportFailure | None
+        The channel fault met while reading, if any.
+    """
 
     reasons: tuple[str, ...]
     failure: ReportFailure | None
@@ -42,7 +50,18 @@ class Ranking:
         report: Path,
         reporter: RefusalReporter | None = None,
     ) -> None:
-        """Bind the score, channels and optional counter without I/O."""
+        """Bind the score, channels and optional counter without I/O.
+
+        Parameters
+        ----------
+        score : int
+            The ``oom_score_adj`` each wrapped compile is raised to.
+        report : Path
+            Where shims append refusals.
+        reporter : RefusalReporter | None
+            Counts and warns; by default refusals are read and warnings are
+            discarded.
+        """
         self.score = score
         self.report = report
         self.channel = RankReportChannel(report)
@@ -55,7 +74,14 @@ class Ranking:
         return self.channel.reserve
 
     def prepare_request(self, env: dict[str, str]) -> None:
-        """Prepare channels and inject the supervisor's ranking settings."""
+        """Prepare channels and inject the supervisor's ranking settings.
+
+        Parameters
+        ----------
+        env : dict[str, str]
+            The request's environment, which gains the score and the report
+            path (empty when the report cannot be prepared).
+        """
         if not self.channel.ready:
             try:
                 self.channel.prepare()

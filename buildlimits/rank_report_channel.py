@@ -16,7 +16,15 @@ POLL_BYTES = 512
 
 @dc.dataclass(frozen=True, slots=True)
 class ReportFailure:
-    """A bounded failure at the primary or reserve read boundary."""
+    """A bounded failure at the primary or reserve read boundary.
+
+    Attributes
+    ----------
+    operation : Literal['primary', 'reserve', 'prepare']
+        The boundary that failed.
+    category : Literal['missing', 'denied', 'other']
+        The bounded class of the fault.
+    """
 
     operation: typ.Literal["primary", "reserve", "prepare"]
     category: typ.Literal["missing", "denied", "other"] = "other"
@@ -24,7 +32,17 @@ class ReportFailure:
 
 @dc.dataclass(frozen=True, slots=True)
 class ReportReading:
-    """Evidence from surviving channels alongside a recoverable read failure."""
+    """Evidence from surviving channels alongside a recoverable read failure.
+
+    Attributes
+    ----------
+    data : bytes
+        The primary report bytes not seen before.
+    overflow : bool
+        True once, when the reserve flag was used.
+    failure : ReportFailure | None
+        The first channel fault, if either read failed.
+    """
 
     data: bytes = b""
     overflow: bool = False
@@ -39,7 +57,14 @@ class RankReportChannel:
     """
 
     def __init__(self, report: Path) -> None:
-        """Bind paths and lifetime accounting without touching files."""
+        """Bind paths and lifetime accounting without touching files.
+
+        Parameters
+        ----------
+        report : Path
+            The primary report. The reserve flag is its sibling with
+            ``.reserve`` appended.
+        """
         self.report = report
         self.reserve = report.with_name(report.name + ".reserve")
         self.ready = False
@@ -100,6 +125,11 @@ class RankReportChannel:
 
 def error_category(error: OSError) -> typ.Literal["missing", "denied", "other"]:
     """Classify channel faults without leaking paths or exception text.
+
+    Parameters
+    ----------
+    error : OSError
+        The fault raised by a channel operation.
 
     Returns
     -------

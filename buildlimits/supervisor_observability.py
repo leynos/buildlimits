@@ -112,6 +112,11 @@ def announce_admission(
 def label_setup(supervisor: Supervisor) -> LabelSetup | None:
     """Project only ranking and label resources from the application owner.
 
+    Parameters
+    ----------
+    supervisor : Supervisor
+        The application owner to project from.
+
     Returns
     -------
     LabelSetup | None
