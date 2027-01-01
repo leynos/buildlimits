@@ -21,7 +21,8 @@ from buildlimits.effects import Exit
 from buildlimits.metrics import Metrics
 from buildlimits.oom_rank import warning_ranker
 from buildlimits.rank_refusal_reporter import RefusalReporter
-from buildlimits.request_labels import LabelPolicy, Ranking, RankingOnly, RequestLabels
+from buildlimits.ranking_policy import Ranking
+from buildlimits.request_labels import LabelPolicy, RankingOnly, RequestLabels
 from buildlimits.supervisor_outcome_setup import build_shell
 
 if typ.TYPE_CHECKING:

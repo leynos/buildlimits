@@ -7,7 +7,8 @@ from concrete_rustc import concrete_rustc
 
 from buildlimits.oom_rank import warning_ranker
 from buildlimits.rank_refusal_reporter import RefusalReporter
-from buildlimits.request_labels import LabelPolicy, Ranking, RankingOnly, RequestLabels
+from buildlimits.ranking_policy import Ranking
+from buildlimits.request_labels import LabelPolicy, RankingOnly, RequestLabels
 from buildlimits.supervisor_label_setup import LabelSetup
 from buildlimits.supervisor_outcome_setup import start_labels
 

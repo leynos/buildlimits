@@ -11,8 +11,8 @@ from buildlimits import request_composer
 from buildlimits.compiler_shim import OOM_REPORT_VARIABLE, ShimError
 from buildlimits.oom_rank import OomRanker
 from buildlimits.rank_refusal_reporter import RefusalReporter
+from buildlimits.ranking_policy import Ranking
 from buildlimits.request_composer import RankedLaunch, Unlabelled
-from buildlimits.request_labels import Ranking
 from buildlimits.supervisor_label_polling import poll_labels
 
 if typ.TYPE_CHECKING:

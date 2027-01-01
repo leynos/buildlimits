@@ -11,7 +11,8 @@ from hypothesis import strategies as st
 from buildlimits.rank_refusal_parser import parse_refusals
 from buildlimits.rank_refusal_reporter import RefusalReporter
 from buildlimits.rank_report_channel import RankReportChannel
-from buildlimits.request_labels import Ranking, RankingOnly
+from buildlimits.ranking_policy import Ranking
+from buildlimits.request_labels import RankingOnly
 
 if typ.TYPE_CHECKING:
     from cache_recovery_harness import HarnessFactory

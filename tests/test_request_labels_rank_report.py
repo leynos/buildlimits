@@ -7,7 +7,8 @@ from concrete_rustc import concrete_rustc
 
 from buildlimits.oom_rank import warning_ranker
 from buildlimits.rank_refusal_reporter import RefusalReporter
-from buildlimits.request_labels import Ranking, RankingOnly
+from buildlimits.ranking_policy import Ranking
+from buildlimits.request_labels import RankingOnly
 
 
 def test_saturated_report_never_limits_the_compiler(tmp_path: Path) -> None:

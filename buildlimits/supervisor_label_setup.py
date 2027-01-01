@@ -8,10 +8,10 @@ import typing as typ
 
 from buildlimits.metrics import gauge_fields
 from buildlimits.rank_refusal_reporter import RefusalReporter
+from buildlimits.ranking_policy import Ranking
 from buildlimits.request_labels import (
     NO_LABELS,
     LabelPolicy,
-    Ranking,
     RankingOnly,
     RequestLabels,
 )

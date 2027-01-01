@@ -10,8 +10,9 @@ from buildlimits import request_composer
 from buildlimits.compiler_resolution import RESOLUTION_FAILURES, UNRESOLVED_VARIABLE
 from buildlimits.compiler_shim import ShimError
 from buildlimits.rank_refusal_reporter import RefusalReporter
+from buildlimits.ranking_policy import Ranking
 from buildlimits.request_composer import Unlabelled
-from buildlimits.request_labels import Ranking, RankingOnly
+from buildlimits.request_labels import RankingOnly
 
 if typ.TYPE_CHECKING:
     from buildlimits.compiler_shim import ShimFailure

@@ -17,7 +17,8 @@ from hypothesis import strategies as st
 from sccache_host import sccache_host_marks
 from test_request_label_sccache_host import World
 
-from buildlimits.request_labels import NO_LABELS, Ranking, RankingOnly
+from buildlimits.ranking_policy import Ranking
+from buildlimits.request_labels import NO_LABELS, RankingOnly
 
 pytestmark = [
     *sccache_host_marks(),
