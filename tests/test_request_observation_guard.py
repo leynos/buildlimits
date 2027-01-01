@@ -76,6 +76,32 @@ def test_observation_failure_emits_metric_and_warns_once_per_operation(
     )
 
 
+def test_a_refusal_reports_a_failed_request_metric(
+    observed_requests: tuple[Requests, _RecordingMetrics],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The production emit path reports a lost metric and completes the refusal."""
+    requests, metrics = observed_requests
+    monkeypatch.setattr(request_observation, "log", mock.Mock())
+    emit = metrics.emit
+
+    def refuse_request_metric(event: str, **fields: object) -> bool:
+        """Lose only the request metric."""
+        emit(event, **fields)
+        if event == "request_finished":
+            raise OSError("metric transport failed")
+        return True
+
+    monkeypatch.setattr(metrics, "emit", refuse_request_metric)
+
+    requests._rejected("busy")
+
+    assert metrics.records[-1] == (
+        "observation_failure",
+        {"operation": "request_metric"},
+    ), "the lost metric is reported under its bounded operation"
+
+
 def test_metric_failure_does_not_escape_observation_guard(
     observed_requests: tuple[Requests, _RecordingMetrics],
     monkeypatch: pytest.MonkeyPatch,

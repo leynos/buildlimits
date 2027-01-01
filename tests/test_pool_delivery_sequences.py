@@ -9,13 +9,13 @@ from unittest import mock
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pool_helpers import collect_grant
+from pool_helpers import FakePool, collect_grant
 
 from buildlimits.admission import Admission, CachePermission
 from buildlimits.config import SupervisorConfig
 from buildlimits.effects import Launch, ReturnToken
 from buildlimits.local_pool import LocalPool
-from buildlimits.pool import TokenPool
+from buildlimits.pool import Token, TokenPool
 from buildlimits.supervisor import Supervisor
 from buildlimits.supervisor_polling import PoolDelivery, deliver
 
@@ -41,12 +41,13 @@ def test_delivery_samples_permission_after_request(permission: bool) -> None:
             mock.patch.object(
                 type(supervisor.server), "cache_allowed", return_value=not permission
             ) as observe,
-            mock.patch.object(supervisor, "_apply") as apply,
         ):
-            supervisor.admission.submit(1)
+            supervisor.pool = FakePool(wake_fd=-1, scripted=[Token(b"grant")])
+            supervisor._apply(supervisor.admission.submit(1))
             observe.assert_not_called()
             observe.return_value = permission
-            deliver(_delivery(supervisor), b"grant")
+            with mock.patch.object(supervisor, "_apply") as apply:
+                supervisor._pool_events()
         assert apply.call_args.args[0] == [Launch(1, "g1", cached=permission)], (
             "delivery uses the permission observed after submission"
         )

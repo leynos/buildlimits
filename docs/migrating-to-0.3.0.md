@@ -63,6 +63,9 @@ supervisor and check `build-limits-status --json` before resuming work. To roll
 back, restore the shared device, the old configuration and the old package
 together.
 
+Code that builds `SupervisorConfig` directly gets the local default, even when
+it passes `device`. Pass `pool_backend="guildmaster"` to share a device.
+
 ## What does not need to change
 
 Queue order, gating-first admission and the token accounting for cached work

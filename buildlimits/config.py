@@ -235,11 +235,10 @@ def load_with_source(
 def from_mapping(raw: cabc.Mapping[str, object]) -> SupervisorConfig:
     """Build a configuration from parsed TOML.
 
-    This boundary checks explicit keys, types and mutually exclusive fields.
-    It applies the legacy-file backend default before constructing settings.
-    ``validate`` then checks ranges on the resulting settings, regardless of
-    whether their source was TOML, CLI options or direct construction.
-    Fileless ``load(None)`` instead preserves the local dataclass default.
+    Parameters
+    ----------
+    raw : Mapping[str, object]
+        The parsed document; without a backend it selects Guildmaster.
 
     Returns
     -------
@@ -300,6 +299,13 @@ def validate(
     config: SupervisorConfig, *, header_floor: int | None = None
 ) -> SupervisorConfig:
     """Check value ranges.
+
+    Parameters
+    ----------
+    config : SupervisorConfig
+        The configuration to check.
+    header_floor : int | None
+        The encoder's smallest replacement header, or None to omit its rule.
 
     Returns
     -------

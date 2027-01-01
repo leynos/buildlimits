@@ -28,6 +28,11 @@ class CachePermission(enum.Enum):
     def observed(cls, *, allowed: bool) -> CachePermission:
         """Map a successful observation to the corresponding decision.
 
+        Parameters
+        ----------
+        allowed : bool
+            Whether the successful probe permits the cache.
+
         Returns
         -------
         CachePermission

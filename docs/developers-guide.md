@@ -751,11 +751,11 @@ reads the watch's live holdings, while the watch asks recovery whether
 automatic recovery is already pending. The watch is built first, its pending
 probe is a late-resolved closure over the recovery machine installed in the
 same call. The event loop samples the watch immediately before each grant.
-Admission sees only the resulting boolean. See
-[ADR 021](adrs/adr-0021-token-pools.md) for the application port and ownership
-rules. The coupling model still checks permission at grant time. Priority
-selection, token conservation and detached accounting keep their existing
-transitions.
+Admission sees only the resulting `CachePermission`: permitted, denied or
+unobserved. See [ADR 021](adrs/adr-0021-token-pools.md) for the application
+port and ownership rules. The coupling model still checks permission at grant
+time. Priority selection, token conservation and detached accounting keep their
+existing transitions.
 
 For shared-device qualification, set `BUILD_LIMITS_DEDICATED_GUILD` to an
 isolated one-slot Guildmaster character device before `make test-systemd-user`.

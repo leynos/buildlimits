@@ -114,6 +114,7 @@ def test_request_completion_survives_missing_diagnostic_clock(ending: str) -> No
     with supervisor.selector:
         supervisor.requests.pending[1] = launch_pending(("rustc", "fixture.rs"))
         supervisor.requests.clock = unavailable
+        supervisor.requests.metrics = metrics = mock.Mock()
         match ending:
             case "finish":
                 supervisor.requests.finish(1, Exit(code=0))
@@ -122,3 +123,6 @@ def test_request_completion_survives_missing_diagnostic_clock(ending: str) -> No
             case "cancel_queued":
                 supervisor.requests.cancel_queued(1)
         assert not supervisor.requests.pending, "terminal request ownership is released"
+        assert "request_finished" not in [
+            call.args[0] for call in metrics.emit.call_args_list
+        ], "no duration is manufactured without the clock"
