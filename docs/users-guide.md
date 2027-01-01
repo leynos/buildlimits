@@ -384,6 +384,7 @@ Not guaranteed:
 So the absence of a warning does not show that a compile is ranked. To check,
 read the score of each live compiler while a build runs:
 
+<!-- tested-example: buildlimits-oom-rank-live-scores -->
 ```bash
 for pid in $(pgrep -x rustc); do
   printf '%s %s\n' "$pid" "$(cat "/proc/$pid/oom_score_adj")"
