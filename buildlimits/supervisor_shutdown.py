@@ -30,7 +30,6 @@ from buildlimits.failure_boundary import FailureBoundary
 from buildlimits.journal import log
 from buildlimits.metrics import exit_outcome
 from buildlimits.service_readiness import notify_status
-from buildlimits.stop_report_publication import record_journal_failure
 from buildlimits.supervisor_label_polling import drain_labels
 
 if typ.TYPE_CHECKING:
@@ -82,15 +81,12 @@ def _begin_stop(
     started = FailureBoundary()
     with started:
         supervisor.stop_watch.begin(supervisor.clock())
-    if started.error_type is not None:
-        record_journal_failure(journal, "claim", started.error_type)
-    stop_report_wiring.begin(
-        supervisor._report_port,
-        stop_report_wiring.OutputBinding(
-            lambda: stop_report_wiring.sinks(supervisor, journal), journal
-        ),
-        announcement,
+    outputs = stop_report_wiring.OutputBinding(
+        lambda: stop_report_wiring.sinks(supervisor, journal), journal
     )
+    if started.error_type is not None:
+        stop_report_wiring.record_claim_failure(outputs, started.error_type)
+    stop_report_wiring.begin(supervisor._report_port, outputs, announcement)
 
 
 def graceful_stop(supervisor: Supervisor, journal: cabc.Callable[..., None]) -> None:

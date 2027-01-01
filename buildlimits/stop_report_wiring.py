@@ -56,6 +56,28 @@ def _record_failure(
         stop_report_publication.record_failure(sinks, "publish", error_type)
 
 
+def record_claim_failure(outputs: OutputBinding, error_type: type[Exception]) -> None:
+    """Record that the stop's start time could not be read.
+
+    Parameters
+    ----------
+    outputs : OutputBinding
+        The lazily bound sinks, with the journal as the fallback.
+    error_type : type[Exception]
+        The failure's class; its message is never written.
+    """
+    boundary = FailureBoundary()
+    bound_sinks = None
+    with boundary:
+        bound_sinks = outputs.bind()
+    if bound_sinks is None:
+        stop_report_publication.record_journal_failure(
+            outputs.journal, "claim", error_type
+        )
+    else:
+        stop_report_publication.record_failure(bound_sinks, "claim", error_type)
+
+
 def begin(
     port: cabc.Callable[[], supervisor_stop_report.ReportPort],
     outputs: OutputBinding,
