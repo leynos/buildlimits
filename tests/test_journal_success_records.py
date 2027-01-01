@@ -237,6 +237,23 @@ def test_the_real_shell_summarizes_by_default(
     )
 
 
+def test_a_refused_reading_summary_is_kept_for_the_next_one() -> None:
+    """A journal that refuses a summary loses no decision."""
+    sink = RecordingSink()
+    telemetry = OutcomeTelemetry(Metrics(sink), summarize=True)
+    metrics = telemetry._metrics
+    telemetry._metrics = typ.cast(
+        "MetricsPort", types.SimpleNamespace(emit=lambda *_a, **_k: False)
+    )
+    telemetry.selection(is_quiet=True)
+    telemetry.flush(0.0, force=True)
+    telemetry._metrics = metrics
+    telemetry.selection(is_quiet=False)
+    telemetry.flush(1.0, force=True)
+    (counted,) = sink.records
+    assert counted["BUILD_LIMITS_SELECTIONS"] == "2", "both decisions arrive"
+
+
 class _Span:
     """Record how a placement span ended, if it did."""
 

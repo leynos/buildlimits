@@ -140,8 +140,8 @@ class OutcomeTelemetry:
             return
         if not force and now < self._next_summary_at:
             return
-        if counts:
-            self._metrics.emit("outcome_reading", **counts)
+        # A refused summary keeps its counts for the next one.
+        if counts and self._metrics.emit("outcome_reading", **counts) is not False:
             self._pending = dict.fromkeys(_READING_COUNTERS, 0)
         self._stores.publish(self._metrics)
         self._next_summary_at = now + READING_SUMMARY_SECONDS
