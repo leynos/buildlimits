@@ -63,12 +63,17 @@ class StoreFailure:
 
 @dc.dataclass(frozen=True, slots=True)
 class StoreResult:
-    """One completed writer operation and its bounded counters."""
+    """One completed writer operation and its bounded counters.
+
+    ``seconds`` is set only for a clean operation slow enough to keep a record
+    of its own; coalesced results leave it at zero.
+    """
 
     operation: StoreOperation
     reason: StoreReason
     records: int
     discarded: int
+    seconds: float = 0.0
 
 
 type SaltSource = cabc.Callable[[], Salt | StoreFailure]
@@ -179,8 +184,10 @@ class OutcomeStorePort(typ.Protocol):
         """
         ...
 
-    def close(self, timeout: float) -> None:
+    def close(self, timeout: float) -> object:
         """Stop the writer within the supplied bound.
+
+        Returns ``False`` when the writer was still working at the bound.
 
         Example:
             ``close(1.0)`` gives the writer at most one second to stop.

@@ -12,6 +12,7 @@ from buildlimits.metrics_store_report import (
     field_total,
     newer_shapes,
     store_section,
+    summary_edges,
 )
 
 if typ.TYPE_CHECKING:
@@ -126,6 +127,7 @@ def report(window: Window) -> dict[str, object]:
             )
         ],
         **newer_shapes(window.records),
+        **summary_edges(window.records),
         **pressure_sections(window.records, percentiles),
         **priority_sections(supervisor, percentiles),
     }

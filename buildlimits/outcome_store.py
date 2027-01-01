@@ -12,6 +12,7 @@ import time
 import typing as typ
 
 from buildlimits import outcome_records
+from buildlimits.journal_success import SLOW_SECONDS
 from buildlimits.outcome_key import Salt
 from buildlimits.outcome_ports import OutcomeStorePort, StoreFailure, StoreResult
 from buildlimits.outcome_store_clock import Clocks
@@ -101,6 +102,10 @@ class StoreWriter(OutcomeStorePort):
         self._pending_results: dict[
             tuple[StoreOperation, StoreReason], tuple[int, int]
         ] = {}
+        self._slow_results: list[StoreResult] = []
+        self._monotonic = monotonic_clock
+        # When the worker's current operation began, for slow-operation records.
+        self._began = monotonic_clock()
         self._state_lock = threading.Lock()
         self._closing = False
         self._files = StoreFiles(
@@ -166,19 +171,21 @@ class StoreWriter(OutcomeStorePort):
         Returns
         -------
         tuple[StoreResult, ...]
-            Pending counts grouped by operation and closed reason.
+            Pending counts grouped by operation and closed reason, then each
+            slow clean operation on its own.
 
         Examples
         --------
         An idle writer returns ``()``.
         """
         with self._result_lock:
-            pending = self._pending_results
-            self._pending_results = {}
-        return tuple(
+            pending, self._pending_results = self._pending_results, {}
+            slow, self._slow_results = self._slow_results, []
+        coalesced = (
             StoreResult(operation, reason, records, discarded)
             for (operation, reason), (records, discarded) in pending.items()
         )
+        return (*coalesced, *slow)
 
     def salt_result(self) -> Salt | StoreFailure | None:
         """Return the worker's one-shot salt handoff without waiting.
@@ -197,13 +204,18 @@ class StoreWriter(OutcomeStorePort):
         except queue.Empty:
             return None
 
-    def close(self, timeout: float) -> None:
+    def close(self, timeout: float) -> bool:
         """Queue the final flush and join the worker within one second.
 
         Parameters
         ----------
         timeout : float
             Maximum caller wait, capped at D17's one-second stop bound.
+
+        Returns
+        -------
+        bool
+            Whether the worker finished within the bound.
 
         Examples
         --------
@@ -215,6 +227,7 @@ class StoreWriter(OutcomeStorePort):
                 self._closing = True
                 self._work.put_nowait(_STOP)
         self._thread.join(wait)
+        return not self._thread.is_alive()
 
     def _run(self) -> None:
         """Initialize once, then serialize every queued operation.
@@ -223,6 +236,7 @@ class StoreWriter(OutcomeStorePort):
         completes, so a diagnostic read never pairs one state's rows with
         another state's byte size.
         """
+        self._began = self._monotonic()
         self._initialize()
         self._files.publish_snapshot()
         while True:
@@ -232,12 +246,14 @@ class StoreWriter(OutcomeStorePort):
                 # A quiet store must still let aged rows leave. Without this
                 # wake-up a writer that receives no appends would keep them
                 # until shutdown, however long that takes.
+                self._began = self._monotonic()
                 if self._files.ready and self._files.expire_if_aged():
                     # The compaction replaced the retained rows and their
                     # bytes, so a status read must see the compacted state
                     # rather than the one published before it.
                     self._files.publish_snapshot()
                 continue
+            self._began = self._monotonic()
             if item is _STOP:
                 if self._files.ready:
                     self._files.final_flush()
@@ -255,6 +271,8 @@ class StoreWriter(OutcomeStorePort):
         salt = self._read_initial_salt()
         if salt is None:
             return
+        # Loading is timed apart from creating the salt.
+        self._began = self._monotonic()
         try:
             now = self._files.record_clock_observation()
         except TypeError, ValueError, OverflowError:
@@ -294,7 +312,19 @@ class StoreWriter(OutcomeStorePort):
     ) -> None:
         """Coalesce results into a fixed operation/reason vocabulary map."""
         key = (operation, reason)
+        # Only the worker publishes clean results, so ``_began`` is its own.
+        is_clean = reason == "none" and not discarded
+        seconds = 0.0
+        if is_clean:
+            # One queued item can finish several operations; time each alone.
+            now = self._monotonic()
+            seconds, self._began = now - self._began, now
         with self._result_lock:
+            if seconds >= SLOW_SECONDS:
+                self._slow_results.append(
+                    StoreResult(operation, reason, records, discarded, seconds)
+                )
+                return
             previous = self._pending_results.get(key, (0, 0))
             self._pending_results[key] = (
                 previous[0] + records,

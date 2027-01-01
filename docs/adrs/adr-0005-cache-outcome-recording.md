@@ -361,10 +361,29 @@ the next period. A result that names a reason or discards a row is written at
 once. The `admission_selection` span is written only when
 `journal_success_records` is `each`.
 
+The writer times each operation. A clean one that took a second or more is kept
+out of the coalesced results and written on its own, with `store_seconds`.
+
+The writer coalesces results with one operation and reason between drains, so
+two failed appends give one record with `store_discarded` of 2. That stays: it
+bounds the memory a failing store can take, and `store_discarded` keeps every
+lost row. Such a record is never a summary.
+
+At stop the supervisor closes the writer, drains its results and only then
+writes the last summaries. The close is bounded at one second (D17). A worker
+still busy then is reported by one `stop_timeout` record; what it holds is not
+reported.
+
+The records each reader needs, and why the three per-request records are not
+merged, are in
+[ADR 003](adr-0003-bounded-restart-tracing.md#readers-of-the-per-request-records).
+
 A replay of a tenth of a 20-minute sample (342 compiles, 259 clean appends and
 116 quiet-point decisions, with the unchanged per-request records) fell from
-1,767 records and 646,911 bytes of fields to 1,052 records and 356,893 bytes:
-40 per cent fewer records and 45 per cent fewer field bytes.
+1,767 records and 646,911 bytes of fields to 1,053 records and 357,033 bytes:
+40 per cent fewer records and 45 per cent fewer field bytes. The base revision,
+`292b3fae`, writes the same 1,767 records as `each`: 5.17 per compile, against
+3.08 with summaries.
 
 ## Goals and non-goals
 

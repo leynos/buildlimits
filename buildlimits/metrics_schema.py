@@ -117,6 +117,7 @@ STORE_REASONS = frozenset({
     "tag_dropped",
     "salt_unavailable",
     "save_failed",
+    "stop_timeout",
     "expired",
     "bytes",
     "records",
@@ -148,7 +149,7 @@ RECORD_OMISSIONS = frozenset({
     "key_unavailable",
     "label_time_unavailable",
 })
-STORE_OPERATIONS = frozenset({"load", "append", "compact", "seal", "salt"})
+STORE_OPERATIONS = frozenset({"load", "append", "compact", "seal", "salt", "stop"})
 GATE_REASONS = frozenset({
     "queued",
     "cached_moving",
@@ -290,6 +291,7 @@ DURATIONS = frozenset({
     "interval_seconds",
     "queued_seconds",
     "scope_placement_seconds_max",
+    "store_seconds",
 })
 COUNTERS = frozenset({
     "queued",

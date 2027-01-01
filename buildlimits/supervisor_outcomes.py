@@ -18,7 +18,7 @@ from buildlimits import (
 from buildlimits.journal import log
 from buildlimits.nonblocking_child import ChildReaper
 from buildlimits.outcome_gate import quiet_point
-from buildlimits.outcome_ports import SampleFailure
+from buildlimits.outcome_ports import SampleFailure, StoreResult
 from buildlimits.outcome_queries import PeerServerProcess, SccacheStatistics
 from buildlimits.outcome_record_encode import header_floor_bytes
 from buildlimits.outcome_record_format import MAX_COMPACT_BYTES
@@ -50,7 +50,6 @@ from buildlimits.supervisor_outcome_setup import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.outcome_ports import StoreResult
     from buildlimits.outcome_recorder_types import Outputs
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
@@ -190,10 +189,8 @@ class OutcomeShell:
         """Cancel the query, reap its helper and close the writer within a bound."""
         if self._closed:
             return
-        if self._disabled:
-            self._close_resources(timeout)
-            return
-        self._guard(self._close, timeout)
+        self._guard(self._close)  # A disabled recorder has already stopped.
+        self._close_resources(timeout)
 
     def _guard(self, action: cabc.Callable[..., object], *args: object) -> object:
         """Make one loop-called shell boundary total and permanently fail closed.
@@ -318,12 +315,7 @@ class OutcomeShell:
         """Track and publish one aggregated writer result."""
         store = typ.cast("StoreResult", result)
         self._counters.record_store(store)
-        self._telemetry.store_result(
-            operation=store.operation,
-            reason=store.reason,
-            records=store.records,
-            discarded=store.discarded,
-        )
+        self._telemetry.store_result(store)
 
     def _publish(self, outputs: Outputs) -> None:
         """Publish metrics and enqueue immutable records from one transition."""
@@ -375,16 +367,17 @@ class OutcomeShell:
                 self._resources.writer.append(record)
         self._resources.service_failed()
 
-    def _close(self, timeout: float) -> None:
-        """Flush terminal recorder effects before closing owned resources."""
+    def _close(self) -> None:
+        """Publish the terminal recorder effects and queue their rows."""
         now = self._supervisor.clock()
         outputs = self._recorder.advance(Stopping(now, self._wall_clock()))
         self._publish(outputs)
-        self._close_resources(timeout)
 
     def _close_resources(self, timeout: float) -> None:
-        """Publish the last reading summary, then release owned resources."""
+        """Drain the writer, then publish the last summaries."""
+        if not self._resources.close(timeout, self._consume_store_result):
+            with contextlib.suppress(Exception):
+                self._telemetry.store_result(StoreResult("stop", "stop_timeout", 0, 0))
         with contextlib.suppress(Exception):
             self._telemetry.flush(self._supervisor.clock(), force=True)
-        self._resources.close(timeout)
         self._closed = True

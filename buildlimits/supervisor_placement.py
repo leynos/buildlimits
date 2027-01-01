@@ -4,7 +4,7 @@ import typing as typ
 
 from buildlimits import effect_dispatch, kache_guard, supervisor_shutdown
 from buildlimits.journal import admitted_line
-from buildlimits.journal_success import SLOW_PLACEMENT_SECONDS
+from buildlimits.journal_success import SLOW_SECONDS
 from buildlimits.protocol import Admitted
 
 if typ.TYPE_CHECKING:
@@ -87,7 +87,7 @@ def _conclude(
     """Trace a placement, or only count it when it was quick and successful."""
     outcome, failure_category, stop_mode = ending
     elapsed = supervisor.clock() - began
-    is_quick = elapsed < SLOW_PLACEMENT_SECONDS
+    is_quick = elapsed < SLOW_SECONDS
     is_routine = (outcome, stop_mode) == ("admitted", "none") and is_quick
     if supervisor.settings.journal_success_records == "summary" and is_routine:
         supervisor.gauges.accumulator.note_placement(elapsed)

@@ -19,7 +19,7 @@ if typ.TYPE_CHECKING:
     from buildlimits.metrics import MetricsPort
 
 MODES = ("summary", "each")
-SLOW_PLACEMENT_SECONDS = 1.0
+SLOW_SECONDS = 1.0
 """A successful placement at least this long keeps its own span."""
 RECORD_SHAPE = 2
 """The newest summarized record layout this package writes and reads."""

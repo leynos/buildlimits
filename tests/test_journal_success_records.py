@@ -32,6 +32,7 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.metrics import MetricsPort
     from buildlimits.metrics_records import Record
+    from buildlimits.outcome_vocabulary import StoreOperation, StoreReason
     from buildlimits.requesters import Pending
     from buildlimits.tracing import JournalTracer
 
@@ -57,10 +58,12 @@ def _store(
 ) -> None:
     """Publish one writer result, a clean single-row append by default."""
     telemetry.store_result(
-        operation=operation,
-        reason=reason,
-        records=counts.get("records", 1),
-        discarded=counts.get("discarded", 0),
+        StoreResult(
+            typ.cast("StoreOperation", operation),
+            typ.cast("StoreReason", reason),
+            counts.get("records", 1),
+            counts.get("discarded", 0),
+        )
     )
 
 

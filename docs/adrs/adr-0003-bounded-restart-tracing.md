@@ -87,6 +87,33 @@ and undercount without saying so. From this version a summary carries
 `record_shape`, and the report counts records of a shape newer than its own as
 `newer_shape_records`.
 
+### Readers of the per-request records
+
+Each row lists what the code reads. The outcome archive reads the outcome
+store, not the journal, so it reads none of these records.
+
+| Record             | `build-limits-metrics`                                                                                           | Prediction observer accounting                                                                                        | Priority table and documented queries                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `request_admitted` | `cache_path` (routing paths, fallback ratio, coverage denominator)                                               | `cache_path`, `cache_backend`, and one request per record                                                             | routine priority                                                            |
+| `request_finished` | `outcome`, `reason`, `cancellation`, `wait_seconds`, `runtime_seconds`, and `priority_class` (priority sections) | none                                                                                                                  | `err` when `reason` is `launch_failed`, so `journalctl -p warning` shows it |
+| `cache_outcome`    | `cache_result`, `outcome_attribution`, `outcome_reason`, `child_sighting`                                        | `cache_result`, `outcome_attribution`, `outcome_reason`, `crate_origin`, `record_omitted`, and one outcome per record | routine priority                                                            |
+
+The queries in the users' guide select by unit, source or priority, and none
+names one of these events.
+
+Decision: the three records are not merged.
+
+- `request_admitted` is the only journal evidence of a request that never
+  finishes: one running when the supervisor is killed, or one that hangs. A
+  record written at completion would lose it, and the coverage figure's
+  denominator with it.
+- `cache_outcome` is written when attribution is known, which can be after the
+  request has finished, and only in `record` mode. Holding `request_finished`
+  back for it would delay a terminal record, and lose it with the outcome if
+  the supervisor stopped first.
+- `request_finished` also covers requests that were refused or cancelled before
+  admission, which have neither of the other two.
+
 ## Goals and non-goals
 
 ### Goals

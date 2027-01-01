@@ -43,6 +43,7 @@ type StoreReason = typ.Literal[
     "tag_dropped",
     "salt_unavailable",
     "save_failed",
+    "stop_timeout",
     "expired",
     "bytes",
     "records",
@@ -66,7 +67,7 @@ type RecordOmission = typ.Literal[
     "key_unavailable",
     "label_time_unavailable",
 ]
-type StoreOperation = typ.Literal["load", "append", "compact", "seal", "salt"]
+type StoreOperation = typ.Literal["load", "append", "compact", "seal", "salt", "stop"]
 type GateReason = typ.Literal[
     "queued",
     "cached_moving",

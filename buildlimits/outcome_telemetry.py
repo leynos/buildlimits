@@ -2,11 +2,12 @@
 
 import typing as typ
 
-from buildlimits.journal_success import StoreTally
+from buildlimits.journal_success import SLOW_SECONDS, StoreTally
 from buildlimits.outcome_recorder_types import QueryFinished, QueryStarted
 
 if typ.TYPE_CHECKING:
     from buildlimits.metrics import MetricsPort
+    from buildlimits.outcome_ports import StoreResult
     from buildlimits.outcome_recorder_types import Outputs
     from buildlimits.tracing import JournalTracer
 
@@ -146,20 +147,19 @@ class OutcomeTelemetry:
         self._stores.publish(self._metrics)
         self._next_summary_at = now + READING_SUMMARY_SECONDS
 
-    def store_result(
-        self, *, operation: str, reason: str, records: int, discarded: int
-    ) -> None:
+    def store_result(self, result: StoreResult) -> None:
         """Publish one aggregated asynchronous writer result, or count it."""
-        is_clean = reason == "none" and not discarded
-        if self._summarize and is_clean:
-            self._stores.add(operation, records)
+        if self._summarize and _is_routine(result):
+            self._stores.add(result.operation, result.records)
             return
+        is_slow = result.seconds >= SLOW_SECONDS
         self._metrics.emit(
             "outcome_store",
-            store_operation=operation,
-            store_reason=reason,
-            store_records=records,
-            store_discarded=discarded,
+            store_operation=result.operation,
+            store_reason=result.reason,
+            store_records=result.records,
+            store_discarded=result.discarded,
+            **({"store_seconds": result.seconds} if is_slow else {}),
         )
 
     def offer(self, *, uncorrelated: int, repeated: int) -> None:
@@ -213,3 +213,16 @@ class OutcomeTelemetry:
             outcome="completed" if reason == "none" else "failed",
             failure_category="none" if reason == "none" else "statistics_query",
         )
+
+
+def _is_routine(result: StoreResult) -> bool:
+    """Say whether a result is clean and quick enough to be summed.
+
+    Returns
+    -------
+    bool
+        ``True`` when a summary can stand for it.
+    """
+    if result.reason != "none" or result.discarded:
+        return False
+    return result.seconds < SLOW_SECONDS

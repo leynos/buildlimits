@@ -70,19 +70,39 @@ class OutcomeResources:
         with contextlib.suppress(Exception):
             self._writer.close(0.0)
 
-    def close(self, timeout: float) -> None:
-        """Reap the helper, then give the remaining deadline to the store.
+    def close(self, timeout: float, take: cabc.Callable[[object], None]) -> bool:
+        """Reap the helper, close the store, then hand over what it finished.
+
+        Parameters
+        ----------
+        timeout : float
+            The shutdown bound, capped at ``OUTCOME_CLOSE_SECONDS``.
+        take : Callable[[object], None]
+            Takes each writer result; one that raises is skipped.
+
+        Returns
+        -------
+        bool
+            ``False`` when the writer was still working at the bound, so what
+            it holds is never reported.
 
         Examples
         --------
-        ``close(1.0)`` returns within one second whatever the writer does.
+        ``close(1.0, take)`` returns within one second of a stuck writer.
         """
         wait = min(max(timeout, 0.0), OUTCOME_CLOSE_SECONDS)
         deadline = time.monotonic() + wait
         with contextlib.suppress(Exception):
             self._reap_until(deadline)
+        is_stopped = False
         with contextlib.suppress(Exception):
-            self._writer.close(max(0.0, deadline - time.monotonic()))
+            remaining = max(0.0, deadline - time.monotonic())
+            is_stopped = self._writer.close(remaining) is not False
+        with contextlib.suppress(Exception):
+            for result in self._writer.results():
+                with contextlib.suppress(Exception):
+                    take(result)
+        return is_stopped
 
     def _reap_until(self, deadline: float) -> None:
         """Poll the reaper until it is empty or the shutdown deadline passes."""

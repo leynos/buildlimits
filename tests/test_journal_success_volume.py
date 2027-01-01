@@ -19,6 +19,7 @@ from request_helpers import crate_pending
 from buildlimits.admission import Group
 from buildlimits.config import SupervisorConfig
 from buildlimits.metrics import Metrics
+from buildlimits.outcome_ports import StoreResult
 from buildlimits.outcome_telemetry import OutcomeTelemetry
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 from buildlimits.tracing import JournalTracer
@@ -102,9 +103,7 @@ def _replay(mode: str, monkeypatch: pytest.MonkeyPatch) -> _CountingSink:
                 record_omitted="none",
             )
             if index <= APPENDS:
-                telemetry.store_result(
-                    operation="append", reason="none", records=1, discarded=0
-                )
+                telemetry.store_result(StoreResult("append", "none", 1, 0))
             if index <= DECISIONS:
                 telemetry.selection(is_quiet=False)
             telemetry.flush(now[0])

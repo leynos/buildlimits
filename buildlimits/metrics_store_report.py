@@ -10,6 +10,13 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.metrics_records import Record
 
+_SUMMARY_FIELDS = frozenset({"store_events", "scope_placements", "selections"})
+_EDGE_NOTE = (
+    "summarized counts belong to the time their summary was written, so each "
+    "window edge can be off by up to one summary interval (60 seconds), or by "
+    "longer after the journal refused records"
+)
+
 
 def store_section(store_records: cabc.Sequence[Record]) -> dict[str, object]:
     """Summarize store operations, reasons and persisted record totals.
@@ -61,6 +68,29 @@ def newer_shapes(records: cabc.Sequence[Record]) -> dict[str, int]:
         int(record.fields.get("record_shape", "0")) > RECORD_SHAPE for record in records
     )
     return {"newer_shape_records": newer} if newer else {}
+
+
+def summary_edges(records: cabc.Sequence[Record]) -> dict[str, str]:
+    """Say how a window's edges move when it holds summarized counts.
+
+    A summary is counted whole in the window that holds the time it was
+    written, although the operations it stands for ran up to one summary
+    interval earlier.
+
+    Parameters
+    ----------
+    records : Sequence[Record]
+        Every record in the window.
+
+    Returns
+    -------
+    dict[str, str]
+        ``summary_window_note`` when any record is a summary.
+    """
+    is_summarized = any(
+        not _SUMMARY_FIELDS.isdisjoint(record.fields) for record in records
+    )
+    return {"summary_window_note": _EDGE_NOTE} if is_summarized else {}
 
 
 def _results(records: cabc.Sequence[Record], field: str) -> dict[str, int]:
