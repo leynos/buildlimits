@@ -70,6 +70,7 @@ def _recording_supervisor(tmp_path: Path, cache_mode: str) -> SimpleNamespace:
             cache_outcomes="record",
             cache_mode=cache_mode,
             compiler_oom_score_adj=0,
+            journal_success_records="each",
             socket_path=tmp_path / "run" / "supervisor.sock",
         ),
         groups=SimpleNamespace(

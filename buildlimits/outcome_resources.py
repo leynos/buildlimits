@@ -83,8 +83,9 @@ class OutcomeResources:
         Returns
         -------
         bool
-            ``False`` when the writer was still working at the bound, so what
-            it holds is never reported.
+            ``False`` when the writer did not confirm that it stopped: it was
+            still working at the bound, or its close raised. What it holds
+            may then never be reported.
 
         Examples
         --------
@@ -97,7 +98,7 @@ class OutcomeResources:
         is_stopped = False
         with contextlib.suppress(Exception):
             remaining = max(0.0, deadline - time.monotonic())
-            is_stopped = self._writer.close(remaining) is not False
+            is_stopped = self._writer.close(remaining)
         with contextlib.suppress(Exception):
             for result in self._writer.results():
                 with contextlib.suppress(Exception):

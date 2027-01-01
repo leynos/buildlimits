@@ -362,8 +362,10 @@ and read faults produce `rank_report_failure`, with `rank_report_operation`
 (`prepare`, `primary`, `reserve`), `rank_report_category` (`missing`, `denied`,
 `other`) and `rank_report_failures`. Both events use info priority so repeated
 faults do not flood warning output. Their operator warnings remain once-only.
-These counters describe observations. They cannot reconstruct refusals lost
-after the report and reserve are exhausted or unavailable.
+These two events are written only with `journal_success_records = "each"`; by
+default the `gauges` record carries the two totals instead. These counters
+describe observations. They cannot reconstruct refusals lost after the report
+and reserve are exhausted or unavailable.
 
 #### What cache-miss ranking guarantees
 
@@ -2391,6 +2393,12 @@ observed cache-result counts, attribution coverage, reading reasons and skipped
 or failed readings, plus store-operation and discard counts. No outcome section
 data is inferred for an empty window.
 
+A `ranking` section gives `shim_rank_fallbacks` and `rank_report_failures` when
+either is above zero, read from their own records or from `gauges`. Each counts
+from the supervisor's start, so it can include observations older than the
+window. A restart inside the window adds the new count to the old one when the
+count falls; treat the figure as a lower bound across restarts.
+
 The archive command's `archive_run` record carries the firing's status and
 reason, its archived, trimmed, deleted and quarantined action counts, the
 closed cause each eviction served, the retained logical bytes, row count and
@@ -2413,24 +2421,29 @@ attempt. They do not include compiler arguments, paths or raw errors.
 ### Summarized success records
 
 By default the supervisor does not write one journal entry for each successful
-operation. `journal_success_records = "summary"` changes three families:
+operation. `journal_success_records = "summary"` changes four families:
 
-- a scope placement that succeeded in under one second is counted in the next
-  `gauges` record, as `scope_placements` with the longest of them in
-  `scope_placement_seconds_max`;
+- a scope placement that succeeded in under one second, outside a stop, is
+  counted in the next `gauges` record, as `scope_placements` with the longest
+  of them in `scope_placement_seconds_max`;
 - clean outcome-store results are summed into one `outcome_store` record per
   operation each minute and at stop, with `store_events` saying how many
-  results it stands for; and
+  results it stands for;
 - the `admission_selection` span is not written. It recorded whether the host
   was quiet enough to read cache statistics; the decisions are counted each
   minute in `outcome_reading`, as `selections`, of which `selections_quiet`
-  found the host quiet.
+  found the host quiet; and
+- `shim_rank_fallback` and `rank_report_failure` are not written. Each later
+  `gauges` record carries the running `shim_rank_fallbacks` and
+  `rank_report_failures` totals once they are above zero. The warning for each
+  reason is written as before.
 
-Failures, refusals, retries, discarded rows, and placements or store operations
-of a second or more are still written as they happen. Apart from slow clean
-ones, store results with the same operation and reason that finish between two
-reads of the writer share one record, and its `store_discarded` counts every
-row lost. The record of a slow clean store operation carries `store_seconds`.
+Other failures, refusals, retries, discarded rows, and placements or store
+operations of a second or more are still written as they happen. Apart from
+slow clean ones, store results with the same operation and reason that finish
+between two reads of the writer share one record, and its `store_discarded`
+counts every row lost. The record of a slow clean store operation carries
+`store_seconds`.
 
 A summary belongs to the time it was written, not to when its operations ran. A
 `--since` window therefore counts a summary whole or not at all, and each of

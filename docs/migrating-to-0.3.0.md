@@ -73,7 +73,8 @@ The supervisor now summarizes successful scope placements and store writes; see
 Update `build-limits-metrics` together with the supervisor: an older report
 undercounts store operations without saying so. Anything that counts
 `scope_placement` spans must set `journal_success_records = "each"` or read the
-`gauges` record.
+`gauges` record. The same applies to anything that counts `shim_rank_fallback`
+or `rank_report_failure` records, which were added for ranking cache misses.
 
 ## What does not need to change
 

@@ -188,8 +188,13 @@ class FakeWriter:
             raise AssertionError
         self.records.append(record)
 
-    def close(self, timeout: float) -> None:
+    def close(self, timeout: float) -> bool:
         """Record the caller's bounded shutdown allowance.
+
+        Returns
+        -------
+        bool
+            Always ``True``: the fake stops at once.
 
         Raises
         ------
@@ -200,6 +205,7 @@ class FakeWriter:
             raise AssertionError
         self.closed.append(timeout)
         self.is_closed = True
+        return True
 
 
 @dc.dataclass(slots=True)
@@ -307,8 +313,7 @@ def _world_settings(tmp_path: Path, options: OutcomeWorldOptions) -> SimpleNames
         cache_outcomes="record" if options.recording else "off",
         cache_mode="sccache",
         journal_success_records=options.record_mode,
-        # The status retention section derives its limits from these fields,
-        # so the fake settings must carry a complete policy.
+        # Status retention derives its limits from a complete policy.
         cache_outcomes_max_age_days=_policy_value(
             policy_settings, "cache_outcomes_max_age_days", DEFAULT_MAX_AGE_DAYS
         ),
@@ -358,8 +363,7 @@ def make_outcome_world(
         admission=admission,
         server=SimpleNamespace(cache_allowed=lambda: True),
         recovery=SimpleNamespace(describe=lambda _now: {"phase": "idle"}),
-        # Production stamps an entry from this clock, so tests read the same
-        # source the shell would; labels stay off unless a test installs them.
+        # Production's entry clock; labels stay off unless a test installs them.
         groups=SimpleNamespace(
             wall_clock=options.wall_clock or (lambda: dt.datetime.now(dt.UTC)),
             labels=NO_LABELS,
@@ -390,7 +394,6 @@ def make_outcome_world(
         admission,
         metrics,
         typ.cast("PendingStatistics", selected_statistics),
-        # Cast only so callers that inject a writer own the type they passed.
         typ.cast("FakeWriter", writer),
         supervisor,
     )

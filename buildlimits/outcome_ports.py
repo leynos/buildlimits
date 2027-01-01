@@ -184,7 +184,7 @@ class OutcomeStorePort(typ.Protocol):
         """
         ...
 
-    def close(self, timeout: float) -> object:
+    def close(self, timeout: float) -> bool:
         """Stop the writer within the supplied bound.
 
         Returns ``False`` when the writer was still working at the bound.

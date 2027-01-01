@@ -325,6 +325,26 @@ def test_a_slow_placement_is_still_traced() -> None:
     assert _launch("summary", seconds=1.0) == (["admitted"], 0), "traced, not counted"
 
 
+def test_the_gauge_record_totals_every_summarized_placement() -> None:
+    """Several placements keep their count and the longest of them."""
+    sink = RecordingSink()
+    supervisor = Supervisor(
+        SupervisorConfig(),
+        clock=lambda: 100.0,
+        telemetry=SupervisorTelemetry(metrics=Metrics(sink)),
+    )
+    with supervisor.selector:
+        for seconds in (0.2, 0.7, 0.1):
+            supervisor.gauges.accumulator.note_placement(seconds)
+        supervisor.gauges.sample(100.0)
+        supervisor.gauges.publish(100.0, force=True)
+
+    gauges = sink.of_event("gauges")[-1]
+    assert gauges["BUILD_LIMITS_SCOPE_PLACEMENTS"] == "3", "every placement counts"
+    longest = float(gauges["BUILD_LIMITS_SCOPE_PLACEMENT_SECONDS_MAX"])
+    assert longest == pytest.approx(0.7), "the longest is kept"
+
+
 def test_a_failed_placement_is_still_traced() -> None:
     """Every outcome other than admitted keeps its span."""
     assert _launch("summary", connected=False) == (["requester_gone"], 0), (

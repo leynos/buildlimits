@@ -4,6 +4,7 @@ Only ranking observation tests share this setup. The helper creates no compiler
 process and leaves cancellation and report faults explicit in each test.
 """
 
+import dataclasses as dc
 import typing as typ
 
 from buildlimits.metrics import Metrics
@@ -32,5 +33,9 @@ def ranking_harness(factory: HarnessFactory, sink: RecordingSink) -> Harness:
     harness = factory.build()
     supervisor = harness.supervisor
     supervisor.metrics = Metrics(sink)
+    # One record per observation, so a test can read each from the sink.
+    supervisor.settings = dc.replace(
+        supervisor.settings, journal_success_records="each"
+    )
     _, supervisor.groups.labels = build_shell(supervisor)
     return harness

@@ -98,6 +98,19 @@ store, not the journal, so it reads none of these records.
 | `request_finished` | `outcome`, `reason`, `cancellation`, `wait_seconds`, `runtime_seconds`, and `priority_class` (priority sections) | none                                                                                                                  | `err` when `reason` is `launch_failed`, so `journalctl -p warning` shows it |
 | `cache_outcome`    | `cache_result`, `outcome_attribution`, `outcome_reason`, `child_sighting`                                        | `cache_result`, `outcome_attribution`, `outcome_reason`, `crate_origin`, `record_omitted`, and one outcome per record | routine priority                                                            |
 
+Ranking's two records carry no request identity, and `gauges` repeats their
+running totals, so they are summarized:
+
+| Record                | `build-limits-metrics`                                                                                                      | Prediction observer accounting | Priority table and documented queries |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | ------------------------------------- |
+| `shim_rank_fallback`  | `shim_rank_fallbacks` (ranking section), read from `gauges` in summary mode; `shim_rank_reason` is read by no command       | none                           | routine priority                      |
+| `rank_report_failure` | `rank_report_failures` (ranking section), read from `gauges` in summary mode; operation and category are read by no command | none                           | routine priority                      |
+
+In summary mode the reason, operation and category are not journalled. The
+once-only warning line, written when each is first seen, names them and does
+not wait for a summary. A supervisor that crashes loses what was counted since
+its last `gauges` record, and a refused record is covered by the next one.
+
 The queries in the users' guide select by unit, source or priority, and none
 names one of these events.
 

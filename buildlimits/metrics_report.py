@@ -7,6 +7,7 @@ import typing as typ
 
 from buildlimits.metrics_pressure_report import pressure_sections
 from buildlimits.metrics_priority_report import priority_sections
+from buildlimits.metrics_rank_report import ranking_section
 from buildlimits.metrics_records import of_event, present_samples
 from buildlimits.metrics_store_report import (
     field_total,
@@ -128,6 +129,7 @@ def report(window: Window) -> dict[str, object]:
         ],
         **newer_shapes(window.records),
         **summary_edges(window.records),
+        **ranking_section(supervisor),
         **pressure_sections(window.records, percentiles),
         **priority_sections(supervisor, percentiles),
     }

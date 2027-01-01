@@ -30,8 +30,8 @@ if typ.TYPE_CHECKING:
     import datetime as dt
 
     from buildlimits.cache_backend import CacheBackend
-    from buildlimits.request_labels import LabelSource
     from buildlimits.groups import Groups, Running
+    from buildlimits.request_labels import LabelSource
     from buildlimits.requesters import Pending
     from buildlimits.supervisor import Supervisor
 

@@ -362,7 +362,9 @@ once. The `admission_selection` span is written only when
 `journal_success_records` is `each`.
 
 The writer times each operation. A clean one that took a second or more is kept
-out of the coalesced results and written on its own, with `store_seconds`.
+out of the coalesced results and written on its own, with `store_seconds`. The
+list of slow results has no cap: each entry took the writer at least a second,
+and every tick drains the list.
 
 The writer coalesces results with one operation and reason between drains, so
 two failed appends give one record with `store_discarded` of 2. That stays: it

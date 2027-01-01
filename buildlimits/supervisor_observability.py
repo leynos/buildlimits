@@ -129,9 +129,27 @@ def label_setup(supervisor: Supervisor) -> LabelSetup | None:
         supervisor.settings.compiler_oom_score_adj,
         supervisor.groups.process_id,
         supervisor.groups.oom_ranker,
-        LabelMetrics(supervisor.metrics, supervisor.admission.counts).emit,
+        _rank_emitter(supervisor),
         functools.partial(Journal().write, priority=Priority.WARNING),
     )
+
+
+def _rank_emitter(supervisor: Supervisor) -> cabc.Callable[..., None]:
+    """Choose where ranking fallbacks and report faults are recorded.
+
+    Returns
+    -------
+    Callable[..., None]
+        One record per observation, or in summary mode a count on ``gauges``.
+    """
+    if supervisor.settings.journal_success_records == "each":
+        return LabelMetrics(supervisor.metrics, supervisor.admission.counts).emit
+
+    def note(event: str, **fields: object) -> None:
+        """Count through the publisher, which is built after the label policy."""
+        supervisor.gauges.accumulator.note_rank(event, **fields)
+
+    return note
 
 
 def sample(supervisor: Supervisor, now: float) -> bool:

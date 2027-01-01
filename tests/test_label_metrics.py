@@ -59,6 +59,7 @@ def test_label_setup_uses_the_current_public_ports(tmp_path: Path) -> None:
             cache_mode="sccache",
             socket_path=tmp_path / "supervisor.sock",
             compiler_oom_score_adj=650,
+            journal_success_records="each",
         ),
         groups=SimpleNamespace(process_id=42, oom_ranker=warning_ranker()),
         admission=SimpleNamespace(counts=lambda: snapshot((), 3, 4)),

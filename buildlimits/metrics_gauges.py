@@ -90,6 +90,9 @@ def _wider(peak: int | None, sample: int) -> int:
     return sample if peak is None else max(peak, sample)
 
 
+_RANK_TOTALS = ("shim_rank_fallbacks", "rank_report_failures")
+
+
 @dc.dataclass(slots=True)
 class GaugeAccumulator:
     """Interval peaks, the queue integral and the snapshot cadence.
@@ -115,6 +118,9 @@ class GaugeAccumulator:
         Largest held-token count observed in the interval.
     queued_high_water : int
         Largest queue depth observed for this supervisor's lifetime.
+    rank_totals : dict[str, int]
+        Running ranking fallback and report-fault totals that summary mode
+        writes no record for; every later record repeats them.
     scope_placements : int
         Quick successful placements in the interval that were not traced.
     scope_placement_seconds_max : float
@@ -139,6 +145,7 @@ class GaugeAccumulator:
     queued_high_water: int = 0
     scope_placements: int = 0
     scope_placement_seconds_max: float = 0.0
+    rank_totals: dict[str, int] = dc.field(default_factory=dict)
     _previous_queued: int | None = None
     _previous_time: float | None = None
     _flushed: float | None = None
@@ -147,6 +154,21 @@ class GaugeAccumulator:
     _stepped: bool = False
     _deferred_until: float = 0.0
     _queue_unobserved: bool = False
+
+    def note_rank(self, _event: str, **fields: object) -> None:
+        """Keep the running ranking totals a summary mode writes no record for.
+
+        Parameters
+        ----------
+        _event : str
+            The event that would have been written.
+        **fields : object
+            Its fields, of which only the running totals are kept.
+        """
+        for name in _RANK_TOTALS:
+            total = fields.get(name)
+            if isinstance(total, int):
+                self.rank_totals[name] = min(MAX_COUNTER, total)
 
     def note_placement(self, seconds: float) -> None:
         """Count one summarized placement.
@@ -260,6 +282,8 @@ class GaugeAccumulator:
             queue integral.
         """
         fields: dict[str, object] = dict(snapshot)
+        # Running totals, so a refused record loses nothing.
+        fields.update(self.rank_totals)
         if not self._queue_unobserved:
             # An interval with an unread depth has no measured mean, and a zero
             # integral would read as an empty queue rather than a missing one.

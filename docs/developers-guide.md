@@ -1147,9 +1147,11 @@ The `shim_rank_fallback` event is independent of outcome recording. Its closed
 failures, and `shim_rank_fallbacks` counts failed ranked launches. The
 `rank_report_failure` event uses `rank_report_operation` (`prepare`, `primary`,
 `reserve`), `rank_report_category` (`missing`, `denied`, `other`) and the
-running `rank_report_failures` count. These events use info priority. The
-separate once-only operator lines use warning priority. Paths, process IDs and
-exception text are excluded from both event dimensions and channel lines.
+running `rank_report_failures` count. These events use info priority, and are
+written only when `journal_success_records` is `each`; in `summary` mode
+`GaugeAccumulator.note_rank` keeps the running totals for the `gauges` record.
+The separate once-only operator lines use warning priority. Paths, process IDs
+and exception text are excluded from both event dimensions and channel lines.
 
 `ranking_test_helpers.ranking_harness` shares only real label wiring and a
 recorded metric sink over the existing recovery harness. Ranking observation

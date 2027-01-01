@@ -204,10 +204,13 @@ launch cannot receive its shim. Publish `rank_report_failure` with closed
 `rank_report_operation` (`prepare`, `primary`, `reserve`), closed
 `rank_report_category` (`missing`, `denied`, `other`) and running
 `rank_report_failures` for report failures. Use info priority for these events
-and retain bounded warning-priority operator diagnostics. Neither event
-includes paths, process IDs or free-form exception text. Loss of both report
-channels remains a blind spot, and lifetime budget exhaustion can hide later
-refusals. These observations do not make reporting durable or unconditional.
+and retain bounded warning-priority operator diagnostics. With
+`journal_success_records = "summary"`, the default, neither event is written:
+the `gauges` record carries the running totals instead (see
+[ADR 003](adr-0003-bounded-restart-tracing.md)). Neither event includes paths,
+process IDs or free-form exception text. Loss of both report channels remains a
+blind spot, and lifetime budget exhaustion can hide later refusals. These
+observations do not make reporting durable or unconditional.
 
 Name report consumption explicitly as `take_new`, and keep observation
 collection separate from refusal delivery. Centralize shim warning budgets in
