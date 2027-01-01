@@ -26,7 +26,10 @@ from buildlimits.tracing import JournalTracer
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    import pytest
+
     from buildlimits.groups import Groups
+    from buildlimits.journal_native import JournalSink
 
 COMPILES, APPENDS, DECISIONS, SECONDS = 342, 259, 116, 120
 
@@ -48,7 +51,7 @@ class _CountingSink:
     emit_trace = emit
 
 
-def _replay(mode: str) -> _CountingSink:
+def _replay(mode: str, monkeypatch: pytest.MonkeyPatch) -> _CountingSink:
     """Run the workload through a real supervisor's emitters."""
     now = [0.0]
     sink = _CountingSink()
@@ -57,7 +60,7 @@ def _replay(mode: str) -> _CountingSink:
         clock=lambda: now[0],
         telemetry=SupervisorTelemetry(metrics=Metrics(sink)),
     )
-    supervisor.tracer = JournalTracer("supervisor", sink)
+    supervisor.tracer = JournalTracer("supervisor", typ.cast("JournalSink", sink))
     supervisor.groups = typ.cast(
         "Groups",
         FakeGroups(order=[], placed=types.SimpleNamespace(exec_error=None)),
@@ -68,6 +71,7 @@ def _replay(mode: str) -> _CountingSink:
     attach_pool(supervisor)
     client, connection = socket.socketpair()
     with supervisor.selector, client, connection:
+        monkeypatch.setattr(supervisor.requests, "notify", lambda *_args: None)
         for index in range(1, COMPILES + 1):
             now[0] = index * SECONDS / COMPILES
             entry = crate_pending(index)
@@ -76,7 +80,6 @@ def _replay(mode: str) -> _CountingSink:
             supervisor.admission.groups[f"g{index}"] = Group(
                 f"g{index}", index, b"a", cached=False
             )
-            supervisor.requests.notify = lambda *_args: None
             supervisor._launch(index, f"g{index}", cached=False)
             # The two per-request records this change leaves alone.
             supervisor.metrics.emit(
@@ -112,9 +115,11 @@ def _replay(mode: str) -> _CountingSink:
     return sink
 
 
-def test_summaries_remove_most_of_the_three_success_families() -> None:
+def test_summaries_remove_most_of_the_three_success_families(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Record the before and after figures for the replayed workload."""
-    before, after = _replay("each"), _replay("summary")
+    before, after = _replay("each", monkeypatch), _replay("summary", monkeypatch)
     removed = before.records - after.records
     print(
         f"each: {before.records} records, {before.size} bytes; "

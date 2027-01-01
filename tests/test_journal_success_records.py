@@ -23,7 +23,10 @@ from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits.metrics import MetricsPort
     from buildlimits.metrics_records import Record
+    from buildlimits.requesters import Pending
+    from buildlimits.tracing import JournalTracer
 
 STORE_OPERATIONS = ("load", "append", "compact", "seal", "salt")
 
@@ -112,7 +115,9 @@ def test_a_refused_summary_is_kept_for_the_next_period() -> None:
     sink = RecordingSink()
     telemetry = OutcomeTelemetry(Metrics(sink), summarize=True)
     _store(telemetry)
-    telemetry._metrics = types.SimpleNamespace(emit=lambda *_a, **_k: False)
+    telemetry._metrics = typ.cast(
+        "MetricsPort", types.SimpleNamespace(emit=lambda *_a, **_k: False)
+    )
     telemetry.flush(0.0, force=True)
     telemetry._metrics = Metrics(sink)
     telemetry.flush(1.0, force=True)
@@ -152,7 +157,10 @@ def _totals(steps: list[tuple[typ.Any, ...]], *, summarize: bool) -> tuple[objec
     records = _as_records(sink.records)
     observed = observer_accounting(records)
     return (
-        report(Window(records, 3600, False))["cache_outcomes"].get("store"),
+        typ.cast(
+            "dict[str, object]",
+            report(Window(records, 3600, False))["cache_outcomes"],
+        ).get("store"),
         observed.store_records,
         observed.store_discarded,
         dict(observed.by_store_operation),
@@ -171,7 +179,7 @@ def test_summary_and_each_give_the_same_totals(steps) -> None:
 def test_the_quiet_point_span_is_written_only_when_asked_for() -> None:
     """The one-second gate decision has no reader and is covered by counters."""
     started: list[str] = []
-    tracer = types.SimpleNamespace(start=started.append)
+    tracer = typ.cast("JournalTracer", types.SimpleNamespace(start=started.append))
     for summarize in (True, False):
         telemetry = OutcomeTelemetry(
             Metrics(RecordingSink()), tracer, summarize=summarize
@@ -205,15 +213,19 @@ def _launch(
         telemetry=SupervisorTelemetry(metrics=Metrics(sink)),
     )
     span = _Span()
-    supervisor.tracer = types.SimpleNamespace(start=lambda _name: span)
+    supervisor.tracer = typ.cast(
+        "JournalTracer", types.SimpleNamespace(start=lambda _name: span)
+    )
 
     class _SlowGroups(FakeGroups):
         """Advance the clock while placing."""
 
-        def place(self, *args: object, **kwargs: object) -> object:
+        def place(
+            self, entry: Pending, group_id: str, *, cached: bool
+        ) -> object | None:
             """Take the configured time, then place."""
             now[0] += seconds
-            return super().place(*args, **kwargs)
+            return FakeGroups.place(self, entry, group_id, cached=cached)
 
     groups = _SlowGroups(order=[], placed=types.SimpleNamespace(exec_error=None))
     admit_group(supervisor, groups)
