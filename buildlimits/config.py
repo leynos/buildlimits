@@ -121,8 +121,8 @@ class SupervisorConfig:
     compiler_oom_score_adj : int
         The ``oom_score_adj`` each admitted compile is raised to, so the
         kernel's OOM killer prefers it to the supervisor and the cache server.
-        A score at or below the supervisor's own changes nothing, because a
-        score is only ever raised.
+        A score at or below the one a compile inherits changes nothing for it,
+        because a score is only ever raised.
     kache_cache_dir : Path or None
         The kache store health checks, exported to every admitted group as
         ``KACHE_CACHE_DIR``. ``None`` leaves the check to kache's own

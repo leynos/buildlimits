@@ -268,11 +268,14 @@ compiler and every process it forks inherit it. The control plane keeps the
 score its own unit sets, normally 100, the user manager's floor, which makes a
 ranked compile a more likely victim. This is a preference, not a guarantee. The
 kernel also weighs how much memory each process uses, and a compile whose score
-could not be raised runs at the score it inherits. Setting `0` turns ranking
-off. The setting takes a whole number from 0 to 1000. A negative score is
-refused at start-up because it would rank a compile below the control plane and
-needs privilege. A value at or below the supervisor's own score changes
-nothing, because a score is only ever raised.
+could not be raised runs at the score it inherits. The setting takes a whole
+number from 0 to 1000. A negative score is refused at start-up because it would
+rank a compile below the control plane and needs privilege. A score is only
+ever raised, so a value at or below the score that a compile inherits changes
+nothing for that compile. A compile that the supervisor launches inherits the
+supervisor's score; one that the sccache server launches inherits the server's.
+With `0`, a compile keeps any score of zero or more that it inherits, and a
+negative one is still raised to zero.
 
 This applies in every cache mode: `direct`, `kache`, and `sccache` for the
 client the group runs and for any compile that runs there while the server is
@@ -291,7 +294,8 @@ cannot wrap. The shim raises the compile's score from
 `BUILD_LIMITS_OOM_SCORE_ADJ`, passed by the supervisor, and leaves a cache hit
 alone. The score is not part of sccache's cache key. Setting
 `compiler_oom_score_adj = 0` installs no shim unless recording is on, which
-restores the earlier behaviour; it also stops ranking the launch child. See
+restores the earlier behaviour; the launch child then keeps the score it
+inherits, unless that is negative. See
 [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md).
 
 If the supervisor cannot write the score, compiles run at the score they

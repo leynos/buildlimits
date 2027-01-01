@@ -99,7 +99,9 @@ compile an sccache server runs on a cache miss.
 - The target is `compiler_oom_score_adj` in `supervisor.toml`, default 800,
   valid from 0 to 1000. A negative score would rank a compile below the control
   plane and needs privilege, so it is refused at load. A value at or below the
-  supervisor's own score changes nothing.
+  score a compile inherits changes nothing for it: the supervisor's score for
+  the launch child, the cache server's for a miss. A target of 0 still raises a
+  negative inherited score to 0.
 - A failed write returns `False`, never raises, and is journalled once per
   supervisor process:
   `group <id>: cannot raise oom_score_adj to <n>: <reason>;
@@ -263,6 +265,7 @@ is complete. An operator verifies a live compile by reading
   resolve) keeps the server's score; the supervisor says so once.
 - A kernel or container that denies writes to `oom_score_adj` leaves every
   compile at the inherited score; the one journal line names the reason.
-- A score of 1000 makes a compile the first victim of every OOM kill on the
-  host, including a compile that is nearly finished. 800 leaves headroom above
-  the control plane without that.
+- A score of 1000 makes a compile the likeliest victim of any OOM kill that can
+  reach it, including a compile that is nearly finished. A kill confined to
+  another cgroup cannot reach it. 800 leaves headroom above the control plane
+  without that.
