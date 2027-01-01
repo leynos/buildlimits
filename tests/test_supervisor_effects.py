@@ -15,7 +15,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from groups_helpers import FakeGroups
+from groups_helpers import FakeGroups, admit_group
 from journal_fixtures import journal_fields, journal_receiver
 from pool_helpers import FakePool, attach_pool
 from request_helpers import crate_pending
@@ -278,12 +278,9 @@ def test_a_released_admission_is_written_as_a_routine_line(
 
     out = io.StringIO()
     supervisor.routine_lines = RoutineLineWriter(RoutineLines(enabled=True), out)
-    supervisor.groups = typ.cast(
-        "Groups", FakeGroups(order=[], placed=types.SimpleNamespace(exec_error=None))
+    admit_group(
+        supervisor, FakeGroups(order=[], placed=types.SimpleNamespace(exec_error=None))
     )
-    supervisor.requests.pending[1] = crate_pending(1)
-    supervisor.admission.groups["g1"] = Group("g1", 1, b"a", cached=False)
-    attach_pool(supervisor)
     client, connection = socket.socketpair()
     with client, connection:
         supervisor.requests.pending[1].conn = connection

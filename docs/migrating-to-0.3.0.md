@@ -66,6 +66,15 @@ together.
 Code that builds `SupervisorConfig` directly gets the local default, even when
 it passes `device`. Pass `pool_backend="guildmaster"` to share a device.
 
+## 4. Expect fewer success records
+
+The supervisor now summarizes successful scope placements and store writes; see
+[Summarized success records](users-guide.md#summarized-success-records).
+Update `build-limits-metrics` together with the supervisor: an older report
+undercounts store operations without saying so. Anything that counts
+`scope_placement` spans must set `journal_success_records = "each"` or read the
+`gauges` record.
+
 ## What does not need to change
 
 Queue order, gating-first admission and the token accounting for cached work

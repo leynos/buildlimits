@@ -4,11 +4,13 @@ import typing as typ
 
 from buildlimits import effect_dispatch, kache_guard, supervisor_shutdown
 from buildlimits.journal import admitted_line
+from buildlimits.journal_success import SLOW_PLACEMENT_SECONDS
 from buildlimits.protocol import Admitted
 
 if typ.TYPE_CHECKING:
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
+    from buildlimits.tracing import _OtelSpan
 
 
 def launch(
@@ -20,6 +22,7 @@ def launch(
         if supervisor.tracer is None
         else supervisor.tracer.start("scope_placement")
     )
+    began = supervisor.clock()
     outcome = "failed"
     failure_category = "internal_error"
     stop_mode = placement_stop_mode(supervisor)
@@ -68,11 +71,29 @@ def launch(
         supervisor._apply(supervisor.admission.launch_failed(group_id))
     finally:
         if span is not None:
-            span.finish(
-                outcome=outcome,
-                failure_category=failure_category,
-                stop_mode=placement_stop_mode(supervisor, stop_mode),
+            _conclude(
+                supervisor,
+                span,
+                began,
+                (outcome, failure_category, placement_stop_mode(supervisor, stop_mode)),
             )
+
+
+def _conclude(
+    supervisor: Supervisor,
+    span: _OtelSpan,
+    began: float,
+    ending: tuple[str, str, str],
+) -> None:
+    """Trace a placement, or only count it when it was quick and successful."""
+    outcome, failure_category, stop_mode = ending
+    elapsed = supervisor.clock() - began
+    is_quick = elapsed < SLOW_PLACEMENT_SECONDS
+    is_routine = (outcome, stop_mode) == ("admitted", "none") and is_quick
+    if supervisor.settings.journal_success_records == "summary" and is_routine:
+        supervisor.gauges.accumulator.note_placement(elapsed)
+        return
+    span.finish(outcome=outcome, failure_category=failure_category, stop_mode=stop_mode)
 
 
 def mark_admission(supervisor: Supervisor, entry: Pending) -> None:

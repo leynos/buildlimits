@@ -8,6 +8,11 @@ import typing as typ
 from buildlimits.metrics_pressure_report import pressure_sections
 from buildlimits.metrics_priority_report import priority_sections
 from buildlimits.metrics_records import of_event, present_samples
+from buildlimits.metrics_store_report import (
+    field_total,
+    newer_shapes,
+    store_section,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -120,6 +125,7 @@ def report(window: Window) -> dict[str, object]:
                 ),
             )
         ],
+        **newer_shapes(window.records),
         **pressure_sections(window.records, percentiles),
         **priority_sections(supervisor, percentiles),
     }
@@ -170,19 +176,8 @@ def _cache_outcomes(records: cabc.Sequence[Record]) -> dict[str, object]:
         "reasons": counts_by(outcome_records, "outcome_reason"),
         "child_sightings": counts_by(outcome_records, "child_sighting"),
         "readings": _readings_section(reading_records),
-        "store": _store_section(store_records),
+        "store": store_section(store_records),
     }
-
-
-def _field_total(records: cabc.Sequence[Record], name: str) -> int:
-    """Sum one integer telemetry field across records.
-
-    Returns
-    -------
-    int
-        The field total, treating a missing value as zero.
-    """
-    return sum(int(record.fields.get(name, "0")) for record in records)
 
 
 def _readings_section(reading_records: cabc.Sequence[Record]) -> dict[str, object]:
@@ -195,38 +190,10 @@ def _readings_section(reading_records: cabc.Sequence[Record]) -> dict[str, objec
     """
     return {
         "reasons": counts_by(reading_records, "outcome_reason"),
-        "skipped": _field_total(reading_records, "readings_skipped"),
-        "failed": _field_total(reading_records, "readings_failed"),
-        "child_samples_taken": _field_total(reading_records, "child_samples_taken"),
-        "child_sample_failures": _field_total(reading_records, "child_sample_failures"),
-    }
-
-
-def _store_section(store_records: cabc.Sequence[Record]) -> dict[str, object]:
-    """Summarize store operations, reasons and persisted record totals.
-
-    ``appended`` counts an ``append`` result only. A compaction reports the
-    rows it retained and a seal the rows it released, but neither wrote a row
-    the store did not already hold, so summing every operation's
-    ``store_records`` would report one row several times over and call the
-    total an append count. The per-operation counts stay beside it so the
-    retained and released figures are not lost.
-
-    Returns
-    -------
-    dict[str, object]
-        Store operation and reason counts, with appended rows and discards.
-    """
-    appends = tuple(
-        record
-        for record in store_records
-        if record.fields.get("store_operation") == "append"
-    )
-    return {
-        "operations": counts_by(store_records, "store_operation"),
-        "reasons": counts_by(store_records, "store_reason"),
-        "appended": _field_total(appends, "store_records"),
-        "discarded": _field_total(store_records, "store_discarded"),
+        "skipped": field_total(reading_records, "readings_skipped"),
+        "failed": field_total(reading_records, "readings_failed"),
+        "child_samples_taken": field_total(reading_records, "child_samples_taken"),
+        "child_sample_failures": field_total(reading_records, "child_sample_failures"),
     }
 
 

@@ -547,6 +547,9 @@ full_name = ["buildlimits.outcome_archive_bench._ChunkObserver.read"]
 path = ["buildlimits/outcome_archive_bench.py"]
 reason = "LineStream reads its source through the Readable protocol, so no static edge reaches the proxy that measures each chunk. tests/test_outcome_archive_bench.py runs measure over a generated segment, and make outcome-archive-bench reports the peak rows it observed."
 
+[tool.skylos.whitelist.documented]
+note_placement = "Called through supervisor.gauges.accumulator when a placement is summarized."
+
 [tool.nose]
 version = "0.20.0"
 roots = ["."]

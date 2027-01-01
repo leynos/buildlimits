@@ -289,6 +289,7 @@ DURATIONS = frozenset({
     "quiesce_seconds",
     "interval_seconds",
     "queued_seconds",
+    "scope_placement_seconds_max",
 })
 COUNTERS = frozenset({
     "queued",
@@ -327,6 +328,9 @@ COUNTERS = frozenset({
     "window_groups",
     "store_records",
     "store_discarded",
+    "store_events",
+    "record_shape",
+    "scope_placements",
     "offered_uncorrelated_rows",
     "offered_repeated_attempts",
     "child_samples",

@@ -74,6 +74,19 @@ general journal or metrics interface.
 Trace records use `BUILD_LIMITS_TRACE_*` fields and are queried directly with
 `journalctl`; `build-limits-metrics` continues to read metric events only.
 
+## Addendum: successful placements are summarized
+
+No command reads placement spans, and on a busy host one per compile was a
+large share of the journal. By default a placement that succeeded in under one
+second, outside a stop, now writes no span; the `gauges` record counts it.
+Every other placement, and every adapter span, is written as before.
+`journal_success_records = "each"` restores the span for every placement.
+
+Reports older than this change read `outcome_store` summaries as single results
+and undercount without saying so. From this version a summary carries
+`record_shape`, and the report counts records of a shape newer than its own as
+`newer_shape_records`.
+
 ## Goals and non-goals
 
 ### Goals

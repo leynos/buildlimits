@@ -115,6 +115,10 @@ class GaugeAccumulator:
         Largest held-token count observed in the interval.
     queued_high_water : int
         Largest queue depth observed for this supervisor's lifetime.
+    scope_placements : int
+        Quick successful placements in the interval that were not traced.
+    scope_placement_seconds_max : float
+        The longest of those placements.
 
     Notes
     -----
@@ -133,6 +137,8 @@ class GaugeAccumulator:
     queued_peak: int | None = None
     held_peak: int | None = None
     queued_high_water: int = 0
+    scope_placements: int = 0
+    scope_placement_seconds_max: float = 0.0
     _previous_queued: int | None = None
     _previous_time: float | None = None
     _flushed: float | None = None
@@ -141,6 +147,19 @@ class GaugeAccumulator:
     _stepped: bool = False
     _deferred_until: float = 0.0
     _queue_unobserved: bool = False
+
+    def note_placement(self, seconds: float) -> None:
+        """Count one summarized placement.
+
+        Parameters
+        ----------
+        seconds : float
+            How long the successful placement took.
+        """
+        self.scope_placements = min(MAX_COUNTER, self.scope_placements + 1)
+        self.scope_placement_seconds_max = max(
+            self.scope_placement_seconds_max, seconds
+        )
 
     def observe(self, snapshot: cabc.Mapping[str, object] | None, now: float) -> None:
         """Fold one supervisor sample into the open interval.
@@ -253,6 +272,9 @@ class GaugeAccumulator:
             fields["queued_peak"] = self.queued_peak
         if self.held_peak is not None:
             fields["held_peak"] = self.held_peak
+        if self.scope_placements:
+            fields["scope_placements"] = self.scope_placements
+            fields["scope_placement_seconds_max"] = self.scope_placement_seconds_max
         return fields
 
     def settle(
@@ -276,6 +298,8 @@ class GaugeAccumulator:
             self._deferred_until = now + self.min_spacing
             return
         self.queued_seconds = 0.0
+        self.scope_placements = 0
+        self.scope_placement_seconds_max = 0.0
         self.queued_peak = _count(snapshot.get("queued"))
         self.held_peak = _count(snapshot.get("held"))
         # The next interval is measured only when the integration pair starts

@@ -355,7 +355,8 @@ def _count_store_result(
     operation, appended = _store_record_total(fields)
     counters["store_records"] += appended
     counters["store_discarded"] += _integer(fields.get("store_discarded"))
-    maps["by_store_operation"][operation] += 1
+    # A summarized record stands for several results; an older one for itself.
+    maps["by_store_operation"][operation] += _integer(fields.get("store_events")) or 1
     _count_store_discard(maps["by_store_reason"], fields)
 
 

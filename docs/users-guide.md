@@ -223,6 +223,7 @@ with exit status 2, and nothing is half-applied.
 | `kache_socket`                          | **required** in `kache` mode                   | The separately managed kache daemon's socket, exported as `KACHE_SOCKET_PATH`; there is no default                                                                                                                                                                                                    |
 | `kache_cache_dir`                       | unset                                          | The kache store, exported as `KACHE_CACHE_DIR` and checked by health                                                                                                                                                                                                                                  |
 | `compiler_oom_score_adj`                | `800`                                          | The `oom_score_adj` each admitted compile is raised to, from 0 to 1000; see [Rank compiles for the OOM killer](#rank-compiles-for-the-oom-killer)                                                                                                                                                     |
+| `journal_success_records`               | `summary`                                      | `each` writes one record for every successful operation; see [Summarized success records](#summarized-success-records)                                                                                                                                                                                |
 
 _Table 2: Supervisor configuration keys._
 
@@ -2408,6 +2409,32 @@ because the supervisor is restarting or unavailable. Query spans separately with
 metrics command ignores these records. Span fields describe the operation,
 elapsed time, bounded outcome and failure category, known stop mode and retry
 attempt. They do not include compiler arguments, paths or raw errors.
+
+### Summarized success records
+
+By default the supervisor does not write one journal entry for each successful
+operation. `journal_success_records = "summary"` changes three families:
+
+- a scope placement that succeeded in under one second is counted in the next
+  `gauges` record, as `scope_placements` with the longest of them in
+  `scope_placement_seconds_max`;
+- clean outcome-store results are summed into one `outcome_store` record per
+  operation each minute and at stop, with `store_events` saying how many
+  results it stands for; and
+- the `admission_selection` span is not written. It recorded whether the host
+  was quiet enough to read cache statistics, which `outcome_reading` already
+  counts.
+
+Failures, refusals, retries, discarded rows and placements of a second or more
+are still written one by one. A supervisor that crashes loses the success
+counts it had not yet reported, up to 60 seconds of them. To diagnose a problem
+that needs every record, set `journal_success_records = "each"` in
+`supervisor.toml` and restart the supervisor.
+
+Use this version's `build-limits-metrics` to read these records. An older one
+counts each summary as a single store result, and does not say so. This version
+reports `newer_shape_records` when a later supervisor wrote records it may
+undercount.
 
 When the window holds pressure observations, the report adds a `pressure`
 section: the latest descriptor retention and budget, lifetime descriptor and

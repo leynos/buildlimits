@@ -132,7 +132,9 @@ class OutcomeShell:
         )
         self._child_sampler = ChildSampler(self._server)
         self._telemetry = outcome_telemetry.OutcomeTelemetry(
-            supervisor.metrics, supervisor.tracer
+            supervisor.metrics,
+            supervisor.tracer,
+            summarize=supervisor.settings.journal_success_records == "summary",
         )
         self._counters = outcome_shell_stats.OutcomeCounters(
             label_fallbacks=dependencies.labels.fallbacks

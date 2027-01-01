@@ -351,6 +351,21 @@ agreement or more, `refuted` below 90%, `inconclusive` between, and
 `insufficient` below 2,000 attributed outcomes or 100 evaluable records. Also
 report each clue's agreement.
 
+## Addendum: clean store results are summarized
+
+By default, results with `store_reason` of `none` and no discarded rows are
+summed per operation and written once a minute and at stop, with `store_events`
+counting them. Readers weight by `store_events`, taking its absence as one, so
+earlier journals decode unchanged. A summary the transport refuses is kept for
+the next period. A result that names a reason or discards a row is written at
+once. The `admission_selection` span is written only when
+`journal_success_records` is `each`.
+
+A replay of a tenth of a 20-minute sample (342 compiles, 259 clean appends and
+116 quiet-point decisions, with the unchanged per-request records) fell from
+1,767 records and 646,911 bytes of fields to 1,052 records and 356,893 bytes:
+40 per cent fewer records and 45 per cent fewer field bytes.
+
 ## Goals and non-goals
 
 ### Goals

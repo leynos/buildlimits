@@ -2,6 +2,7 @@
 
 import typing as typ
 
+from buildlimits.journal_success import StoreTally
 from buildlimits.outcome_recorder_types import QueryFinished, QueryStarted
 
 if typ.TYPE_CHECKING:
@@ -50,14 +51,23 @@ class OutcomeTelemetry:
         Failure-isolated supervisor event transport.
     tracer : JournalTracer | None
         Optional span producer.
+    summarize : bool
+        Whether clean store results are reported once a period and quiet-point
+        decisions are left to the reading counters.
     """
 
     def __init__(
-        self, metrics: MetricsPort, tracer: JournalTracer | None = None
+        self,
+        metrics: MetricsPort,
+        tracer: JournalTracer | None = None,
+        *,
+        summarize: bool = False,
     ) -> None:
         """Bind the observation ports and start an empty reading interval."""
         self._metrics = metrics
         self._tracer = tracer
+        self._summarize = summarize
+        self._stores = StoreTally()
         self._query_span: _QuerySpanPort | None = None
         self._pending: dict[str, int] = dict.fromkeys(_READING_COUNTERS, 0)
         self._last_label: tuple[str, str] | None = None
@@ -124,18 +134,24 @@ class OutcomeTelemetry:
         if self._next_summary_at is None:
             self._next_summary_at = now + READING_SUMMARY_SECONDS
         counts = {name: value for name, value in self._pending.items() if value}
-        if not counts:
+        if not counts and not self._stores:
             return
         if not force and now < self._next_summary_at:
             return
-        self._metrics.emit("outcome_reading", **counts)
-        self._pending = dict.fromkeys(_READING_COUNTERS, 0)
+        if counts:
+            self._metrics.emit("outcome_reading", **counts)
+            self._pending = dict.fromkeys(_READING_COUNTERS, 0)
+        self._stores.publish(self._metrics)
         self._next_summary_at = now + READING_SUMMARY_SECONDS
 
     def store_result(
         self, *, operation: str, reason: str, records: int, discarded: int
     ) -> None:
-        """Publish one aggregated asynchronous writer result."""
+        """Publish one aggregated asynchronous writer result, or count it."""
+        is_clean = reason == "none" and not discarded
+        if self._summarize and is_clean:
+            self._stores.add(operation, records)
+            return
         self._metrics.emit(
             "outcome_store",
             store_operation=operation,
@@ -162,7 +178,7 @@ class OutcomeTelemetry:
 
     def selection(self, *, is_quiet: bool) -> None:
         """Trace one due quiet-point decision without adding identifiers."""
-        if self._tracer is None:
+        if self._tracer is None or self._summarize:
             return
         span = self._tracer.start("admission_selection")
         if span is not None:
