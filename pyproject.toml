@@ -632,6 +632,11 @@ ignore_decorators = [
 min_confidence = 60
 
 [tool.mutmut]
+# This test lists the functions found in the source tree. Against mutmut's copy it judges mutmut's
+# additions, not the project.
+pytest_add_cli_args = [
+    "--deselect=tests/test_model_drift.py::test_each_model_accounts_for_what_it_claims",
+]
 # mutmut copies the tree before running the suite: tests that read
 # repository-root paths outside tests/ must either add those paths to
 # `also_copy` or guard themselves with a skipif. See the shared-actions
