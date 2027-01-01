@@ -636,6 +636,9 @@ min_confidence = 60
 # additions, not the project.
 pytest_add_cli_args = [
     "--deselect=tests/test_model_drift.py::test_each_model_accounts_for_what_it_claims",
+    # Judges the project's own source, so against mutmut's copy it fails on
+    # mutmut's additions.
+    "--deselect=tests/test_model_drift.py::test_the_halves_together_cover_the_whole_surface",
 ]
 # mutmut copies the tree before running the suite: tests that read
 # repository-root paths outside tests/ must either add those paths to
