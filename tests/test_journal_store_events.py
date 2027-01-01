@@ -1,13 +1,14 @@
 """Every store record says how many writer operations it stands for."""
 
 import tempfile
+import threading
 import typing as typ
 from pathlib import Path
 from unittest import mock
 
 import pytest
 from conftest import RecordingSink
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from outcome_result_waits import wait_for_results
 from outcome_store_clock import FIXED_NOW
@@ -39,14 +40,18 @@ def _writer(path: Path, now: list[float]) -> StoreWriter:
 _OPERATION = st.tuples(
     st.sampled_from(["append", "compact", "seal", "load"]),
     st.sampled_from(["none", "save_failed"]),
+    st.booleans(),  # The operation takes long enough to be slow.
     st.booleans(),  # Drain after this operation.
 )
 
 
-@settings(max_examples=40, deadline=None)
+@settings(max_examples=150, deadline=None)
 @given(operations=st.lists(_OPERATION, max_size=12), summarize=st.booleans())
+# Two of one kind share a record; a slow one is written on its own.
+@example(operations=[("append", "none", False, False)] * 2, summarize=True)
+@example(operations=[("seal", "none", True, False)] * 2, summarize=False)
 def test_the_events_of_all_records_sum_to_the_operations(
-    operations: list[tuple[str, str, bool]], *, summarize: bool
+    operations: list[tuple[str, str, bool, bool]], *, summarize: bool
 ) -> None:
     """Coalescing and summarizing never hide how many operations ran."""
     sink = RecordingSink()
@@ -54,13 +59,19 @@ def test_the_events_of_all_records_sum_to_the_operations(
         Metrics(sink), typ.cast("JournalTracer", None), summarize=summarize
     )
     with tempfile.TemporaryDirectory() as directory:
-        writer = _writer(Path(directory) / "cache-outcomes.jsonl", [100.0])
+        now = [100.0]
+        writer = _writer(Path(directory) / "cache-outcomes.jsonl", now)
         try:
-            for operation, reason, drain in operations:
-                writer._publish(
-                    typ.cast("StoreOperation", operation),
-                    typ.cast("StoreReason", reason),
-                )
+            for operation, reason, slow, drain in operations:
+                now[0] += SLOW_SECONDS if slow else 0.0
+                # Publish as the worker does, so that slow results are timed.
+                with mock.patch.object(
+                    threading, "current_thread", return_value=writer._thread
+                ):
+                    writer._publish(
+                        typ.cast("StoreOperation", operation),
+                        typ.cast("StoreReason", reason),
+                    )
                 if drain:
                     for result in writer.results():
                         telemetry.store_result(result)
