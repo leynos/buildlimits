@@ -106,7 +106,7 @@ def test_a_compile_is_raised_to_the_requested_score(
     tmp_path: Path, base_score: int
 ) -> None:
     """The real compile runs at the score the supervisor asked for."""
-    target = base_score + 5
+    target = max(0, base_score) + 5
     run = _run(tmp_path, COMPILE, {OOM_VARIABLE: str(target)})
     assert run.score == target, run.result.stdout
     assert not run.report.exists(), "a successful raise reports nothing"
@@ -114,7 +114,7 @@ def test_a_compile_is_raised_to_the_requested_score(
 
 def test_a_probe_is_not_ranked(tmp_path: Path, base_score: int) -> None:
     """A hashing probe runs no compile, so it keeps the score it inherited."""
-    run = _run(tmp_path, PROBE, {OOM_VARIABLE: str(base_score + 5)})
+    run = _run(tmp_path, PROBE, {OOM_VARIABLE: str(max(0, base_score) + 5)})
     assert run.score == base_score, run.result.stdout
 
 
@@ -122,8 +122,14 @@ def test_an_equal_score_is_not_reported_as_a_refusal(
     tmp_path: Path, base_score: int
 ) -> None:
     """A score at or above the request is left alone, because lowering needs privilege."""
-    run = _run(tmp_path, COMPILE, {OOM_VARIABLE: str(base_score)})
-    assert run.score == base_score, run.result.stdout
+    # The shim ignores a negative target, so both sides start from zero or above.
+    score = max(0, base_score)
+    run = _run(
+        tmp_path,
+        COMPILE,
+        {OOM_VARIABLE: str(score), "_TEST_INHERITED_SCORE": str(score)},
+    )
+    assert run.score == score, run.result.stdout
     assert not run.report.exists(), "an already-ranked compile is not a failure"
 
 
@@ -131,11 +137,12 @@ def test_a_higher_inherited_score_is_not_reported_as_a_refusal(
     tmp_path: Path, base_score: int
 ) -> None:
     """A lower request leaves a higher inherited score and report untouched."""
-    inherited = base_score + 5
+    floor = max(0, base_score)
+    inherited = floor + 5
     run = _run(
         tmp_path,
         COMPILE,
-        {OOM_VARIABLE: str(base_score + 1), "_TEST_INHERITED_SCORE": str(inherited)},
+        {OOM_VARIABLE: str(floor + 1), "_TEST_INHERITED_SCORE": str(inherited)},
     )
 
     assert run.score == inherited, run.result.stdout
@@ -226,7 +233,10 @@ def test_the_shim_variables_never_reach_the_compiler(
     run = _run(
         tmp_path,
         COMPILE,
-        {OOM_VARIABLE: str(base_score + 5), MARKER_VARIABLE: str(tmp_path / "marker")},
+        {
+            OOM_VARIABLE: str(max(0, base_score) + 5),
+            MARKER_VARIABLE: str(tmp_path / "marker"),
+        },
     )
     assert "leaked=0" in run.result.stdout, run.result.stdout
 
@@ -279,7 +289,7 @@ def test_leading_zero_valid_score_uses_decimal_not_procfs_octal(
     tmp_path: Path, base_score: int, leading_zeroes: int
 ) -> None:
     """Normalize a valid target before either comparison or procfs writing."""
-    requested = base_score + 1
+    requested = max(0, base_score) + 1
     run = _run(tmp_path, COMPILE, {OOM_VARIABLE: "0" * leading_zeroes + str(requested)})
     assert run.score == requested, "the compiler receives the decimal target"
     assert not run.report.exists(), "a normalized legal target is not a refusal"
@@ -322,7 +332,9 @@ def test_a_valid_score_write_refusal_preserves_compiler_output_and_status(
         )
 
     monkeypatch.setattr(compiler_shim, "shim_script", refused_write)
-    run = _run(tmp_path, COMPILE, {OOM_VARIABLE: str(base_score + 1)}, status=status)
+    run = _run(
+        tmp_path, COMPILE, {OOM_VARIABLE: str(max(0, base_score) + 1)}, status=status
+    )
     assert run.score == base_score, "the refused write leaves the inherited score"
     assert run.report.read_bytes() == b"other\n", "classify an actual write refusal"
     assert run.result.returncode == status, "preserve compiler status"

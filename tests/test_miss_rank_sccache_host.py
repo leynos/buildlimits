@@ -126,11 +126,12 @@ def test_a_miss_compile_runs_at_the_configured_score(
     make_world: MakeWorld, base_score: int
 ) -> None:
     """The server's child is raised to the score the supervisor passed."""
-    world = make_world("ranked", base_score + 7)
+    target = max(0, base_score) + 7
+    world = make_world("ranked", target)
 
     world.compile_once()
 
-    assert world.compile_scores() == [base_score + 7], world.compile_scores()
+    assert world.compile_scores() == [target], world.compile_scores()
 
 
 def test_without_ranking_the_miss_inherits_the_servers_score(
@@ -148,13 +149,14 @@ def test_a_hit_runs_no_compile_whatever_the_score(
     make_world: MakeWorld, base_score: int
 ) -> None:
     """The score is not in the cache key: a different one still hits."""
-    world = make_world("keyed", base_score + 3)
+    floor = max(0, base_score)
+    world = make_world("keyed", floor + 3)
     world.compile_once()
-    world.rerank(base_score + 9)
+    world.rerank(floor + 9)
 
     world.compile_once()
 
-    assert world.compile_scores() == [base_score + 3], (
+    assert world.compile_scores() == [floor + 3], (
         "the second score must not miss the cache, so only one compile ran"
     )
 
@@ -173,14 +175,15 @@ def test_a_hit_never_compiles_for_generated_score_changes(
     with TemporaryDirectory() as temporary:
         root = Path(temporary) / "generated"
         root.mkdir()
-        world = RankedWorld(root, Ranking(base_score + 3, root / "oom-rank.report"))
+        target = max(0, base_score) + 3
+        world = RankedWorld(root, Ranking(target, root / "oom-rank.report"))
         try:
             world.compile_once()
             for score in scores:
                 world.rerank(score)
                 world.compile_once()
 
-            assert world.compile_scores() == [base_score + 3], scores
+            assert world.compile_scores() == [target], scores
         finally:
             world.close()
 
@@ -210,18 +213,27 @@ def test_a_refused_miss_does_not_poison_a_hit(
     """No channel warning can be cached on the miss and replayed on the hit."""
     world = make_world("blocked", 5000)
     report = tmp_path / "blocked" / "oom-rank.report"
-    report.mkdir()
+    reserve = report.with_name(report.name + ".reserve")
     project = world.project("one")
     diagnostics = []
     for attempt in ("miss", "hit"):
         request = world.request(project)
         with (tmp_path / attempt).open("w+b") as output:
-            client = world.start(request, stderr=output.fileno())
+            plan = world.labels.prepare_and_compose(
+                request.argv, world.env, request.group_id, "/"
+            )
+            if attempt == "miss":
+                # The channel is prepared and advertised; only now does an
+                # append to it fail, as the shim's own write.
+                report.unlink()
+                report.mkdir()
+            client = world.launch(request, plan.argv, plan.env, stderr=output.fileno())
             world.finish(request, client)
             assert client.returncode == 0, attempt
             output.seek(0)
             diagnostics.append(output.read())
         if attempt == "miss":
+            assert reserve.stat().st_size == 0, "the failed append used the reserve"
             report.rmdir()
     assert len(world.compile_scores()) == 1, "the second request hit the cache"
-    assert all(b"OOM ranking" not in line for line in diagnostics), diagnostics
+    assert diagnostics == [b"", b""], "neither compile nor replay says anything"

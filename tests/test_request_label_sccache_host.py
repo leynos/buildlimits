@@ -151,7 +151,35 @@ class World:
         plan = self.labels.prepare_and_compose(
             request.argv, self.env, request.group_id, "/"
         )
-        composed, env = self.backend.compose(plan.argv, plan.env)
+        return self.launch(request, plan.argv, plan.env, stderr=stderr)
+
+    def launch(
+        self,
+        request: _Request,
+        argv: tuple[str, ...],
+        env: dict[str, str],
+        *,
+        stderr: int,
+    ) -> subprocess.Popen[bytes]:
+        """Run an already composed request through the real client.
+
+        Parameters
+        ----------
+        request : _Request
+            The request being launched.
+        argv : tuple[str, ...]
+            The invocation the label source composed for it.
+        env : dict[str, str]
+            The environment composed with it.
+        stderr : int
+            Where the client's standard error goes.
+
+        Returns
+        -------
+        subprocess.Popen[bytes]
+            The client, which :meth:`close` reaps.
+        """
+        composed, env = self.backend.compose(argv, env)
         client = subprocess.Popen(  # pylint: disable=consider-using-with  # owned by close.
             list(composed),
             cwd=request.project,

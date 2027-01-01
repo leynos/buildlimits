@@ -17,23 +17,29 @@ if typ.TYPE_CHECKING:
     from buildlimits.rank_report_channel import ReportReading
 
 
+_REPORTS = {
+    "crosses-poll-budget": (b"other\n" * 86, False, 86),
+    "full-report": (b"invalid\n" * 128, False, 128),
+    "full-report-and-reserve": (b"invalid\n" * 128, True, 129),
+}
+
+
 @pytest.mark.parametrize(
     "case",
     [
-        (b"other\n" * 86, False, 86),
-        (b"invalid\n" * 128, False, 128),
-        (b"invalid\n" * 128, True, 129),
+        pytest.param((*report, is_polled), id=f"{how}-{name}")
+        for name, report in _REPORTS.items()
+        for how, is_polled in (("polled", True), ("unpolled", False))
     ],
-    ids=["crosses-poll-budget", "full-report", "full-report-and-reserve"],
 )
 def test_shutdown_drains_readable_report_before_terminal_record(
     recovery_harnesses: HarnessFactory,
     metric_sink: RecordingSink,
     monkeypatch: pytest.MonkeyPatch,
-    case: tuple[bytes, bool, int],
+    case: tuple[bytes, bool, int, bool],
 ) -> None:
     """Finish the lifetime budget without admitting or creating any work."""
-    payload, overflow, expected = case
+    payload, overflow, expected, is_polled = case
     harness = ranking_harness(recovery_harnesses, metric_sink)
     supervisor = harness.supervisor
     launch = supervisor.groups.labels.prepare_and_compose(
@@ -59,7 +65,8 @@ def test_shutdown_drains_readable_report_before_terminal_record(
         return original(channel)
 
     monkeypatch.setattr(RankReportChannel, "take_new", observe_read)
-    harness.tick()
+    if is_polled:
+        harness.tick()
     assert not supervisor.admission.groups and not supervisor.admission.queue, (
         "the shutdown scene contains no admitted or queued work"
     )
@@ -71,7 +78,7 @@ def test_shutdown_drains_readable_report_before_terminal_record(
     )
     events = [record["BUILD_LIMITS_EVENT"] for record in metric_sink.records]
     assert events[-1] == "supervisor_stopped", "drain before terminal publication"
-    assert len(calls) <= 3, "one periodic read and at most two final bounded reads"
+    assert len(calls) <= 2 + is_polled, "at most two final bounded reads"
     supervisor._shutdown()
     assert len(metric_sink.of_event("supervisor_stopped")) == 1, (
         "shutdown remains idempotent"

@@ -182,6 +182,7 @@ def test_a_report_from_an_earlier_supervisor_is_not_trusted(
     labels.take("g0", Exit(code=0))
     labels.prepare_and_compose((str(concrete_rustc(tmp_path)), "-vV"), {}, "g1", "/")
     labels.take("g1", Exit(code=0))
+    labels.report_refusals()
 
     if removable:
         assert not journal, journal
@@ -205,15 +206,18 @@ def test_an_unwrappable_compiler_is_journalled_once(
     assert len(reasons) == len(journal) == 1, "one line, naming the reason, once"
 
 
-def test_a_labeller_that_does_not_rank_stays_silent(
-    tmp_path: Path, journal: list[str]
-) -> None:
-    """Recording alone, as before this change, journals nothing about ranking."""
+def test_a_labeller_that_does_not_rank_stays_silent(tmp_path: Path) -> None:
+    """Recording alone neither ranks a wrapped compile nor reports a refusal."""
     labels = RequestLabels(tmp_path / "runtime", 4242)
 
-    labels.prepare_and_compose(("rustc-missing", "-vV"), {}, "g1", "/")
+    plan = labels.prepare_and_compose(
+        (str(concrete_rustc(tmp_path)), "-vV"), {}, "g1", "/"
+    )
 
-    assert not journal, journal
+    assert plan.is_labelled, "the compiler is wrapped, so ranking could apply"
+    assert OOM_VARIABLE not in plan.env, "the shim is given no score"
+    assert OOM_REPORT_VARIABLE not in plan.env, "and no report to write"
+    assert labels.report_refusals() is None, "nothing to poll and no fault"
 
 
 def test_channel_recovery_does_not_hide_a_refusal(
