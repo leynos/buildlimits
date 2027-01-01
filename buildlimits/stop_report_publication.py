@@ -141,8 +141,12 @@ def record_failure(
         How many failures this record stands for, capped at the counter limit.
     """
     record_journal_failure(sinks.journal_writer, reason, error_type)
+    fields: dict[str, object] = {}
+    # A failing gauge reader must not cost the failure its event.
     with contextlib.suppress(Exception):
-        fields = {} if sinks.counts is None else gauge_fields(sinks.counts())
+        if sinks.counts is not None:
+            fields = dict(gauge_fields(sinks.counts()))
+    with contextlib.suppress(Exception):
         sinks.metric(
             "stop_progress_failed",
             **fields,

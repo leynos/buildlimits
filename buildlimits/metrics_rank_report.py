@@ -10,6 +10,24 @@ if typ.TYPE_CHECKING:
 
 _TOTALS = ("shim_rank_fallbacks", "rank_report_failures")
 
+# The unlabelled ranking launch can fail at the compiler-selection, resolution,
+# lookup, or shim-install boundary. Keep this union closed so no path or error
+# text can become a journal dimension.
+SHIM_RANK_REASONS = frozenset({
+    "compiler_unsupported",
+    "compiler_lookup_failed",
+    "compiler_unresolved",
+    "no_compiler",
+    "toolchain_argument",
+    "proxy_unanswered",
+    "proxy_answer_unusable",
+    "proxy_check_failed",
+    "shim_not_concrete",
+    "shim_is_proxy",
+    "shim_install_failed",
+    "shim_untrusted",
+})
+
 
 def ranking_section(records: cabc.Sequence[Record]) -> dict[str, object]:
     """Read the running totals from single records and ``gauges`` alike.

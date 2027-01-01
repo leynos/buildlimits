@@ -98,7 +98,9 @@ def _stop_lines(state: cabc.Mapping[str, object]) -> list[str]:
         supervisor is too old to report a stage.
     """
     stage = state.get("stop_stage")
-    if stage not in {StopStage.SLOW.value, StopStage.BLOCKED.value}:
+    reported = {StopStage.SLOW.value, StopStage.BLOCKED.value}
+    # The protocol does not check this field, and a list cannot be looked up.
+    if not isinstance(stage, str) or stage not in reported:
         return []
     wait = "waiting for compiler groups to finish accounting"
     return [f"stop {stage}: {wait}, and the journal names the counts"]

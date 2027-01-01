@@ -11,7 +11,11 @@ outcome domain's ``typ.Literal`` aliases mirror the cache-result, outcome,
 store, evaluation and gate tables below.
 """
 
+from buildlimits.metrics_rank_report import SHIM_RANK_REASONS
+
 MAX_COUNTER = 10**12
+
+
 EVENTS = frozenset({
     "supervisor_started",
     "supervisor_stopped",
@@ -163,23 +167,6 @@ GATE_REASONS = frozenset({
     "in_flight",
     "read_skipped",
     "backing_off",
-})
-# The unlabelled ranking launch can fail at the compiler-selection, resolution,
-# lookup, or shim-install boundary. Keep this union closed so no path or error
-# text can become a journal dimension.
-SHIM_RANK_REASONS = frozenset({
-    "compiler_unsupported",
-    "compiler_lookup_failed",
-    "compiler_unresolved",
-    "no_compiler",
-    "toolchain_argument",
-    "proxy_unanswered",
-    "proxy_answer_unusable",
-    "proxy_check_failed",
-    "shim_not_concrete",
-    "shim_is_proxy",
-    "shim_install_failed",
-    "shim_untrusted",
 })
 VOCABULARIES = {
     "settle_reason": frozenset({

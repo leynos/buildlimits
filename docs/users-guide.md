@@ -2119,10 +2119,10 @@ counted as a stop-report failure. A failed journal write still allows the
 supervisor to send the progress metric. A rejected metric appears as
 `MetricRejectedError` in the journal when logging is available.
 
-`build-limits-status` shows the same stage as `stop_stage` (`none` outside a
-stop) and leads with a `stop blocked` or `stop slow` line. Nothing is killed
-because a stop is blocked: wait for the groups to finish, or send `SIGINT` as
-shown above to cancel them.
+`build-limits-status --json` shows the same stage as `stop_stage` (`none`
+outside a stop). The plain output leads with a `stop blocked` or `stop slow`
+line. Nothing is killed because a stop is blocked: wait for the groups to
+finish, or send `SIGINT` as shown above to cancel them.
 [ADR 018](adrs/adr-0018-bounded-supervisor-stop-reporting.md) records the
 decision.
 

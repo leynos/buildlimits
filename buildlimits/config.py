@@ -381,8 +381,9 @@ def _range_rules(
         *config_retention.retention_rules(header_floor),
         *config_priority.priority_rules(),
         (
+            # Each is compared on its own: ``min`` would let a ``nan`` through.
             lambda config: (
-                min(config.cancel_grace_seconds, config.drain_timeout_seconds) > 0
+                config.cancel_grace_seconds > 0 and config.drain_timeout_seconds > 0
             ),
             "grace and drain timeouts must be positive",
         ),
