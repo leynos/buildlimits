@@ -262,14 +262,17 @@ When a builder runs out of memory, the kernel's OOM killer should pick a
 compile before it picks the supervisor or the managed cache server. Losing a
 compile costs one retry; losing the control plane stalls every build.
 
-The supervisor raises each admitted compile's `oom_score_adj` to
+The supervisor tries to raise each admitted compile's `oom_score_adj` to
 `compiler_oom_score_adj` (default `800`) before the compiler starts. The
 compiler and every process it forks inherit it. The control plane keeps the
-score its own unit sets, normally 100, the user manager's floor, so a compile
-is always the preferred victim. The setting takes a whole number from 0 to
-1000. A negative score is refused at start-up because it would rank a compile
-below the control plane and needs privilege. A value at or below the
-supervisor's own score changes nothing, because a score is only ever raised.
+score its own unit sets, normally 100, the user manager's floor, which makes a
+ranked compile a more likely victim. This is a preference, not a guarantee. The
+kernel also weighs how much memory each process uses, and a compile whose score
+could not be raised runs at the score it inherits. Setting `0` turns ranking
+off. The setting takes a whole number from 0 to 1000. A negative score is
+refused at start-up because it would rank a compile below the control plane and
+needs privilege. A value at or below the supervisor's own score changes
+nothing, because a score is only ever raised.
 
 This applies in every cache mode: `direct`, `kache`, and `sccache` for the
 client the group runs and for any compile that runs there while the server is
