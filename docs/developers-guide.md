@@ -2670,9 +2670,13 @@ it reached every control event, so a run that never opened, stopped or
 restarted the cache fails rather than passing vacuously. That reachability
 assertion failed once under xdist load during the import and has not recurred;
 treat a repeat as a signal to raise the search budget, not to delete the
-assertion. CrossHair proves the contracts in `tests/crosshair_contracts.py`.
-Snapshot tests pin rendered status, recovery and metrics output; pair any new
-snapshot with semantic assertions for the behaviour it represents.
+assertion. The property in `tests/test_metrics_rank_report_properties.py` joins
+several supervisors' running ranking totals and holds the report's figure to at
+most their true sum, and to exactly that sum when every restart begins below
+the total before it. CrossHair proves the contracts in
+`tests/crosshair_contracts.py`. Snapshot tests pin rendered status, recovery
+and metrics output; pair any new snapshot with semantic assertions for the
+behaviour it represents.
 
 The cache-outcome store has its own generated model in
 `tests/test_outcome_store_machine.py`. It drives append, compaction, reload,
