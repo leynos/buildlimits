@@ -21,6 +21,7 @@ from buildlimits.outcome_store import StoreWriter
 from buildlimits.outcome_telemetry import OutcomeTelemetry
 
 if typ.TYPE_CHECKING:
+    from buildlimits.outcome_vocabulary import StoreOperation, StoreReason
     from buildlimits.tracing import JournalTracer
 
 
@@ -56,7 +57,10 @@ def test_the_events_of_all_records_sum_to_the_operations(
         writer = _writer(Path(directory) / "cache-outcomes.jsonl", [100.0])
         try:
             for operation, reason, drain in operations:
-                writer._publish(operation, reason)
+                writer._publish(
+                    typ.cast("StoreOperation", operation),
+                    typ.cast("StoreReason", reason),
+                )
                 if drain:
                     for result in writer.results():
                         telemetry.store_result(result)

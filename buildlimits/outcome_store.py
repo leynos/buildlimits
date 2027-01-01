@@ -100,7 +100,7 @@ class StoreWriter(OutcomeStorePort):
         self._salt_results: queue.Queue[Salt | StoreFailure] = queue.Queue(maxsize=1)
         self._result_lock = threading.Lock()
         self._pending_results: dict[
-            tuple[StoreOperation, StoreReason], tuple[int, int]
+            tuple[StoreOperation, StoreReason], tuple[int, int, int]
         ] = {}
         self._slow_results: list[StoreResult] = []
         self._monotonic = monotonic_clock
