@@ -1,4 +1,7 @@
-"""Feed OS events to Admission on one selector thread; pool reads use another."""
+"""Feed OS events to Admission on one selector thread.
+
+The supervisor selects LocalPool or TokenPool behind PoolPort.
+"""
 
 import contextlib
 import dataclasses
@@ -13,6 +16,7 @@ from buildlimits import (
     config_priority,
     effect_dispatch,
     group_recovery,
+    pool_factory,
     startup,
     status,
     supervisor_accept,
@@ -33,7 +37,6 @@ from buildlimits.journal import log
 from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
-from buildlimits.pool import PoolFailure, Token, TokenPool
 from buildlimits.requesters import RequestObservation, Requests, listen
 from buildlimits.service_readiness import notify_ready
 from buildlimits.systemd import UserManager
@@ -46,6 +49,7 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.admission import Effect
     from buildlimits.cache_backend import CacheBackend
+    from buildlimits.pool_port import PoolPort
     from buildlimits.tracing import JournalTracer
 TICK_SECONDS = 0.1
 
@@ -59,12 +63,9 @@ class SupervisorTelemetry:
     metrics : MetricsPort | None
         Event metrics; absent selects the no-op-safe default transport.
     tracer : JournalTracer | None
-        Operation spans; absent disables tracing for embedded use and tests.
+        Operation spans. Omit to disable tracing.
     routine_lines : RoutineLineWriter | None
-        The journal writer, holding the resolved routine-line setting and the
-        stream it governs; absent writes no routine line. The service entry
-        point resolves it from the start-up environment and passes it here, so
-        nothing below it consults the environment.
+        Service-resolved writer and stream. Omit to silence routine lines.
     """
 
     metrics: MetricsPort | None = None
@@ -113,7 +114,6 @@ class Supervisor:
         )
 
         built = cache_backends.select(settings, self.manager)
-        # Composition sites ask this object for argv, environment and capability.
         self.backend: CacheBackend = built.composition
         self.admission = Admission(
             cache_detached=not self.backend.in_scope_work,
@@ -133,7 +133,7 @@ class Supervisor:
         )
         wiring = self._cache_wiring(built)
         self.server, self.recovery = supervisor_wiring.watch_and_recovery(wiring)
-        self.pool: TokenPool | None = None
+        self.pool: PoolPort | None = None
         self.listener: socket.socket | None = None
         self.exit_status: int | None = None
         self._stopping = False
@@ -183,13 +183,20 @@ class Supervisor:
             built.composition,
         )
 
-    def start(self, own_cgroup: PurePosixPath) -> None:
+    def start(
+        self,
+        own_cgroup: PurePosixPath,
+        *,
+        open_pool: pool_factory.Factory = pool_factory.open_pool,
+    ) -> None:
         """Pass the restart barrier, open the pool and start listening.
 
         Parameters
         ----------
         own_cgroup : PurePosixPath
             The supervisor's own control-group path.
+        open_pool : Callable
+            Open the selected pool after restart accounting.
         """
         root = startup.user_manager_root(own_cgroup)
         slice_dir = cgroups.directory(
@@ -201,8 +208,9 @@ class Supervisor:
         self.server.quiesce_live_cache(self.recovery.barrier, self.timing)
         self.server.drain_orphans()
         self.recovery.reclaim_after_accounting()
-        self.pool = TokenPool(self.settings.device)
-        self.selector.register(self.pool.wake_fd, selectors.EVENT_READ, "pool")
+        pool = open_pool(self.settings)
+        self.pool = pool
+        self.selector.register(pool.wake_fd, selectors.EVENT_READ, "pool")
         self.listener = listen(self.settings.socket_path)
         self.selector.register(self.listener, selectors.EVENT_READ, "listener")
         self._watch_signals()
@@ -215,9 +223,12 @@ class Supervisor:
                 "manual", self.clock()
             )
         self.requests.descriptors.configure(slots=self.settings.slots)
+        backend = self.settings.pool_backend
+        if backend == "guildmaster":
+            backend = f"{backend} ({self.settings.device})"
         log(
             f"admitting up to {self.settings.slots} compiler group(s) from "
-            f"{self.settings.device}; cache mode {self.settings.cache_mode}"
+            f"{backend}; cache mode {self.settings.cache_mode}"
         )
         notify_ready()
         self._metric("supervisor_started", health="healthy")
@@ -297,16 +308,13 @@ class Supervisor:
             self.requests.cancel_queued(request_id)
 
     def _pool_events(self) -> None:
-        """Feed tokens and pool failures into admission."""
+        """Cancel failed requesters before dispatching newly available grants."""
         self._failed_replies()
-        events = () if self.pool is None else self.pool.events()
-        for event in events:
-            match event:
-                case Token(value=value):
-                    self._apply(self.admission.token_arrived(value))
-                case PoolFailure(reason=reason):
-                    self._metric("pool_failure", operation="read")
-                    self._unhealthy(reason)
+        if self.pool is not None:
+            delivery = supervisor_polling.PoolDelivery(
+                self.admission, self.server, self._apply, self._metric, self._unhealthy
+            )
+            supervisor_polling.pool_events(delivery, self.pool.collect_grants())
 
     def _watch_signals(self) -> None:
         """Wake the event loop on SIGCHLD through a self-pipe."""
@@ -319,8 +327,6 @@ class Supervisor:
         """Delegate scope placement to its focused workflow module."""
         supervisor_placement.launch(self, request_id, group_id, cached=cached)
 
-    # The stop API is bound rather than defined, so the policy it shares lives
-    # in ``supervisor_shutdown`` beside its sibling ``supervisor_polling``.
     request_stop = supervisor_shutdown.request_stop
     request_graceful_stop = supervisor_shutdown.request_graceful_stop
     stop = supervisor_shutdown.stop
@@ -360,11 +366,7 @@ class Supervisor:
     def _apply(self, effects: list[Effect]) -> None:
         """Carry out admission effects in order."""
         if effects:
-            # Admission already applied the transition and ``Launch`` blocks
-            # in the scope call, so fold the new depth before the handlers run.
-            now = self.clock()
-            supervisor_observability.sample(self, now)
-            supervisor_observability.publish_due(self, now)
+            supervisor_observability.before_effects(self)
         for effect in effects:
             self._effect_handlers[type(effect)](effect)
 

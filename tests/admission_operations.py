@@ -132,14 +132,19 @@ def step(
     running_group = first(admission, admission_core.GroupState.RUNNING)
     oldest_group = next(iter(admission.groups), None)
     effects: list[effect_model.Effect] = []
-    delivered = False
     emptied: str | None = None
     match operation:
         case "submit":
             effects = admission.submit(sequence_number)
         case "token" if admission.token_requested:
-            effects = admission.token_arrived(bytes([sequence_number]))
-            delivered = True
+            return StepResult(
+                admission.token_arrived(
+                    bytes([sequence_number]),
+                    cache_permitted=admission_core.CachePermission.PERMITTED,
+                ),
+                delivered_token=True,
+                emptied_group=None,
+            )
         case "exit" if running_group:
             group = admission.groups[running_group]
             exit_ = (
@@ -157,4 +162,4 @@ def step(
             effects = admission.begin_closing()
         case "fail" if running_group:
             effects = admission.launch_failed(running_group)
-    return StepResult(effects, delivered, emptied)
+    return StepResult(effects, delivered_token=False, emptied_group=emptied)

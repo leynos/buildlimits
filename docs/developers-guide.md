@@ -328,7 +328,7 @@ sequenceDiagram
     participant Cargo
     participant Adapter as build-limits-rustc
     participant Supervisor
-    participant Pool as /dev/guild
+    participant Pool as LocalPool or Guildmaster
     participant Scope as compiler scope
     participant Compiler
     Cargo->>Adapter: rustc arguments
@@ -381,11 +381,11 @@ Each module owns one decision. This table is the single module inventory.
 | `supervisor_accept`                                                                                                                                                           | Uses supplied read and pause callbacks with `Admission`; submits a pending entry with `preferred=entry.is_gating` and returns effects for `Supervisor` to apply                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `admission_state`                                                                                                                                                             | Group lifecycle values; the identifier-free `Counts` snapshot and the `Gauges` read-only views                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `supervisor`                                                                                                                                                                  | Event loop that carries out admission's effects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `supervisor_polling`                                                                                                                                                          | Poll cadence and ordered server, pool and cache checks; no token-release decisions                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `supervisor_polling`                                                                                                                                                          | Polls services. `deliver` returns the unassigned grant if permission sampling fails                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `supervisor_signals`, `supervisor_shutdown`                                                                                                                                   | `SIGCHLD` self-pipe wake-up; graceful and immediate stop sequencing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `supervisor_outcome_setup`, `supervisor_outcomes`                                                                                                                             | Resource-free disabled shell and failure-isolated recording shell. `is_gate_due(progress, now, next_gate_at)` decides when the baseline gate may fire and replaces `supervisor_outcomes._is_gate_due`: with a baseline it is false until a launch in the attribution window has ended, and then it waits for the later of the recorder's next read and the gate time. `mint_generation()` returns a random 32-character lowercase hexadecimal token per supervisor process, path-free and host-free; `launch_payload(entry, salt, generation)` is the single constructor of a cached launch's `LaunchPayload`, including its `supervisor_generation` |
 | `supervisor_wiring`                                                                                                                                                           | Builds the cache watch and recovery machine, including their late-resolved mutual probes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `supervisor_observability`                                                                                                                                                    | Wires cached pressure, periodic gauges and drain observation into existing owners                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `supervisor_observability`                                                                                                                                                    | Wires pressure, gauges and drain observation. `before_effects` samples committed changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `effect_dispatch`                                                                                                                                                             | Effect handlers and their metric and health mappings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `requesters`, `pending_request`                                                                                                                                               | Connections, queued requests and replies; recorded request data                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `request_connections`                                                                                                                                                         | Unrecorded sockets, received rights and refusals                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -410,6 +410,10 @@ Each module owns one decision. This table is the single module inventory.
 | `oom_rank`                                                                                                                                                                    | `raise_score` and `OomRanker`: raise a held launch child's `oom_score_adj` before release, never lowering it and journalling a failure once; ADR 016                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `relocation`, `descriptors`                                                                                                                                                   | Pure descriptor placement planner; inherited-descriptor cleanup and plan execution                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `attributes`                                                                                                                                                                  | The caller's umask, niceness and resource limits                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `pool_factory`                                                                                                                                                                | Opens the configured token pool after restart accounting.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `runtime_paths`                                                                                                                                                               | Resolves runtime paths shared by the supervisor and adapters.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `pool_port`                                                                                                                                                                   | Supervisor token-pool contract and grant events                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `local_pool`                                                                                                                                                                  | In-memory capacity and selector wake adapter for one supervisor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `pool`                                                                                                                                                                        | The token device, read on a thread of its own                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `sccache`, `sccache_cgroup`, `server_watch`                                                                                                                                   | The managed cache's reachability, control-group reads and accounting; `SERVER_DRAIN` release                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `cache_backend`, `cache_backends`, `cache_modes`                                                                                                                              | The backend protocols, the composition root that turns a mode into adapters, and the vocabulary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -644,9 +648,10 @@ there, not to `config.py`.
 in the order the caller must carry them out:
 
 - `submit(request_id, *, cacheable=True)` queues a request.
-- `token_arrived(token)` admits the head of the queue, or returns the token if
-  nobody waits. `ServerWatch.cache_allowed` is read at that point, so a token
-  that waited through a recovery is never composed with a stopped cache.
+- `token_arrived(token, cache_permitted=permission)` admits the head of the
+  queue, or returns the token if nobody waits. `supervisor_polling.deliver`
+  samples `ServerWatch.cache_allowed` immediately before this call and passes
+  only the resulting `CachePermission` value to admission.
 - `launch_failed`, `cancel`, `leader_exited` and `group_emptied` move a group
   through `RUNNING`, `DRAINING` and, for a cached group that ended abnormally,
   `SERVER_DRAIN`.
@@ -678,11 +683,11 @@ views come from the `Gauges` mixin in `admission_state`, which keeps the
 read-only accessors out of the decision logic. Only `Admission` owns the
 outstanding token request, decides demand and builds queue notifications.
 `counts()` returns a frozen `Counts` snapshot without identifiers.
-`tests/test_admission.py` drives the core with a Hypothesis
+`tests/test_admission_properties.py` drives the core with a Hypothesis
 `RuleBasedStateMachine` against a model pool and a model server, checking token
 conservation, that waiting requests hold nothing, that tokens return only after
 emptiness, that server work never exceeds cached tokens, and that nothing
-launches while unhealthy. The same module pins the import boundary: `admission`,
+launches while unhealthy. `tests/test_admission.py` checks that `admission`,
 `effects` and `attributes` import no wire, framing, reply or request module.
 
 ### 5.1. Queue order and priority
@@ -737,16 +742,25 @@ emission path outside `OUT_DIR` remains ordinary.
 tag that `_dispatch` matches: `"listener"`, `"pool"`, `("conn", request_id)`,
 `("errors", group_id)` and `"signals"`. Each tick escalates overdue
 terminations, notices emptied scopes, polls the cache while any group is in
-`SERVER_DRAIN`, checks that `/dev/guild` is still the device it opened, and
-refreshes the cache's reachability.
+`SERVER_DRAIN`, checks the selected pool identity, and refreshes the cache's
+reachability.
 
 `Supervisor` delegates construction of the cache watch and recovery machine to
 `supervisor_wiring.watch_and_recovery`. The two answer each other: recovery
 reads the watch's live holdings, while the watch asks recovery whether
 automatic recovery is already pending. The watch is built first, its pending
 probe is a late-resolved closure over the recovery machine installed in the
-same call, and the watch's `cache_allowed` bound method is installed on
-admission there too.
+same call. The event loop samples the watch immediately before each grant.
+Admission sees only the resulting `CachePermission`: permitted, denied or
+unobserved. See [ADR 021](adrs/adr-0021-token-pools.md) for the application
+port and ownership rules. The coupling model still checks permission at grant
+time. Priority selection, token conservation and detached accounting keep their
+existing transitions.
+
+For shared-device qualification, set `BUILD_LIMITS_DEDICATED_GUILD` to an
+isolated one-slot Guildmaster character device before `make test-systemd-user`.
+The opt-in test verifies that a second supervisor waits until the first loses
+its handle. Never use a production pool for this test.
 
 Start-up takes a singleton lock and passes the restart barrier:
 `startup.drain_slice` terminates every scope under the compilers slice and
@@ -1094,8 +1108,19 @@ already returned every token below that capacity. The automatic recovery
 trigger requires the fault and then accepts either the prompt zero-root proof
 or the retained-drain staleness proof described below; under sccache the stale
 proof is the normal path while a token survives attribution.
-`status_render.render` is a pure function of that document, pinned by Syrupy
-snapshots.
+
+`status._pool_configuration` reports the pool settings at the top level of the
+status document. For `pool_backend: local`, `pool_scope` is `supervisor`,
+`capacity_source` is `enforced` and `device` is `null`. For
+`pool_backend: guildmaster`, `pool_scope` is `shared`, `capacity_source` is
+`configured` and `device` is the configured path. The device controls the
+shared capacity, so the configured value cannot tell a caller how many slots
+other supervisors have taken.
+
+Keep this formatting local to the status adapter because configuration
+validation and admission policy own different decisions and do not share this
+presentation shape. `status_render.render` is a pure function of that document,
+pinned by Syrupy snapshots.
 
 The status and recovery document commands share `document_cli.document_parser`
 for their program name and raw `--json` option. Each command adds its own
@@ -1320,13 +1345,16 @@ publication attempt.
 `supervisor_observability.configure` builds the publisher over the supervisor's
 port before wrapping that port in the forwarder, and returns
 `ObservationPorts(pressure, gauges)`. The tick and the admission boundary call
-`sample(supervisor, now)` and then `publish_due(supervisor, now)`; `shutdown`
-calls `publish_final(supervisor)`, which samples at that instant and forces the
-last record. All three contain an escaping exception and report
-`Publication.SUPPRESSED`, because a telemetry fault must not count as a control
-fault in the drain loop or change the process exit status. Shutdown logs the
-outcome and writes the forced record before `supervisor_stopped`, so a reader
-that sums intervals sees the last one.
+`sample(supervisor, now)` before `publish_due(supervisor, now)`. When the
+sampler raises, `sample` returns false and `before_effects` returns
+`Publication.SUPPRESSED` immediately. This keeps a later publication result
+from masking the fault. The supervisor still runs the committed effects.
+Shutdown calls `publish_final(supervisor)`, which samples at that instant and
+forces the last record. Publication failures stay inside the observation
+boundary so a telemetry fault cannot count as a control fault in the drain loop
+or change the process exit status. Shutdown logs the outcome and writes the
+forced record before `supervisor_stopped`, so a reader that sums intervals sees
+the last one.
 
 `Supervisor._apply` folds a sample before it runs any effect handler. Admission
 has already applied the transition an effect describes, and a `Launch` handler
@@ -2335,7 +2363,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `conftest.py`                             | `RecordingSink` (with `of_event`), `metric_sink`, `metrics`, `telemetry` and `socket_pair` fixtures                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `request_helpers.py`                      | `compile_request`, `connect_requester`, `crate_pending`, `recorded_request` and `refusal_from`                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `pool_helpers.py`                         | `FakePool` and `attach_pool`                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `pool_helpers.py`                         | `FakePool`, `attach_pool` and `collect_grant`; the shared delivery check waits on either concrete backend and returns the unchanged identity                                                                                                                                                                                                                                                                                                                                                           |
 | `descriptor_helpers.py`                   | `isolated` disposable-process runs, `open_fds`, `fill_table` and `still_open`                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `descriptor_guard.py`                     | `no_leaks`, the per-test leak guard, and `describe_descriptors`; see §11.5                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `skip_guard.py`                           | the `--fail-on-skip` option, which makes any skipped test fail the session; see §11.6                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -2515,8 +2543,9 @@ stalled-query admission, H3 replay and the status line.
 
 ### 11.3. Verification beyond examples
 
-Hypothesis state machines check the admission core (`tests/test_admission.py`)
-and the recovery transaction (`tests/cache_recovery_state_machine.py`, driven by
+Hypothesis state machines check the admission core
+(`tests/test_admission_properties.py`) and the recovery transaction
+(`tests/cache_recovery_state_machine.py`, driven by
 `tests/test_cache_recovery_properties.py`). The capacity rule has its own
 property in `tests/test_server_release_properties.py`, whose generated ledgers
 pin the release count, oldest-first order, owner count, monotonicity and
@@ -2588,11 +2617,15 @@ runs both models in their own subdirectories and returns the failing run.
 ### 11.4. Host acceptance
 
 Scenarios marked `systemd_user` run the real supervisor under the developer's
-own user manager, in uniquely named slices and units, and never open
-`/dev/guild`: `systemd_harness.Harness` primes a FIFO with tokens instead. They
-are opt-in. `make test-systemd-user` sets `BUILD_LIMITS_HOST_ACCEPTANCE=1`;
-without it, collection never contacts the manager and the scenarios skip. They
-also skip where no user manager runs.
+own user manager, in uniquely named slices and units. Most use
+`systemd_harness.Harness`, which primes a FIFO with tokens. The shared-pool
+reclamation scenarios instead require `BUILD_LIMITS_DEDICATED_GUILD` to name a
+dedicated one-slot Guildmaster character device. They reject the production
+`/dev/guild` device and skip unless that dedicated device is supplied.
+
+These scenarios are opt-in. `make test-systemd-user` sets
+`BUILD_LIMITS_HOST_ACCEPTANCE=1`; without it, collection never contacts the
+manager and the scenarios skip. They also skip where no user manager runs.
 
 `tests/test_sccache_real_binary.py` and `tests/test_kache_real_binary.py` are
 host checks of a different kind: each drives one real cache binary in a private
@@ -3148,3 +3181,68 @@ Always pin a full 40-character commit: a fix to the contract arrives as a pin
 bump, never as a local copy of the rules. The command exits 0 when every clause
 holds, 1 with one `clause: message` line per violation, and 2 when the tree or
 the configuration cannot be read.
+
+### Token pool contract
+
+The service uses `config.load_with_source` to get validated settings and the
+file they came from. A missing source triggers the fileless notice. A file
+created after loading cannot change that decision. Other callers can use
+`config.load` for settings alone. The shared runtime path functions live in
+`runtime_paths` and remain available through `config`.
+
+The service passes `pool_factory.open_pool` to `Supervisor.start`. The
+supervisor opens the pool only after the restart barrier and cache accounting
+succeed. Alternate composition roots can supply a factory with the same
+contract. Keep backend selection in the factory and grant handling in the
+supervisor.
+
+`buildlimits.pool_port` defines `PoolPort`, `Token`, `PoolFailure` and the
+`PoolEvent` union. The supervisor owns this port. Its `wake_fd` is registered
+with the selector, `request()` starts one outstanding demand, and
+`collect_grants()` collects grants or terminal errors without blocking the
+event loop. `give_back(token)` returns the original opaque bytes exactly once
+and raises `OSError` for an invalid return. `budget_is_valid()` checks
+continued budget identity. The local pool has no device to inspect. Guildmaster
+compares the open device with the configured path. A different identity and an
+unsuccessful filesystem read both make the supervisor unhealthy, but only the
+former proves replacement. The health check records the cause. `close()`
+releases adapter resources after shutdown accounting.
+
+`LocalPool` supplies a budget for one supervisor through an in-memory ledger
+and nonblocking pipe. Its optional `grant_identity` callable supplies opaque
+bytes for deterministic tests. Duplicate active identities fail delivery. A
+generation prefix prevents stale returns after identity reuse without retaining
+released grants. Production uses random identities. `TokenPool` supplies
+Guildmaster grants through its blocking reader thread and selector wake pipe.
+Neither adapter chooses queue order or cache composition.
+
+`supervisor_polling.PoolDelivery` supplies the admission ledger, cache watch,
+effect handler, metric emitter and health handler to the pool dispatcher. At
+grant delivery, `supervisor_polling.deliver` samples cache permission and
+passes the required `cache_permitted` keyword to `Admission.token_arrived`.
+`DENIED` selects direct work and `UNOBSERVED` returns an unassigned grant after
+an observation failure. A failed observer marks admission unhealthy with its
+exception class in the diagnostic, preserving the grant return even if refusing
+queued requests or terminating running groups fails. Permission changes during
+a pending read therefore affect the delivery decision.
+
+The [pool selector](users-guide.md#choosing-a-token-pool) is `pool_backend`.
+Legacy files select Guildmaster unless they explicitly opt into local admission.
+
+The configuration boundary has two stages. `config.from_mapping` applies the
+legacy-file backend default and checks supplied types and conflicting keys.
+`config.validate` checks ranges after construction for every source. Fileless
+`config.load(None)` preserves the local default, so parsing a legacy file never
+silently divides its previously shared budget.
+
+A cache-permission observation failure emits `pool_failure` with the bounded
+`operation=cache_permission`, followed by the unhealthy journal diagnostic. The
+diagnostic names the exception class and omits its potentially sensitive
+message. The existing grant-return guarantee also applies to this failure.
+
+`request_observation.ObservationGuard` protects completion records and gauge
+observations only. Each exception emits `observation_failure` with a fixed
+operation label. The first fault per operation per supervisor also writes a
+warning naming the error class. Neither channel carries the exception text. The
+guard shares the request table's warning budget and metrics port. Keep control
+effects outside it so a failed observation cannot skip a grant return.

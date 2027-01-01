@@ -8,7 +8,6 @@ writes the last interval before shutdown --- so a reader can see where records
 come from.
 """
 
-import contextlib
 import dataclasses as dc
 import typing as typ
 
@@ -84,7 +83,7 @@ def configure(supervisor: Supervisor) -> ObservationPorts:
     return ObservationPorts(pressure=pressure, gauges=gauges)
 
 
-def sample(supervisor: Supervisor, now: float) -> None:
+def sample(supervisor: Supervisor, now: float) -> bool:
     """Fold the current supervisor sample into the open interval.
 
     Parameters
@@ -94,14 +93,22 @@ def sample(supervisor: Supervisor, now: float) -> None:
     now : float
         Monotonic seconds shared with the periodic service polls.
 
+    Returns
+    -------
+    bool
+        True if the sampler completed without raising. The publisher still
+        decides whether the endpoint was available and publication is due.
+
     Notes
     -----
     Sampling is best-effort. An escaping exception would count as a control
     fault in the drain loop, so a persistent telemetry fault could otherwise
     affect admission.
     """
-    with contextlib.suppress(Exception):
+    with supervisor.requests.observe("gauge_sample"):
         supervisor.gauges.sample(now)
+        return True
+    return False
 
 
 def publish_due(supervisor: Supervisor, now: float) -> Publication:
@@ -120,7 +127,9 @@ def publish_due(supervisor: Supervisor, now: float) -> Publication:
         What the attempt achieved; an escaping fault reports
         :attr:`~buildlimits.metrics_pressure.Publication.SUPPRESSED`.
     """
-    return _publish(lambda: supervisor.gauges.publish(now))
+    return _publish(
+        supervisor, "periodic_gauges", lambda: supervisor.gauges.publish(now)
+    )
 
 
 def publish_final(supervisor: Supervisor) -> Publication:
@@ -144,24 +153,67 @@ def publish_final(supervisor: Supervisor) -> Publication:
     The interval is sampled at this instant first, because a record may only
     close on a reading taken at its endpoint.
     """
-    now = supervisor.clock()
-    sample(supervisor, now)
-    return _publish(lambda: supervisor.gauges.publish(now, force=True))
+
+    def close_interval() -> Publication:
+        """Sample the endpoint before publishing.
+
+        Returns
+        -------
+        Publication
+            The forced publication outcome.
+        """
+        now = supervisor.clock()
+        supervisor.gauges.sample(now)
+        return supervisor.gauges.publish(now, force=True)
+
+    return _publish(supervisor, "final_gauges", close_interval)
 
 
-def _publish(publish: cabc.Callable[[], Publication]) -> Publication:
-    """Run one publication attempt behind the telemetry exception boundary.
+def before_effects(supervisor: Supervisor) -> Publication:
+    """Observe committed transitions without interrupting their ownership effects.
+
+    Admission already changed its ledger. Even when the clock fails, effects
+    such as returning a delivered grant must still run.
 
     Parameters
     ----------
-    publish : Callable[[], Publication]
-        Attempt bound to the instant the caller read.
+    supervisor : Supervisor
+        Owner of the committed ledger and publication sinks.
 
     Returns
     -------
     Publication
-        The attempt's outcome, or ``SUPPRESSED`` when it raised.
+        The attempted publication or SUPPRESSED on observation failure.
     """
-    with contextlib.suppress(Exception):
-        return publish()
+
+    def observe_transition() -> Publication:
+        """Sample the committed transition before any blocking effect.
+
+        Returns
+        -------
+        Publication
+            The periodic publication outcome.
+        """
+        now = supervisor.clock()
+        return (
+            publish_due(supervisor, now)
+            if sample(supervisor, now)
+            else Publication.SUPPRESSED
+        )
+
+    return _publish(supervisor, "before_effects", observe_transition)
+
+
+def _publish(
+    supervisor: Supervisor, operation: str, attempt: cabc.Callable[[], Publication]
+) -> Publication:
+    """Preserve the publication outcome across the observation guard.
+
+    Returns
+    -------
+    Publication
+        SUPPRESSED if observation failed, otherwise the publisher result.
+    """
+    with supervisor.requests.observe(operation):
+        return attempt()
     return Publication.SUPPRESSED

@@ -1,23 +1,24 @@
-"""Scripted token-pool double shared by supervisor pressure tests."""
+"""Shared token-pool doubles and concrete delivery checks for supervisor tests."""
 
 import dataclasses as dc
 import os
+import select
 import typing as typ
+
+import pytest
 
 from buildlimits import pool as pool_module
 
 if typ.TYPE_CHECKING:
     import threading
 
-    import pytest
-
-    from buildlimits.pool import PoolEvent, TokenPool
+    from buildlimits.pool_port import PoolEvent, PoolPort
 
 
 class _PoolOwner(typ.Protocol):
     """Anything that holds the token pool the supervisor reads."""
 
-    pool: TokenPool | None
+    pool: PoolPort | None
 
 
 @dc.dataclass(slots=True)
@@ -65,7 +66,7 @@ class FakePool:
         """Record that the owner released the pool; the double holds nothing."""
         self.is_closed = True
 
-    def events(self) -> list[PoolEvent]:
+    def collect_grants(self) -> list[PoolEvent]:
         """Return and clear the scripted events.
 
         Returns
@@ -79,8 +80,8 @@ class FakePool:
     def request(self) -> None:
         """Count a token request and the borrow it is about to receive.
 
-        A request yields exactly one token through :meth:`events`, so counting
-        the borrow here keeps the outstanding balance in step with the returns
+        A request yields exactly one token through :meth:`collect_grants`, so
+        counting the borrow here keeps the outstanding balance in step with the returns
         a supervisor records, and the maximum is what a conservation assertion
         compares against the configured capacity.
         """
@@ -106,7 +107,7 @@ class FakePool:
         self.returned.append(token)
         self.outstanding -= 1
 
-    def is_same_device(self) -> bool:
+    def budget_is_valid(self) -> bool:
         """Count a device check and report the scripted identity.
 
         Returns
@@ -132,7 +133,7 @@ def attach_pool(owner: _PoolOwner) -> FakePool:
         The attached double, for scripting events and reading returns.
     """
     pool = FakePool(wake_fd=-1)
-    owner.pool = typ.cast("TokenPool", pool)
+    owner.pool = pool
     return pool
 
 
@@ -169,3 +170,19 @@ def announce_reads(
         return real_read(fd, length)
 
     patch.setattr(pool_module.os, "read", announcing_read)
+
+
+def collect_grant(pool: PoolPort) -> bytes:
+    """Wait for a grant on either backend, failing on a read fault.
+
+    Returns
+    -------
+    bytes
+        The delivered grant identity for a later unchanged return.
+    """
+    if not select.select([pool.wake_fd], [], [], 5)[0]:
+        pytest.fail("the selector did not wake on delivery")
+    (event,) = pool.collect_grants()
+    if not isinstance(event, pool_module.Token):
+        pytest.fail(f"delivery failed: {event}")
+    return event.value

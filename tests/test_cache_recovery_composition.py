@@ -38,6 +38,7 @@ from cache_recovery_harness import (
 )
 from listener_helpers import open_unix_listener, unix_listener
 
+from buildlimits.admission import CachePermission
 from buildlimits.effects import Launch
 
 if typ.TYPE_CHECKING:
@@ -104,7 +105,12 @@ def _admitted(supervisor: Supervisor) -> tuple[Launch, bool]:
         The launch effect the admission decided, and ``cached`` as the group
         it just created recorded it.
     """
-    effects = supervisor.admission.token_arrived(b"+")
+    effects = supervisor.admission.token_arrived(
+        b"+",
+        cache_permitted=CachePermission.observed(
+            allowed=supervisor.server.cache_allowed()
+        ),
+    )
     launch = effects[0]
     assert isinstance(launch, Launch), "the waiting request is still admitted"
     group = supervisor.admission.groups[launch.group_id]

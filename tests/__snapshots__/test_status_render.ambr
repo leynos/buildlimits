@@ -69,6 +69,13 @@
   g3 running (cached): tokio in <project>, 40.0s
   '''
 # ---
+# name: test_the_summary_describes_each_state[guildmaster-pool]
+  '''
+  capacity 4, held 1, healthy, caching through sccache, pool guildmaster (shared, configured capacity)
+  no requests waiting
+  no compiler groups
+  '''
+# ---
 # name: test_the_summary_describes_each_state[health-reason]
   '''
   capacity 4, held 1, UNHEALTHY, caching through sccache

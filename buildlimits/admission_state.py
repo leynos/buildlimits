@@ -1,6 +1,9 @@
 """Frozen gauges and compiler-group lifecycle values for admission.
 
-Owned by the admission core; snapshots contain only domain state.
+Owned by the admission core; snapshots contain only domain state. The module
+also defines ``CachePermission`` (``PERMITTED``, ``DENIED`` and
+``UNOBSERVED``) and its ``observed()`` constructor for successful permission
+observations.
 """
 
 import collections
@@ -12,6 +15,35 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.effects import Exit, GroupId, RequestId
+
+
+class CachePermission(enum.Enum):
+    """The result of sampling cache permission at grant delivery."""
+
+    PERMITTED = "permitted"
+    DENIED = "denied"
+    UNOBSERVED = "unobserved"
+
+    @classmethod
+    def observed(cls, *, allowed: bool) -> CachePermission:
+        """Map a successful observation to the corresponding decision.
+
+        Parameters
+        ----------
+        allowed : bool
+            Whether the successful probe permits the cache.
+
+        Returns
+        -------
+        CachePermission
+            The observed permission, distinct from a failed probe.
+
+        Examples
+        --------
+        >>> CachePermission.observed(allowed=False) is CachePermission.DENIED
+        True
+        """
+        return cls.PERMITTED if allowed else cls.DENIED
 
 
 class GroupState(enum.Enum):

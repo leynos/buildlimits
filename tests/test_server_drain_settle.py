@@ -12,6 +12,7 @@ import typing as typ
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from test_admission_server_drain import _cached_groups
 from test_server_watch import FakeServer, _watch
 
 from buildlimits import drain_status, server_release
@@ -40,10 +41,7 @@ def _killed_beside_a_runner() -> _Scene:
     g2 stays running, so the capacity rule credits it with one tree whether or
     not its compile has spawned yet.
     """
-    admission = Admission(cached=True)
-    for index in range(2):
-        admission.submit(index + 1, cacheable=True)
-        admission.token_arrived(bytes([ord("a") + index]))
+    admission = _cached_groups(2)
     admission.leader_exited("g1", Exit(signal=9))
     admission.group_emptied("g1")
     server = FakeServer(load=0)
@@ -109,10 +107,7 @@ def test_a_real_fall_returns_the_token_once_it_has_settled() -> None:
 
 def test_a_settling_surplus_releases_the_oldest_token_first() -> None:
     """Two trees beside three drained groups settle into g1's release alone."""
-    admission = Admission(cached=True)
-    for index in range(3):
-        admission.submit(index + 1, cacheable=True)
-        admission.token_arrived(bytes([ord("a") + index]))
+    admission = _cached_groups(3)
     for group_id in ("g1", "g2", "g3"):
         admission.leader_exited(group_id, Exit(signal=9))
         admission.group_emptied(group_id)

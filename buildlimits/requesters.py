@@ -1,6 +1,9 @@
-"""Own requester connections and descriptors until the final reply."""
+"""Own requester connections and descriptors until the final reply.
 
-import contextlib
+Requests.observe() uses RequestObservation and ObservationGuard to protect
+finish, terminal reply and metric work.
+"""
+
 import os
 import typing as typ
 
@@ -39,7 +42,7 @@ from buildlimits.request_connections import check_peer as check_peer
 from buildlimits.request_connections import close_quietly as close_quietly
 from buildlimits.request_connections import listen as listen
 from buildlimits.request_connections import send_quietly as send_quietly
-from buildlimits.request_observation import RequestObservation
+from buildlimits.request_observation import ObservationGuard, RequestObservation
 from buildlimits.request_validation import (
     CompileContext,
     CompileRefusal,
@@ -80,18 +83,31 @@ class Requests:
         """Start with no requests."""
         seen = observation if observation is not None else RequestObservation()
         self.metrics = seen.metrics if seen.metrics is not None else Metrics()
+        self.observation_failures: set[str] = set()
         self.selector = selector
         self.clock = clock
         self.lines = seen.lines if seen.lines is not None else RoutineLineWriter()
-        # Opening one cache-recovery transaction for a recovery request. The
-        # supervisor binds the operator trigger and its clock, so a supervisor
-        # without a cache answers the request with a refusal instead.
         self.recovery: cabc.Callable[[], dict[str, object]] | None = None
         self.pending: dict[int, Pending] = {}
         self._next_request = 1
         self.failed_replies: set[int] = set()
         self.completed_metadata: dict[str, dict[str, object]] = {}
         self.descriptors = DescriptorBudget()
+
+    def observe(self, operation: str) -> ObservationGuard:
+        """Return a guard sharing this supervisor's bounded warning budget.
+
+        Parameters
+        ----------
+        operation : str
+            Fixed observation name used for metrics and warning suppression.
+
+        Returns
+        -------
+        ObservationGuard
+            For example, observe("finished_line") protects completion logging.
+        """
+        return ObservationGuard(operation, self.metrics, self.observation_failures)
 
     @property
     def retained(self) -> int:
@@ -102,10 +118,8 @@ class Requests:
         int
             Descriptors retained by pending requests, independently of tokens.
         """
-        return sum(
-            len(entry.fds) + int(entry.conn is not None)
-            for entry in self.pending.values()
-        )
+        entries = self.pending.values()
+        return sum(len(e.fds) + int(e.conn is not None) for e in entries)
 
     def prune_completed(self, groups: cabc.Container[str]) -> None:
         """Retain descriptions only while admission still owns their tokens.
@@ -143,12 +157,9 @@ class Requests:
         Returns
         -------
         Pending | None
-            The queued compile request, or ``None`` for status, recovery or
-            refusal. A recovery request runs through :attr:`recovery`, which
-            the supervisor sets once its managed cache exists.
+            The queued request, or ``None`` for status, recovery or refusal.
         """
-        # Received descriptors remain ours until registration commits ownership.
-        fds: list[int] = []
+        fds: list[int] = []  # Owned here until registration commits.
         conn, _address = listener.accept()
         try:
             conn.settimeout(REQUEST_READ_TIMEOUT)
@@ -179,7 +190,7 @@ class Requests:
                 case StatusRequest():
                     return answer_status(conn, fds, status)
                 case RecoverRequest():
-                    answer_recover(conn, fds, self.recovery)
+                    answer_recover(conn, fds, self.recovery)  # None refuses.
                     return None
                 case CompileRequest():
                     return self._admit(conn, request, fds)
@@ -301,11 +312,12 @@ class Requests:
                 self._reply(entry, Refused("exec-failed", entry.exec_error))
             else:
                 self._reply(entry, Finished(exit_))
-            runtime = self.clock() - (entry.admitted or entry.arrived)
-            self.lines.write(
-                finished_line(entry, runtime, exit_),
-                routine=is_routine_finish(entry, exit_),
-            )
+            with self.observe("finished_line"):
+                runtime = self.clock() - (entry.admitted or entry.arrived)
+                self.lines.write(
+                    finished_line(entry, runtime, exit_),
+                    routine=is_routine_finish(entry, exit_),
+                )
         finally:
             self._finished(
                 entry,
@@ -344,7 +356,7 @@ class Requests:
         Parameters
         ----------
         request_id : int
-            The removed waiting request; repeated calls are harmless.
+            Pending request to finish, if still queued.
         """
         entry = self.pending.get(request_id)
         if entry is not None:
@@ -353,15 +365,16 @@ class Requests:
     def _finished(self, entry: Pending, *, outcome: str, reason: str = "none") -> None:
         """Emit a terminal record, reclaiming ownership even if measurement fails."""
         try:
-            self._emit(
-                **finished_fields(entry, self.clock(), outcome=outcome, reason=reason)
-            )
+            with self.observe("request_finished"):
+                now = self.clock()
+                fields = finished_fields(entry, now, outcome=outcome, reason=reason)
+                self._emit(**fields)
         finally:
             self.forget(entry.request_id)
 
     def _emit(self, **fields: object) -> None:
         """Isolate only transport failures so metrics cannot change admission."""
-        with contextlib.suppress(Exception):
+        with self.observe("request_metric"):
             self.metrics.emit("request_finished", **fields)
 
     def forget(self, request_id: int) -> None:

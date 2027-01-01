@@ -14,7 +14,7 @@ from differential_trace_test_helpers import (
 from import_graph_test_helpers import package_closure
 from outcome_shell_test_support import OutcomeWorldOptions, make_outcome_world
 
-from buildlimits.admission import Launch
+from buildlimits.admission import CachePermission, Launch
 from buildlimits.effects import Exit, ReturnToken
 from buildlimits.outcome_recorder_types import Querying
 from buildlimits.supervisor_outcome_setup import GroupEnding
@@ -102,7 +102,11 @@ def _drain_one_group(trace: Trace) -> None:
     """Launch one cached group, drain it, and record its held token state."""
     admission = trace.world.admission
     token = trace.pool_tokens.pop(0)
-    effects = trace.observe("token_arrived", (token,), admission.token_arrived(token))
+    effects = trace.observe(
+        "token_arrived",
+        (token,),
+        admission.token_arrived(token, cache_permitted=CachePermission.PERMITTED),
+    )
     launch = next(effect for effect in effects if isinstance(effect, Launch))
     trace.world.shell.launched(cached_entry(), launch.group_id)
     trace.observe(

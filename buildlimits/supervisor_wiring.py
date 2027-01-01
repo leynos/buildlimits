@@ -102,12 +102,6 @@ def watch_and_recovery(
         automatic_recovery_pending=automatic_recovery_pending,
         drain_age=drain_age,
     )
-    # Installed once the watch exists, because the permission it answers for
-    # cannot be read before then. A bound method rather than a closure or a
-    # forwarding method: the reference is resolved per call, so the watch's
-    # later decisions are the ones that count, with no wrapper for DF12's
-    # ``trivial-attribute-wrapper`` to reject.
-    wiring.admission.cache_allowed = watch.cache_allowed
     recovery = cache_recovery.CacheRecovery(
         settings.cache_recovery,
         server,

@@ -20,8 +20,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from pool_helpers import FakePool
 
-from buildlimits import cgroups, startup
-from buildlimits import supervisor as supervisor_module
+from buildlimits import cgroups, pool_factory, startup
 from buildlimits.admission import Admission
 from buildlimits.cache_quiesce import (
     QuiesceTimeoutError,
@@ -66,8 +65,9 @@ def _supervisor(
         request.addfinalizer(lambda: (os.close(read_end), os.close(write_end)))
         return FakePool(wake_fd=read_end)
 
-    monkeypatch.setattr(supervisor_module, "TokenPool", pool)
+    monkeypatch.setattr(pool_factory, "TokenPool", pool)
     settings = SupervisorConfig(
+        pool_backend="guildmaster",
         cache_mode="sccache",
         socket_path=tmp_path / "s.sock",
         recovery_marker=unit.barrier,
