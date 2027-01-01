@@ -24,6 +24,7 @@ from buildlimits.effects import Exit
 from buildlimits.journal import log
 from buildlimits.metrics import exit_outcome
 from buildlimits.service_readiness import notify_status
+from buildlimits.supervisor_label_polling import drain_labels
 
 if typ.TYPE_CHECKING:
     from buildlimits.pending_request import Pending
@@ -223,6 +224,7 @@ def shutdown(supervisor: Supervisor) -> None:
     # so its outcome is reported here rather than raised or retried. The
     # diagnostic write is contained for the same reason: a broken stderr must
     # not keep the terminal record out of the journal.
+    drain_labels(supervisor.groups.labels)
     published = supervisor_observability.publish_final(supervisor)
     with contextlib.suppress(OSError):
         log(f"stopping: final gauge record {published.value}")

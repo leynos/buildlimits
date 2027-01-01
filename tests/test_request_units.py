@@ -12,11 +12,12 @@ from buildlimits.request_composer import (
     FallbackPlan,
     Labelled,
     ShimComposer,
+    Unlabelled,
     WrapPlan,
     locate,
 )
 from buildlimits.request_fallbacks import FallbackCounter
-from buildlimits.request_labels import RequestLabels
+from buildlimits.request_labels import LabelPolicy, RequestLabels
 
 
 class _Markers:
@@ -48,7 +49,8 @@ def test_the_composer_counts_a_refusal_and_asks_for_no_marker(tmp_path: Path) ->
 
     plan = composer.compose_and_reserve(("clippy-driver", "-vV"), {}, "g1", "/")
 
-    assert not plan.is_labelled, "only rustc is wrapped"
+    assert isinstance(plan, Unlabelled), "fallback remains unwrapped"
+    assert plan.reason == "compiler_unsupported", "carry the actual decision"
     assert counter.counts == {"compiler_unsupported": 1}, counter.counts
     assert not markers.asked, "no marker was reserved for an unlabelled request"
 
@@ -94,10 +96,12 @@ def test_the_collector_owns_a_marker_from_reservation_to_removal(
 def test_the_labels_report_the_counter_they_were_given(tmp_path: Path) -> None:
     """An injected counter is the one source the status line reads."""
     counter = FallbackCounter()
-    labels = RequestLabels(tmp_path / "runtime", 4242, fallbacks=counter)
+    labels = RequestLabels(
+        tmp_path / "runtime", 4242, policy=LabelPolicy(fallbacks=counter)
+    )
     labels.start()
 
-    labels.compose_and_reserve(("clippy-driver",), {}, "g1", "/")
+    labels.prepare_and_compose(("clippy-driver",), {}, "g1", "/")
 
     assert dict(labels.fallbacks) == counter.counts, "one shared tally"
     assert counter.counts == {"compiler_unsupported": 1}, counter.counts

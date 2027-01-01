@@ -274,36 +274,113 @@ supervisor's own score changes nothing, because a score is only ever raised.
 This applies in every cache mode: `direct`, `kache`, and `sccache` for the
 client the group runs and for any compile that runs there while the server is
 down. A compile that the sccache server runs for a cache miss is the server's
-child, not the group's, so it keeps the server's score until the compiler shim
-can write it; see [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md).
+child, not the group's, so the supervisor ranks it through the generated
+compiler shim instead (see [Record cache outcomes](#record-cache-outcomes)).
+The shim is used in `sccache` mode whether or not outcomes are recorded. This
+is a change for hosts that never recorded outcomes: their compiler now runs
+through a generated script. The earlier approximately 2 ms sample covered a
+rustc query on another host, as recorded in ADR 014. A diagnostic sample on
+30 December 2026 alternated 41 direct and 41 shim calls to a shell stub under
+contention. Its median difference was 7.947 ms. Neither sample is a latency
+bound. See [the migration guide](migrating-to-0.2.0.md) for the diagnostic
+setup. Setup failures have one warning per reason for a compile the supervisor
+cannot wrap. The shim raises the compile's score from
+`BUILD_LIMITS_OOM_SCORE_ADJ`, passed by the supervisor, and leaves a cache hit
+alone. The score is not part of sccache's cache key. Setting
+`compiler_oom_score_adj = 0` installs no shim unless recording is on, which
+restores the earlier behaviour; it also stops ranking the launch child. See
+[ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md).
 
 If the supervisor cannot write the score, compiles run at the score they
 inherit and the build is unaffected. The supervisor writes one journal line the
-first time, naming the group and the reason, and no more:
+first time, naming the group and the reason, and no more. A cache-miss compile
+that the shim cannot rank is reported once as well. If the supervisor cannot
+prepare the report channel, it warns separately and retries on later requests.
+A preallocated reserve signals refusal if the report write fails. A refusal can
+still go unreported if both channels fail. The report is capped at 1 KiB and
+read in 512-byte pieces; the reserve signals one refusal after report
+saturation. Later refusals may go unreported once both bounded signals have
+been consumed. The shim keeps warnings out of cached compiler output.
+
+If compiler resolution or shim installation fails, the supervisor warns once
+per reason and still uses sccache. A miss then inherits the server score, even
+though the client runs at the requested score. Check the compiler path and
+permissions on the runtime directory if this warning appears.
+
+A supervisor warning looks like this:
 
 <!-- tested-example: buildlimits-oom-rank-journal-line -->
 ```plaintext
 group 7: cannot raise oom_score_adj to 800: Permission denied; compiles keep their inherited score (not logged again)
 ```
 
-The journal line appears once, but every refused ranking is counted. The
-supervisor writes an `oom_rank_failure` metric record for each one, carrying
-the running count in `oom_rank_refusals` and the bounded `oom_rank_reason`:
-`denied` (the kernel or container refuses the write), `gone` (the compile
-exited before it could be ranked), `invalid` (the score file held no number) or
-`other`. `build-limits-metrics` totals them as `oom_rank_failure_count` and
-splits them by reason in `oom_rank_failures` under `transitions`. A host that
-shows a steady `denied` count is running its compiles at the inherited score.
+The journal line appears once, but every observed refusal is counted. The
+supervisor writes an `oom_rank_failure` metric record for each observed one,
+carrying the running count in `oom_rank_refusals` and the bounded
+`oom_rank_reason`: `denied` (the kernel or container refuses the write), `gone`
+(the compile exited before it could be ranked), `invalid` (the score file held
+no number) or `other`. `build-limits-metrics` totals them as
+`oom_rank_failure_count` and splits them by reason in `oom_rank_failures` under
+`transitions`. A host that shows a steady `denied` count is running its
+compiles at the inherited score.
 
-A host that refuses the write refuses it for every compile, so only some of
-these records are warnings. The record for the first refusal is a warning, and
-so is each record whose `oom_rank_refusals` is a multiple of 100 after it; the
-rest are written at info. `journalctl -p warning` therefore shows the first
-refusal and then one line per hundred, each with the running count, while the
-count itself stays complete at the default priority. The count restarts at 1
-when the supervisor restarts.
+The supervisor emits a metric at warning priority for the first observed
+refusal and each hundredth refusal. The other metric records use info priority.
+Use `journalctl -p warning` to see those count milestones. The separate shim
+diagnostic line is written once per supervisor. Its warning budget is
+independent of the metric priority.
 
-Check a running compile with `cat /proc/PID/oom_score_adj`.
+The count covers only refusals the supervisor observes. Once the shim fills its
+1 KiB report and uses the one reserved notification, later shim refusals can go
+uncounted. Losing both reporting channels can also hide a refusal. Restarting
+the supervisor resets the count and the reporting budget.
+
+When a report cannot be read, the supervisor writes one warning beginning
+`compiler ranking primary report cannot be read` or
+`compiler ranking reserve report cannot be read`. It includes the bounded
+category `missing`, `denied` or `other`. Admission and cache routing continue.
+Repair access to the report directory if refusals must remain observable.
+Surviving report channels are still read, and a later successful read is
+counted. Losing both channels before observation can hide a refusal.
+
+With outcome recording off, `shim_rank_fallback` still counts requests whose
+ranking shim could not be installed or selected. It contains a closed
+`shim_rank_reason` and the running `shim_rank_fallbacks` count. Report setup
+and read faults produce `rank_report_failure`, with `rank_report_operation`
+(`prepare`, `primary`, `reserve`), `rank_report_category` (`missing`, `denied`,
+`other`) and `rank_report_failures`. Both events use info priority so repeated
+faults do not flood warning output. Their operator warnings remain once-only.
+These counters describe observations. They cannot reconstruct refusals lost
+after the report and reserve are exhausted or unavailable.
+
+#### What cache-miss ranking guarantees
+
+Ranking is best effort. A build that runs unranked is better than a build
+refused, so no ranking failure stops or fails a compile.
+
+Guaranteed:
+
+- the compile runs, whatever happens to ranking or its reporting;
+- ranking never lowers a score that a compile inherited.
+
+Not guaranteed:
+
+- that a cache-miss compile is ranked. If the shim cannot be installed, the
+  compile still runs, with the score it inherits from the cache server;
+- that every refusal is seen. Losing both report channels may hide a refusal;
+- that every refusal is counted. Saturating the report may cap the count.
+
+So the absence of a warning does not show that a compile is ranked. To check,
+read the score of each live compiler while a build runs:
+
+```bash
+for pid in $(pgrep -x rustc); do
+  printf '%s %s\n' "$pid" "$(cat "/proc/$pid/oom_score_adj")"
+done
+```
+
+A ranked compile shows `compiler_oom_score_adj` or higher. A lower value is a
+compile that runs unranked.
 
 ### Record cache outcomes
 

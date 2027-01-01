@@ -17,6 +17,7 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.effects import Exit
     from buildlimits.outcome_request_label import RequestEvidence
+    from buildlimits.rank_report_channel import ReportFailure
 
 _LABELLED = Labelled(
     ("/shims/rustc", "-vV"),
@@ -38,7 +39,7 @@ class _SpySource:
         self.calls: list[tuple[tuple[str, ...], str | None]] = []
         self.cwds: list[str] = []
 
-    def compose_and_reserve(
+    def prepare_and_compose(
         self,
         argv: cabc.Sequence[str],
         _env: cabc.Mapping[str, str],
@@ -57,6 +58,12 @@ class _SpySource:
     def take(self, _group_id: str, _exit: Exit | None) -> RequestEvidence | None:
         """Report no evidence."""
         return None
+
+    def report_refusals(self) -> None:
+        """Observe nothing because this source emits no diagnostics."""
+
+    def report_failure(self, _failure: ReportFailure, /) -> None:
+        """Report nothing for this source without ranking channels."""
 
     def discard(self, _group_id: str) -> None:
         """Forget nothing."""

@@ -9,6 +9,7 @@ will report to, and builds the argv and environment the request runs with; its
 refusal is counted with a closed reason, and none can fail a build.
 """
 
+import abc
 import dataclasses as dc
 import stat
 import typing as typ
@@ -20,7 +21,13 @@ from buildlimits.compiler_resolution import (
     UNRESOLVED_VARIABLE,
     locate_program,
 )
-from buildlimits.compiler_shim import MARKER_VARIABLE, ShimError, install_shim
+from buildlimits.compiler_shim import (
+    MARKER_VARIABLE,
+    OOM_REPORT_VARIABLE,
+    OOM_VARIABLE,
+    ShimError,
+    install_shim,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -79,19 +86,22 @@ class Labelled:
 
 @dc.dataclass(frozen=True, slots=True)
 class Unlabelled:
-    """A request left exactly as sent, so no shim or marker exists for it.
+    """An unwrapped request without a marker, carrying any fallback reason.
 
     Attributes
     ----------
     argv : tuple[str, ...]
-        The compiler invocation, unchanged.
+        The original compiler invocation.
     env : dict[str, str]
         The request's environment, without the caller's own marker or compiler
         variables.
+    reason : str | None
+        The closed fallback reason, or None when no fallback was attempted.
     """
 
     argv: tuple[str, ...]
     env: dict[str, str]
+    reason: str | None = None
 
     @property
     def is_labelled(self) -> bool:
@@ -99,7 +109,21 @@ class Unlabelled:
         return False
 
 
-type ComposedLaunch = Labelled | Unlabelled
+@dc.dataclass(frozen=True, slots=True)
+class RankedLaunch:
+    """A marker-free request routed through a ranking shim."""
+
+    argv: tuple[str, ...]
+    env: dict[str, str]
+    shim: Path
+
+    @property
+    def is_labelled(self) -> bool:
+        """Report that ranking owns no request marker."""
+        return False
+
+
+type ComposedLaunch = Labelled | Unlabelled | RankedLaunch
 """What :meth:`ShimComposer.compose_and_reserve` returns."""
 
 
@@ -148,30 +172,22 @@ def locate(program: str, env: cabc.Mapping[str, str], cwd: str) -> Path | None:
         return None
 
 
-def _without_internal_variables(env: cabc.Mapping[str, str]) -> dict[str, str]:
-    """Drop the variables only the supervisor may set, whatever the caller sent.
-
-    Returns
-    -------
-    dict[str, str]
-        A copy of ``env`` without the compiler and marker variables.
-    """
-    return {
-        name: value
-        for name, value in env.items()
-        if name not in {COMPILER_VARIABLE, MARKER_VARIABLE, UNRESOLVED_VARIABLE}
-    }
+# Only the supervisor can supply these settings, even on fallback.
+_INTERNAL_VARIABLES = frozenset({
+    COMPILER_VARIABLE,
+    MARKER_VARIABLE,
+    UNRESOLVED_VARIABLE,
+    OOM_VARIABLE,
+    OOM_REPORT_VARIABLE,
+})
 
 
-class ShimComposer:
+class _CompilerComposer(abc.ABC):
     """Wrap a concrete ``rustc`` in its shim, or leave the request as sent."""
 
-    def __init__(
-        self, shims: Path, markers: MarkerSource, fallbacks: FallbackCounter
-    ) -> None:
-        """Bind the shim root, the marker source and the shared fallback counter."""
+    def __init__(self, shims: Path, fallbacks: FallbackCounter) -> None:
+        """Bind compiler installation and shared fallback accounting."""
         self._shims = shims
-        self._marker_source = markers
         self._fallbacks = fallbacks
 
     @staticmethod
@@ -247,7 +263,7 @@ class ShimComposer:
             :class:`Labelled` once the shim and marker exist, or
             :class:`Unlabelled` with the reason counted.
         """
-        clean = _without_internal_variables(env)
+        clean = {k: v for k, v in env.items() if k not in _INTERNAL_VARIABLES}
         original = tuple(argv)
         decision = self.inspect_request(original, env, cwd)
         if isinstance(decision, FallbackPlan):
@@ -256,9 +272,24 @@ class ShimComposer:
             shim = install_shim(self._shims, str(decision.compiler))
         except ShimError as error:
             return self._fallback(original, clean, error.reason)
-        marker = self._marker_source.clear_and_reserve(group_id)
-        sent = {**clean, MARKER_VARIABLE: str(marker)}
-        return Labelled((str(shim), *original[1:]), sent, shim, marker)
+        return self._finish(shim, original, clean, group_id)
+
+    @abc.abstractmethod
+    def _finish(
+        self,
+        shim: Path,
+        original: tuple[str, ...],
+        clean: dict[str, str],
+        group_id: str,
+        /,
+    ) -> Labelled | RankedLaunch:
+        """Apply the selected marker policy after installing the compiler shim.
+
+        Returns
+        -------
+        Labelled | RankedLaunch
+            The completed request.
+        """
 
     def _fallback(
         self, argv: tuple[str, ...], env: dict[str, str], reason: str
@@ -271,4 +302,56 @@ class ShimComposer:
             The original argv, with nothing reserved.
         """
         self._fallbacks.record(reason)
-        return Unlabelled(argv, env)
+        return Unlabelled(argv, env, reason=reason)
+
+
+class ShimComposer(_CompilerComposer):
+    """Compose recording requests with explicit marker ownership."""
+
+    def __init__(
+        self, shims: Path, markers: MarkerSource, fallbacks: FallbackCounter
+    ) -> None:
+        """Bind recording markers alongside shared compiler installation."""
+        super().__init__(shims, fallbacks)
+        self._marker_source = markers
+
+    def _finish(
+        self,
+        shim: Path,
+        original: tuple[str, ...],
+        clean: dict[str, str],
+        group_id: str,
+        /,
+    ) -> Labelled | RankedLaunch:
+        """Reserve recording evidence after the compiler shim exists.
+
+        Returns
+        -------
+        Labelled | RankedLaunch
+            The marker-owning recording launch.
+        """
+        marker = self._marker_source.clear_and_reserve(group_id)
+        sent = {**clean, MARKER_VARIABLE: str(marker)}
+        return Labelled((str(shim), *original[1:]), sent, shim, marker)
+
+
+class RankingComposer(_CompilerComposer):
+    """Compose a marker-free ranking request with no collector dependency."""
+
+    @typ.override
+    def _finish(
+        self,
+        shim: Path,
+        original: tuple[str, ...],
+        clean: dict[str, str],
+        _group_id: str,
+        /,
+    ) -> RankedLaunch:
+        """Return the ranked request without reserving any marker.
+
+        Returns
+        -------
+        RankedLaunch
+            The wrapped request with no marker ownership.
+        """
+        return RankedLaunch((str(shim), *original[1:]), clean, shim)

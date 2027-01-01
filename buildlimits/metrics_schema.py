@@ -29,6 +29,10 @@ EVENTS = frozenset({
     "internal_error",
     # One record per refused OOM ranking: how many compiles ran unranked.
     "oom_rank_failure",
+    # Ranking-only launches and their report channel have independent failure
+    # events so either failure remains visible without a request identifier.
+    "shim_rank_fallback",
+    "rank_report_failure",
     "cache_reachability",
     "cache_load_unknown",
     "adapter_finished",
@@ -157,6 +161,23 @@ GATE_REASONS = frozenset({
     "read_skipped",
     "backing_off",
 })
+# The unlabelled ranking launch can fail at the compiler-selection, resolution,
+# lookup, or shim-install boundary. Keep this union closed so no path or error
+# text can become a journal dimension.
+SHIM_RANK_REASONS = frozenset({
+    "compiler_unsupported",
+    "compiler_lookup_failed",
+    "compiler_unresolved",
+    "no_compiler",
+    "toolchain_argument",
+    "proxy_unanswered",
+    "proxy_answer_unusable",
+    "proxy_check_failed",
+    "shim_not_concrete",
+    "shim_is_proxy",
+    "shim_install_failed",
+    "shim_untrusted",
+})
 VOCABULARIES = {
     "settle_reason": frozenset({
         "selected",
@@ -193,6 +214,9 @@ VOCABULARIES = {
     # Why a launch child's ``oom_score_adj`` could not be raised; mirrors
     # ``oom_rank.failure_reason`` so no path, pid or free-form text escapes.
     "oom_rank_reason": frozenset({"denied", "gone", "invalid", "other"}),
+    "shim_rank_reason": SHIM_RANK_REASONS,
+    "rank_report_operation": frozenset({"prepare", "primary", "reserve"}),
+    "rank_report_category": frozenset({"missing", "denied", "other"}),
     "accept_state": frozenset({"paused", "resume_failed", "resumed"}),
     "accept_errno": frozenset({"emfile", "enfile", "none"}),
     # ``accounted_cache`` is retained for journals recorded before the live
@@ -323,6 +347,8 @@ COUNTERS = frozenset({
     "retained_records",
     "retained_unmeasured_entries",
     "oom_rank_refusals",
+    "shim_rank_fallbacks",
+    "rank_report_failures",
 })
 BOOLEANS = frozenset({
     "reachable",

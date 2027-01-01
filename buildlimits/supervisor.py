@@ -216,20 +216,16 @@ class Supervisor:
         self._watch_signals()
         self.server.refresh_cache_mode()
         self.outcomes, self.groups.labels = supervisor_outcomes.build_shell(self)
-        supervisor_outcomes.start_labels(self)
+        self.groups.labels = supervisor_outcomes.start_labels(
+            self.groups.labels, supervisor_observability.label_setup(self)
+        )
         # Only a backend that owns a detached service may run a recovery.
         if not self.backend.in_scope_work:
             self.requests.recovery = lambda: self.recovery.request(
                 "manual", self.clock()
             )
         self.requests.descriptors.configure(slots=self.settings.slots)
-        backend = self.settings.pool_backend
-        if backend == "guildmaster":
-            backend = f"{backend} ({self.settings.device})"
-        log(
-            f"admitting up to {self.settings.slots} compiler group(s) from "
-            f"{backend}; cache mode {self.settings.cache_mode}"
-        )
+        supervisor_observability.announce_admission(self.settings, log)
         notify_ready()
         self._metric("supervisor_started", health="healthy")
 

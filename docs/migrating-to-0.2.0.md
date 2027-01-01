@@ -41,9 +41,30 @@ supervisor and the cache server. The default needs no operator action, and a
 host that wants another score sets `compiler_oom_score_adj` between 0 and 1000.
 If the host refuses the write, the compile still runs at its inherited score
 and the supervisor writes one journal line, `cannot raise oom_score_adj`; the
-`oom_rank_failure` event counts every refusal. See
+`oom_rank_failure` event counts each refusal observed through the bounded
+report and reserve channels. After both channels are consumed, later refusals
+may go unreported. See
 [Rank compiles for the OOM killer](users-guide.md#rank-compiles-for-the-oom-killer)
 and [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md).
+
+In `cache_mode = "sccache"`, the generated compiler shim also attempts to raise
+a cache-miss compile to the configured score. A cache hit is not ranked by the
+shim. If the shim cannot be installed or cannot write the score, the supervisor
+keeps sccache enabled; the miss then runs with the score inherited from the
+cache server. Shim setup failures warn once per reason. Refused score writes
+produce one separate warning per supervisor when reporting succeeds, beginning
+`the compiler shim could not raise oom_score_adj`. This preserves cache
+availability and does not require an operator action by default. Setting
+`compiler_oom_score_adj = 0` disables the shim when outcome recording is off,
+and also stops ranking the launch child. Ranking applies with outcome recording
+both enabled and disabled. A miss adds a shell shim, a read of
+`/proc/self/oom_score_adj` and a write when the requested score is higher. A
+diagnostic run on 30 December 2026 alternated 41 direct and 41 shim invocations
+of an executable shell stub. Median elapsed times were 7.230 ms and 15.178 ms,
+a difference of 7.947 ms. The host was serving concurrent work. This local
+overhead sample supplies no latency bound. Cache hits execute no miss compiler.
+Metrics retain each observed refusal, with warning priority for the first and
+each hundredth refusal and info priority for the others.
 
 The model-check design is recorded in
 [ADR 008](adrs/adr-0008-model-check-outside-the-wheel.md); the operator-facing
