@@ -70,18 +70,17 @@ def launch(
         entry.exec_error = running.exec_error
         supervisor._apply(supervisor.admission.launch_failed(group_id))
     finally:
-        if span is not None:
-            _conclude(
-                supervisor,
-                span,
-                began,
-                (outcome, failure_category, placement_stop_mode(supervisor, stop_mode)),
-            )
+        _conclude(
+            supervisor,
+            span,
+            began,
+            (outcome, failure_category, placement_stop_mode(supervisor, stop_mode)),
+        )
 
 
 def _conclude(
     supervisor: Supervisor,
-    span: _OtelSpan,
+    span: _OtelSpan | None,
     began: float,
     ending: tuple[str, str, str],
 ) -> None:
@@ -92,8 +91,10 @@ def _conclude(
     is_routine = (outcome, stop_mode) == ("admitted", "none") and is_quick
     if supervisor.settings.journal_success_records == "summary" and is_routine:
         supervisor.gauges.accumulator.note_placement(elapsed)
-        return
-    span.finish(outcome=outcome, failure_category=failure_category, stop_mode=stop_mode)
+    elif span is not None:
+        span.finish(
+            outcome=outcome, failure_category=failure_category, stop_mode=stop_mode
+        )
 
 
 def mark_admission(supervisor: Supervisor, entry: Pending) -> None:

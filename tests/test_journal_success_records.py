@@ -202,7 +202,7 @@ class _Span:
 
 
 def _launch(
-    mode: str, *, seconds: float = 0.0, connected: bool = True
+    mode: str, *, seconds: float = 0.0, connected: bool = True, traced: bool = True
 ) -> tuple[list[str], int]:
     """Place one group, taking ``seconds`` on the supervisor's clock."""
     now = [0.0]
@@ -214,7 +214,8 @@ def _launch(
     )
     span = _Span()
     supervisor.tracer = typ.cast(
-        "JournalTracer", types.SimpleNamespace(start=lambda _name: span)
+        "JournalTracer",
+        types.SimpleNamespace(start=lambda _name: span if traced else None),
     )
 
     class _SlowGroups(FakeGroups):
@@ -244,6 +245,11 @@ def _launch(
 def test_a_quick_successful_placement_is_counted_not_traced() -> None:
     """The total stays available from the gauges snapshot."""
     assert _launch("summary") == ([], 1), "counted, not traced"
+
+
+def test_a_placement_is_counted_when_no_span_can_be_started() -> None:
+    """The total does not depend on the tracer working."""
+    assert _launch("summary", traced=False) == ([], 1), "counted without a span"
 
 
 def test_a_slow_placement_is_still_traced() -> None:
