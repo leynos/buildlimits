@@ -23,11 +23,17 @@ from pathlib import Path
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-SHIM_FORMAT = 3
+SHIM_FORMAT = 9
 """Bump when the script changes, so a changed shim gets a new path."""
 
 MARKER_VARIABLE = "BUILD_LIMITS_REQUEST_MARKER"
 """The marker path's variable; not ``CARGO_*``, so sccache never hashes it."""
+
+OOM_VARIABLE = "BUILD_LIMITS_OOM_SCORE_ADJ"
+"""The score a real compile is raised to; outside ``CARGO_*`` for the same reason."""
+
+OOM_REPORT_VARIABLE = "BUILD_LIMITS_OOM_REPORT"
+"""A file the shim creates, once, when it could not raise the score (ADR 016)."""
 
 _DIGEST_LENGTH = 16
 _MODE = 0o755
@@ -141,6 +147,12 @@ def is_rustup_proxy(path: str | Path) -> bool:
 def shim_script(compiler: str) -> str:
     """Return the shim's text for one concrete compiler.
 
+    Ranking, refusal reporting and marker publication deliberately share one
+    generated executable. They use the same compile/probe classification and
+    must precede the final exec without adding a process between the marker
+    PID and compiler. Separate ranking-only and marker-only tests cover each
+    enabled policy. Their shell fragments remain coupled at this boundary.
+
     Parameters
     ----------
     compiler : str
@@ -153,20 +165,49 @@ def shim_script(compiler: str) -> str:
     """
     return f"""#!/bin/sh
 # build-limits compiler shim, format {SHIM_FORMAT}. Generated; never edited in place.
-# Marks the call in the request's marker, then becomes the real compiler.
+# Ranks a real compile for the OOM killer, marks the call in the request's
+# marker, then becomes the real compiler. Every step fails open.
 real={shlex.quote(compiler)}
 marker=${{{MARKER_VARIABLE}:-}}
-unset {MARKER_VARIABLE}
-if [ -n "$marker" ]; then
-  out=0
-  print=0
-  for argument in "$@"; do
-    case $argument in
-      --out-dir|--out-dir=*) out=1 ;;
-      --print|--print=*) print=1 ;;
-    esac
-  done
-  if [ "$out" = 1 ] && [ "$print" = 0 ]; then
+oom=${{{OOM_VARIABLE}:-}}
+report=${{{OOM_REPORT_VARIABLE}:-}}
+unset {MARKER_VARIABLE} {OOM_VARIABLE} {OOM_REPORT_VARIABLE}
+out=0
+print=0
+for argument in "$@"; do
+  case $argument in
+    --out-dir|--out-dir=*) out=1 ;;
+    --print|--print=*) print=1 ;;
+  esac
+done
+if [ "$out" = 1 ] && [ "$print" = 0 ]; then
+  if [ -n "$oom" ]; then
+    # A compile the server runs inherits the server's score, so raise it here.
+    # A score is only ever raised: lowering needs privilege.
+    cur=
+    {{ read -r cur < /proc/self/oom_score_adj; }} 2>/dev/null || :
+    case $cur in ''|*[!0-9-]*|*?-*|-) cur=-1001 ;; esac
+    case $oom in ''|*[!0-9]*) valid_score=0 ;; *) valid_score=1 ;; esac
+    oom=${{oom#"${{oom%%[!0]*}}"}}
+    [ -n "$oom" ] || oom=0
+    reason=other
+    case $oom in ????*) [ "$oom" = 1000 ] || reason=invalid ;; esac
+    if [ "$valid_score" = 1 ] && {{
+      [ "$reason" = invalid ] || [ "$cur" -lt "$oom" ]
+    }}; then
+      if [ "$reason" = invalid ] || ! {{
+        printf '%s\\n' "$oom" > /proc/self/oom_score_adj
+      }} 2>/dev/null; then
+        {{ [ -z "$report" ] || (
+          # Bound concurrent appends in the writer only, never the compiler.
+          ulimit -f 1 || exit 1
+          printf '%s\\n' "$reason" >> "$report"
+        ); }} 2>/dev/null ||
+        {{ printf '' > "$report.reserve"; }} 2>/dev/null || :
+      fi
+    fi
+  fi
+  if [ -n "$marker" ]; then
     cgroup=unknown
     {{ read -r cgroup < /proc/self/cgroup; }} 2>/dev/null || :
     # Probes alone read as a cache hit, so a compile record that could not be
@@ -180,9 +221,9 @@ if [ -n "$marker" ]; then
     {{ printf 'compile %s\\n' "$cgroup" >> "$marker"; }} 2>/dev/null ||
       {{ printf '' > "$marker"; }} 2>/dev/null ||
       rm -f -- "$marker" 2>/dev/null || :
-  else
-    {{ printf 'probe\\n' >> "$marker"; }} 2>/dev/null || :
   fi
+elif [ -n "$marker" ]; then
+  {{ printf 'probe\\n' >> "$marker"; }} 2>/dev/null || :
 fi
 exec "$real" "$@"
 """

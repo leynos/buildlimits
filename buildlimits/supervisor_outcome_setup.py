@@ -19,7 +19,12 @@ from buildlimits.outcome_recorder_types import (
 from buildlimits.outcome_retention import policy_from_settings
 from buildlimits.outcome_retention_report import RetentionLimits
 from buildlimits.outcome_sightings import request_metadata
-from buildlimits.request_labels import NO_LABELS, RequestLabels
+from buildlimits.supervisor_label_setup import (
+    LabelSetup,
+    ranking_only,
+    recording_labels,
+)
+from buildlimits.supervisor_observability import label_setup
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -260,20 +265,26 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
     Nothing here touches the marker directory: the label source it returns is
     not yet started, and the caller starts it with :func:`start_labels`.
 
+    Parameters
+    ----------
+    supervisor : Supervisor
+        Supplies the settings and label resources.
+
     Returns
     -------
     OutcomeWiring
         The active, null or fail-closed shell for the configured mode, and the
         label source its groups must use, not yet started; ``NO_LABELS`` unless
-        requests are labelled.
+        requests are labelled or ranked.
     """
+    setup = label_setup(supervisor)
     if supervisor.settings.cache_outcomes != "record":
-        return OutcomeWiring(NullOutcomeShell(), NO_LABELS)
+        return OutcomeWiring(NullOutcomeShell(), ranking_only(setup))
     try:
         from buildlimits.supervisor_outcomes import OutcomeDependencies as ShellPorts
         from buildlimits.supervisor_outcomes import OutcomeShell
 
-        labels = _request_labels(supervisor)
+        labels = recording_labels(setup)
         shell = OutcomeShell(supervisor, dependencies=ShellPorts(labels=labels))
         return OutcomeWiring(shell, labels)
     except Exception:  # ruff: ignore[catch-exception-or-base-exception] - recorder construction must not block supervisor startup.
@@ -285,41 +296,38 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
                 outcome_reason="recorder_disabled",
                 readings_failed=1,
             )
-        return OutcomeWiring(FailedOutcomeShell(), NO_LABELS)
+        return OutcomeWiring(FailedOutcomeShell(), ranking_only(setup))
 
 
-def _request_labels(supervisor: Supervisor) -> LabelSource:
-    """Name the label source for sccache recording; any other mode has none.
+def start_labels(
+    labels: LabelSource,
+    setup: LabelSetup | None,
+) -> LabelSource:
+    """Prepare markers and return the source that survived startup.
 
-    Only the sccache backend runs a compiler through a shim, so any other
-    mode keeps the counter window for every request.
+    Parameters
+    ----------
+    labels : LabelSource
+        The unstarted source.
+    setup : LabelSetup | None
+        Inputs for the replacement source and its warning.
 
     Returns
     -------
     LabelSource
-        An unstarted :class:`RequestLabels`, or ``NO_LABELS``.
-    """
-    if supervisor.settings.cache_mode != "sccache":
-        return NO_LABELS
-    return RequestLabels(
-        supervisor.settings.socket_path.parent, supervisor.groups.process_id
-    )
-
-
-def start_labels(supervisor: Supervisor) -> None:
-    """Start the groups' label source: create the markers directory and sweep it.
-
-    The sweep deletes every file an earlier supervisor process left in the
-    directory, because none of them belongs to a live group. A source that
-    cannot start is replaced by ``NO_LABELS``, so each request keeps the
-    counter window and recording carries on.
+        The started source, or ranking-only fallback after marker failure.
     """
     try:
-        supervisor.groups.labels.start()
+        labels.start()
     except OSError as error:
-        with contextlib.suppress(Exception):
-            log(f"request labels disabled: {type(error).__name__} preparing markers")
-        supervisor.groups.labels = NO_LABELS
+        sink = setup.warning_sink if setup is not None else None
+        if sink is not None:
+            with contextlib.suppress(OSError):
+                sink(
+                    f"request labels disabled: {type(error).__name__} preparing markers"
+                )
+        return ranking_only(setup, getattr(labels, "fallback_counter", None))
+    return labels
 
 
 def exists_or_unknown(path: Path) -> bool:

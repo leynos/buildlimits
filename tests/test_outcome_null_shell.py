@@ -12,7 +12,10 @@ from unittest import mock
 import pytest
 
 from buildlimits import supervisor_outcomes
+from buildlimits.admission_state import snapshot
+from buildlimits.oom_rank import warning_ranker
 from buildlimits.request_labels import NO_LABELS, RequestLabels
+from buildlimits.supervisor_observability import label_setup
 from buildlimits.supervisor_outcome_setup import FailedOutcomeShell, GroupEnding
 from buildlimits.supervisor_outcomes import build_shell, start_labels
 
@@ -25,7 +28,10 @@ if typ.TYPE_CHECKING:
 def test_off_mode_has_no_recording_resource_effects() -> None:
     """The null shell remains inert even when every resource is watched."""
     supervisor = SimpleNamespace(
-        settings=SimpleNamespace(cache_outcomes="off"),
+        settings=SimpleNamespace(
+            cache_outcomes="off", cache_mode="direct", compiler_oom_score_adj=800
+        ),
+        groups=SimpleNamespace(labels=None),
     )
     with (
         mock.patch.object(subprocess, "Popen") as popen,
@@ -47,7 +53,9 @@ def test_off_mode_has_no_recording_resource_effects() -> None:
 
 def test_a_disabled_recorder_installs_no_labels_and_touches_no_groups() -> None:
     """The wiring is a return value: nothing here assigns to the supervisor."""
-    supervisor = SimpleNamespace(settings=SimpleNamespace(cache_outcomes="off"))
+    supervisor = SimpleNamespace(
+        settings=SimpleNamespace(cache_outcomes="off", cache_mode="direct")
+    )
 
     _shell, labels = build_shell(typ.cast("Supervisor", supervisor))
 
@@ -61,9 +69,14 @@ def _recording_supervisor(tmp_path: Path, cache_mode: str) -> SimpleNamespace:
         settings=SimpleNamespace(
             cache_outcomes="record",
             cache_mode=cache_mode,
+            compiler_oom_score_adj=0,
             socket_path=tmp_path / "run" / "supervisor.sock",
         ),
-        groups=SimpleNamespace(labels="untouched", process_id=4242),
+        groups=SimpleNamespace(
+            labels="untouched", process_id=4242, oom_ranker=warning_ranker()
+        ),
+        _metric=mock.Mock(),
+        admission=SimpleNamespace(counts=lambda: snapshot((), 0, 2)),
         metrics=SimpleNamespace(emit=lambda *_a, **_k: None),
     )
 
@@ -125,8 +138,13 @@ def _start(labels: RequestLabels) -> SimpleNamespace:
     SimpleNamespace
         The stand-in supervisor whose ``groups.labels`` is what remained.
     """
-    supervisor = SimpleNamespace(groups=SimpleNamespace(labels=labels))
-    start_labels(typ.cast("Supervisor", supervisor))
+    supervisor = SimpleNamespace(
+        groups=SimpleNamespace(labels=labels),
+        settings=SimpleNamespace(cache_mode="direct"),
+    )
+    supervisor.groups.labels = start_labels(
+        supervisor.groups.labels, label_setup(typ.cast("Supervisor", supervisor))
+    )
     return supervisor
 
 

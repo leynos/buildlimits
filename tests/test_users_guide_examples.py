@@ -2,6 +2,9 @@
 
 import configparser
 import datetime as dt
+import os
+import shutil
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -34,6 +37,7 @@ RETAIN_CLOCK_SKEW = "buildlimits-outcome-retain-clock-skew"
 RETAIN_UNFINISHED_TRIM = "buildlimits-outcome-retain-unfinished-trim"
 RETENTION_EXAMPLE = "buildlimits-cache-outcomes-retention"
 RECOVERY_STATUS = "buildlimits-recovery-status"
+LIVE_SCORES = "buildlimits-oom-rank-live-scores"
 
 
 def _marked_example(identifier: str, language: str) -> str:
@@ -335,3 +339,41 @@ def test_local_pool_quick_start_uses_the_installed_commands() -> None:
     settings = config.validate(config.from_mapping(raw))
     assert settings.pool_backend == "local", "no shared device is required"
     assert settings.slots == 2 and settings.cache_mode == "direct", "two direct slots"
+
+
+def test_the_live_score_example_prints_each_running_compiler_score(
+    tmp_path: Path,
+) -> None:
+    """The guide's loop reports the score of every compiler ``pgrep`` names.
+
+    A stand-in ``pgrep`` answers only the documented query, with this process
+    and its parent, so that other compiles on the host cannot change the result.
+    """
+    pids = (os.getpid(), os.getppid())
+    stand_in = tmp_path / "pgrep"
+    stand_in.write_text(
+        '#!/bin/sh\n[ "$*" = "-x rustc" ] || exit 2\n'
+        f"printf '%s\\n' {pids[0]} {pids[1]}\n",
+        encoding="ascii",
+    )
+    stand_in.chmod(0o755)
+    bash = shutil.which("bash")
+    assert bash is not None, "the example is a bash example"
+
+    run = subprocess.run(
+        [bash, "-c", _marked_example(LIVE_SCORES, "bash")],
+        env={"PATH": os.pathsep.join((str(tmp_path), os.environ["PATH"]))},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+
+    scores = [
+        Path(f"/proc/{pid}/oom_score_adj").read_text(encoding="ascii").strip()
+        for pid in pids
+    ]
+    assert run.stdout.splitlines() == [
+        f"{pid} {score}" for pid, score in zip(pids, scores, strict=True)
+    ], "one line for each compiler, naming it and its score"
+    assert not run.stderr, run.stderr

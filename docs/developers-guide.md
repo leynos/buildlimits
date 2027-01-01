@@ -395,14 +395,18 @@ Each module owns one decision. This table is the single module inventory.
 | `descriptor_policy`, `descriptor_budget`                                                                                                                                      | Pure budget arithmetic; OS sampling, retention accounting and status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `listener_pressure`                                                                                                                                                           | Listener backpressure after accept-time exhaustion                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `groups`, `group_drain`, `group_exec`, `group_recovery`                                                                                                                       | Compiler scopes; terminate, escalate and empty checks; the exec-failure read, written at error priority; consumed-exit recovery                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `compiler_shim`                                                                                                                                                               | Generates the per-compiler POSIX shell shim sccache runs; refuses rustup proxies (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `compiler_shim`                                                                                                                                                               | Format 9 concrete compiler shim, marker publication and cache-miss OOM ranking through `BUILD_LIMITS_OOM_SCORE_ADJ` and `BUILD_LIMITS_OOM_REPORT`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `compiler_resolution`                                                                                                                                                         | Adapter-side resolution of a rustup proxy to its concrete compiler (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `request_marker`                                                                                                                                                              | Parses and bounds the per-request marker files the shim writes (ADR 014)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `outcome_request_label`                                                                                                                                                       | Pure classification of one request from argv class, exit and shim evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `outcome_recorder_request`                                                                                                                                                    | Reducer path for request-labelled launches, outside the counter window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `group_compose`                                                                                                                                                               | `LaunchCommand` and `compose_launch`: compose a launch from a label source and a cache backend, reserving the marker; `LaunchCommand.is_labelled` is what `Groups.place` records                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `request_labels`                                                                                                                                                              | The `LabelSource` the groups use; holds the composer and the collector                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `request_composer`                                                                                                                                                            | Finds the concrete compiler, installs its shim and builds a labelled request's argv and environment                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `rank_report_channel`                                                                                                                                                         | Prepares bounded primary and reserve files and returns typed read evidence and failures without logging                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `rank_refusal_parser`                                                                                                                                                         | Pure partial-record parsing into the existing bounded reason vocabulary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `rank_refusal_reporter`                                                                                                                                                       | Counts through the injected ranker and offers bounded warnings through its constructor-injected sink                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `supervisor_label_polling`                                                                                                                                                    | Handles typed report failures through the label source warning owner during periodic reporting                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `request_labels`, `ranking_policy`, `supervisor_label_setup`                                                                                                                  | `LabelSource` request composition and collection, explicit `Ranking` preparation and polling, and separate recording and ranking-only setup for `supervisor_outcome_setup.build_shell`                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `request_composer`                                                                                                                                                            | Produces request environments and compiler arguments; a marker-free `RankedLaunch` can still carry the ranking shim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `request_collector`                                                                                                                                                           | Allocates, reads once and removes each labelled group's marker; owns `scope_unit`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `request_fallbacks`                                                                                                                                                           | The shared tally of requests left to the counter window, by closed reason                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `supervisor_placement`                                                                                                                                                        | Admitted compiler placement, terminal scope outcome and stop-mode classification                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -825,22 +829,39 @@ missing program.
 
 While the child waits, `Groups.place` also calls `OomRanker.rank` for its pid.
 The child's `oom_score_adj` is raised to `compiler_oom_score_adj` (default 800)
-so the kernel's OOM killer prefers a compile to the supervisor and the cache
-server, which run at the user manager's floor of 100. The score is inherited by
-everything the compiler forks. The write is never fatal: a failure returns
-`False`, is journalled once per supervisor process, and is passed to the
-ranker's `failure_observer` every time, with two arguments: the bounded reason
-(`failure_reason`) and the running count of refusals. `OomRanker` takes its
-`log` writer as an argument, and `warning_ranker()` builds a ranker whose
-writer logs at warning, so no writer is bound at import. The supervisor wires
-the ranker's `failure_observer` to the `oom_rank_failure` metric, which carries
-them as `oom_rank_reason` and `oom_rank_refusals`. A cache-miss compile run by
-the sccache server is not a descendant of the child and keeps the server's
-score; see [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md). The
-`/proc` the score is written through is the ranker's `proc_root` field, so a
-test injects a stand-in directory instead of patching module state. A placement
-test that reports a made-up pid must use one above the kernel's largest
-`pid_max` (2**22), so the real `/proc` can never hold it.
+where it can be, so that the kernel's OOM killer is more likely to pick a
+compile than the supervisor or the cache server, which run at the user
+manager's floor of 100. The score is inherited by everything the compiler
+forks. The write is never fatal: a failure returns `False`, is journalled once
+per supervisor process, and is passed to the ranker's `failure_observer` every
+time, with two arguments: the bounded reason (`failure_reason`) and the running
+count of refusals. `OomRanker` takes its `log` writer as an argument, and
+`warning_ranker()` builds a ranker whose writer logs at warning, so no writer
+is bound at import. The supervisor wires the ranker's `failure_observer` to the
+`oom_rank_failure` metric, which carries them as `oom_rank_reason` and
+`oom_rank_refusals`. In sccache mode, a generated compiler shim attempts the
+same ranking for cache-miss compiles, which are children of the sccache server
+rather than the admitted launch child. Cache hits do not run the real compiler
+through this path. If compiler resolution or shim installation fails, sccache
+remains enabled and a miss inherits the server's score. If the shim cannot
+write the requested score, the miss also continues at its inherited score. The
+supervisor records a bounded refusal reason in one warning per supervisor and
+increments `oom_rank_failure` for each observed refusal. Setup failures have
+their own once-per-reason warnings. The metric uses warning priority for the
+first and each hundredth refusal; other observed refusals use info priority.
+The shim's report is read in bounded pieces up to its file-size cap, with a
+one-refusal reserve signal after saturation. Format 9 uses ASCII `invalid` or
+`other` records terminated by a newline, without process IDs, paths or compiler
+stderr. Each poll reads up to 512 bytes, retains a partial record and continues
+to the 1 KiB lifetime cap. The one-byte reserve is truncated to signal one
+append failure. Losing both channels, or exhausting the report and reserve, can
+hide later refusals. See
+[ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md) and
+[ADR 014](adrs/adr-0014-per-request-cache-outcome-labels.md). The `/proc` the
+score is written through is the ranker's `proc_root` field, so a test injects a
+stand-in directory instead of patching module state. A placement test that
+reports a made-up pid must use one above the kernel's largest `pid_max`
+(2**22), so the real `/proc` can never hold it.
 
 `relocation.relocation_plan` is pure: it validates the source-to-target
 mapping, places descriptors directly, and parks at most one cycle source in the
@@ -1054,6 +1075,86 @@ To add a backend:
    `kache_guard`'s executable test to recognize it; the guard is gated on the
    capability rather than the mode for that reason.
 5. Record the decision in an ADR and link it from the design documents.
+
+### 7.2. Ranking report boundaries
+
+The compiler report channel owns file preparation and bounded reads. It returns
+surviving evidence alongside a typed failure when either channel is unreadable.
+The parser retains incomplete records without I/O. The reporter receives its
+counter and warning sink explicitly. Launch preparation adds the
+supervisor-owned ranking environment only after a compiler shim exists.
+`ShimComposer` owns recording markers, while `RankingComposer` depends only on
+shared compiler installation and fallback accounting. `RankedLaunch` owns no
+marker and is independent of the unwrapped request type.
+
+The supervisor polls labels periodically, independently of group removal.
+`supervisor_label_polling.poll_labels` delivers faults without interrupting
+admission. It preserves surviving evidence after cancellation. Before final
+shutdown gauges and `supervisor_stopped`, `drain_labels` performs at most two
+512-byte reads, respecting the existing 1 KiB lifetime limit. This consumes
+already-readable final records without waiting for later writers or admitting
+work. The once-only reserve notification remains shared with periodic polling.
+
+`RankReportChannel.take_new()` consumes bytes within the per-poll and lifetime
+budgets and consumes the reserve notification at most once.
+`Ranking.take_report` combines those bytes with its pending parser state and
+returns a frozen batch. It changes neither the refusal counter nor the journal.
+`report_refusals()` is the explicit command that consumes and delivers a batch.
+A typed read fault is passed to the source's `report_failure` command at the
+supervisor boundary.
+
+`RefusalReporter` owns the preparation, refusal, fallback and read-warning
+budgets. Counting and delivery remain coupled here so every observation is
+counted before its diagnostic is considered, under one shared warning owner.
+The report channel and parser have no dependency on this effect adapter. Its
+sink and observation emitter are injected. The application projects
+`LabelSetup` from its runtime directory, score, process identity, ranker,
+metric emitter and warning sink. `supervisor_observability.label_setup` binds
+the production warning-priority journal sink. Setup functions receive that
+projection instead of the entire supervisor. `Ranking` receives its sole
+warning owner as an injected `RefusalReporter`. `RankingOnly` and
+`RequestLabels` share that owner through `Ranking`, without sink overrides or
+post-construction mutation. Only `RefusalReporter` receives its warning sink,
+once at construction. `start_labels` reads the startup warning sink only from
+`LabelSetup`, including its ranking-only replacement.
+
+`LabelMetrics` accepts the existing `MetricsPort` and an admission-count query.
+It attaches fresh gauges at each label-event emission, preserving the previous
+event shape without accessing the supervisor's private metric method. Its reuse
+stays scoped to label diagnostics. It neither caches counts nor publishes
+periodic gauges. The repository has no equivalent generic gauge-event adapter.
+
+`LabelSource.prepare_and_compose` explicitly prepares ranking-report files,
+installs the compiler shim and reserves a marker when recording. It also
+delivers any ranking fallback observation. The lower-level
+`ShimComposer.compose_and_reserve` keeps its existing API. Marker-only
+composition writes no ranking report. `RankedLaunch` is the sole ranking-only
+result. `Unlabelled` has the original argv, environment and optional fallback
+reason, with no shim field. `RankingOnly` binds the null object's marker
+commands alongside its source commands, without inheriting `NoLabels`.
+
+`LabelPolicy` groups only the optional `Ranking` and injected `FallbackCounter`
+for a recording source. The repository has no existing equivalent value object.
+Keep its reuse scoped to label composition, preserving the caller's counter
+identity. It owns no files or effects and does not replace `LabelSetup`'s
+application projection. A composer carries its closed fallback reason in
+`Unlabelled.reason`, so diagnostic delivery uses the decision directly instead
+of inferring it from a mutable tally. A launch with no fallback has no reason.
+
+The `shim_rank_fallback` event is independent of outcome recording. Its closed
+`shim_rank_reason` covers only composer, compiler-resolution and shim-install
+failures, and `shim_rank_fallbacks` counts failed ranked launches. The
+`rank_report_failure` event uses `rank_report_operation` (`prepare`, `primary`,
+`reserve`), `rank_report_category` (`missing`, `denied`, `other`) and the
+running `rank_report_failures` count. These events use info priority. The
+separate once-only operator lines use warning priority. Paths, process IDs and
+exception text are excluded from both event dimensions and channel lines.
+
+`ranking_test_helpers.ranking_harness` shares only real label wiring and a
+recorded metric sink over the existing recovery harness. Ranking observation
+and cancellation tests keep their policy transitions and faults explicit.
+`_prepared_ranking` stays local to the delivery tests. It provides real report
+files, a counter and a list-backed sink without supervisor setup.
 
 ## 8. Wire protocol
 
@@ -1557,19 +1658,26 @@ drain, because a compilation in flight at the boundary would move counters into
 the next window. A window overflow resets the baseline in `outcome_recorder`.
 
 Request-labelled launches (ADR 014) bypass the window. `Groups.labels` is a
-`LabelSource`: `NO_LABELS` for every mode but sccache recording, and
-`RequestLabels` otherwise. `build_shell` returns an `OutcomeWiring` of the
-shell and its label source, and `Supervisor` unpacks it into `outcomes` and
-`groups.labels` in one assignment; `build_shell` assigns nothing itself, and a
-failed recorder returns `NO_LABELS` there. The returned source is not started.
-`Supervisor.start` calls `supervisor_outcomes.start_labels` next, by name,
-because `LabelSource.start` creates the marker directory and deletes every
-marker an earlier supervisor process left in it. A source that cannot start is
-replaced by `NO_LABELS`, so recording carries on and each request keeps the
-counter window.
+`LabelSource`: `NO_LABELS` unless sccache needs ranking or recording.
+`RequestLabels` uses `Ranking` to send `BUILD_LIMITS_OOM_SCORE_ADJ` and
+`BUILD_LIMITS_OOM_REPORT` only to a wrapped compiler. The shim raises the score
+only on a real compile (ADR 016). The supervisor prepares an empty report and
+checks for a non-empty refusal independently of channel warnings. Compiler
+output must remain cacheable. A ranking-only launch reserves no marker. The
+shared private server in `tests/test_request_label_sccache_host.py` supports
+both label checks and `tests/test_miss_rank_sccache_host.py`.
+
+`build_shell` returns an `OutcomeWiring` of the shell and its label source, and
+`Supervisor` unpacks it into `outcomes` and `groups.labels` in one assignment;
+`build_shell` assigns nothing itself, and a failed recorder keeps any
+configured ranking. The returned source is not started. `Supervisor.start` calls
+`supervisor_outcomes.start_labels` next, by name, because `LabelSource.start`
+creates the marker directory and deletes every marker an earlier supervisor
+process left in it. A source that cannot start is replaced by a source without
+markers. Ranking continues and requests keep the counter window.
 
 `RequestLabels` holds one unit of each kind and offers the groups only the
-`LabelSource` methods they call: `fallbacks`, `compose_and_reserve`, `take` and
+`LabelSource` methods they call: `fallbacks`, `prepare_and_compose`, `take` and
 `discard`, plus `start` for the composition root. It does not inherit from them.
 `ShimComposer` (`request_composer`) separates deciding from acting:
 `inspect_request` reads the file system to find the compiler, anchoring relative
@@ -2361,7 +2469,7 @@ Use these before writing a new arrange step; extend one rather than copying it.
 
 | Module                                    | Provides                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `conftest.py`                             | `RecordingSink` (with `of_event`), `metric_sink`, `metrics`, `telemetry` and `socket_pair` fixtures                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `conftest.py`                             | `base_score` returns this process's `oom_score_adj`, leaves room for a test raise and skips near the upper limit. `RecordingSink` (with `of_event`), `metric_sink`, `metrics`, `telemetry` and `socket_pair` fixtures                                                                                                                                                                                                                                                                                  |
 | `request_helpers.py`                      | `compile_request`, `connect_requester`, `crate_pending`, `recorded_request` and `refusal_from`                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `pool_helpers.py`                         | `FakePool`, `attach_pool` and `collect_grant`; the shared delivery check waits on either concrete backend and returns the unchanged identity                                                                                                                                                                                                                                                                                                                                                           |
 | `descriptor_helpers.py`                   | `isolated` disposable-process runs, `open_fds`, `fill_table` and `still_open`                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -2411,7 +2519,9 @@ Use these before writing a new arrange step; extend one rather than copying it.
 | `harness_units.py`                        | User-manager readiness, acceptance marks, transient unit control, `stop_units` and unit properties                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `harness_config.py`                       | `KacheSettings` and `write_config`, the supervisor document a harness runs against                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `admission_operations.py`                 | `StepResult`, `first`, `first_uncancelled`, `cancel` and `step`: the one generated-operation driver both admission property modules sample                                                                                                                                                                                                                                                                                                                                                             |
-| `groups_helpers.py`                       | `FakeGroups` (with `on_place` and `advance`), a group registry that scripts whether placement succeeds                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `ranking_test_helpers.py`                 | `ranking_harness(factory, sink)` composes the actual label wiring over a recovery harness and records metrics without launching a compiler                                                                                                                                                                                                                                                                                                                                                             |
+| `concrete_rustc.py`                       | `concrete_rustc(root)` creates an executable fake `rustc` at `root/toolchain/bin/rustc` that exits 0. The shim can wrap it. Creating it runs nothing.                                                                                                                                                                                                                                                                                                                                                  |
+| `groups_helpers.py`                       | `FakeGroups` (with `on_place`, `advance` and `labels`, defaulting to `NO_LABELS`), a group registry that scripts whether placement succeeds                                                                                                                                                                                                                                                                                                                                                            |
 | `kache_guard_helpers.py`                  | `fake_scope`, the `cache_processes` fixture, `observed_stray` and `journalled_lines` (a `JournalledLines` list that also keeps each line's priority) for the stray-process guard                                                                                                                                                                                                                                                                                                                       |
 | `kache_stand_in.py`                       | `StandInOptions`, `start_ready_kache`, `await_ready`, `assert_stand_in_is_running` and `stand_in_failure`: a kache-named stand-in held open by a pipe, the bundled start seams (source, name, arguments, timeout, start hook) and the diagnostics its failure paths carry                                                                                                                                                                                                                              |
 | `kache_harness_steps.py`                  | `KacheHarnessSteps`, the waiting and daemon steps the kache systemd scenarios share                                                                                                                                                                                                                                                                                                                                                                                                                    |
