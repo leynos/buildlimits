@@ -646,6 +646,22 @@ ignore_decorators = [
 min_confidence = 60
 
 [tool.mutmut]
+# This test lists the functions found in the source tree. Against mutmut's copy it judges mutmut's
+# additions, not the project.
+pytest_add_cli_args = [
+    "--deselect=tests/test_model_drift.py::test_each_model_accounts_for_what_it_claims",
+    # Judges the project's own source, so against mutmut's copy it fails on
+    # mutmut's additions.
+    "--deselect=tests/test_model_drift.py::test_the_halves_together_cover_the_whole_surface",
+    "--deselect=tests/test_modelcheck_inventory_boundaries.py::test_a_cold_drift_command_creates_no_file_in_the_production_package",
+    # These run the command through `uv run`, whose environment has no mutmut,
+    # so it cannot import the instrumented package.
+    "--ignore=tests/test_modelcheck_cli_e2e.py",
+    "--ignore=tests/test_modelcheck_cli_evidence_e2e.py",
+    # Checks the function object, not behaviour: mutmut's wrapper has no
+    # __defaults__.
+    "--deselect=tests/test_unit_faults.py::test_the_command_defaults_are_the_real_query_and_the_real_reader",
+]
 # mutmut copies the tree before running the suite: tests that read
 # repository-root paths outside tests/ must either add those paths to
 # `also_copy` or guard themselves with a skipif. See the shared-actions
