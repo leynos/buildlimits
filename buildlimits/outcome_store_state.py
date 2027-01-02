@@ -15,6 +15,7 @@ from buildlimits import (
     outcome_store_restart,
     outcome_store_status,
 )
+from buildlimits.outcome_ports import StoreResult
 from buildlimits.outcome_retention import RetentionPolicy
 from buildlimits.outcome_store_io import (
     TornTailError,
@@ -115,7 +116,7 @@ class StoreFiles:
         except FileNotFoundError:
             decoded = None
         except OSError, ValueError:
-            self.publish("load", "unreadable")
+            self.publish(StoreResult("load", "unreadable"))
             return
         self.restore_loaded_store(decoded, salt, now)
         if self.ready:
@@ -214,7 +215,7 @@ class StoreFiles:
     def append(self, line: bytes, record: StoreRecord) -> None:
         """Compact at high water, preserve the hard bound and append one row."""
         if self.header is None or not self._settle_for_append():
-            self.publish("append", "save_failed", discarded=1)
+            self.publish(StoreResult("append", "save_failed", discarded=1))
             return
         try:
             size = store_size(self.path)
@@ -223,7 +224,7 @@ class StoreFiles:
                 self.settle()
                 size = store_size(self.path)
             if size + len(line) + 1 > outcome_records.MAX_STORE_BYTES:
-                self.publish("append", "save_failed", discarded=1)
+                self.publish(StoreResult("append", "save_failed", discarded=1))
                 return
             append_line(self.path, line)
         except TornTailError:
@@ -232,16 +233,16 @@ class StoreFiles:
             # repairs them; until then the snapshot must not pair the two.
             self.needs_compaction = True
             self.torn_tail = True
-            self.publish("append", "save_failed", discarded=1)
+            self.publish(StoreResult("append", "save_failed", discarded=1))
             return
         except OSError:
             self.needs_compaction = True
-            self.publish("append", "save_failed", discarded=1)
+            self.publish(StoreResult("append", "save_failed", discarded=1))
             return
         self.records.append(record)
         if self.oldest_observed is None or record.observed_at < self.oldest_observed:
             self.oldest_observed = record.observed_at
-        self.publish("append", "none", records=1)
+        self.publish(StoreResult("append", "none", records=1))
         self.expire_if_aged()
 
     def over_record_cap(self) -> bool:
@@ -316,7 +317,7 @@ class StoreFiles:
             return
         size = self.measure_active()
         if size is None:
-            self.publish("compact", "save_failed")
+            self.publish(StoreResult("compact", "save_failed"))
             return
         if size <= self.policy.segment_bytes:
             if self.policy.has_age_limit:
@@ -346,7 +347,7 @@ class StoreFiles:
             replace_store(self.path, compacted.header, compacted.records)
         except OSError, ValueError, TypeError, UnicodeError, OverflowError:
             self.needs_compaction = True
-            self.publish("compact", "save_failed")
+            self.publish(StoreResult("compact", "save_failed"))
             return False
         self.header = compacted.header
         self.set_records(list(compacted.records))
@@ -354,10 +355,12 @@ class StoreFiles:
         self.needs_compaction = False
         self.torn_tail = False
         self.publish(
-            "compact",
-            compacted.store_reason,
-            records=len(compacted.records),
-            discarded=compacted.discarded,
+            StoreResult(
+                "compact",
+                compacted.store_reason,
+                records=len(compacted.records),
+                discarded=compacted.discarded,
+            )
         )
         return True
 

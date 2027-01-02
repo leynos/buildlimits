@@ -210,13 +210,14 @@ class _StalledWriter(FakeWriter):
         super().__init__()
         self._fails = fails
 
-    def close(self, timeout: float) -> None:
+    def close(self, timeout: float) -> bool:
         """Record the allowance, stall for it, then optionally fail."""
         self.closed.append(timeout)
         if self._fails:
             raise RuntimeError("writer diagnostic")
         time.sleep(max(0.0, timeout))
         self.is_closed = True
+        return True
 
 
 def _faulted_world(

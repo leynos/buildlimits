@@ -7,14 +7,18 @@ from types import SimpleNamespace
 from conftest import RecordingSink
 
 from buildlimits.admission_state import snapshot
+from buildlimits.journal import Journal
+from buildlimits.journal_success import Summaries
 from buildlimits.metrics import Metrics
 from buildlimits.oom_rank import warning_ranker
+from buildlimits.supervisor_composition import label_setup
 from buildlimits.supervisor_label_setup import LabelMetrics
-from buildlimits.supervisor_observability import label_setup
+from buildlimits.supervisor_rank_routing import rank_emitter
 
 if typ.TYPE_CHECKING:
     from buildlimits.admission_state import Counts
-    from buildlimits.supervisor import Supervisor
+    from buildlimits.config import SupervisorConfig
+    from buildlimits.groups import Groups
 
 
 def test_label_metric_reads_current_counts_only_when_emitting() -> None:
@@ -59,12 +63,19 @@ def test_label_setup_uses_the_current_public_ports(tmp_path: Path) -> None:
             cache_mode="sccache",
             socket_path=tmp_path / "supervisor.sock",
             compiler_oom_score_adj=650,
+            journal_success_records="each",
         ),
         groups=SimpleNamespace(process_id=42, oom_ranker=warning_ranker()),
+        summaries=Summaries.from_setting("each"),
         admission=SimpleNamespace(counts=lambda: snapshot((), 3, 4)),
         metrics=Metrics(sink),
     )
-    setup = label_setup(typ.cast("Supervisor", owner))
+    setup = label_setup(
+        typ.cast("SupervisorConfig", owner.settings),
+        typ.cast("Groups", owner.groups),
+        rank_emitter(owner.metrics, owner.admission.counts, owner.summaries),
+        Journal().write,
+    )
     assert setup is not None, "sccache has a label projection"
     setup.emit(
         "shim_rank_fallback",

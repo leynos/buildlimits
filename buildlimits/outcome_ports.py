@@ -1,4 +1,13 @@
-"""Domain-owned ports and result values for outcome recording."""
+"""Domain-owned ports and result values for outcome recording.
+
+``outcome_store.StoreWriter`` implements ``OutcomeStorePort`` and supplies the
+``StorePublisher`` its file operations report through. ``outcome_queries``
+implements ``StatisticsPort`` and ``ServerProcessPort``, which the recorder
+driver calls. ``outcome_resources`` closes and drains the writer through
+``OutcomeStorePort``. The ``StoreResult`` values drained are consumed by
+``outcome_telemetry``, which writes or summarizes them, and by the shell's
+status counters.
+"""
 
 import collections.abc as cabc
 import dataclasses as dc
@@ -63,12 +72,31 @@ class StoreFailure:
 
 @dc.dataclass(frozen=True, slots=True)
 class StoreResult:
-    """One completed writer operation and its bounded counters."""
+    """One completed writer operation and its bounded counters.
+
+    ``seconds`` is set only for a clean operation slow enough to keep a record
+    of its own; coalesced results leave it at zero. ``events`` is how many
+    writer operations the result stands for: none for a diagnostic about an
+    operation that another result already counts.
+    """
 
     operation: StoreOperation
     reason: StoreReason
-    records: int
-    discarded: int
+    records: int = 0
+    discarded: int = 0
+    seconds: float = 0.0
+    events: int = 1
+
+    @classmethod
+    def stop_timeout(cls) -> StoreResult:
+        """Say that the writer did not confirm that it stopped.
+
+        Returns
+        -------
+        StoreResult
+            The ``stop`` operation refused for ``stop_timeout``.
+        """
+        return cls("stop", "stop_timeout", 0, 0)
 
 
 type SaltSource = cabc.Callable[[], Salt | StoreFailure]
@@ -77,15 +105,12 @@ type SaltSource = cabc.Callable[[], Salt | StoreFailure]
 class StorePublisher(typ.Protocol):
     """Coalescing sink for one writer operation's outcome."""
 
-    def __call__(
-        self,
-        operation: StoreOperation,
-        reason: StoreReason,
-        *,
-        records: int = 0,
-        discarded: int = 0,
-    ) -> None:
-        """Record one outcome under its operation and reason."""
+    def __call__(self, result: StoreResult, /) -> None:
+        """Record one outcome under its operation and reason.
+
+        ``result.events`` is zero for a diagnostic about an operation already
+        recorded. The worker times the operation itself, so ``seconds`` is unset.
+        """
         ...
 
 
@@ -158,12 +183,12 @@ class OutcomeStorePort(typ.Protocol):
         """Enqueue a record without waiting for file I/O.
 
         Example:
-            A full queue reports failure through a later ``results()`` value.
+            A full queue reports failure through a later ``take_results()`` value.
         """
         ...
 
-    def results(self) -> tuple[StoreResult, ...]:
-        """Return pending writer results without waiting for the writer.
+    def take_results(self) -> tuple[StoreResult, ...]:
+        """Drain pending results without waiting; each is handed over once.
 
         Example:
             An idle writer returns ``()``.
@@ -179,8 +204,10 @@ class OutcomeStorePort(typ.Protocol):
         """
         ...
 
-    def close(self, timeout: float) -> None:
+    def close(self, timeout: float) -> bool:
         """Stop the writer within the supplied bound.
+
+        Returns ``False`` when the writer was still working at the bound.
 
         Example:
             ``close(1.0)`` gives the writer at most one second to stop.

@@ -7,14 +7,23 @@ otherwise run outside the limit. Before opening the pool, every start
 therefore terminates every scope under the compilers slice and waits for the
 slice to empty; failure to drain prevents start-up. Scopes are found in the
 control-group hierarchy, not in any process map lost with the old instance.
+
+Once it is admitting, :func:`announce_admission` writes the one journal line
+naming the token pool and cache mode.
 """
 
 import fcntl
 import os
+import typing as typ
 from pathlib import Path, PurePosixPath
 
 from buildlimits import cgroups
 from buildlimits.timing import SYSTEM_CLOCK, Clock
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from buildlimits.config import SupervisorConfig
 
 
 class StartupError(Exception):
@@ -147,3 +156,24 @@ def drain_slice(slice_dir: Path, timeout: float, clock: Clock = SYSTEM_CLOCK) ->
             msg = f"compiler scopes did not drain within {timeout}s: {names}"
             raise StartupError(msg)
         clock.sleep(0.1)
+
+
+def announce_admission(
+    settings: SupervisorConfig, journal: cabc.Callable[[str], None]
+) -> None:
+    """Say what the supervisor is about to admit, and from which pool.
+
+    Parameters
+    ----------
+    settings : SupervisorConfig
+        The validated configuration.
+    journal : Callable[[str], None]
+        The journal writer.
+    """
+    backend = settings.pool_backend
+    if backend == "guildmaster":
+        backend = f"{backend} ({settings.device})"
+    journal(
+        f"admitting up to {settings.slots} compiler group(s) from "
+        f"{backend}; cache mode {settings.cache_mode}"
+    )

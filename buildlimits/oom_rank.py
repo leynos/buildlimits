@@ -36,6 +36,8 @@ from buildlimits.journal_priority import Priority
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from buildlimits.config import SupervisorConfig
+
 DEFAULT_SCORE = 800
 # The kernel's range is -1000 to 1000, but a negative score needs privilege and
 # would rank the compile *below* the control plane, so it is never valid here.
@@ -241,3 +243,19 @@ def warning_ranker(
     """
     write = functools.partial(Journal().write, priority=Priority.WARNING)
     return OomRanker(log=write, proc_root=proc_root, failure_observer=failure_observer)
+
+
+def score_rules() -> tuple[tuple[cabc.Callable[[SupervisorConfig], bool], str], ...]:
+    """Return the validation rules for the compiler score setting.
+
+    Returns
+    -------
+    tuple[tuple[Callable[[SupervisorConfig], bool], str], ...]
+        The rules and the message each reports when it fails.
+    """
+    return (
+        (
+            lambda config: MIN_SCORE <= config.compiler_oom_score_adj <= MAX_SCORE,
+            f"compiler_oom_score_adj must be between {MIN_SCORE} and {MAX_SCORE}",
+        ),
+    )

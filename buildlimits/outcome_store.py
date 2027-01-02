@@ -5,6 +5,7 @@ drives lives in ``outcome_store_state`` and the segmented-mode transition in
 ``outcome_store_sealing``.
 """
 
+import dataclasses as dc
 import math
 import queue
 import threading
@@ -14,7 +15,7 @@ import typing as typ
 from buildlimits import outcome_records
 from buildlimits.outcome_key import Salt
 from buildlimits.outcome_ports import OutcomeStorePort, StoreFailure, StoreResult
-from buildlimits.outcome_store_clock import Clocks
+from buildlimits.outcome_store_clock import Clocks, OperationTimer
 from buildlimits.outcome_store_salt import file_salt as file_salt
 from buildlimits.outcome_store_salt import store_path as store_path
 from buildlimits.outcome_store_state import StoreFiles
@@ -36,6 +37,17 @@ IDLE_TICK_SECONDS = 60.0
 _STOP = None
 
 
+def _group_every_result(_reason: str, _discarded: int, _seconds: float) -> bool:
+    """Keep no result apart, for a writer given no rule.
+
+    Returns
+    -------
+    bool
+        Always ``False``.
+    """
+    return False
+
+
 class StoreWriter(OutcomeStorePort):
     """Own store I/O on one worker behind non-blocking port methods.
 
@@ -53,6 +65,10 @@ class StoreWriter(OutcomeStorePort):
         The effective retention policy. A policy that requires segmentation
         makes the writer seal the active file at ``segment_bytes`` instead of
         compacting it in place; the legacy default keeps in-place compaction.
+    keep_apart : Callable[[str, int, float], bool]
+        Given a result's reason, discarded rows and duration, says whether it
+        must not share a record. The composing code passes the rule; without
+        one every result is grouped.
     idle_tick : float
         Seconds an idle worker waits before re-checking the age bound, so a
         store that receives no appends still lets aged rows leave.
@@ -76,6 +92,7 @@ class StoreWriter(OutcomeStorePort):
         monotonic_clock: cabc.Callable[[], float] = time.monotonic,
         policy: RetentionPolicy | None = None,
         idle_tick: float = IDLE_TICK_SECONDS,
+        keep_apart: cabc.Callable[[str, int, float], bool] = _group_every_result,
     ) -> None:
         """Start the sole file-owning worker without waiting for its setup.
 
@@ -91,6 +108,7 @@ class StoreWriter(OutcomeStorePort):
             msg = "idle tick must be a positive number of seconds"
             raise ValueError(msg)
         self._idle_tick = idle_tick
+        self._keep_apart = keep_apart
         self._salt_path = path.with_name("cache-outcomes.salt")
         self._queue_capacity = queue_capacity
         self._work: queue.Queue[tuple[bytes, StoreRecord] | None] = queue.Queue(
@@ -99,13 +117,16 @@ class StoreWriter(OutcomeStorePort):
         self._salt_results: queue.Queue[Salt | StoreFailure] = queue.Queue(maxsize=1)
         self._result_lock = threading.Lock()
         self._pending_results: dict[
-            tuple[StoreOperation, StoreReason], tuple[int, int]
+            tuple[StoreOperation, StoreReason], tuple[int, int, int]
         ] = {}
+        self._slow_results: list[StoreResult] = []
+        # The worker's own, for slow-operation records.
+        self._timer = OperationTimer(monotonic_clock)
         self._state_lock = threading.Lock()
         self._closing = False
         self._files = StoreFiles(
             path,
-            self._publish,
+            self._publish_timed,
             Clocks(wall_clock, monotonic_clock),
             policy,
         )
@@ -125,24 +146,24 @@ class StoreWriter(OutcomeStorePort):
         Examples
         --------
         A full queue returns immediately and exposes ``save_failed`` in
-        ``results()``.
+        ``take_results()``.
         """
         try:
             line = outcome_records.encode_line(record).encode("utf-8")
         except TypeError, ValueError, UnicodeError, RecursionError:
-            self._publish("append", "save_failed", discarded=1)
+            self._publish(StoreResult("append", "save_failed", discarded=1))
             return
         if len(line) > outcome_records.MAX_RECORD_BYTES:
-            self._publish("append", "save_failed", discarded=1)
+            self._publish(StoreResult("append", "save_failed", discarded=1))
             return
         with self._state_lock:
             if self._closing or self._work.qsize() >= self._queue_capacity:
-                self._publish("append", "save_failed", discarded=1)
+                self._publish(StoreResult("append", "save_failed", discarded=1))
                 return
             try:
                 self._work.put_nowait((line, record))
             except queue.Full:
-                self._publish("append", "save_failed", discarded=1)
+                self._publish(StoreResult("append", "save_failed", discarded=1))
 
     # The writer is the port's adapter: status holds only the port, while the
     # rows stay owned by the worker-side state machine. Declaring the override
@@ -160,25 +181,30 @@ class StoreWriter(OutcomeStorePort):
         """
         return self._files.retention()
 
-    def results(self) -> tuple[StoreResult, ...]:
-        """Drain aggregated writer outcomes without waiting for I/O.
+    def take_results(self) -> tuple[StoreResult, ...]:
+        """Drain the pending results without waiting for the worker.
+
+        This is not a query: each result is handed over once, and the next
+        call returns only what has finished since.
 
         Returns
         -------
         tuple[StoreResult, ...]
-            Pending counts grouped by operation and closed reason.
+            Pending counts grouped by operation and closed reason, then each
+            slow clean operation on its own.
 
         Examples
         --------
         An idle writer returns ``()``.
         """
         with self._result_lock:
-            pending = self._pending_results
-            self._pending_results = {}
-        return tuple(
-            StoreResult(operation, reason, records, discarded)
-            for (operation, reason), (records, discarded) in pending.items()
+            pending, self._pending_results = self._pending_results, {}
+            slow, self._slow_results = self._slow_results, []
+        coalesced = (
+            StoreResult(operation, reason, records, discarded, events=events)
+            for (operation, reason), (records, discarded, events) in pending.items()
         )
+        return (*coalesced, *slow)
 
     def salt_result(self) -> Salt | StoreFailure | None:
         """Return the worker's one-shot salt handoff without waiting.
@@ -197,13 +223,18 @@ class StoreWriter(OutcomeStorePort):
         except queue.Empty:
             return None
 
-    def close(self, timeout: float) -> None:
+    def close(self, timeout: float) -> bool:
         """Queue the final flush and join the worker within one second.
 
         Parameters
         ----------
         timeout : float
             Maximum caller wait, capped at D17's one-second stop bound.
+
+        Returns
+        -------
+        bool
+            Whether the worker finished within the bound.
 
         Examples
         --------
@@ -215,6 +246,7 @@ class StoreWriter(OutcomeStorePort):
                 self._closing = True
                 self._work.put_nowait(_STOP)
         self._thread.join(wait)
+        return not self._thread.is_alive()
 
     def _run(self) -> None:
         """Initialize once, then serialize every queued operation.
@@ -223,6 +255,7 @@ class StoreWriter(OutcomeStorePort):
         completes, so a diagnostic read never pairs one state's rows with
         another state's byte size.
         """
+        self._timer.restart()
         self._initialize()
         self._files.publish_snapshot()
         while True:
@@ -232,19 +265,21 @@ class StoreWriter(OutcomeStorePort):
                 # A quiet store must still let aged rows leave. Without this
                 # wake-up a writer that receives no appends would keep them
                 # until shutdown, however long that takes.
+                self._timer.restart()
                 if self._files.ready and self._files.expire_if_aged():
                     # The compaction replaced the retained rows and their
                     # bytes, so a status read must see the compacted state
                     # rather than the one published before it.
                     self._files.publish_snapshot()
                 continue
+            self._timer.restart()
             if item is _STOP:
                 if self._files.ready:
                     self._files.final_flush()
                     self._files.publish_snapshot()
                 return
             if not self._files.ready:
-                self._publish("append", "save_failed", discarded=1)
+                self._publish_timed(StoreResult("append", "save_failed", discarded=1))
                 continue
             line, record = item
             self._files.append(line, record)
@@ -255,10 +290,12 @@ class StoreWriter(OutcomeStorePort):
         salt = self._read_initial_salt()
         if salt is None:
             return
+        # Loading is timed apart from creating the salt.
+        self._timer.restart()
         try:
             now = self._files.record_clock_observation()
         except TypeError, ValueError, OverflowError:
-            self._publish("load", "unreadable")
+            self._publish_timed(StoreResult("load", "unreadable"))
             return
         self._files.load_and_settle(salt, now)
 
@@ -277,26 +314,30 @@ class StoreWriter(OutcomeStorePort):
         self._salt_results.put_nowait(salt)
         match salt:
             case StoreFailure() as failure:
-                self._publish("salt", failure.reason)
+                self._publish_timed(StoreResult("salt", failure.reason))
                 return None
             case Salt() as active_salt:
                 self._files.salt = active_salt
-                self._publish("salt", "none")
+                self._publish_timed(StoreResult("salt", "none"))
                 return active_salt
 
-    def _publish(
-        self,
-        operation: StoreOperation,
-        reason: StoreReason,
-        *,
-        records: int = 0,
-        discarded: int = 0,
-    ) -> None:
-        """Coalesce results into a fixed operation/reason vocabulary map."""
-        key = (operation, reason)
+    def _publish_timed(self, result: StoreResult) -> None:
+        """Publish for the worker, ending the operation it was timing."""
+        self._publish(dc.replace(result, seconds=self._timer.lap()))
+
+    def _publish(self, result: StoreResult) -> None:
+        """Coalesce results into a fixed operation/reason vocabulary map.
+
+        Callers other than the worker publish here, and carry no duration.
+        """
+        key = (result.operation, result.reason)
         with self._result_lock:
-            previous = self._pending_results.get(key, (0, 0))
+            if self._keep_apart(result.reason, result.discarded, result.seconds):
+                self._slow_results.append(result)
+                return
+            previous = self._pending_results.get(key, (0, 0, 0))
             self._pending_results[key] = (
-                previous[0] + records,
-                previous[1] + discarded,
+                previous[0] + result.records,
+                previous[1] + result.discarded,
+                previous[2] + result.events,
             )

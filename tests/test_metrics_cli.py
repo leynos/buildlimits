@@ -1,5 +1,6 @@
 """CLI status, trust warnings and rendered metric-report snapshots."""
 
+import json
 import typing as typ
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import pytest
 from journal_fixtures import fixture_query
 
 from buildlimits import metrics_cli, metrics_query
+from buildlimits.metrics_records import SUPERVISOR_UNIT, _decode
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -95,3 +97,51 @@ def test_cli_usage_errors(
 
     assert metrics_cli.main(argv, query=forbidden) == 2, "usage status"
     assert capsys.readouterr().err, "usage error explains the invalid option"
+
+
+@pytest.mark.parametrize("output", [[], ["--json"]], ids=["text", "json"])
+def test_cli_reports_summary_records(
+    output: list[str], capsys: pytest.CaptureFixture[str], snapshot: SnapshotAssertion
+) -> None:
+    """Summaries reach the ranking totals, the window note and the shape count."""
+    base = {
+        "BUILD_LIMITS_SCHEMA": "1",
+        "BUILD_LIMITS_SOURCE": "supervisor",
+        # The journal stamps every record; the ranking totals are read in order.
+        "__REALTIME_TIMESTAMP": "1798761600000000",
+    }
+    summaries = [
+        {
+            "BUILD_LIMITS_EVENT": "gauges",
+            "BUILD_LIMITS_SCOPE_PLACEMENTS": "4",
+            "BUILD_LIMITS_SHIM_RANK_FALLBACKS": "3",
+            "BUILD_LIMITS_RANK_REPORT_FAILURES": "2",
+        },
+        {
+            "BUILD_LIMITS_EVENT": "outcome_store",
+            "BUILD_LIMITS_STORE_OPERATION": "append",
+            "BUILD_LIMITS_STORE_REASON": "none",
+            "BUILD_LIMITS_STORE_RECORDS": "7",
+            "BUILD_LIMITS_STORE_DISCARDED": "0",
+            "BUILD_LIMITS_STORE_EVENTS": "5",
+            "BUILD_LIMITS_RECORD_SHAPE": "2",
+        },
+        {"BUILD_LIMITS_EVENT": "gauges", "BUILD_LIMITS_RECORD_SHAPE": "3"},
+    ]
+    records = _decode(
+        [
+            json.dumps(base | fields | {"_SYSTEMD_USER_UNIT": SUPERVISOR_UNIT})
+            for fields in summaries
+        ],
+        "all",
+    )
+
+    status = metrics_cli.main(
+        output, query=lambda **_kw: metrics_query.Window(records, 3600, False)
+    )
+
+    assert status == 0, "report succeeds"
+    printed = capsys.readouterr().out
+    for name in ("ranking", "summary_window_note", "newer_shape_records"):
+        assert name in printed, f"the report carries {name}"
+    assert printed == snapshot, "bounded metrics snapshot"

@@ -1,4 +1,13 @@
-"""Resource-free and construction boundaries for optional outcome recording."""
+"""Resource-free and construction boundaries for optional outcome recording.
+
+:func:`build_shell` returns the shell and label source for the configured mode:
+``NullOutcomeShell`` when recording is off, ``supervisor_outcomes.OutcomeShell``
+when it records, or ``FailedOutcomeShell`` when that cannot be assembled. The
+label source comes from ``supervisor_label_setup`` and is started by
+:func:`start_labels`. The writer, reaper and statistics helper are created and
+owned by ``supervisor_outcomes``; this module creates none of them. It also
+holds the pure inputs that shell derives from supervisor state.
+"""
 
 import contextlib
 import dataclasses as dc
@@ -24,19 +33,14 @@ from buildlimits.supervisor_label_setup import (
     ranking_only,
     recording_labels,
 )
-from buildlimits.supervisor_observability import label_setup
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import datetime as dt
     from pathlib import Path
 
-    from buildlimits.nonblocking_child import ChildReaper
     from buildlimits.outcome_key import Salt
     from buildlimits.outcome_ports import (
         OutcomeStorePort,
-        ServerProcessPort,
-        StatisticsPort,
     )
     from buildlimits.outcome_request_label import RequestEvidence
     from buildlimits.pending_request import Pending
@@ -48,18 +52,6 @@ _ORIGIN_PREFIXES: tuple[tuple[str, typ.Literal["registry", "git"]], ...] = (
     ("registry:", "registry"),
     ("git:", "git"),
 )
-
-
-@dc.dataclass(slots=True)
-class OutcomeDependencies:
-    """Optional collaborators used to test the shell's resource boundaries."""
-
-    environment: cabc.Mapping[str, str] | None = None
-    writer: OutcomeStorePort | None = None
-    statistics: StatisticsPort | None = None
-    server: ServerProcessPort | None = None
-    reaper: ChildReaper | None = None
-    wall_clock: cabc.Callable[[], dt.datetime] | None = None
 
 
 def retention_document(
@@ -259,7 +251,11 @@ class OutcomeWiring(typ.NamedTuple):
     labels: LabelSource
 
 
-def build_shell(supervisor: Supervisor) -> OutcomeWiring:
+def build_shell(
+    supervisor: Supervisor,
+    setup: LabelSetup | None,
+    warn: cabc.Callable[[str], None],
+) -> OutcomeWiring:
     """Create resource-owning collaborators only for explicit record mode.
 
     Nothing here touches the marker directory: the label source it returns is
@@ -268,7 +264,11 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
     Parameters
     ----------
     supervisor : Supervisor
-        Supplies the settings and label resources.
+        Supplies the settings and the ports the shell reads.
+    setup : LabelSetup | None
+        Label and ranking inputs, or ``None`` when the cache is not labelled.
+    warn : Callable[[str], None]
+        Takes the recorder's shutdown warnings.
 
     Returns
     -------
@@ -277,7 +277,6 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
         label source its groups must use, not yet started; ``NO_LABELS`` unless
         requests are labelled or ranked.
     """
-    setup = label_setup(supervisor)
     if supervisor.settings.cache_outcomes != "record":
         return OutcomeWiring(NullOutcomeShell(), ranking_only(setup))
     try:
@@ -285,7 +284,8 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
         from buildlimits.supervisor_outcomes import OutcomeShell
 
         labels = recording_labels(setup)
-        shell = OutcomeShell(supervisor, dependencies=ShellPorts(labels=labels))
+        ports = ShellPorts(labels=labels, warn=warn, policy=supervisor.summaries.policy)
+        shell = OutcomeShell(supervisor, dependencies=ports)
         return OutcomeWiring(shell, labels)
     except Exception:  # ruff: ignore[catch-exception-or-base-exception] - recorder construction must not block supervisor startup.
         with contextlib.suppress(Exception):

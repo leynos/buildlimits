@@ -204,7 +204,7 @@ class OutcomeStoreMachine(RuleBasedStateMachine):
         """Stop the worker and return its final queued operation results."""
         self.writer.close(1.0)
         assert not self.writer._thread.is_alive(), "close completes within its bound"
-        return self.writer.results()
+        return self.writer.take_results()
 
     def _restart(self, *, torn_tail: bool = False, change_salt: bool = False) -> None:
         """Compact, optionally damage or rotate the store, then reload it."""

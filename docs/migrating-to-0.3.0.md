@@ -66,6 +66,23 @@ together.
 Code that builds `SupervisorConfig` directly gets the local default, even when
 it passes `device`. Pass `pool_backend="guildmaster"` to share a device.
 
+## 4. Expect fewer success records
+
+Store operation counts can be higher than from earlier versions for the same
+work; row totals are unchanged. Earlier versions counted two appends that the
+writer had grouped as one. Every `outcome_store` record now says in
+`store_events` how many operations it stands for, and both
+`build-limits-metrics` and the prediction observer's `by_store_operation` count
+that number.
+
+The supervisor now summarizes successful scope placements and store writes; see
+[Summarized success records](users-guide.md#summarized-success-records).
+Update `build-limits-metrics` together with the supervisor: an older report
+undercounts store operations without saying so. Anything that counts
+`scope_placement` spans must set `journal_success_records = "each"` or read the
+`gauges` record. The same applies to anything that counts `shim_rank_fallback`
+or `rank_report_failure` records, which were added for ranking cache misses.
+
 ## What does not need to change
 
 Queue order, gating-first admission and the token accounting for cached work

@@ -89,7 +89,7 @@ class AppendLedger:
         int
             Rows offered through this ledger and not yet answered.
         """
-        for result in self._writer.results():
+        for result in self._writer.take_results():
             if result.operation == "append":
                 self._stored += result.records
                 self._discarded += result.discarded

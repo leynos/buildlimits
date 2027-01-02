@@ -178,7 +178,7 @@ def test_outcome_hooks_follow_the_admission_effects() -> None:
     )
     recovery = (ROOT / "buildlimits/group_recovery.py").read_text(encoding="utf-8")
     assert placement.index("supervisor.groups.release(running)") < placement.index(
-        "supervisor.outcomes.launched(entry, group_id)"
+        "supervisor.outcomes.launched(entry, effect.group_id)"
     ), "launch observation follows scope release"
     assert recovery.index("supervisor._apply(supervisor.admission.group_emptied") < (
         recovery.index("supervisor.outcomes.emptied(ending)")

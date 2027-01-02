@@ -1,6 +1,6 @@
 """Compose request_labels policies and their RefusalReporter from LabelSetup.
 
-supervisor_observability supplies the effect ports at the application root.
+supervisor_composition supplies the effect ports at the application root.
 """
 
 import dataclasses as dc
@@ -25,6 +25,13 @@ if typ.TYPE_CHECKING:
     from buildlimits.oom_rank import OomRanker
     from buildlimits.request_fallbacks import FallbackCounter
     from buildlimits.request_labels import LabelSource
+
+
+class RankEmit(typ.Protocol):
+    """Take one ranking or label event and its fields."""
+
+    def __call__(self, event: str, /, **fields: object) -> None:
+        """Record or count the event."""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -72,7 +79,7 @@ class LabelSetup:
         The supervisor's process ID.
     ranker : OomRanker
         Owns the refusal total.
-    emit : Callable[..., None]
+    emit : RankEmit
         Receives metric events.
     warning_sink : Callable[[str], None]
         Receives operator warnings.
@@ -82,7 +89,7 @@ class LabelSetup:
     score: int
     process_id: int
     ranker: OomRanker
-    emit: cabc.Callable[..., None]
+    emit: RankEmit
     warning_sink: cabc.Callable[[str], None]
 
 

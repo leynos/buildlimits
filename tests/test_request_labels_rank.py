@@ -18,12 +18,13 @@ from buildlimits.compiler_shim import (
     OOM_VARIABLE,
 )
 from buildlimits.effects import Exit
+from buildlimits.journal import Journal
 from buildlimits.metrics import Metrics
 from buildlimits.oom_rank import warning_ranker
 from buildlimits.rank_refusal_reporter import RefusalReporter
 from buildlimits.ranking_policy import Ranking
 from buildlimits.request_labels import LabelPolicy, RankingOnly, RequestLabels
-from buildlimits.supervisor_outcome_setup import build_shell
+from buildlimits.supervisor_composition import outcome_wiring
 
 if typ.TYPE_CHECKING:
     from cache_recovery_harness import HarnessFactory
@@ -371,7 +372,7 @@ def test_miss_refusal_reaches_the_launch_observer(
     ranker = supervisor.groups.oom_ranker
     ranker.proc_root = supervisor.settings.socket_path.parent / "empty-proc"
     ranker.log = launch_warning = mock.Mock()
-    _, labels = build_shell(supervisor)
+    (_, labels), _setup = outcome_wiring(supervisor, Journal())
     supervisor.groups.labels = labels
     compiler = concrete_rustc(supervisor.settings.socket_path.parent / "compiler")
     plan = labels.prepare_and_compose((str(compiler), "-vV"), {}, "g1", "/")

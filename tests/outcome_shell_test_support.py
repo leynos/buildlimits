@@ -6,6 +6,7 @@ import typing as typ
 from types import SimpleNamespace
 
 from buildlimits.admission import Admission, CachePermission, Launch
+from buildlimits.journal_success import Summaries
 from buildlimits.metrics import Metrics
 from buildlimits.outcome_archive_history import ActiveHistory
 from buildlimits.outcome_attribution import Generation
@@ -18,10 +19,7 @@ from buildlimits.outcome_retention import (
 )
 from buildlimits.request_labels import NO_LABELS
 from buildlimits.supervisor_outcome_setup import NullOutcomeShell, OutcomeShellPort
-from buildlimits.supervisor_outcomes import (
-    OutcomeDependencies,
-    OutcomeShell,
-)
+from buildlimits.supervisor_outcomes import OutcomeDependencies, OutcomeShell
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -155,7 +153,7 @@ class FakeWriter:
         return Salt(b"s" * 32, "test-salt")
 
     @staticmethod
-    def results() -> tuple[StoreResult, ...]:
+    def take_results() -> tuple[StoreResult, ...]:
         """Return no asynchronous store work by default.
 
         Returns
@@ -188,8 +186,13 @@ class FakeWriter:
             raise AssertionError
         self.records.append(record)
 
-    def close(self, timeout: float) -> None:
+    def close(self, timeout: float) -> bool:
         """Record the caller's bounded shutdown allowance.
+
+        Returns
+        -------
+        bool
+            Always ``True``: the fake stops at once.
 
         Raises
         ------
@@ -200,6 +203,7 @@ class FakeWriter:
             raise AssertionError
         self.closed.append(timeout)
         self.is_closed = True
+        return True
 
 
 @dc.dataclass(slots=True)
@@ -225,7 +229,8 @@ class OutcomeWorldOptions:
     so the opt-in host check drives the shell itself rather than the recorder
     beneath it; ``supervisor_generation`` fixes the clock domain.
     ``real_writer`` leaves the store writer to the shell, so the bytes under
-    test come from its own asynchronous append path.
+    test come from its own asynchronous append path. ``warn`` takes the
+    shell's shutdown warnings.
     """
 
     recovery_marker: Path | None = None
@@ -240,6 +245,8 @@ class OutcomeWorldOptions:
     wall_clock: cabc.Callable[[], dt.datetime] | None = None
     tracer: JournalTracer | None = None
     policy_settings: SupervisorConfig | None = None
+    record_mode: str = "each"  # Shell tests assert each writer result.
+    warn: cabc.Callable[[str], None] = lambda _line: None
 
 
 _DEFAULT_OUTCOME_WORLD_OPTIONS = OutcomeWorldOptions()
@@ -305,8 +312,8 @@ def _world_settings(tmp_path: Path, options: OutcomeWorldOptions) -> SimpleNames
         ),
         cache_outcomes="record" if options.recording else "off",
         cache_mode="sccache",
-        # The status retention section derives its limits from these fields,
-        # so the fake settings must carry a complete policy.
+        journal_success_records=options.record_mode,
+        # Status retention derives its limits from a complete policy.
         cache_outcomes_max_age_days=_policy_value(
             policy_settings, "cache_outcomes_max_age_days", DEFAULT_MAX_AGE_DAYS
         ),
@@ -352,18 +359,15 @@ def make_outcome_world(
         settings=_world_settings(tmp_path, options),
         metrics=metrics,
         tracer=options.tracer,
-        clock=lambda: 0.0,
+        clock=(lambda: 0.0) if options.clock is None else options.clock,
         admission=admission,
         server=SimpleNamespace(cache_allowed=lambda: True),
         recovery=SimpleNamespace(describe=lambda _now: {"phase": "idle"}),
-        # Production stamps an entry from this clock, so tests read the same
-        # source the shell would; labels stay off unless a test installs them.
         groups=SimpleNamespace(
             wall_clock=options.wall_clock or (lambda: dt.datetime.now(dt.UTC)),
             labels=NO_LABELS,
         ),
     )
-    supervisor.clock = (lambda: 0.0) if options.clock is None else options.clock
     if options.recording:
         shell = OutcomeShell(
             typ.cast("Supervisor", supervisor),
@@ -377,6 +381,8 @@ def make_outcome_world(
                     else options.server_port
                 ),
                 reaper=options.reaper,
+                warn=options.warn,
+                policy=Summaries.from_setting(options.record_mode).policy,
                 wall_clock=options.wall_clock,
                 supervisor_generation=options.supervisor_generation,
             ),
@@ -388,7 +394,6 @@ def make_outcome_world(
         admission,
         metrics,
         typ.cast("PendingStatistics", selected_statistics),
-        # Cast only so callers that inject a writer own the type they passed.
         typ.cast("FakeWriter", writer),
         supervisor,
     )

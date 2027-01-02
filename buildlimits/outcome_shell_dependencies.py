@@ -10,19 +10,26 @@ beside the shell it configures rather than inside its constructor.
 import dataclasses as dc
 import typing as typ
 
+from buildlimits.journal_success import EVERY_RECORD
 from buildlimits.request_labels import NO_LABELS
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import datetime as dt
 
+    from buildlimits.journal_success import JournalPolicy
     from buildlimits.nonblocking_child import ChildReaper
+    from buildlimits.outcome_period_summary import PeriodSummary
     from buildlimits.outcome_ports import (
         OutcomeStorePort,
         ServerProcessPort,
         StatisticsPort,
     )
     from buildlimits.request_labels import LabelSource
+
+
+def _unheard(_line: str) -> None:
+    """Drop a warning for a shell that was given nowhere to send it."""
 
 
 @dc.dataclass(slots=True)
@@ -52,6 +59,14 @@ class OutcomeDependencies:
     labels : LabelSource
         The source the supervisor's groups use, so the shell reports its
         fallback counts. Defaults to one that never labels.
+    warn : Callable[[str], None]
+        Takes the shell's shutdown warnings. ``build_shell`` passes the
+        journal's warning writer; a shell given none drops them.
+    policy : JournalPolicy
+        What the journal summarizes. ``build_shell`` passes the supervisor's; a
+        shell given none writes every record.
+    summary : PeriodSummary | None
+        Holds what is counted until its minute, or a new one.
     """
 
     environment: cabc.Mapping[str, str] | None = None
@@ -62,3 +77,6 @@ class OutcomeDependencies:
     wall_clock: cabc.Callable[[], dt.datetime] | None = None
     supervisor_generation: str | None = None
     labels: LabelSource = NO_LABELS
+    warn: cabc.Callable[[str], None] = _unheard
+    policy: JournalPolicy = EVERY_RECORD
+    summary: PeriodSummary | None = None

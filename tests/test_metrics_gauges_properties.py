@@ -25,6 +25,7 @@ from buildlimits.metrics_gauges import (
     GAUGE_STEP,
     GaugeAccumulator,
 )
+from buildlimits.summary_totals import SummaryTotals
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -100,7 +101,7 @@ def test_the_integral_is_a_non_decreasing_fold_over_accepted_time(
     readings: list[tuple[float, int]],
 ) -> None:
     """Out-of-order readings add nothing and the integral never falls."""
-    accumulator = GaugeAccumulator()
+    accumulator = GaugeAccumulator(totals=SummaryTotals())
     published = 0.0
     timeline: list[Reading] = []
     for at, depth in readings:
@@ -127,7 +128,7 @@ def test_a_record_peaks_over_every_reading_since_the_last_one(
     intervals: list[list[tuple[float, int, int]]],
 ) -> None:
     """A peak rises between boundaries and restarts at the delivered record."""
-    accumulator = GaugeAccumulator()
+    accumulator = GaugeAccumulator(totals=SummaryTotals())
     anchor: float | None = None
     queued_peak: int | None = None
     held_peak: int | None = None
@@ -176,7 +177,7 @@ def test_an_unread_sample_removes_the_interval_mean(
     readings: list[tuple[float, int | None]],
 ) -> None:
     """A gap is never integrated, and the next interval does not inherit it."""
-    accumulator = GaugeAccumulator()
+    accumulator = GaugeAccumulator(totals=SummaryTotals())
     now = 0.0
     timeline: list[Reading] = []
     for advance, depth in readings:
@@ -215,7 +216,7 @@ def test_a_record_is_due_on_the_heartbeat_or_a_stepped_count(
     steps: list[tuple[float, int, int]],
 ) -> None:
     """Cadence alone decides when the next record may be written."""
-    accumulator = GaugeAccumulator()
+    accumulator = GaugeAccumulator(totals=SummaryTotals())
     delivered = _snapshot(*baseline)
     accumulator.observe(delivered, 0.0)
     accumulator.settle(delivered, 0.0, accepted=True)
@@ -289,7 +290,7 @@ def test_a_refused_record_keeps_the_interval_it_replaces(
     final: tuple[int, int],
 ) -> None:
     """A lost record's peaks and area reach the next record that lands."""
-    accumulator = GaugeAccumulator()
+    accumulator = GaugeAccumulator(totals=SummaryTotals())
     # The delivered record is the first reading of the interval it opens, so
     # its own depth is part of the peak and the left endpoint of the integral.
     timeline: list[Reading] = [(0.0, 1)]
@@ -321,7 +322,7 @@ def test_a_refused_record_keeps_the_interval_it_replaces(
 
 def test_a_refused_record_leaves_the_open_interval_untouched() -> None:
     """One lost record contributes its area and peaks to the next one."""
-    accumulator = GaugeAccumulator()
+    accumulator = GaugeAccumulator(totals=SummaryTotals())
     accumulator.observe(_snapshot(2, 0), 0.0)
     accumulator.settle(_snapshot(2, 0), 0.0, accepted=True)
     accumulator.observe(_snapshot(2, 0), 10.0)
@@ -345,7 +346,7 @@ def test_a_refused_record_leaves_the_open_interval_untouched() -> None:
 
 def test_is_due_and_record_do_not_mutate_the_accumulator() -> None:
     """Deciding and shaping a record are questions, not transitions."""
-    accumulator = GaugeAccumulator()
+    accumulator = GaugeAccumulator(totals=SummaryTotals())
     accumulator.observe(_snapshot(3, 1), 0.0)
     accumulator.settle(_snapshot(3, 1), 0.0, accepted=True)
     accumulator.observe(_snapshot(7, 2), 10.0)

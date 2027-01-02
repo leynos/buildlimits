@@ -20,6 +20,7 @@ from buildlimits import (
     startup,
     status,
     supervisor_accept,
+    supervisor_composition,
     supervisor_observability,
     supervisor_outcome_setup,
     supervisor_outcomes,
@@ -32,10 +33,12 @@ from buildlimits import (
 from buildlimits.admission import Admission
 from buildlimits.drain_loop import MAX_INTERNAL_FAILURES as MAX_INTERNAL_FAILURES
 from buildlimits.drain_loop import DrainLoop, LoopEffects
+from buildlimits.effects import Launch
 from buildlimits.groups import Groups
-from buildlimits.journal import log
+from buildlimits.journal import Journal, log
 from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
+from buildlimits.journal_success import Summaries
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
 from buildlimits.requesters import RequestObservation, Requests, listen
 from buildlimits.service_readiness import notify_ready
@@ -99,6 +102,7 @@ class Supervisor:
     ) -> None:
         """Assemble the supervisor; :meth:`start` does the work of starting."""
         self.settings = settings
+        self.summaries = Summaries.from_setting(settings.journal_success_records)
         self.manager = manager or UserManager()
         self.timing = as_clock(clock)
         self.clock = self.timing.now
@@ -131,7 +135,7 @@ class Supervisor:
         self.groups = Groups(
             settings, self.manager, self.selector, self.clock, self.backend
         )
-        wiring = self._cache_wiring(built)
+        wiring = supervisor_wiring.wiring_for(self, built)
         self.server, self.recovery = supervisor_wiring.watch_and_recovery(wiring)
         self.pool: PoolPort | None = None
         self.listener: socket.socket | None = None
@@ -159,29 +163,6 @@ class Supervisor:
         self.pressure = observers.pressure
         self.gauges = observers.gauges
         self._effect_handlers = effect_dispatch.effect_handlers(self)
-
-    def _cache_wiring(self, built: cache_backends.Backends) -> supervisor_wiring.Wiring:
-        """Share the selected backend pair between the watch and recovery.
-
-        Returns
-        -------
-        supervisor_wiring.Wiring
-            The existing supervisor ports and both adapters from one selection.
-
-        Examples
-        --------
-        ``self._cache_wiring(built).server`` is ``built.managed``, so recovery
-        always drives the very server the watch probes.
-        """
-        return supervisor_wiring.Wiring(
-            self.settings,
-            self.manager,
-            self.clock,
-            self.admission,
-            self.metrics,
-            built.managed,
-            built.composition,
-        )
 
     def start(
         self,
@@ -215,17 +196,17 @@ class Supervisor:
         self.selector.register(self.listener, selectors.EVENT_READ, "listener")
         self._watch_signals()
         self.server.refresh_cache_mode()
-        self.outcomes, self.groups.labels = supervisor_outcomes.build_shell(self)
-        self.groups.labels = supervisor_outcomes.start_labels(
-            self.groups.labels, supervisor_observability.label_setup(self)
+        (self.outcomes, self.groups.labels), setup = (
+            supervisor_composition.outcome_wiring(self, Journal())
         )
+        self.groups.labels = supervisor_outcomes.start_labels(self.groups.labels, setup)
         # Only a backend that owns a detached service may run a recovery.
         if not self.backend.in_scope_work:
             self.requests.recovery = lambda: self.recovery.request(
                 "manual", self.clock()
             )
         self.requests.descriptors.configure(slots=self.settings.slots)
-        supervisor_observability.announce_admission(self.settings, log)
+        startup.announce_admission(self.settings, log)
         notify_ready()
         self._metric("supervisor_started", health="healthy")
 
@@ -321,7 +302,8 @@ class Supervisor:
 
     def _launch(self, request_id: int, group_id: str, *, cached: bool) -> None:
         """Delegate scope placement to its focused workflow module."""
-        supervisor_placement.launch(self, request_id, group_id, cached=cached)
+        effect = Launch(request_id, group_id, cached=cached)
+        supervisor_placement.launch(self, effect, self.summaries)
 
     request_stop = supervisor_shutdown.request_stop
     request_graceful_stop = supervisor_shutdown.request_graceful_stop

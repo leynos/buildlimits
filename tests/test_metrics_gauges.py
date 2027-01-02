@@ -18,6 +18,7 @@ from buildlimits.metrics_gauges import (
     GaugeAccumulator,
 )
 from buildlimits.metrics_pressure import EventForwarder, GaugePublisher
+from buildlimits.summary_totals import SummaryTotals
 
 type Sample = tuple[float, int | None]
 
@@ -79,7 +80,10 @@ class Rig:
         """Bind both adapters to this rig's port, snapshot and clock."""
         self.forwarder = EventForwarder(self.port)
         self.observer = GaugePublisher(
-            self.port, lambda: self.state, clock=lambda: self.now[0]
+            self.port,
+            lambda: self.state,
+            clock=lambda: self.now[0],
+            accumulator=GaugeAccumulator(totals=SummaryTotals()),
         )
 
     @classmethod
@@ -230,7 +234,7 @@ def test_interval_accounting_follows_the_sample_timeline(
 
 def test_an_earlier_observation_never_rewinds_the_integral() -> None:
     """A service poll may sample later than the tick reading that follows it."""
-    accumulator = GaugeAccumulator()
+    accumulator = GaugeAccumulator(totals=SummaryTotals())
     for now in (0.0, 10.0, 5.0, 20.0):
         accumulator.observe({"queued": 2}, now)
     record = accumulator.record({"queued": 2}, 20.0)
@@ -346,7 +350,9 @@ def test_snapshot_failure_is_isolated_from_emission() -> None:
     """An unreadable snapshot neither drops events nor invents a record."""
     port = RecordingPort()
     forwarder = EventForwarder(port)
-    observer = GaugePublisher(port, unavailable_snapshot)
+    observer = GaugePublisher(
+        port, unavailable_snapshot, accumulator=GaugeAccumulator(totals=SummaryTotals())
+    )
     assert forwarder.emit("pool_failure", operation="read"), "event still forward"
     assert port.records == [("pool_failure", {"operation": "read"})], (
         "the event carries only its producer's field"
@@ -357,7 +363,7 @@ def test_snapshot_failure_is_isolated_from_emission() -> None:
 
 def test_the_accumulator_defaults_match_the_documented_cadence() -> None:
     """The cadence, step and spacing stay fixed rather than configurable."""
-    accumulator = GaugeAccumulator()
+    accumulator = GaugeAccumulator(totals=SummaryTotals())
     assert accumulator.interval == pytest.approx(GAUGE_INTERVAL_SECONDS), (
         "the configured cadence is the default"
     )

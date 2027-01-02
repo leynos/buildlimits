@@ -183,7 +183,9 @@ def test_the_backlog_is_reported_at_eight_entries(tmp_path: Path) -> None:
             writer.append(record_after(minute))
         wait_for_results(writer, operation="seal", reason="none")
         assert not [
-            result for result in writer.results() if result.reason == "archive_backlog"
+            result
+            for result in writer.take_results()
+            if result.reason == "archive_backlog"
         ], "six entries are below the step"
 
         writer.append(record_after(4))
