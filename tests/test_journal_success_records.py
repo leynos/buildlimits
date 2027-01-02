@@ -238,23 +238,33 @@ def test_the_quiet_point_span_is_written_only_when_asked_for() -> None:
 def test_the_real_shell_summarizes_by_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The setting reaches the telemetry the production shell builds."""
-    writer = FakeWriter()
-    pending = [StoreResult("append", "none", 2, 0)]
-    monkeypatch.setattr(writer, "results", lambda: (pending.pop(),) if pending else ())
-    options = OutcomeWorldOptions(
-        writer=writer,
-        record_mode=SupervisorConfig().journal_success_records,
-    )
-    world = make_outcome_world(tmp_path, options)
-    world.shell.on_tick(0.0)
-    world.shell.close()
-    stores = [
-        fields for event, fields in world.metrics.events if event == "outcome_store"
-    ]
-    assert [fields.get("store_events") for fields in stores] == [1], (
-        "the clean result arrives as a summary"
-    )
+    """The setting reaches the telemetry the production shell builds.
+
+    A single result says ``store_events`` 1 in either mode, so only the record
+    shape tells a summary from a record of its own.
+    """
+    default = SupervisorConfig().journal_success_records
+    assert default == "summary", "summaries are what a host gets unasked"
+
+    def shapes(mode: str) -> list[str | None]:
+        """Drive one clean append through a shell and read what it wrote."""
+        writer = FakeWriter()
+        pending = [StoreResult("append", "none", 2, 0)]
+        monkeypatch.setattr(
+            writer, "results", lambda: (pending.pop(),) if pending else ()
+        )
+        options = OutcomeWorldOptions(writer=writer, record_mode=mode)
+        world = make_outcome_world(tmp_path / mode, options)
+        world.shell.on_tick(0.0)
+        world.shell.close()
+        return [
+            str(fields["record_shape"]) if "record_shape" in fields else None
+            for event, fields in world.metrics.events
+            if event == "outcome_store"
+        ]
+
+    assert shapes(default) == ["2"], "the clean result arrives as a summary"
+    assert shapes("each") == [None], "each writes the result itself"
 
 
 def test_a_refused_reading_summary_is_kept_for_the_next_one() -> None:

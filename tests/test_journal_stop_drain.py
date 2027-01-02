@@ -2,6 +2,7 @@
 
 import time
 import typing as typ
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -13,12 +14,13 @@ from outcome_store_fault_helpers import stalled_append
 from outcome_store_helpers import close_writer, wait_for_salt
 from outcome_test_helpers import window_summary
 
-from buildlimits import outcome_store, outcome_store_state
+from buildlimits import outcome_resources, outcome_store, outcome_store_state
 from buildlimits.journal_success import SLOW_SECONDS, JournalPolicy
 from buildlimits.metrics import Metrics
 from buildlimits.outcome_ports import StoreResult
 from buildlimits.outcome_store import StoreWriter
 from buildlimits.outcome_telemetry import OutcomeTelemetry
+from buildlimits.supervisor_outcome_setup import OUTCOME_CLOSE_SECONDS
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -87,11 +89,17 @@ def test_a_stop_reports_appends_failures_and_the_final_compaction(
             typ.cast("OutcomeShell", world.shell)._disable()
         world.shell.close()
 
-    summaries = {
-        fields["store_operation"]: fields["store_events"]
+    clean = sorted(
+        (
+            str(fields["store_operation"]),
+            fields["store_events"],
+            str(fields.get("record_shape")),
+        )
         for fields in _stores(world, "none")
-    }
-    assert summaries == {"append": 1, "compact": 1}, "clean work is summarized"
+    )
+    assert clean == [("append", 1, "2"), ("compact", 1, "2")], (
+        "one summary for each operation, and no more"
+    )
     (failed,) = _stores(world, "save_failed")
     assert failed["store_discarded"] == 1, "the failed append is counted"
 
@@ -111,6 +119,29 @@ def test_a_writer_that_does_not_stop_in_time_is_reported(
     (record,) = _stores(world, "stop_timeout")
     named = (record["store_operation"], record["store_discarded"])
     assert named == ("stop", 0), "one record names the gap"
+
+
+def test_a_stop_given_no_timeout_waits_one_second(
+    stopping: tuple[StoreWriter, OutcomeWorld], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default bound is what the worker's join is given."""
+    writer, world = stopping
+    # A still clock spends none of the bound before the join.
+    still = SimpleNamespace(monotonic=lambda: 0.0, sleep=time.sleep)
+    monkeypatch.setattr(outcome_resources, "time", still)
+    # The wait itself is the subject, and timing it would flake.
+    worker = writer._thread  # pylint: disable=protected-access
+    with stalled_append() as (entered, release):
+        writer.append(window_summary())
+        assert entered.wait(5.0), "the worker is inside the append"
+        with mock.patch.object(worker, "join") as join:
+            world.shell.close()
+        release.set()
+        close_writer(writer)
+
+    assert pytest.approx(1.0) == OUTCOME_CLOSE_SECONDS, "the bound is one second"
+    join.assert_called_once_with(OUTCOME_CLOSE_SECONDS)
+    assert len(_stores(world, "stop_timeout")) == 1, "the stall is reported once"
 
 
 @pytest.mark.parametrize(
