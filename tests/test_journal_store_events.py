@@ -17,6 +17,7 @@ from outcome_test_helpers import window_summary
 from buildlimits import outcome_store_state
 from buildlimits.journal_success import SLOW_SECONDS, JournalPolicy
 from buildlimits.metrics import Metrics
+from buildlimits.outcome_ports import StoreResult
 from buildlimits.outcome_store import StoreWriter
 from buildlimits.outcome_telemetry import OutcomeTelemetry
 
@@ -71,9 +72,11 @@ def test_the_events_of_all_records_sum_to_the_operations(
                 now[0] += SLOW_SECONDS if slow else 0.0
                 # The worker's own path, so that slow results are timed.
                 writer._publish_timed(
-                    typ.cast("StoreOperation", operation),
-                    typ.cast("StoreReason", reason),
-                    events=0 if diagnostic else 1,
+                    StoreResult(
+                        typ.cast("StoreOperation", operation),
+                        typ.cast("StoreReason", reason),
+                        events=0 if diagnostic else 1,
+                    )
                 )
                 if drain:
                     for result in writer.results():
@@ -110,9 +113,9 @@ def test_a_failed_operation_ends_its_own_time(
     ) -> None:
         """Publish a failed compaction, then a clean append, from the worker."""
         now[0] += compaction
-        files.publish("compact", "save_failed")
+        files.publish(StoreResult("compact", "save_failed"))
         now[0] += append
-        files.publish("append", "none", records=1)
+        files.publish(StoreResult("append", "none", records=1))
 
     with mock.patch.object(
         outcome_store_state.StoreFiles, "append", settle_then_append

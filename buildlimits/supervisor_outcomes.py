@@ -386,7 +386,7 @@ class OutcomeShell:
 
     def _close_resources(self, timeout: float) -> None:
         """Drain the writer, then publish the last summaries."""
-        if not self._resources.close(timeout, self._consume_store_result):
+        if not self._resources.close(timeout, self._consume_store_result).stopped:
             with contextlib.suppress(Exception):
                 self._telemetry.store_result(StoreResult.stop_timeout())
         with contextlib.suppress(Exception):

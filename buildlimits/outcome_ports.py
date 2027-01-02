@@ -73,8 +73,8 @@ class StoreResult:
 
     operation: StoreOperation
     reason: StoreReason
-    records: int
-    discarded: int
+    records: int = 0
+    discarded: int = 0
     seconds: float = 0.0
     events: int = 1
 
@@ -96,18 +96,11 @@ type SaltSource = cabc.Callable[[], Salt | StoreFailure]
 class StorePublisher(typ.Protocol):
     """Coalescing sink for one writer operation's outcome."""
 
-    def __call__(  # ruff: ignore[too-many-parameters]  # one field each; pylint: disable=too-many-arguments
-        self,
-        operation: StoreOperation,
-        reason: StoreReason,
-        *,
-        records: int = 0,
-        discarded: int = 0,
-        events: int = 1,
-    ) -> None:
+    def __call__(self, result: StoreResult, /) -> None:
         """Record one outcome under its operation and reason.
 
-        ``events`` is zero for a diagnostic about an operation already recorded.
+        ``result.events`` is zero for a diagnostic about an operation already
+        recorded. The worker times the operation itself, so ``seconds`` is unset.
         """
         ...
 

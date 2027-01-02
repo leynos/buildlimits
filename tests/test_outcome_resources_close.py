@@ -1,10 +1,16 @@
 """Closing the recorder's resources says what it could not hand over."""
 
+import typing as typ
+
+import pytest
 from outcome_shell_test_support import FakeWriter
 
 from buildlimits.nonblocking_child import ChildReaper
 from buildlimits.outcome_ports import StoreResult
 from buildlimits.outcome_resources import OutcomeResources
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 
 class _Writer(FakeWriter):
@@ -50,7 +56,9 @@ def test_a_result_that_cannot_be_taken_is_reported_and_the_rest_are_taken() -> N
         warn=warnings.append,
     )
 
-    assert resources.close(1.0, take), "the writer stopped"
+    closed = resources.close(1.0, take)
+
+    assert (closed.stopped, closed.drained) == (True, True), "stopped and read"
     assert taken == ["append", "seal"], "the rest were still taken"
     assert warnings == [
         "cache outcomes: 2 store result(s) could not be reported at shutdown"
@@ -64,5 +72,42 @@ def test_a_writer_that_does_not_stop_is_reported_as_such() -> None:
         ChildReaper(), _Writer((), stops=False), lambda: 0.0, warn=warnings.append
     )
 
-    assert not resources.close(0.0, lambda _result: None), "the writer is stuck"
+    closed = resources.close(0.0, lambda _result: None)
+
+    assert (closed.stopped, closed.drained) == (False, True), "the writer is stuck"
     assert not warnings, "no result failed"
+
+
+class _UnreadableWriter(_Writer):
+    """Fail the drain after handing over the results it holds."""
+
+    def results(self) -> cabc.Iterator[StoreResult]:  # ty: ignore[invalid-method-override]
+        """Yield the held results, then fail."""
+        yield from super().results()
+        msg = "cannot read the results"
+        raise OSError(msg)
+
+
+@pytest.mark.parametrize("stops", [True, False], ids=["stopped", "stuck"])
+@pytest.mark.parametrize("held", [0, 2], ids=["nothing-read", "some-read"])
+def test_a_drain_that_fails_is_warned_once_and_returned(
+    held: int, *, stops: bool
+) -> None:
+    """What was read is taken, and the rest is said to be missing."""
+    results = tuple(StoreResult("append", "none", 1, 0) for _ in range(held))
+    taken: list[StoreResult] = []
+    warnings: list[str] = []
+    resources = OutcomeResources(
+        ChildReaper(),
+        _UnreadableWriter(results, stops=stops),
+        lambda: 0.0,
+        warn=warnings.append,
+    )
+
+    closed = resources.close(1.0, taken.append)
+
+    assert (closed.stopped, closed.drained) == (stops, False), "both facts are told"
+    assert taken == list(results), "what was read before the failure is taken"
+    assert warnings == [
+        "cache outcomes: not every store result could be read at shutdown"
+    ], "one bounded warning"

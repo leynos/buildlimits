@@ -6,11 +6,17 @@ periodic record can stand for them all.
 
 ``journal_success.Summaries`` owns the one instance for a supervisor.
 ``supervisor_placement`` counts placements into it and
-``supervisor_composition`` counts ranking events. ``metrics_pressure`` gives it
+``supervisor_rank_routing`` counts ranking events. ``metrics_pressure`` gives it
 to :class:`~buildlimits.metrics_gauges.GaugeAccumulator`, which adds its fields
 to each ``gauges`` record and settles it once the journal has accepted one.
 Settling starts the placement counts afresh. The ranking totals are running
 figures that every later record repeats.
+
+Only those three change it: ``supervisor_placement`` through
+:meth:`SummaryTotals.note_placement`, ``supervisor_rank_routing`` through
+:meth:`SummaryTotals.note_rank`, and the gauge accumulator through
+:meth:`SummaryTotals.settle`. All run on the supervisor's event loop. Status and
+report readers only read.
 """
 
 import dataclasses as dc

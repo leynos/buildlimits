@@ -14,6 +14,7 @@ from buildlimits.journal import admitted_line
 from buildlimits.protocol import Admitted
 
 if typ.TYPE_CHECKING:
+    from buildlimits.effects import Launch
     from buildlimits.journal_success import Summaries
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
@@ -21,18 +22,12 @@ if typ.TYPE_CHECKING:
 
 
 # The summaries are passed in so that placement never reaches for them.
-def launch(  # ruff: ignore[too-many-parameters]  # one each, permanent; pylint: disable=too-many-arguments
-    supervisor: Supervisor,
-    request_id: int,
-    group_id: str,
-    *,
-    cached: bool,
-    summaries: Summaries,
-) -> None:
+def launch(supervisor: Supervisor, effect: Launch, summaries: Summaries) -> None:
     """Start an admitted compiler inside its transient systemd scope.
 
     ``summaries`` says whether the placement is traced or only counted.
     """
+    request_id, group_id, cached = effect.request_id, effect.group_id, effect.cached
     span = (
         None
         if supervisor.tracer is None

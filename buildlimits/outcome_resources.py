@@ -8,6 +8,7 @@ the other or escape into admission decisions.
 """
 
 import contextlib
+import dataclasses as dc
 import time
 import typing as typ
 
@@ -20,6 +21,25 @@ if typ.TYPE_CHECKING:
     from buildlimits.outcome_ports import OutcomeStorePort, StoreResult
 
 _REAP_INTERVAL_SECONDS = 0.01
+
+
+@dc.dataclass(frozen=True, slots=True)
+class StoreClose:
+    """How closing the store writer ended.
+
+    Attributes
+    ----------
+    stopped : bool
+        Whether the writer confirmed that it stopped. ``False`` when it was
+        still working at the bound, or its close raised; what it holds may
+        then never be reported.
+    drained : bool
+        Whether every finished result was read. ``False`` when reading them
+        raised; those read before the failure were still handed over.
+    """
+
+    stopped: bool
+    drained: bool
 
 
 class OutcomeResources:
@@ -73,7 +93,9 @@ class OutcomeResources:
         with contextlib.suppress(Exception):
             self._writer.close(0.0)
 
-    def close(self, timeout: float, take: cabc.Callable[[StoreResult], None]) -> bool:
+    def close(
+        self, timeout: float, take: cabc.Callable[[StoreResult], None]
+    ) -> StoreClose:
         """Reap the helper, close the store, then hand over what it finished.
 
         Parameters
@@ -82,14 +104,13 @@ class OutcomeResources:
             The shutdown bound, capped at ``OUTCOME_CLOSE_SECONDS``.
         take : Callable[[StoreResult], None]
             Takes each writer result. One that raises does not stop the rest;
-            one warning says how many raised.
+            one warning says how many raised. A drain that raises is warned
+            about once too. Nothing raises out of this method.
 
         Returns
         -------
-        bool
-            ``False`` when the writer did not confirm that it stopped: it was
-            still working at the bound, or its close raised. What it holds
-            may then never be reported.
+        StoreClose
+            Whether the writer stopped, and whether all it finished was read.
 
         Examples
         --------
@@ -104,19 +125,26 @@ class OutcomeResources:
             remaining = max(0.0, deadline - time.monotonic())
             is_stopped = self._writer.close(remaining)
         refused = 0
-        with contextlib.suppress(Exception):
+        is_drained = True
+        try:
             for result in self._writer.results():
                 try:
                     take(result)
                 except Exception:  # ruff: ignore[catch-exception-or-base-exception] - take the rest
                     refused += 1
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - shutdown goes on
+            is_drained = False
+            with contextlib.suppress(Exception):
+                self._warn(
+                    "cache outcomes: not every store result could be read at shutdown"
+                )
         if refused:
             with contextlib.suppress(Exception):
                 self._warn(
                     f"cache outcomes: {refused} store result(s) could not be "
                     "reported at shutdown"
                 )
-        return is_stopped
+        return StoreClose(stopped=is_stopped, drained=is_drained)
 
     def _reap_until(self, deadline: float) -> None:
         """Poll the reaper until it is empty or the shutdown deadline passes."""
@@ -129,4 +157,4 @@ class OutcomeResources:
             )
 
 
-__all__ = ["OutcomeResources"]
+__all__ = ["OutcomeResources", "StoreClose"]

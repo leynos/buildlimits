@@ -33,6 +33,7 @@ from buildlimits import (
 from buildlimits.admission import Admission
 from buildlimits.drain_loop import MAX_INTERNAL_FAILURES as MAX_INTERNAL_FAILURES
 from buildlimits.drain_loop import DrainLoop, LoopEffects
+from buildlimits.effects import Launch
 from buildlimits.groups import Groups
 from buildlimits.journal import Journal, log
 from buildlimits.journal_policy import RoutineLineWriter
@@ -205,7 +206,7 @@ class Supervisor:
                 "manual", self.clock()
             )
         self.requests.descriptors.configure(slots=self.settings.slots)
-        supervisor_composition.announce_admission(self.settings, log)
+        startup.announce_admission(self.settings, log)
         notify_ready()
         self._metric("supervisor_started", health="healthy")
 
@@ -301,9 +302,8 @@ class Supervisor:
 
     def _launch(self, request_id: int, group_id: str, *, cached: bool) -> None:
         """Delegate scope placement to its focused workflow module."""
-        supervisor_placement.launch(
-            self, request_id, group_id, cached=cached, summaries=self.summaries
-        )
+        effect = Launch(request_id, group_id, cached=cached)
+        supervisor_placement.launch(self, effect, self.summaries)
 
     request_stop = supervisor_shutdown.request_stop
     request_graceful_stop = supervisor_shutdown.request_graceful_stop

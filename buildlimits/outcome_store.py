@@ -5,6 +5,7 @@ drives lives in ``outcome_store_state`` and the segmented-mode transition in
 ``outcome_store_sealing``.
 """
 
+import dataclasses as dc
 import math
 import queue
 import threading
@@ -150,19 +151,19 @@ class StoreWriter(OutcomeStorePort):
         try:
             line = outcome_records.encode_line(record).encode("utf-8")
         except TypeError, ValueError, UnicodeError, RecursionError:
-            self._publish("append", "save_failed", discarded=1)
+            self._publish(StoreResult("append", "save_failed", discarded=1))
             return
         if len(line) > outcome_records.MAX_RECORD_BYTES:
-            self._publish("append", "save_failed", discarded=1)
+            self._publish(StoreResult("append", "save_failed", discarded=1))
             return
         with self._state_lock:
             if self._closing or self._work.qsize() >= self._queue_capacity:
-                self._publish("append", "save_failed", discarded=1)
+                self._publish(StoreResult("append", "save_failed", discarded=1))
                 return
             try:
                 self._work.put_nowait((line, record))
             except queue.Full:
-                self._publish("append", "save_failed", discarded=1)
+                self._publish(StoreResult("append", "save_failed", discarded=1))
 
     # The writer is the port's adapter: status holds only the port, while the
     # rows stay owned by the worker-side state machine. Declaring the override
@@ -278,7 +279,7 @@ class StoreWriter(OutcomeStorePort):
                     self._files.publish_snapshot()
                 return
             if not self._files.ready:
-                self._publish_timed("append", "save_failed", discarded=1)
+                self._publish_timed(StoreResult("append", "save_failed", discarded=1))
                 continue
             line, record = item
             self._files.append(line, record)
@@ -294,7 +295,7 @@ class StoreWriter(OutcomeStorePort):
         try:
             now = self._files.record_clock_observation()
         except TypeError, ValueError, OverflowError:
-            self._publish_timed("load", "unreadable")
+            self._publish_timed(StoreResult("load", "unreadable"))
             return
         self._files.load_and_settle(salt, now)
 
@@ -313,56 +314,30 @@ class StoreWriter(OutcomeStorePort):
         self._salt_results.put_nowait(salt)
         match salt:
             case StoreFailure() as failure:
-                self._publish_timed("salt", failure.reason)
+                self._publish_timed(StoreResult("salt", failure.reason))
                 return None
             case Salt() as active_salt:
                 self._files.salt = active_salt
-                self._publish_timed("salt", "none")
+                self._publish_timed(StoreResult("salt", "none"))
                 return active_salt
 
-    def _publish_timed(  # ruff: ignore[too-many-parameters]  # the publisher port; pylint: disable=too-many-arguments
-        self,
-        operation: StoreOperation,
-        reason: StoreReason,
-        *,
-        records: int = 0,
-        discarded: int = 0,
-        events: int = 1,
-    ) -> None:
+    def _publish_timed(self, result: StoreResult) -> None:
         """Publish for the worker, ending the operation it was timing."""
-        self._publish(
-            operation,
-            reason,
-            records=records,
-            discarded=discarded,
-            events=events,
-            seconds=self._timer.lap(),
-        )
+        self._publish(dc.replace(result, seconds=self._timer.lap()))
 
-    def _publish(  # ruff: ignore[too-many-parameters]  # one field each, permanent; pylint: disable=too-many-arguments
-        self,
-        operation: StoreOperation,
-        reason: StoreReason,
-        *,
-        records: int = 0,
-        discarded: int = 0,
-        events: int = 1,
-        seconds: float = 0.0,
-    ) -> None:
+    def _publish(self, result: StoreResult) -> None:
         """Coalesce results into a fixed operation/reason vocabulary map.
 
         Callers other than the worker publish here, and carry no duration.
         """
-        key = (operation, reason)
+        key = (result.operation, result.reason)
         with self._result_lock:
-            if self._keep_apart(reason, discarded, seconds):
-                self._slow_results.append(
-                    StoreResult(operation, reason, records, discarded, seconds, events)
-                )
+            if self._keep_apart(result.reason, result.discarded, result.seconds):
+                self._slow_results.append(result)
                 return
             previous = self._pending_results.get(key, (0, 0, 0))
             self._pending_results[key] = (
-                previous[0] + records,
-                previous[1] + discarded,
-                previous[2] + events,
+                previous[0] + result.records,
+                previous[1] + result.discarded,
+                previous[2] + result.events,
             )
