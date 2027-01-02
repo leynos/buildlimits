@@ -104,7 +104,6 @@ class OutcomeShell:
         )
         reaper = ChildReaper() if dependencies.reaper is None else dependencies.reaper
         path = outcome_store_salt.store_path(env)
-        journalled = dependencies.policy or supervisor.summaries.policy
         writer = dependencies.writer
         if writer is None:
             floor = header_floor_bytes()
@@ -115,7 +114,7 @@ class OutcomeShell:
             writer = StoreWriter(
                 path,
                 policy=policy,
-                keep_apart=journalled.keeps_apart,
+                keep_apart=dependencies.policy.keeps_apart,
             )
         self._resources = outcome_resources.OutcomeResources(
             reaper,
@@ -149,7 +148,7 @@ class OutcomeShell:
         self._telemetry = outcome_telemetry.OutcomeTelemetry(
             supervisor.metrics,
             supervisor.tracer,
-            policy=journalled,
+            policy=dependencies.policy,
             summary=dependencies.summary or PeriodSummary(),
         )
         self._counters = outcome_shell_stats.OutcomeCounters(
@@ -328,11 +327,10 @@ class OutcomeShell:
         for result in self._resources.writer.take_results():
             self._consume_store_result(result)
 
-    def _consume_store_result(self, result: object) -> None:
+    def _consume_store_result(self, result: StoreResult) -> None:
         """Track and publish one aggregated writer result."""
-        store = typ.cast("StoreResult", result)
-        self._counters.record_store(store)
-        self._telemetry.store_result(store)
+        self._counters.record_store(result)
+        self._telemetry.store_result(result)
 
     def _publish(self, outputs: Outputs) -> None:
         """Publish metrics and enqueue immutable records from one transition."""
@@ -392,7 +390,8 @@ class OutcomeShell:
 
     def _close_resources(self, timeout: float) -> None:
         """Drain the writer, then publish the last summaries."""
-        if not self._resources.close(timeout, self._consume_store_result).stopped:
+        closed = self._resources.close(timeout, self._consume_store_result)
+        if not (closed.stopped or closed.close_raised):
             with contextlib.suppress(Exception):
                 self._telemetry.store_result(StoreResult.stop_timeout())
         with contextlib.suppress(Exception):

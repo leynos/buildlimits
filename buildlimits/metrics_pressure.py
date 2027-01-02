@@ -119,7 +119,8 @@ class GaugePublisher:
     accumulator : GaugeAccumulator
         Interval peaks, queue integral and cadence, with the totals each record
         carries. The publisher holds it privately; producers do not reach it,
-        and count into the supervisor's ``SummaryTotals``.
+        and count into the supervisor's ``SummaryTotals``. The publisher
+        settles those totals once the journal has accepted a record.
 
     Notes
     -----
@@ -193,6 +194,9 @@ class GaugePublisher:
         with contextlib.suppress(Exception):
             accepted = bool(self._port.emit("gauges", **record))
         self._accumulator.settle(snapshot, sampled_at, accepted=accepted)
+        if accepted:
+            # A refused record leaves the counts for the next one.
+            self._accumulator.totals.settle()
         return Publication.WRITTEN if accepted else Publication.REFUSED
 
     def _sample(self, now: float) -> dict[str, object] | None:
@@ -242,10 +246,7 @@ def supervisor_publisher(supervisor: Supervisor, port: MetricsPort) -> GaugePubl
         port,
         lambda: _snapshot(supervisor),
         clock=supervisor.clock,
-        accumulator=GaugeAccumulator(
-            totals=supervisor.summaries.totals,
-            on_written=supervisor.summaries.totals.settle,
-        ),
+        accumulator=GaugeAccumulator(totals=supervisor.summaries.totals),
     )
 
 

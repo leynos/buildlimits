@@ -358,3 +358,22 @@ def test_a_shell_uses_the_policy_and_summary_it_is_given(tmp_path: Path) -> None
     assert not [e for e, _ in supervisor.metrics.events if e == "outcome_store"], (
         "the injected policy summarized it, so nothing was written"
     )
+
+
+def test_a_close_that_raises_is_not_reported_as_a_timeout(tmp_path: Path) -> None:
+    """The two faults need different remedies, so they read differently."""
+    warnings: list[str] = []
+    writer = FakeWriter()
+    world = make_outcome_world(
+        tmp_path, OutcomeWorldOptions(writer=writer, warn=warnings.append)
+    )
+
+    with mock.patch.object(writer, "close", side_effect=OSError("queue broken")):
+        world.shell.close()
+
+    assert not _stores(world, "stop_timeout"), "no bound ran out"
+    expected = (
+        "cache outcomes: closing the store writer failed; "
+        "what it still holds may not be reported"
+    )
+    assert warnings == [expected], "one warning says what happened"

@@ -9,10 +9,10 @@ from conftest import RecordingSink, RefusingSink
 from groups_helpers import FakeGroups, admit_group
 
 from buildlimits.config import SupervisorConfig
-from buildlimits.metrics import Metrics
+from buildlimits.metrics import MAX_COUNTER, Metrics
 from buildlimits.metrics_gauges import GaugeAccumulator
 from buildlimits.metrics_pressure import GaugePublisher
-from buildlimits.summary_totals import SummaryTotals
+from buildlimits.summary_totals import RankEvent, SummaryTotals
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 
 if typ.TYPE_CHECKING:
@@ -145,21 +145,28 @@ def test_a_refused_gauge_record_leaves_the_totals_unsettled() -> None:
     )
 
 
-def test_a_written_record_settles_the_totals_only_through_the_given_action() -> None:
-    """Without the composition root's action an accepted write settles nothing."""
+def test_the_accumulator_reads_the_totals_and_leaves_them() -> None:
+    """Settling an interval is the accumulator's; the totals are the publisher's."""
     totals = SummaryTotals()
     totals.note_placement(0.2)
-    settled: list[int] = []
-    accumulator = GaugeAccumulator(
-        totals=totals, on_written=lambda: settled.append(totals.scope_placements)
-    )
+    accumulator = GaugeAccumulator(totals=totals)
 
-    accumulator.settle({}, 0.0, accepted=False)
-    assert not settled, "a refused record calls nothing"
+    record = accumulator.record({}, 0.0)
     accumulator.settle({}, 0.0, accepted=True)
 
-    assert settled == [1], "an accepted record calls the action once"
-    assert totals.scope_placements == 1, "the accumulator itself only reads"
+    assert record["scope_placements"] == 1, "the record carries the count"
+    assert totals.scope_placements == 1, "and the accumulator leaves it"
+
+
+def test_the_totals_are_capped_where_the_record_is_built() -> None:
+    """A count past the schema's largest number is written as that number."""
+    totals = SummaryTotals(scope_placements=MAX_COUNTER + 1)
+    totals.note_rank(RankEvent.SHIM_RANK_FALLBACK, MAX_COUNTER + 5)
+
+    record = GaugeAccumulator(totals=totals).record({}, 0.0)
+
+    assert record["scope_placements"] == MAX_COUNTER, "placements are capped"
+    assert record["shim_rank_fallbacks"] == MAX_COUNTER, "ranking totals are capped"
 
 
 def test_a_publisher_is_not_built_without_explicit_totals() -> None:

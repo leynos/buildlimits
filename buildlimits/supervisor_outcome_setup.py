@@ -284,7 +284,7 @@ def build_shell(
         from buildlimits.supervisor_outcomes import OutcomeShell
 
         labels = recording_labels(setup)
-        ports = ShellPorts(labels=labels, warn=warn)
+        ports = ShellPorts(labels=labels, warn=warn, policy=supervisor.summaries.policy)
         shell = OutcomeShell(supervisor, dependencies=ports)
         return OutcomeWiring(shell, labels)
     except Exception:  # ruff: ignore[catch-exception-or-base-exception] - recorder construction must not block supervisor startup.

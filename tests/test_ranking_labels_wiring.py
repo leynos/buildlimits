@@ -192,3 +192,20 @@ def test_the_composed_recorder_warns_through_the_given_journal(
         f"{line_prefix(Priority.WARNING, stream)}build-limits-supervisor: "
         "a result could not be read\n"
     ), "one warning-priority line on the injected stream"
+
+
+def test_the_composed_recorder_is_given_the_supervisors_policy(
+    tmp_path: Path,
+) -> None:
+    """The shell is told what to summarize; it does not look for it."""
+    given: list[object] = []
+
+    def recorder(_supervisor: object, *, dependencies: OutcomeDependencies) -> None:
+        """Keep the policy the shell was given."""
+        given.append(dependencies.policy)
+
+    supervisor = _supervisor(tmp_path, cache_outcomes="record")
+    with mock.patch.object(supervisor_outcomes, "OutcomeShell", recorder):
+        outcome_wiring(typ.cast("Supervisor", supervisor), Journal())
+
+    assert given == [supervisor.summaries.policy], "supplied at composition"

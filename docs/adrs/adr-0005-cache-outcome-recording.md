@@ -386,7 +386,8 @@ rows by reason, so a diagnostic that discards none does not appear in it.
 At stop the supervisor closes the writer, drains its results and only then
 writes the last summaries. The close is bounded at one second (D17). A worker
 still busy then is reported by one `stop_timeout` record; what it holds is not
-reported.
+reported. A close that raises is a fault, not a bound that ran out, so it is
+warned about and writes no `stop_timeout` record.
 
 The records each reader needs, and why the three per-request records are not
 merged, are in

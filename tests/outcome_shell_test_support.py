@@ -361,7 +361,6 @@ def make_outcome_world(
         tracer=options.tracer,
         clock=(lambda: 0.0) if options.clock is None else options.clock,
         admission=admission,
-        summaries=Summaries.from_setting(options.record_mode),
         server=SimpleNamespace(cache_allowed=lambda: True),
         recovery=SimpleNamespace(describe=lambda _now: {"phase": "idle"}),
         groups=SimpleNamespace(
@@ -383,6 +382,7 @@ def make_outcome_world(
                 ),
                 reaper=options.reaper,
                 warn=options.warn,
+                policy=Summaries.from_setting(options.record_mode).policy,
                 wall_clock=options.wall_clock,
                 supervisor_generation=options.supervisor_generation,
             ),

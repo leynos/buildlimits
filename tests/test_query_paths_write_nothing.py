@@ -1,5 +1,6 @@
 """Asking about the supervisor or its journal changes and writes nothing."""
 
+import dataclasses as dc
 import json
 import typing as typ
 
@@ -11,6 +12,7 @@ from buildlimits.metrics import Metrics
 from buildlimits.metrics_query import Window
 from buildlimits.metrics_records import SUPERVISOR_UNIT, _decode
 from buildlimits.metrics_report import report
+from buildlimits.summary_totals import RankEvent
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 
 if typ.TYPE_CHECKING:
@@ -29,14 +31,14 @@ def test_describing_the_supervisor_writes_nothing_and_keeps_the_totals(
     )
     totals = supervisor.summaries.totals
     totals.note_placement(0.5)
-    totals.note_rank("shim_rank_fallback", 3)
-    counted = totals.fields()
+    totals.note_rank(RankEvent.SHIM_RANK_FALLBACK, 3)
+    counted = dc.asdict(totals)
 
     with supervisor.selector:
         first, second = status.describe(supervisor), status.describe(supervisor)
 
     assert first == second, "asking twice gives one answer"
-    assert totals.fields() == counted, "nothing was settled or counted"
+    assert dc.asdict(totals) == counted, "nothing was settled or counted"
     assert not sink.records, "no record was written"
     assert capsys.readouterr() == ("", ""), "no line was written"
 

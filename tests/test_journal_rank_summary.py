@@ -2,13 +2,16 @@
 
 import datetime as dt
 import json
+import typing as typ
 
 import pytest
 from conftest import RecordingSink
 
 from buildlimits import supervisor_composition, supervisor_observability
+from buildlimits.admission_state import snapshot
 from buildlimits.config import SupervisorConfig
 from buildlimits.journal import Journal
+from buildlimits.journal_success import Summaries
 from buildlimits.metrics import Metrics
 from buildlimits.metrics_query import Window
 from buildlimits.metrics_rank_report import ranking_section
@@ -17,23 +20,39 @@ from buildlimits.metrics_report import report
 from buildlimits.rank_refusal_reporter import RefusalReporter
 from buildlimits.rank_report_channel import ReportFailure
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
+from buildlimits.supervisor_rank_routing import rank_emitter
+
+if typ.TYPE_CHECKING:
+    from buildlimits.supervisor_label_setup import RankEmit
 
 _EVENTS = ("shim_rank_fallback", "rank_report_failure")
+
+
+def _ranked(mode: str, sink: RecordingSink) -> tuple[Supervisor, RankEmit]:
+    """Compose ranking over a supervisor in ``mode``, as its start does.
+
+    Returns
+    -------
+    tuple[Supervisor, RankEmit]
+        The supervisor, and the emitter ranking is given.
+    """
+    supervisor = Supervisor(
+        SupervisorConfig(cache_mode="sccache", journal_success_records=mode),
+        clock=lambda: 100.0,
+        telemetry=SupervisorTelemetry(metrics=Metrics(sink)),
+    )
+    _wiring, setup = supervisor_composition.outcome_wiring(supervisor, Journal())
+    assert setup is not None, "the ranked cache mode composes a reporter"
+    return supervisor, setup.emit
 
 
 @pytest.mark.parametrize("mode", ["summary", "each"])
 def test_rank_observations_follow_the_record_mode(mode: str) -> None:
     """Summary mode counts them in gauges; each mode writes one per event."""
     sink, warnings = RecordingSink(), []
-    supervisor = Supervisor(
-        SupervisorConfig(cache_mode="sccache", journal_success_records=mode),
-        clock=lambda: 100.0,
-        telemetry=SupervisorTelemetry(metrics=Metrics(sink)),
-    )
+    supervisor, emit = _ranked(mode, sink)
     with supervisor.selector:
-        _wiring, setup = supervisor_composition.outcome_wiring(supervisor, Journal())
-        assert setup is not None, "the ranked cache mode composes a reporter"
-        reporter = RefusalReporter(500, None, warnings.append, setup.emit)
+        reporter = RefusalReporter(500, None, warnings.append, emit)
         for _launch in range(2):
             reporter.fallback("no_compiler")
             reporter.report_failure(ReportFailure("primary", "denied"))
@@ -97,3 +116,59 @@ def test_the_report_adds_running_totals_across_a_restart(
     section = ranking_section(records)
 
     assert section == {"ranking": {"shim_rank_fallbacks": expected}}, "one total"
+
+
+def test_the_totals_reach_a_gauge_record_as_these_fields_in_this_order() -> None:
+    """The journal sends fields in order, so the order is part of the bytes."""
+    sink = RecordingSink()
+    supervisor, emit = _ranked("summary", sink)
+    with supervisor.selector:
+        # The report fault first: its total was first in the record before.
+        emit("rank_report_failure", rank_report_failures=2)
+        emit("shim_rank_fallback", shim_rank_fallbacks=3)
+        supervisor.summaries.totals.note_placement(0.25)
+        supervisor_observability.publish_final(supervisor)
+
+    gauges = sink.of_event("gauges")[-1]
+    totals = [
+        (name, value)
+        for name, value in gauges.items()
+        if "RANK" in name or "SCOPE_PLACEMENT" in name
+    ]
+    # Written out by hand: a snapshot would accept whatever the code sends.
+    expected = [
+        ("BUILD_LIMITS_RANK_REPORT_FAILURES", "2"),
+        ("BUILD_LIMITS_SHIM_RANK_FALLBACKS", "3"),
+        ("BUILD_LIMITS_SCOPE_PLACEMENTS", "1"),
+        ("BUILD_LIMITS_SCOPE_PLACEMENT_SECONDS_MAX", "0.250"),
+    ]
+    assert totals == expected, "the same names, values and order"
+
+
+@pytest.mark.parametrize("total", [None, "3"], ids=["missing", "not-a-number"])
+def test_an_event_whose_total_cannot_be_counted_is_written(total: object) -> None:
+    """Summary mode writes the record itself rather than lose the event."""
+    emitted: list[tuple[str, dict[str, object]]] = []
+
+    class _Port:
+        """Keep the events, and the fields given with them."""
+
+        def emit(self, event: str, **fields: object) -> bool:
+            """Record one event.
+
+            Returns
+            -------
+            bool
+                Always ``True``.
+            """
+            emitted.append((event, fields))
+            return True
+
+    summaries = Summaries.from_setting("summary")
+    emit = rank_emitter(_Port(), lambda: snapshot((), 0, 2), summaries)
+    fields = {} if total is None else {"shim_rank_fallbacks": total}
+
+    emit("shim_rank_fallback", **fields)
+
+    assert [event for event, _ in emitted] == ["shim_rank_fallback"], "written"
+    assert emitted[0][1].get("shim_rank_fallbacks") == total, "as it was given"

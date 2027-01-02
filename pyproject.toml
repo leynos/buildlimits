@@ -3015,6 +3015,10 @@ reason = "Matching import preludes: both drive a real writer into the telemetry,
 members = ["buildlimits/predict/dataset_cli.py", "tests/test_journal_stop_drain.py"]
 reason = "Two unrelated modules whose type-only import blocks share an outline; each names the types its own signatures use, and there is nothing to extract."
 
+[[tool.duplication_gate.allow]]
+members = ["tests/test_journal_diagnostics.py", "tests/test_query_paths_write_nothing.py"]
+reason = "Both modules open with the same standard-library imports; an import list names what each module uses and has nothing to extract."
+
 [[tool.duplication_gate.unit]]
 unit = "buildlimits/outcome_archive_verify.py"
 reason = "Both spans are the same min/max update: one counts a source as it scans, the other writes a trimmed archive. They live in one module because they are the read and write halves of the same verification contract, and collecting the update behind a helper would add a call per row to the bounded-memory loop."

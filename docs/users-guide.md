@@ -2469,12 +2469,14 @@ When the supervisor stops it waits up to one second for the store writer, then
 reports what the writer finished. If the writer is still working, it writes one
 `outcome_store` record with `store_operation` of `stop` and `store_reason` of
 `stop_timeout`. Whatever the writer was still holding is not reported, and may
-not have been stored. A supervisor that crashes loses the success counts it had
-not yet reported. While the journal accepts records that is at most about 60
-seconds of them; counts the journal refuses are kept and sent later, so a
-longer refusal puts more at risk. To diagnose a problem that needs every
-record, set `journal_success_records = "each"` in `supervisor.toml` and restart
-the supervisor.
+not have been stored. If closing the writer fails outright, there is no such
+record: a warning says that the store writer could not be closed and that what
+it still holds may not be reported. A supervisor that crashes loses the success
+counts it had not yet reported. While the journal accepts records that is at
+most about 60 seconds of them; counts the journal refuses are kept and sent
+later, so a longer refusal puts more at risk. To diagnose a problem that needs
+every record, set `journal_success_records = "each"` in `supervisor.toml` and
+restart the supervisor.
 
 Use this version's `build-limits-metrics` to read these records. An older one
 counts each summary as a single store result, and does not say so. This version

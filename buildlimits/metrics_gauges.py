@@ -25,6 +25,7 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits.metrics_schema import MAX_COUNTER
+from buildlimits.summary_totals import RankEvent
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -92,6 +93,31 @@ def _wider(peak: int | None, sample: int) -> int:
     return sample if peak is None else max(peak, sample)
 
 
+RANK_TOTAL_FIELDS: typ.Final = {
+    RankEvent.SHIM_RANK_FALLBACK: "shim_rank_fallbacks",
+    RankEvent.RANK_REPORT_FAILURE: "rank_report_failures",
+}
+"""The field each counted ranking event's running total is written as."""
+
+
+def _total_fields(totals: SummaryTotals) -> dict[str, object]:
+    """Name the totals as the fields of one ``gauges`` record, capped.
+
+    Returns
+    -------
+    dict[str, object]
+        The ranking totals, and the placements when there were any.
+    """
+    fields: dict[str, object] = {
+        RANK_TOTAL_FIELDS[event]: min(MAX_COUNTER, total)
+        for event, total in totals.rank_totals.items()
+    }
+    if totals.scope_placements:
+        fields["scope_placements"] = min(MAX_COUNTER, totals.scope_placements)
+        fields["scope_placement_seconds_max"] = totals.scope_placement_seconds_max
+    return fields
+
+
 @dc.dataclass(slots=True)
 class GaugeAccumulator:
     """Interval peaks, the queue integral and the snapshot cadence.
@@ -120,12 +146,8 @@ class GaugeAccumulator:
     totals : SummaryTotals
         What summary mode counts instead of writing; each record carries it. It
         has no default, so that a publisher cannot read totals that no producer
-        counts into.
-    on_written : Callable[[], None]
-        Called once the journal has accepted a ``gauges`` record. The
-        composition root gives ``SummaryTotals.settle``, so an accepted write
-        settles the placement counts through it; the accumulator itself only
-        reads the totals. The default does nothing.
+        counts into. The accumulator only reads it; ``GaugePublisher`` settles
+        it once a record is accepted.
 
     Notes
     -----
@@ -145,7 +167,6 @@ class GaugeAccumulator:
     held_peak: int | None = None
     queued_high_water: int = 0
     totals: SummaryTotals = dc.field(kw_only=True)
-    on_written: cabc.Callable[[], None] = lambda: None
     _previous_queued: int | None = None
     _previous_time: float | None = None
     _flushed: float | None = None
@@ -267,7 +288,7 @@ class GaugeAccumulator:
         if self.held_peak is not None:
             fields["held_peak"] = self.held_peak
         # Ranking totals are running ones, so a refused record loses nothing.
-        fields.update(self.totals.fields())
+        fields.update(_total_fields(self.totals))
         return fields
 
     def settle(
@@ -291,7 +312,6 @@ class GaugeAccumulator:
             self._deferred_until = now + self.min_spacing
             return
         self.queued_seconds = 0.0
-        self.on_written()
         self.queued_peak = _count(snapshot.get("queued"))
         self.held_peak = _count(snapshot.get("held"))
         # The next interval is measured only when the integration pair starts

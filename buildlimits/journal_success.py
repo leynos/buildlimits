@@ -16,7 +16,7 @@ Examples
 import dataclasses as dc
 import typing as typ
 
-from buildlimits.summary_totals import RANK_TOTALS, SummaryTotals
+from buildlimits.summary_totals import RankEvent, SummaryTotals
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -113,7 +113,7 @@ class JournalPolicy:
         bool
             Whether the event has a running total that can stand for it.
         """
-        return self.summarizes and event in RANK_TOTALS
+        return self.summarizes and event in RankEvent
 
 
 EVERY_RECORD = JournalPolicy(summarizes=False)

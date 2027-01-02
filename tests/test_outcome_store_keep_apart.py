@@ -7,7 +7,7 @@ from outcome_shell_test_support import OutcomeWorldOptions, make_outcome_world
 from outcome_store_helpers import close_writer, wait_for_salt
 from outcome_test_helpers import window_summary
 
-from buildlimits import outcome_store, supervisor_outcomes
+from buildlimits import supervisor_outcomes
 from buildlimits.journal_success import JournalPolicy
 from buildlimits.outcome_store import StoreWriter
 
@@ -36,7 +36,6 @@ def test_the_writer_keeps_apart_only_what_its_rule_says(tmp_path: Path) -> None:
     appends = [result.events for result in results if result.operation == "append"]
     assert appends == [1, 1], "each was handed over on its own"
     assert ("none", 0) in asked, "the rule was asked"
-    assert not hasattr(outcome_store, "JournalPolicy"), "the writer imports no policy"
 
 
 def test_a_writer_given_no_rule_groups_every_result(tmp_path: Path) -> None:

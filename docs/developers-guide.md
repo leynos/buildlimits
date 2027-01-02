@@ -413,7 +413,7 @@ Each module owns one decision. This table is the single module inventory.
 | `supervisor_placement`                                                                                                                                                        | Admitted compiler placement, terminal scope outcome and stop-mode classification                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `launch`, `launch_setup`                                                                                                                                                      | Held launch child and bounded setup diagnostics                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `journal_success`                                                                                                                                                             | `JournalPolicy`, the one place that says what is summarized, and `Summaries`, which pairs it with the totals; `journal_rules` gives `config` its check of the setting                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `summary_totals`                                                                                                                                                              | `SummaryTotals`: placements and ranking totals that `gauges` records carry                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `summary_totals`                                                                                                                                                              | `SummaryTotals`: typed counts of placements and `RankEvent` totals, which `metrics_gauges` names in `gauges` records                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `supervisor_composition`                                                                                                                                                      | `outcome_wiring` composes label setup, ranking and the recorder shell from one journal; `label_setup` takes only the settings, groups, emitter and warning sink                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `supervisor_rank_routing`                                                                                                                                                     | Writes each ranking fallback and report fault, or keeps its running total, as the journal policy says                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `outcome_store_summary`, `metrics_store_report`                                                                                                                               | The `outcome_store` record layout, single or summed, and reading both                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -601,8 +601,9 @@ Four seams let a test replace one resource boundary without a live host.
 accepts — `environment`, `writer`, `statistics`, `server`, `reaper` and
 `wall_clock` — and each defaults to `None`, meaning the shell builds its own.
 `warn` takes the shell's shutdown warnings: `build_shell` passes the journal's
-warning writer, and a shell given none drops them. `policy` and `summary`
-replace the supervisor's journal policy and the shell's new `PeriodSummary`.
+warning writer, and a shell given none drops them. `policy` is what the journal
+summarizes: `build_shell` passes the supervisor's, and a shell given none
+writes every record. `summary` replaces the shell's new `PeriodSummary`.
 `OutcomeRecorder` takes two callables of its own: `wall_clock`, which stamps
 the moment a port result became known so a reading's evidence and the recorder
 share one time source, and `generation_digest`, which turns the server identity
@@ -821,7 +822,9 @@ Either stop ends by closing the outcome recorder, in this order:
 
 A writer still busy at the bound gives one `outcome_store` record with
 `store_operation` `stop` and `store_reason` `stop_timeout`. The results it
-still holds are not reported.
+still holds are not reported. A `close` that raises is not a timeout: it writes
+no `stop_timeout` record, and one warning says that the writer could not be
+closed.
 
 `close` returns a `StoreClose`, which says whether the writer stopped and
 whether all it finished was read. A failure to read the results is warned about
@@ -1178,10 +1181,10 @@ failures, and `shim_rank_fallbacks` counts failed ranked launches. The
 running `rank_report_failures` count. These events use info priority, and are
 written only when `journal_success_records` is `each`; in `summary` mode
 `SummaryTotals.note_rank` keeps the running totals for the `gauges` record. It
-takes the event name and its total, and refuses an event that has no running
-total. The separate once-only operator lines use warning priority. Paths,
-process IDs and exception text are excluded from both event dimensions and
-channel lines.
+takes a `RankEvent` and its total. An event that arrives without a whole-number
+total is written as its own record instead, so that it is not lost. The
+separate once-only operator lines use warning priority. Paths, process IDs and
+exception text are excluded from both event dimensions and channel lines.
 
 `ranking_test_helpers.ranking_harness` shares only real label wiring and a
 recorded metric sink over the existing recovery harness. Ranking observation
@@ -1464,10 +1467,9 @@ stepped count moved by at least `GAUGE_STEP` and `GAUGE_MIN_SPACING_SECONDS`
 has passed, or when shutdown forces one. `is_due` and `record` are queries; only
 `observe` and `settle` change state. Retry deferral stays in the accumulator
 because it is the same spacing policy that defers a step-triggered record, and
-`settle` is the one place that learns whether the interval was delivered. It
-then calls the accumulator's `on_written` action, which
-`metrics_pressure.supervisor_publisher` sets to `SummaryTotals.settle`, so a
-refused record leaves the summary totals as they were.
+`settle` is the one place that learns whether the interval was delivered. The
+accumulator only reads the summary totals: `GaugePublisher` settles them once
+the journal has accepted a record, so a refused record leaves them as they were.
 `metrics_schema.SUPERVISOR_WIDE_FIELDS` names the split so producers and tests
 can assert it. A failed emission keeps its peaks and integral and defers the
 next attempt by the minimum spacing, so a lost record costs one interval rather

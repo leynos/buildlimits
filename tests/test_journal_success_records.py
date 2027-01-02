@@ -281,3 +281,34 @@ def test_a_report_says_when_records_are_newer_than_it_reads() -> None:
     )
     assert "newer_shape_records" not in quiet, "the known shape is not flagged"
     assert loud["newer_shape_records"] == 1, "the newer shape is flagged"
+
+
+# Appended rows are those of clean ``append`` results: 3 + 2. Discarded rows are
+# those of both failures: 4 + 6. A compaction retains rows and a seal releases
+# them, so their 40 and 17 are in neither total.
+_MIXED = (
+    ("append", "none", 3, 0),
+    ("append", "none", 2, 0),
+    ("compact", "none", 40, 0),
+    ("seal", "none", 17, 0),
+    ("append", "save_failed", 0, 4),
+    ("compact", "save_failed", 0, 6),
+)
+
+
+@pytest.mark.parametrize("summarize", [True, False], ids=["summary", "each"])
+def test_the_report_totals_appended_and_discarded_rows(*, summarize: bool) -> None:
+    """Both modes give the totals worked out by hand for a mixed workload."""
+    sink = RecordingSink()
+    telemetry = OutcomeTelemetry(
+        Metrics(sink), policy=JournalPolicy(summarizes=summarize)
+    )
+    for operation, reason, records, discarded in _MIXED:
+        _store(telemetry, operation, reason, records=records, discarded=discarded)
+    telemetry.flush(0.0, force=True)
+
+    window = Window(_as_records(sink.records), 3600, False)
+    outcomes = typ.cast("dict[str, typ.Any]", report(window)["cache_outcomes"])
+
+    store = outcomes["store"]
+    assert (store["appended"], store["discarded"]) == (5, 10), store

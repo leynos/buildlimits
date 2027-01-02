@@ -3,7 +3,7 @@
 import pytest
 
 from buildlimits.journal_success import SLOW_SECONDS, JournalPolicy
-from buildlimits.summary_totals import SummaryTotals
+from buildlimits.summary_totals import RankEvent, SummaryTotals
 
 SUMMARY = JournalPolicy.from_setting("summary")
 EACH = JournalPolicy.from_setting("each")
@@ -57,27 +57,15 @@ def test_the_ranking_events_are_summarized_only_in_summary_mode(event: str) -> N
 def test_the_totals_keep_the_count_the_longest_and_the_running_ranks() -> None:
     """A delivered record ends the interval but not the running totals."""
     totals = SummaryTotals()
-    assert not totals.fields(), "nothing to say yet"
     totals.note_placement(0.2)
     totals.note_placement(0.7)
-    totals.note_rank("shim_rank_fallback", 3)
-    totals.note_rank("rank_report_failure", 2)
+    totals.note_rank(RankEvent.SHIM_RANK_FALLBACK, 3)
+    totals.note_rank(RankEvent.RANK_REPORT_FAILURE, 2)
 
-    fields = totals.fields()
-    assert fields["scope_placements"] == 2, "every placement counts"
-    assert fields["scope_placement_seconds_max"] == pytest.approx(0.7), "the longest"
-    assert fields["shim_rank_fallbacks"] == 3, "the fallback total"
-    assert fields["rank_report_failures"] == 2, "the report fault total"
+    assert totals.scope_placements == 2, "every placement counts"
+    assert totals.scope_placement_seconds_max == pytest.approx(0.7), "the longest"
+    ranks = {RankEvent.SHIM_RANK_FALLBACK: 3, RankEvent.RANK_REPORT_FAILURE: 2}
+    assert totals.rank_totals == ranks, "each event's running total"
     totals.settle()
-    assert sorted(totals.fields()) == [
-        "rank_report_failures",
-        "shim_rank_fallbacks",
-    ], "running totals repeat"
-
-
-def test_an_event_without_a_running_total_is_refused() -> None:
-    """A new event cannot be swallowed by counting it as nothing."""
-    totals = SummaryTotals()
-    with pytest.raises(ValueError, match="oom_rank_failure"):
-        totals.note_rank("oom_rank_failure", 1)
-    assert not totals.fields(), "nothing was counted"
+    assert totals.scope_placements == 0, "the interval starts afresh"
+    assert totals.rank_totals == ranks, "running totals repeat"

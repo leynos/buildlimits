@@ -34,6 +34,9 @@ class StoreClose:
         Whether the writer confirmed that it stopped. ``False`` when it was
         still working at the bound, or its close raised; what it holds may
         then never be reported.
+    close_raised : bool
+        Whether closing it raised, which is a fault and not a bound that ran
+        out.
     drained : bool
         Whether every finished result was read. ``False`` when reading them
         raised; those read before the failure were still handed over.
@@ -41,6 +44,7 @@ class StoreClose:
 
     stopped: bool
     drained: bool
+    close_raised: bool = False
 
 
 class OutcomeResources:
@@ -129,9 +133,17 @@ class OutcomeResources:
         with contextlib.suppress(Exception):
             self._reap_until(deadline)
         is_stopped = False
-        with contextlib.suppress(Exception):
+        has_raised = False
+        try:
             remaining = max(0.0, deadline - self._timer.now())
             is_stopped = self._writer.close(remaining)
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - shutdown goes on
+            has_raised = True
+            with contextlib.suppress(Exception):
+                self._warn(
+                    "cache outcomes: closing the store writer failed; "
+                    "what it still holds may not be reported"
+                )
         refused = 0
         is_drained = True
         try:
@@ -152,7 +164,9 @@ class OutcomeResources:
                     f"cache outcomes: {refused} store result(s) could not be "
                     "reported at shutdown"
                 )
-        return StoreClose(stopped=is_stopped, drained=is_drained)
+        return StoreClose(
+            stopped=is_stopped, drained=is_drained, close_raised=has_raised
+        )
 
     def _reap_until(self, deadline: float) -> None:
         """Poll the reaper until it is empty or the shutdown deadline passes."""

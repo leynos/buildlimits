@@ -97,6 +97,13 @@ and undercount without saying so. From this version a summary carries
 `record_shape`, and the report counts records of a shape newer than its own as
 `newer_shape_records`.
 
+`supervisor_placement.launch` still takes the whole supervisor. One placement
+works across the clock, the tracer, the group table, the requests, the
+admission books, the routine lines and the recorder, applies the effects of a
+failed launch through the supervisor, and hands it on to the shutdown, dispatch
+and stop-mode helpers. Naming each as a parameter would move the same list to
+its one caller. The summaries, which this change added, are passed in.
+
 ### Readers of the per-request records
 
 Each row lists what the code reads. The outcome archive reads the outcome

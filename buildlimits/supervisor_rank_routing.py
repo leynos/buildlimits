@@ -5,11 +5,13 @@ port, the admission counts and the ``Summaries``. The ranking code calls it with
 an event name and fields. The journal policy decides: ``LabelMetrics`` writes the
 event with the gauge snapshot, or ``SummaryTotals`` keeps its running total for
 the next ``gauges`` record.
+An event whose total is missing or not a whole number is written, not dropped.
 """
 
 import typing as typ
 
-from buildlimits.summary_totals import RANK_TOTALS
+from buildlimits.metrics_gauges import RANK_TOTAL_FIELDS
+from buildlimits.summary_totals import RankEvent
 from buildlimits.supervisor_label_setup import LabelMetrics
 
 if typ.TYPE_CHECKING:
@@ -50,8 +52,12 @@ def rank_emitter(
         if not policy.summarizes_rank(event):
             record(event, **fields)
             return
-        total = fields.get(RANK_TOTALS[event])
+        counted = RankEvent(event)
+        total = fields.get(RANK_TOTAL_FIELDS[counted])
         if isinstance(total, int):
-            totals.note_rank(event, total)
+            totals.note_rank(counted, total)
+        else:
+            # Nothing to count, so the record itself keeps the event.
+            record(event, **fields)
 
     return emit
