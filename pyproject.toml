@@ -2995,6 +2995,9 @@ reason = "Type-only import blocks of separate modules share an outline, not logi
 [[tool.duplication_gate.allow]]
 members = ["tests/test_journal_placement_summary.py", "tests/conftest.py"]
 reason = "Matching import preludes: both compose a real supervisor over a recording metrics port, so both name the same classes."
+[[tool.duplication_gate.allow]]
+members = ["tests/test_journal_diagnostics.py", "tests/test_journal_success_records.py"]
+reason = "Matching import preludes: both feed writer results through telemetry under a chosen policy, so both name the same classes."
 [[tool.duplication_gate.unit]]
 unit = "buildlimits/outcome_archive_verify.py"
 reason = "Both spans are the same min/max update: one counts a source as it scans, the other writes a trimmed archive. They live in one module because they are the read and write halves of the same verification contract, and collecting the update behind a helper would add a call per row to the bounded-memory loop."
