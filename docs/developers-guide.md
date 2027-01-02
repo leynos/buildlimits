@@ -49,6 +49,7 @@ investigating a specific failure; reconcile with `make all` before committing.
 | `make fmt`                   | Applies Ruff formatting, import sorting and Markdown table fixes                                    |
 | `make lint`                  | Ruff, Interrogate (100%), Pylint and DF12 lints, Ambrleaks, Skylos, Vulture, duplication, actions   |
 | `make yamllint`              | `yamllint --strict` (1.38.0) over every tracked YAML file; part of `make lint`                      |
+| `make interrogate`           | Docstring coverage with `--fail-under 100`; any `MISSED` row also fails it. `make lint` runs it     |
 | `make typecheck`             | `ty` 0.0.89 against the project interpreter (`--python .venv`)                                      |
 | `make test`                  | pytest under xdist over `tests/` and the package's doctests                                         |
 | `make test-systemd-user`     | The host acceptance scenarios marked `systemd_user`; see §11.4                                      |
@@ -494,6 +495,7 @@ Each module owns one decision. This table is the single module inventory.
 | `outcome_record_encode`                                                                                                                                                       | Deterministic JSON Lines encoding for cache-outcome store values, in the shape its document version holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `outcome_record_codec`                                                                                                                                                        | Strict JSON Lines decoding for cache-outcome store values                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `outcome_records`                                                                                                                                                             | Public record API and pure age, count and byte compaction                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `outcome_period_summary`                                                                                                                                                      | The reading counters and clean store results of the open interval, and the once-a-minute pacing of their records                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `outcome_store`                                                                                                                                                               | Queue and worker plumbing for the non-blocking writer; bounded result reporting                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `outcome_store_state`                                                                                                                                                         | The writer's file state machine: compaction and bounded appends                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `outcome_store_read`                                                                                                                                                          | Bounded, read-only snapshot and decode entry point for the cache-outcome store                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -802,6 +804,18 @@ delivered by `signal.set_wakeup_fd`, and `Groups.reap` collects them with
 `waitpid(WNOHANG)`. `cgroups.is_populated()` reports an empty group only for
 `ENOENT` or `ENODEV`; any other read error raises, so an unreadable scope is
 never taken as drained.
+
+Either stop ends by closing the outcome recorder, in this order:
+
+1. The shell publishes what the recorder still holds and the reading counts.
+2. `OutcomeResources.close` is given one second, `OUTCOME_CLOSE_SECONDS`. It
+   reaps the statistics helper, closes the store writer, then hands every
+   finished store result to the shell.
+3. Only then does the shell write the last summaries.
+
+A writer still busy at the bound gives one `outcome_store` record with
+`store_operation` `stop` and `store_reason` `stop_timeout`. The results it
+still holds are not reported.
 
 If `Groups.place()` fails, `supervisor_shutdown.fail_placement()` calls
 `honour_stop_request()`, which handles `honour_graceful_request()` and any
@@ -1525,6 +1539,21 @@ read happens inside the `scope_placement` span, whose `finish` states a fixed
 `failure_category` and which the placement handler already uses to fail the
 launch; a separate log line there would duplicate the span record and sit on
 the launch path.
+
+`StoreWriter` groups results by operation and reason between drains, which
+bounds the memory a busy or failing store can take. Draining is destructive:
+`results()` hands each result over once. The writer is given, as a plain
+callable, the rule for a result that must stay apart; the shell passes
+`JournalPolicy.keeps_apart`. A clean operation of one second or more is kept
+apart and written with `store_seconds`. The list of such results has no cap:
+each entry took the writer at least a second, and every tick drains the list.
+
+Every `outcome_store` record carries `store_events`, the number of store
+operations it stands for, which is zero for a diagnostic about an operation
+already counted. `metrics_store_report` and `predict/observer_accounting`
+weight operation counts by it and read an absent field as one. A summary record
+has `record_shape` 2. `metrics_report` counts records of a newer shape as
+`newer_shape_records`.
 
 The live correlation counts reach telemetry through `outcome_offers`, whose
 only fields are `offered_uncorrelated_rows` and `offered_repeated_attempts`;

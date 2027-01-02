@@ -378,8 +378,10 @@ correction: store operation counts, the prediction observer's included, can be
 higher than from earlier versions for the same work, while row totals are
 unchanged. A diagnostic about an operation that another record already counts
 carries `store_events` of 0: `archive_backlog` after a seal, and a `load` fault
-found while settling a file that had loaded. Readers still count its reason
-once. `stop_timeout` counts one: it is the only record of the stop.
+found while settling a file that had loaded. The metrics report still counts
+its reason once. The prediction observer's `by_store_reason` counts discarded
+rows by reason, so a diagnostic that discards none does not appear in it.
+`stop_timeout` counts one: it is the only record of the stop.
 
 At stop the supervisor closes the writer, drains its results and only then
 writes the last summaries. The close is bounded at one second (D17). A worker
