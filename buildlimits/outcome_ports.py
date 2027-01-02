@@ -67,7 +67,8 @@ class StoreResult:
 
     ``seconds`` is set only for a clean operation slow enough to keep a record
     of its own; coalesced results leave it at zero. ``events`` is how many
-    writer operations the result stands for.
+    writer operations the result stands for: none for a diagnostic about an
+    operation that another result already counts.
     """
 
     operation: StoreOperation
@@ -95,15 +96,19 @@ type SaltSource = cabc.Callable[[], Salt | StoreFailure]
 class StorePublisher(typ.Protocol):
     """Coalescing sink for one writer operation's outcome."""
 
-    def __call__(
+    def __call__(  # ruff: ignore[too-many-parameters]  # one field each; pylint: disable=too-many-arguments
         self,
         operation: StoreOperation,
         reason: StoreReason,
         *,
         records: int = 0,
         discarded: int = 0,
+        events: int = 1,
     ) -> None:
-        """Record one outcome under its operation and reason."""
+        """Record one outcome under its operation and reason.
+
+        ``events`` is zero for a diagnostic about an operation already recorded.
+        """
         ...
 
 

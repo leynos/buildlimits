@@ -2445,7 +2445,9 @@ between two reads of the writer share one record, and its `store_discarded`
 counts every row lost. The record of a slow clean store operation carries
 `store_seconds`. Every `outcome_store` record, in either mode, carries
 `store_events`, the number of store operations it stands for; a record without
-it was written by an earlier version and stands for one.
+it was written by an earlier version and stands for one. A diagnostic about an
+operation that another record already counts, such as `archive_backlog` after a
+seal, carries 0; `stop_timeout` carries 1.
 
 A summary belongs to the time it was written, not to when its operations ran. A
 query window can differ at each edge by what one summary holds: a summary
@@ -2455,8 +2457,9 @@ summary whole or not at all, and each of its edges can be off by up to one
 summary interval (60 seconds for store and decision counts, as for the gauge
 snapshots). That bound holds while the journal accepts records. Counts it
 refuses are kept and added to a later summary, which can then stand for a
-longer period. `build-limits-metrics` says so in `summary_window_note` when its
-window holds summaries. Totals over a whole workload are unaffected.
+longer period. `build-limits-metrics` says so in `summary_window_note` whenever
+its window holds supervisor records, worded as a condition, because the journal
+does not say which mode wrote it. Totals over a whole workload are unaffected.
 
 When the supervisor stops it waits up to one second for the store writer, then
 reports what the writer finished. If the writer is still working, it writes one

@@ -373,7 +373,13 @@ lost row. Such a record is never a summary. The writer counts the operations
 each result stands for, and every `outcome_store` record, in either mode,
 writes that number as `store_events`. `record_shape` stays 2: a reader of that
 shape already weights every record by `store_events` and takes an absent field
-as one, which is right for journals from before this change.
+as one, which is right for journals from before this change. That is a
+correction: store operation counts, the prediction observer's included, can be
+higher than from earlier versions for the same work, while row totals are
+unchanged. A diagnostic about an operation that another record already counts
+carries `store_events` of 0: `archive_backlog` after a seal, and a `load` fault
+found while settling a file that had loaded. Readers still count its reason
+once. `stop_timeout` counts one: it is the only record of the stop.
 
 At stop the supervisor closes the writer, drains its results and only then
 writes the last summaries. The close is bounded at one second (D17). A worker

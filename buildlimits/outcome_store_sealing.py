@@ -283,4 +283,4 @@ def report_backlog(files: StoreFiles) -> None:
     except OSError:
         return
     if count and count % ARCHIVE_BACKLOG_SEGMENTS == 0:
-        files.publish("seal", "archive_backlog", records=count)
+        files.publish("seal", "archive_backlog", records=count, events=0)

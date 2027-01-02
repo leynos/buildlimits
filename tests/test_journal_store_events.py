@@ -39,6 +39,7 @@ def _writer(path: Path, now: list[float]) -> StoreWriter:
 _OPERATION = st.tuples(
     st.sampled_from(["append", "compact", "seal", "load"]),
     st.sampled_from(["none", "save_failed"]),
+    st.booleans(),  # A diagnostic about an operation already counted.
     st.booleans(),  # The operation takes long enough to be slow.
     st.booleans(),  # Drain after this operation.
 )
@@ -47,10 +48,10 @@ _OPERATION = st.tuples(
 @settings(max_examples=150, deadline=None)
 @given(operations=st.lists(_OPERATION, max_size=12), summarize=st.booleans())
 # Two of one kind share a record; a slow one is written on its own.
-@example(operations=[("append", "none", False, False)] * 2, summarize=True)
-@example(operations=[("seal", "none", True, False)] * 2, summarize=False)
+@example(operations=[("append", "none", False, False, False)] * 2, summarize=True)
+@example(operations=[("seal", "none", False, True, False)] * 2, summarize=False)
 def test_the_events_of_all_records_sum_to_the_operations(
-    operations: list[tuple[str, str, bool, bool]], *, summarize: bool
+    operations: list[tuple[str, str, bool, bool, bool]], *, summarize: bool
 ) -> None:
     """Coalescing and summarizing never hide how many operations ran."""
     sink = RecordingSink()
@@ -63,12 +64,13 @@ def test_the_events_of_all_records_sum_to_the_operations(
         now = [100.0]
         writer = _writer(Path(directory) / "cache-outcomes.jsonl", now)
         try:
-            for operation, reason, slow, drain in operations:
+            for operation, reason, diagnostic, slow, drain in operations:
                 now[0] += SLOW_SECONDS if slow else 0.0
                 # The worker's own path, so that slow results are timed.
                 writer._publish_timed(
                     typ.cast("StoreOperation", operation),
                     typ.cast("StoreReason", reason),
+                    events=0 if diagnostic else 1,
                 )
                 if drain:
                     for result in writer.results():
@@ -84,7 +86,8 @@ def test_the_events_of_all_records_sum_to_the_operations(
         for record in sink.records
         if record["BUILD_LIMITS_EVENT"] == "outcome_store"
     )
-    assert counted == len(operations), "each operation is counted exactly once"
+    performed = sum(not diagnostic for _, _, diagnostic, _, _ in operations)
+    assert counted == performed, "each operation is counted exactly once"
 
 
 @pytest.mark.parametrize(

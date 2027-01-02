@@ -128,7 +128,7 @@ def report(window: Window) -> dict[str, object]:
             )
         ],
         **newer_shapes(window.records),
-        **summary_edges(window.records),
+        **summary_edges(supervisor),
         **ranking_section(supervisor),
         **pressure_sections(window.records, percentiles),
         **priority_sections(supervisor, percentiles),

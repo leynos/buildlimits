@@ -208,6 +208,7 @@
         "p99": 4.0
       }
     },
+    "summary_window_note": "if the supervisor summarizes successful operations (the default), summarized counts belong to the time their summary was written, so each window edge can be off by up to one summary interval (60 seconds), or by longer after the journal refused records; a summary not yet written is not counted",
     "transitions": {
       "cache_load_unknown": {},
       "cache_load_unknown_transitions": 0,
@@ -250,6 +251,7 @@
   transitions: {"cache_load_unknown": {}, "cache_load_unknown_transitions": 0, "health": {"unhealthy": 1}, "health_transitions": 1, "internal_errors": 0, "oom_rank_failure_count": 0, "oom_rank_failures": {}, "pool_failure_count": 1, "pool_failures": {"read": 1}, "reachability": {"0": 1}, "reachability_transitions": 1, "server_drain_released": 0, "supervisor_starts": 1}
   cache_outcomes: {}
   adapters: {"connection_attempts": {"count": 1, "maximum": 2.0, "p50": 2.0, "p90": 2.0, "p99": 2.0}, "outcomes": {"completed": 1}, "runtime_seconds": {"count": 1, "maximum": 5.0, "p50": 5.0, "p90": 5.0, "p99": 5.0}, "self_reported": true, "wait_seconds": {"count": 1, "maximum": 3.0, "p50": 3.0, "p90": 3.0, "p99": 3.0}}
+  summary_window_note: "if the supervisor summarizes successful operations (the default), summarized counts belong to the time their summary was written, so each window edge can be off by up to one summary interval (60 seconds), or by longer after the journal refused records; a summary not yet written is not counted"
   
   '''
 # ---
@@ -383,7 +385,7 @@
         "p99": null
       }
     },
-    "summary_window_note": "summarized counts belong to the time their summary was written, so each window edge can be off by up to one summary interval (60 seconds), or by longer after the journal refused records; a summary not yet written is not counted",
+    "summary_window_note": "if the supervisor summarizes successful operations (the default), summarized counts belong to the time their summary was written, so each window edge can be off by up to one summary interval (60 seconds), or by longer after the journal refused records; a summary not yet written is not counted",
     "transitions": {
       "cache_load_unknown": {},
       "cache_load_unknown_transitions": 0,
@@ -421,7 +423,7 @@
   cache_outcomes: {"attributed": 0, "attributions": {}, "child_sightings": {}, "coverage": null, "label_rate": null, "labelled": 0, "outcomes": {}, "readings": {"child_sample_failures": 0, "child_samples_taken": 0, "failed": 0, "reasons": {}, "skipped": 0}, "reasons": {}, "store": {"appended": 7, "discarded": 0, "operations": {"append": 5}, "reasons": {"none": 5}}}
   adapters: {"connection_attempts": {"count": 0, "maximum": null, "p50": null, "p90": null, "p99": null}, "outcomes": {}, "runtime_seconds": {"count": 0, "maximum": null, "p50": null, "p90": null, "p99": null}, "self_reported": true, "wait_seconds": {"count": 0, "maximum": null, "p50": null, "p90": null, "p99": null}}
   newer_shape_records: 1
-  summary_window_note: "summarized counts belong to the time their summary was written, so each window edge can be off by up to one summary interval (60 seconds), or by longer after the journal refused records; a summary not yet written is not counted"
+  summary_window_note: "if the supervisor summarizes successful operations (the default), summarized counts belong to the time their summary was written, so each window edge can be off by up to one summary interval (60 seconds), or by longer after the journal refused records; a summary not yet written is not counted"
   ranking: {"rank_report_failures": 2, "shim_rank_fallbacks": 3}
   
   '''

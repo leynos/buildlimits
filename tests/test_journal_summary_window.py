@@ -81,3 +81,27 @@ def test_every_summary_family_carries_the_edge_note(event: str, field: str) -> N
     document = report(metrics_query.query("1h", runner=_journal(written, entry)))
 
     assert "summary_window_note" in document, "the report says how edges move"
+
+
+@pytest.mark.parametrize(
+    ("source", "is_noted"), [("supervisor", True), ("adapter", False)]
+)
+def test_a_window_ending_before_the_first_summary_still_says_so(
+    source: str, *, is_noted: bool
+) -> None:
+    """The report cannot know the mode, so any supervisor window is warned."""
+    entry = {
+        "BUILD_LIMITS_SCHEMA": "1",
+        "BUILD_LIMITS_SOURCE": source,
+        "BUILD_LIMITS_EVENT": "request_admitted",
+        "BUILD_LIMITS_CACHE_PATH": "direct",
+        "_SYSTEMD_USER_UNIT": SUPERVISOR_UNIT,
+    }
+    written = _NOW - dt.timedelta(seconds=1)
+
+    document = report(metrics_query.query("1h", runner=_journal(written, entry)))
+
+    note = typ.cast("str", document.get("summary_window_note", ""))
+    assert ("if the supervisor summarizes" in note) is is_noted, (
+        "a conditional note for a window with supervisor records"
+    )

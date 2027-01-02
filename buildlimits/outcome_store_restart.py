@@ -53,11 +53,12 @@ def settle_loaded_store(store: StoreFiles) -> None:
         # stayed ready would resume above the fragment as soon as the transient
         # fault cleared.
         store.ready = False
-        store.publish("load", "save_failed")
+        # From here on the load is already counted; these say what followed.
+        store.publish("load", "save_failed", events=0)
         return
     size = store.measure_active()
     if size is None:
-        store.publish("load", "unreadable")
+        store.publish("load", "unreadable", events=0)
         return
     if _settle_existing_file(store, size):
         return
@@ -66,7 +67,7 @@ def settle_loaded_store(store: StoreFiles) -> None:
     # ``save_failed`` and is lost, and only the second row, whose retry seals an
     # empty segment, opens the file.
     if size == 0 and not restart_active(store):
-        store.publish("load", "save_failed")
+        store.publish("load", "save_failed", events=0)
 
 
 def _needs_upgrade(store: StoreFiles) -> bool:
@@ -155,7 +156,7 @@ def _settle_old_format(store: StoreFiles) -> None:
     store.header = dc.replace(header, version=FORMAT_VERSION)
     if not seal(store):
         store.ready = False
-        store.publish("load", "save_failed")
+        store.publish("load", "save_failed", events=0)
 
 
 def restore_loaded_store(

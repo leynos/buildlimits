@@ -301,13 +301,14 @@ class StoreWriter(OutcomeStorePort):
                 self._publish_timed("salt", "none")
                 return active_salt
 
-    def _publish_timed(
+    def _publish_timed(  # ruff: ignore[too-many-parameters]  # the publisher port; pylint: disable=too-many-arguments
         self,
         operation: StoreOperation,
         reason: StoreReason,
         *,
         records: int = 0,
         discarded: int = 0,
+        events: int = 1,
     ) -> None:
         """Publish for the worker, ending the operation it was timing."""
         self._publish(
@@ -315,6 +316,7 @@ class StoreWriter(OutcomeStorePort):
             reason,
             records=records,
             discarded=discarded,
+            events=events,
             seconds=self._timer.lap(),
         )
 
@@ -325,6 +327,7 @@ class StoreWriter(OutcomeStorePort):
         *,
         records: int = 0,
         discarded: int = 0,
+        events: int = 1,
         seconds: float = 0.0,
     ) -> None:
         """Coalesce results into a fixed operation/reason vocabulary map.
@@ -335,12 +338,12 @@ class StoreWriter(OutcomeStorePort):
         with self._result_lock:
             if JournalPolicy.keeps_apart(reason, discarded, seconds):
                 self._slow_results.append(
-                    StoreResult(operation, reason, records, discarded, seconds)
+                    StoreResult(operation, reason, records, discarded, seconds, events)
                 )
                 return
             previous = self._pending_results.get(key, (0, 0, 0))
             self._pending_results[key] = (
                 previous[0] + records,
                 previous[1] + discarded,
-                previous[2] + 1,
+                previous[2] + events,
             )

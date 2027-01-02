@@ -10,12 +10,11 @@ if typ.TYPE_CHECKING:
 
     from buildlimits.metrics_records import Record
 
-_SUMMARY_FIELDS = frozenset({"record_shape", "scope_placements", "selections"})
 _EDGE_NOTE = (
-    "summarized counts belong to the time their summary was written, so each "
-    "window edge can be off by up to one summary interval (60 seconds), or by "
-    "longer after the journal refused records; a summary not yet written is "
-    "not counted"
+    "if the supervisor summarizes successful operations (the default), summarized "
+    "counts belong to the time their summary was written, so each window edge can "
+    "be off by up to one summary interval (60 seconds), or by longer after the "
+    "journal refused records; a summary not yet written is not counted"
 )
 
 
@@ -71,31 +70,33 @@ def newer_shapes(records: cabc.Sequence[Record]) -> dict[str, int]:
     return {"newer_shape_records": newer} if newer else {}
 
 
-def summary_edges(records: cabc.Sequence[Record]) -> dict[str, str]:
-    """Say how a window's edges move when it holds summarized counts.
+def summary_edges(supervisor: cabc.Sequence[Record]) -> dict[str, str]:
+    """Say how a window's edges move when the supervisor summarizes.
 
     A summary is counted whole in the window that holds the time it was
     written, although the operations it stands for ran up to one summary
-    interval earlier.
+    interval earlier. A window can also end before the first summary, and the
+    journal does not say which mode wrote it, so every window with supervisor
+    records carries the note.
 
     Parameters
     ----------
-    records : Sequence[Record]
-        Every record in the window.
+    supervisor : Sequence[Record]
+        The window's supervisor records.
 
     Returns
     -------
     dict[str, str]
-        ``summary_window_note`` when any record is a summary.
+        ``summary_window_note`` when there is any supervisor record.
     """
-    is_summarized = any(
-        not _SUMMARY_FIELDS.isdisjoint(record.fields) for record in records
-    )
-    return {"summary_window_note": _EDGE_NOTE} if is_summarized else {}
+    return {"summary_window_note": _EDGE_NOTE} if supervisor else {}
 
 
 def _results(records: cabc.Sequence[Record], field: str) -> dict[str, int]:
-    """Count writer results by token; a summary stands for several of them.
+    """Count writer operations or reasons by token.
+
+    A summary stands for several operations. A diagnostic stands for none, and
+    its reason is still counted once.
 
     Returns
     -------
@@ -105,7 +106,10 @@ def _results(records: cabc.Sequence[Record], field: str) -> dict[str, int]:
     counts: collections.Counter[str] = collections.Counter()
     for record in records:
         if field in record.fields:
-            counts[record.fields[field]] += int(record.fields.get("store_events", "1"))
+            events = int(record.fields.get("store_events", "1"))
+            if field == "store_reason":
+                events = max(events, 1)
+            counts[record.fields[field]] += events
     return dict(sorted(counts.items()))
 
 

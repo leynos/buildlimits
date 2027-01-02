@@ -278,6 +278,7 @@
         'p99': 4.0,
       }),
     }),
+    'summary_window_note': 'if the supervisor summarizes successful operations (the default), summarized counts belong to the time their summary was written, so each window edge can be off by up to one summary interval (60 seconds), or by longer after the journal refused records; a summary not yet written is not counted',
     'transitions': dict({
       'cache_load_unknown': dict({
       }),
