@@ -101,6 +101,11 @@ uses the existing non-blocking output boundary through the narrow injected sink
 port. Fixed attributes keep the trace schema separate from request state and
 let exporter failures remain outside admission and compiler result handling.
 
+## Addendum: proposed cross-process tracing (2026-12-27)
+
+[ADR 0020](adr-0020-bounded-cross-process-tracing.md) proposes an additional
+diagnostic schema for cross-process correlation.
+
 [OpenTelemetry Python instrumentation guide]: https://opentelemetry.io/docs/languages/python/instrumentation/
 [exporter guide]: https://opentelemetry.io/docs/languages/python/exporters/
 [SDK environment variables specification]: https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/

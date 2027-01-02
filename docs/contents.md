@@ -102,6 +102,10 @@
 - [ADR 021](adrs/adr-0021-token-pools.md) records token ownership, pool scope
   and compatibility for existing Guildmaster installations.
 
+- [ADR 0020: bounded cross-process tracing](adrs/adr-0020-bounded-cross-process-tracing.md)
+  proposes linking admission waits to pool reads and recording cache bypasses
+  and recovery as separate observations during group release for #129.
+
 ## Conventions
 
 - [Documentation style guide](documentation-style-guide.md) defines the
