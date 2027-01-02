@@ -10,6 +10,7 @@ segments sharing a name.
 import typing as typ
 
 from buildlimits import outcome_records, outcome_segments
+from buildlimits.outcome_ports import StoreResult
 from buildlimits.outcome_segment_state import read_sequence
 from buildlimits.outcome_store_documents import (
     sealed_metadata,
@@ -79,7 +80,7 @@ def seal(files: StoreFiles, *, salt_id: str | None = None) -> bool:
         destination = files.sealed_dir / outcome_segments.segment_name(sequence)
         moved = write_sealing_state(files, sequence, destination, metadata)
     except OSError, ValueError, TypeError, UnicodeError, OverflowError:
-        files.publish("seal", "save_failed")
+        files.publish(StoreResult("seal", "save_failed"))
         return False
     # The rows have left the active file, so the writer must stop treating
     # them as active even if the steps that follow fail.
@@ -92,11 +93,11 @@ def seal(files: StoreFiles, *, salt_id: str | None = None) -> bool:
     # now holds the released rows.
     synced = _sync_sealed(files) if moved else True
     if not (restart_active(files) and synced):
-        files.publish("seal", "save_failed", records=released)
+        files.publish(StoreResult("seal", "save_failed", records=released))
         return False
     files.needs_compaction = False
     files.clock_skew_pending = False
-    files.publish("seal", "none", records=released)
+    files.publish(StoreResult("seal", "none", records=released))
     report_backlog(files)
     return True
 
@@ -283,4 +284,4 @@ def report_backlog(files: StoreFiles) -> None:
     except OSError:
         return
     if count and count % ARCHIVE_BACKLOG_SEGMENTS == 0:
-        files.publish("seal", "archive_backlog", records=count)
+        files.publish(StoreResult("seal", "archive_backlog", records=count, events=0))

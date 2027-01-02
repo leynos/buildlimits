@@ -15,8 +15,13 @@ import dataclasses as dc
 import typing as typ
 from pathlib import Path
 
+from pool_helpers import attach_pool
+from request_helpers import crate_pending
+
 from buildlimits import kache_guard
+from buildlimits.admission import Group
 from buildlimits.config import SupervisorConfig
+from buildlimits.request_labels import NO_LABELS
 from buildlimits.sccache import ManagedSccache
 from buildlimits.utc_text import utc_now
 
@@ -25,8 +30,10 @@ if typ.TYPE_CHECKING:
     import datetime as dt
 
     from buildlimits.cache_backend import CacheBackend
-    from buildlimits.groups import Running
+    from buildlimits.groups import Groups, Running
+    from buildlimits.request_labels import LabelSource
     from buildlimits.requesters import Pending
+    from buildlimits.supervisor import Supervisor
 
 
 def refuse_fork(_spec: object) -> None:
@@ -71,6 +78,8 @@ class FakeGroups:
         The reading the guard keeps, so a test can assert what a launch saw.
     running : dict[str, object]
         The groups whose scopes admission holds, as the guard's coverage.
+    labels : LabelSource
+        No shim diagnostics are pending unless the test installs a source.
     on_place : Callable[[], None]
         Run at the point the real registry blocks on the systemd scope call,
         so a test can model time passing while placement is in progress.
@@ -88,6 +97,7 @@ class FakeGroups:
     guard: kache_guard.Strays = dc.field(default_factory=kache_guard.Strays)
     running: dict[str, object] = dc.field(default_factory=dict)
     wall_clock: cabc.Callable[[], dt.datetime] = utc_now
+    labels: LabelSource = NO_LABELS
 
     def place(self, entry: Pending, group_id: str, *, cached: bool) -> object | None:
         """Report the scripted placement outcome, admitting ``entry`` on success.
@@ -181,3 +191,19 @@ class FakeGroups:
         """
         del running
         self.order.append("release")
+
+
+def admit_group(supervisor: Supervisor, groups: FakeGroups) -> None:
+    """Put group ``g1`` for request 1 one step from placement.
+
+    Parameters
+    ----------
+    supervisor : Supervisor
+        The supervisor under test; it gets a scripted pool.
+    groups : FakeGroups
+        The registry that will be asked to place the group.
+    """
+    supervisor.groups = typ.cast("Groups", groups)
+    supervisor.requests.pending[1] = crate_pending(1)
+    supervisor.admission.groups["g1"] = Group("g1", 1, b"a", cached=False)
+    attach_pool(supervisor)

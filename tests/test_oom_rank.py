@@ -81,6 +81,22 @@ def test_a_score_is_raised_and_never_lowered(
     )
 
 
+@pytest.mark.parametrize(
+    ("inherited", "expected"), [(-500, "0"), (0, "0"), (100, "100")]
+)
+def test_a_target_of_zero_raises_only_a_negative_score(
+    proc_root: Path, inherited: int, expected: str
+) -> None:
+    """The lowest setting leaves a score of zero or more alone."""
+    path = _score_file(proc_root, CHILD_PID, inherited)
+
+    oom_rank.raise_score(CHILD_PID, 0, proc_root=proc_root)
+
+    # Unlike the kernel's file, a plain one keeps the tail of a longer old value.
+    written, *_tail = path.read_text(encoding="ascii").splitlines()
+    assert written == expected, f"{inherited} must become {expected}"
+
+
 def test_a_missing_process_is_an_os_error(proc_root: Path) -> None:
     """A process that cannot be read surfaces as the error the caller handles."""
     with pytest.raises(OSError, match="oom_score_adj"):

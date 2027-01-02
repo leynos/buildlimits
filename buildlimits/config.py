@@ -16,6 +16,7 @@ from buildlimits import (
     config_priority,
     config_retention,
     config_values,
+    journal_success,
     oom_rank,
 )
 from buildlimits.outcome_retention import (
@@ -54,6 +55,9 @@ class SupervisorConfig:
 
     Attributes
     ----------
+    journal_success_records : str
+        ``summary`` counts routine successes and reports them once a period;
+        ``each`` turns the summaries off.
     pool_backend : str
         Local per-supervisor budget or shared Guildmaster device.
     device : Path
@@ -121,8 +125,8 @@ class SupervisorConfig:
     compiler_oom_score_adj : int
         The ``oom_score_adj`` each admitted compile is raised to, so the
         kernel's OOM killer prefers it to the supervisor and the cache server.
-        A score at or below the supervisor's own changes nothing, because a
-        score is only ever raised.
+        A score at or below the one a compile inherits changes nothing for it,
+        because a score is only ever raised.
     kache_cache_dir : Path or None
         The kache store health checks, exported to every admitted group as
         ``KACHE_CACHE_DIR``. ``None`` leaves the check to kache's own
@@ -166,6 +170,7 @@ class SupervisorConfig:
     kache_cache_dir: Path | None = None
     compiler_oom_score_adj: int = oom_rank.DEFAULT_SCORE
     pool_backend: str = "local"
+    journal_success_records: str = "summary"
 
 
 def load(path: Path | None, *, header_floor: int | None = None) -> SupervisorConfig:
@@ -381,17 +386,8 @@ def _range_rules(
             ),
             "grace and drain timeouts must be positive",
         ),
-        (
-            lambda config: (
-                oom_rank.MIN_SCORE
-                <= config.compiler_oom_score_adj
-                <= oom_rank.MAX_SCORE
-            ),
-            (
-                "compiler_oom_score_adj must be between "
-                f"{oom_rank.MIN_SCORE} and {oom_rank.MAX_SCORE}"
-            ),
-        ),
+        *oom_rank.score_rules(),
+        *journal_success.journal_rules(),
         (
             lambda config: config.compilers_slice.endswith(".slice"),
             "compilers_slice must name a slice unit",

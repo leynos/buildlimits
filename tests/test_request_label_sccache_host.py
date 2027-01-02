@@ -22,7 +22,7 @@ from buildlimits import outcome_parser
 from buildlimits.compiler_resolution import Resolved, resolve_compiler_may_start_proxy
 from buildlimits.effects import Exit
 from buildlimits.outcome_request_label import label_request
-from buildlimits.request_labels import RequestLabels
+from buildlimits.request_labels import LabelSource, RequestLabels
 from buildlimits.sccache import ManagedSccache
 
 pytestmark = [
@@ -44,11 +44,19 @@ class _Request:
     argv: tuple[str, ...]
 
 
-class _World:
+class World:
     """A private sccache server, cache, shim root and request labeller."""
 
-    def __init__(self, root: Path) -> None:
-        """Start a private server on a private socket and cache directory."""
+    def __init__(self, root: Path, labels: LabelSource | None = None) -> None:
+        """Start a private server on a private socket and cache directory.
+
+        Parameters
+        ----------
+        root : Path
+            The private directory for the server, cache and shims.
+        labels : LabelSource | None
+            The label source, or None to record outcomes.
+        """
         self.root = root
         self.env = {
             "PATH": os.environ["PATH"],
@@ -61,7 +69,7 @@ class _World:
             root / "s.sock",
             executable=shutil.which("sccache") or "sccache",
         )
-        self.labels = RequestLabels(root / "runtime", os.getpid())
+        self.labels = labels or RequestLabels(root / "runtime", os.getpid())
         self.labels.start()
         _, self.env = self.backend.compose(("rustc",), self.env)
         self._clients: list[subprocess.Popen[bytes]] = []
@@ -128,18 +136,56 @@ class _World:
         )
         return _Request(f"g{self._count}", project, argv)
 
-    def start(self, request: _Request) -> subprocess.Popen[bytes]:
-        """Launch one request through the shim and the real client."""
-        plan = self.labels.compose_and_reserve(
+    def start(
+        self, request: _Request, *, stderr: int = subprocess.DEVNULL
+    ) -> subprocess.Popen[bytes]:
+        """Launch one request through the shim and the real client.
+
+        Parameters
+        ----------
+        request : _Request
+            The request to launch.
+        stderr : int
+            Where the client's standard error goes.
+        """
+        plan = self.labels.prepare_and_compose(
             request.argv, self.env, request.group_id, "/"
         )
-        composed, env = self.backend.compose(plan.argv, plan.env)
+        return self.launch(request, plan.argv, plan.env, stderr=stderr)
+
+    def launch(
+        self,
+        request: _Request,
+        argv: tuple[str, ...],
+        env: dict[str, str],
+        *,
+        stderr: int,
+    ) -> subprocess.Popen[bytes]:
+        """Run an already composed request through the real client.
+
+        Parameters
+        ----------
+        request : _Request
+            The request being launched.
+        argv : tuple[str, ...]
+            The invocation the label source composed for it.
+        env : dict[str, str]
+            The environment composed with it.
+        stderr : int
+            Where the client's standard error goes.
+
+        Returns
+        -------
+        subprocess.Popen[bytes]
+            The client, which :meth:`close` reaps.
+        """
+        composed, env = self.backend.compose(argv, env)
         client = subprocess.Popen(  # pylint: disable=consider-using-with  # owned by close.
             list(composed),
             cwd=request.project,
             env=env,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=stderr,
         )
         # Registered at once, so a failed wait or a later launch cannot orphan it.
         self._clients.append(client)
@@ -160,16 +206,22 @@ class _World:
 
 
 @pytest.fixture
-def world(tmp_path: Path) -> cabc.Iterator[_World]:
-    """Provide a private sccache world and stop its server afterwards."""
-    instance = _World(tmp_path)
+def world(tmp_path: Path) -> cabc.Iterator[World]:
+    """Provide a private sccache world and stop its server afterwards.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Holds the world.
+    """
+    instance = World(tmp_path)
     try:
         yield instance
     finally:
         instance.close()
 
 
-def test_a_cold_request_is_a_miss_and_a_warm_one_is_a_hit(world: _World) -> None:
+def test_a_cold_request_is_a_miss_and_a_warm_one_is_a_hit(world: World) -> None:
     """The shim sees a compile call only when sccache really compiled."""
     project = world.project("one")
 
@@ -180,7 +232,7 @@ def test_a_cold_request_is_a_miss_and_a_warm_one_is_a_hit(world: _World) -> None
 
 
 def test_concurrent_requests_in_separate_directories_are_labelled_apart(
-    world: _World,
+    world: World,
 ) -> None:
     """Warm and cold requests running together each get their own label."""
     projects = [world.project(f"p{index}") for index in range(4)]
@@ -194,7 +246,7 @@ def test_concurrent_requests_in_separate_directories_are_labelled_apart(
     assert results == ["hit", "hit", "miss", "miss"], results
 
 
-def test_an_unreadable_cache_entry_falls_back_to_a_compile_miss(world: _World) -> None:
+def test_an_unreadable_cache_entry_falls_back_to_a_compile_miss(world: World) -> None:
     """A decompress failure makes sccache compile, which the shim reports."""
     project = world.project("one")
     assert world.run(world.request(project)) == "miss", "the entry is stored"
@@ -213,7 +265,7 @@ def test_an_unreadable_cache_entry_falls_back_to_a_compile_miss(world: _World) -
     ids=["incremental", "bin"],
 )
 def test_requests_sccache_cannot_cache_are_classified_from_the_argv(
-    world: _World, extra: tuple[str, ...], crate_type: str
+    world: World, extra: tuple[str, ...], crate_type: str
 ) -> None:
     """The client compiles these itself, so the argv decides, never a miss."""
     project = world.project("one")
@@ -224,12 +276,12 @@ def test_requests_sccache_cannot_cache_are_classified_from_the_argv(
     assert result == "declined", result
 
 
-def test_a_rustup_proxy_is_never_wrapped(world: _World, tmp_path: Path) -> None:
+def test_a_rustup_proxy_is_never_wrapped(world: World, tmp_path: Path) -> None:
     """The request keeps its own argv and counts a fallback, with no shim."""
     proxy = make_rustup_proxy(tmp_path / "proxy")
     request = world.request(world.project("one"), compiler=str(proxy))
 
-    plan = world.labels.compose_and_reserve(
+    plan = world.labels.prepare_and_compose(
         request.argv, world.env, request.group_id, "/"
     )
 

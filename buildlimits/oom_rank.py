@@ -10,8 +10,9 @@ Any process may *raise* another same-user process's score without privilege;
 only lowering needs ``CAP_SYS_RESOURCE``. The supervisor therefore writes the
 score for each launch child while the child waits at its barrier, before the
 compiler is released. The compiler, and every process it forks, inherits it
-through ``fork`` and ``exec``. See ADR 016 for the decision and for the one
-case this cannot reach, a cache server's own miss compile.
+through ``fork`` and ``exec``. The compiler shim ranks the server's own
+miss compiles and reports its first observed refusal to the same counter
+(ADR 016).
 
 Examples
 --------
@@ -34,6 +35,8 @@ from buildlimits.journal_priority import Priority
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from buildlimits.config import SupervisorConfig
 
 DEFAULT_SCORE = 800
 # The kernel's range is -1000 to 1000, but a negative score needs privilege and
@@ -156,6 +159,30 @@ class OomRanker:
     proc_root: Path = DEFAULT_PROC_ROOT
     failure_observer: cabc.Callable[[str, int], None] | None = None
     failures: int = 0
+    _launch_warned: bool = dc.field(default=False, init=False)
+    _observer_warned: bool = dc.field(default=False, init=False)
+
+    def observe_failure(self, reason: str) -> None:
+        """Count a launch refusal or an observed shim refusal.
+
+        Parameters
+        ----------
+        reason : str
+            A bounded refusal reason, as failure_reason() gives (such as
+            ``denied``, ``gone``, ``invalid`` or ``other``). Each call adds
+            one to the shared :attr:`failures` counter.
+        """
+        self.failures += 1
+        if self.failure_observer is not None:
+            try:
+                self.failure_observer(reason, self.failures)
+            except Exception:  # ruff: ignore[catch-exception-or-base-exception] - diagnostic faults cannot affect a compile.
+                if not self._observer_warned:
+                    self._observer_warned = True
+                    with contextlib.suppress(OSError):
+                        self.log(
+                            "OOM ranking failure observer failed (not logged again)"
+                        )
 
     def rank(self, pid: int, target: int, *, group_id: str) -> bool:
         """Raise a held launch child's score, never failing the launch.
@@ -177,13 +204,9 @@ class OomRanker:
         try:
             raise_score(pid, target, proc_root=self.proc_root)
         except OSError as error:
-            self.failures += 1
-            if self.failure_observer is not None:
-                # A faulty observer must cost the build neither its ranking
-                # attempt nor its placement.
-                with contextlib.suppress(Exception):
-                    self.failure_observer(failure_reason(error), self.failures)
-            if self.failures == 1:
+            self.observe_failure(failure_reason(error))
+            if not self._launch_warned:
+                self._launch_warned = True
                 reason = ascii(error.strerror or type(error).__name__)[1:-1]
                 self.log(
                     f"group {group_id}: cannot raise oom_score_adj to {target}: "
@@ -220,3 +243,19 @@ def warning_ranker(
     """
     write = functools.partial(Journal().write, priority=Priority.WARNING)
     return OomRanker(log=write, proc_root=proc_root, failure_observer=failure_observer)
+
+
+def score_rules() -> tuple[tuple[cabc.Callable[[SupervisorConfig], bool], str], ...]:
+    """Return the validation rules for the compiler score setting.
+
+    Returns
+    -------
+    tuple[tuple[Callable[[SupervisorConfig], bool], str], ...]
+        The rules and the message each reports when it fails.
+    """
+    return (
+        (
+            lambda config: MIN_SCORE <= config.compiler_oom_score_adj <= MAX_SCORE,
+            f"compiler_oom_score_adj must be between {MIN_SCORE} and {MAX_SCORE}",
+        ),
+    )

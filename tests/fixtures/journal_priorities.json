@@ -32,6 +32,7 @@
   {"event": "outcome_store", "fields": {"store_operation": "load", "store_reason": "corrupt"}, "priority": "err"},
   {"event": "outcome_store", "fields": {"store_operation": "seal", "store_reason": "archive_backlog"}, "priority": "warning"},
   {"event": "outcome_store", "fields": {"store_operation": "load", "store_reason": "version_mismatch"}, "priority": "warning"},
+  {"event": "outcome_store", "fields": {"store_operation": "stop", "store_reason": "stop_timeout"}, "priority": "warning"},
   {"event": "archive_run", "fields": {"archive_status": "failed", "archive_reason": "none"}, "priority": "warning"},
   {"event": "archive_run", "fields": {"archive_status": "corrupt", "archive_reason": "none"}, "priority": "warning"},
   {"event": "archive_run", "fields": {"archive_status": "unsettled", "archive_reason": "none"}, "priority": "warning"},

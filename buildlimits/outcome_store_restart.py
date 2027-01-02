@@ -11,6 +11,7 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits import outcome_records
+from buildlimits.outcome_ports import StoreResult
 from buildlimits.outcome_record_format import FORMAT_VERSION
 from buildlimits.outcome_store_io import move_aside
 from buildlimits.outcome_store_sealing import restart_active, seal
@@ -53,11 +54,12 @@ def settle_loaded_store(store: StoreFiles) -> None:
         # stayed ready would resume above the fragment as soon as the transient
         # fault cleared.
         store.ready = False
-        store.publish("load", "save_failed")
+        # From here on the load is already counted; these say what followed.
+        store.publish(StoreResult("load", "save_failed", events=0))
         return
     size = store.measure_active()
     if size is None:
-        store.publish("load", "unreadable")
+        store.publish(StoreResult("load", "unreadable", events=0))
         return
     if _settle_existing_file(store, size):
         return
@@ -66,7 +68,7 @@ def settle_loaded_store(store: StoreFiles) -> None:
     # ``save_failed`` and is lost, and only the second row, whose retry seals an
     # empty segment, opens the file.
     if size == 0 and not restart_active(store):
-        store.publish("load", "save_failed")
+        store.publish(StoreResult("load", "save_failed", events=0))
 
 
 def _needs_upgrade(store: StoreFiles) -> bool:
@@ -155,7 +157,7 @@ def _settle_old_format(store: StoreFiles) -> None:
     store.header = dc.replace(header, version=FORMAT_VERSION)
     if not seal(store):
         store.ready = False
-        store.publish("load", "save_failed")
+        store.publish(StoreResult("load", "save_failed", events=0))
 
 
 def restore_loaded_store(
@@ -180,13 +182,13 @@ def restore_loaded_store(
     match decoded:
         case outcome_records.RecordFailure() as failure:
             if not move_aside(store.path):
-                store.publish("load", failure.reason)
+                store.publish(StoreResult("load", failure.reason))
                 return
-            store.publish("load", failure.reason)
+            store.publish(StoreResult("load", failure.reason))
             store.header = outcome_records.StoreHeader(salt.salt_id, now)
             store.set_records([])
         case None:
-            store.publish("load", "none")
+            store.publish(StoreResult("load", "none"))
             store.header = outcome_records.StoreHeader(salt.salt_id, now)
             store.set_records([])
         case outcome_records.DecodedStore() as loaded if (
@@ -195,16 +197,20 @@ def restore_loaded_store(
             if store.policy.is_segmented:
                 if not _retire_previous_domain(store, loaded, salt, now):
                     return
-                store.publish("load", "salt_changed", records=len(loaded.records))
+                store.publish(
+                    StoreResult("load", "salt_changed", records=len(loaded.records))
+                )
             else:
                 # A legacy store has one file and no sealed directory, so rows
                 # keyed under the old salt cannot be kept apart from the new
                 # domain and are dropped, as they always were.
-                store.publish("load", "salt_changed", discarded=len(loaded.records))
+                store.publish(
+                    StoreResult("load", "salt_changed", discarded=len(loaded.records))
+                )
                 store.header = outcome_records.StoreHeader(salt.salt_id, now)
                 store.set_records([])
         case outcome_records.DecodedStore() as loaded:
-            store.publish("load", "none", records=len(loaded.records))
+            store.publish(StoreResult("load", "none", records=len(loaded.records)))
             store.header = loaded.header
             store.set_records(list(loaded.records))
     store.ready = True

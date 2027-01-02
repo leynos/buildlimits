@@ -351,6 +351,57 @@ agreement or more, `refuted` below 90%, `inconclusive` between, and
 `insufficient` below 2,000 attributed outcomes or 100 evaluable records. Also
 report each clue's agreement.
 
+## Addendum: clean store results are summarized
+
+By default, results with `store_reason` of `none` and no discarded rows are
+summed per operation and written once a minute and at stop, with `store_events`
+counting them. Readers weight by `store_events`, taking its absence as one, so
+earlier journals decode unchanged. A summary the transport refuses is kept for
+the next period. A result that names a reason or discards a row is written at
+once. The `admission_selection` span is written only when
+`journal_success_records` is `each`.
+
+The writer times each operation. A clean one that took a second or more is kept
+out of the coalesced results and written on its own, with `store_seconds`. The
+list of slow results has no cap: each entry took the writer at least a second,
+and every tick drains the list.
+
+The writer coalesces results with one operation and reason between drains, so
+two failed appends give one record with `store_discarded` of 2. That stays: it
+bounds the memory a failing store can take, and `store_discarded` keeps every
+lost row. Such a record is never a summary. The writer counts the operations
+each result stands for, and every `outcome_store` record, in either mode,
+writes that number as `store_events`. `record_shape` stays 2: a reader of that
+shape already weights every record by `store_events` and takes an absent field
+as one, which is right for journals from before this change. That is a
+correction: store operation counts, the prediction observer's included, can be
+higher than from earlier versions for the same work, while row totals are
+unchanged. A diagnostic about an operation that another record already counts
+carries `store_events` of 0: `archive_backlog` after a seal, and a `load` fault
+found while settling a file that had loaded. The metrics report still counts
+its reason once. The prediction observer's `by_store_reason` counts discarded
+rows by reason, so a diagnostic that discards none does not appear in it.
+`stop_timeout` counts one: it is the only record of the stop.
+
+At stop the supervisor closes the writer, drains its results and only then
+writes the last summaries. The close is bounded at one second (D17). A worker
+still busy then is reported by one `stop_timeout` record; what it holds is not
+reported. A close that raises is a fault, not a bound that ran out, so it is
+warned about and writes no `stop_timeout` record.
+
+The records each reader needs, and why the three per-request records are not
+merged, are in
+[ADR 003](adr-0003-bounded-restart-tracing.md#readers-of-the-per-request-records).
+
+A replay of a tenth of a 20-minute sample (342 compiles, 259 clean appends and
+116 quiet-point decisions, with the unchanged per-request records) was run on
+`main` at `8ea05630` and on this change. `main` writes 1,767 records and
+646,911 bytes of fields, 5.17 records per compile. This change writes 1,053
+records and 357,033 bytes, 3.08 per compile: 40 per cent fewer records and 45
+per cent fewer field bytes. With `journal_success_records = "each"` it writes
+the same 1,767 records as `main` and 655,717 bytes, the difference being
+`store_events`.
+
 ## Goals and non-goals
 
 ### Goals

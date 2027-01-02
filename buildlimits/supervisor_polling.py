@@ -14,6 +14,7 @@ from buildlimits import admission as domain
 from buildlimits import kache_guard
 from buildlimits.pool_port import PoolFailure, Token
 from buildlimits.server_watch import ServerWatch
+from buildlimits.supervisor_label_polling import poll_labels
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -39,6 +40,7 @@ def poll_services(supervisor: Supervisor, now: float) -> None:
     _poll_server(supervisor, now)
     _poll_pool(supervisor, now)
     _poll_cache(supervisor, now)
+    poll_labels(supervisor.groups.labels)
     supervisor.outcomes.on_tick(now)
 
 

@@ -56,7 +56,7 @@ def compose_launch(
     Parameters
     ----------
     labels : LabelSource
-        Installs the shim and reserves the marker.
+        Installs the shim, prepares ranking reports and reserves the marker.
     backend : CacheBackend
         Composes the compiler with the cache.
     entry : Pending
@@ -79,7 +79,7 @@ def compose_launch(
     if not cached:
         env = _without_resolution_note(request.env)
         return LaunchCommand(argv, env, is_labelled=False)
-    plan = labels.compose_and_reserve(argv, request.env, entry.group_id, request.cwd)
+    plan = labels.prepare_and_compose(argv, request.env, entry.group_id, request.cwd)
     composed_argv, env = backend.compose(plan.argv, _without_resolution_note(plan.env))
     return LaunchCommand(composed_argv, env, plan.is_labelled)
 

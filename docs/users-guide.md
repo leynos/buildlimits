@@ -223,6 +223,7 @@ with exit status 2, and nothing is half-applied.
 | `kache_socket`                          | **required** in `kache` mode                   | The separately managed kache daemon's socket, exported as `KACHE_SOCKET_PATH`; there is no default                                                                                                                                                                                                    |
 | `kache_cache_dir`                       | unset                                          | The kache store, exported as `KACHE_CACHE_DIR` and checked by health                                                                                                                                                                                                                                  |
 | `compiler_oom_score_adj`                | `800`                                          | The `oom_score_adj` each admitted compile is raised to, from 0 to 1000; see [Rank compiles for the OOM killer](#rank-compiles-for-the-oom-killer)                                                                                                                                                     |
+| `journal_success_records`               | `summary`                                      | `each` turns the summaries off, though the store writer still groups results that finish together; see [Summarized success records](#summarized-success-records)                                                                                                                                      |
 
 _Table 2: Supervisor configuration keys._
 
@@ -262,48 +263,139 @@ When a builder runs out of memory, the kernel's OOM killer should pick a
 compile before it picks the supervisor or the managed cache server. Losing a
 compile costs one retry; losing the control plane stalls every build.
 
-The supervisor raises each admitted compile's `oom_score_adj` to
+The supervisor tries to raise each admitted compile's `oom_score_adj` to
 `compiler_oom_score_adj` (default `800`) before the compiler starts. The
 compiler and every process it forks inherit it. The control plane keeps the
-score its own unit sets, normally 100, the user manager's floor, so a compile
-is always the preferred victim. The setting takes a whole number from 0 to
-1000. A negative score is refused at start-up because it would rank a compile
-below the control plane and needs privilege. A value at or below the
-supervisor's own score changes nothing, because a score is only ever raised.
+score its own unit sets, normally 100, the user manager's floor, which makes a
+ranked compile a more likely victim. This is a preference, not a guarantee. The
+kernel also weighs how much memory each process uses, and a compile whose score
+could not be raised runs at the score it inherits. The setting takes a whole
+number from 0 to 1000. A negative score is refused at start-up because it would
+rank a compile below the control plane and needs privilege. A score is only
+ever raised, so a value at or below the score that a compile inherits changes
+nothing for that compile. A compile that the supervisor launches inherits the
+supervisor's score; one that the sccache server launches inherits the server's.
+With `0`, a compile that the supervisor launches keeps any score of zero or
+more that it inherits, and a negative one is still raised to zero. A compile
+that the server launches for a cache miss is not ranked at all with `0`, and
+keeps even a negative score.
 
 This applies in every cache mode: `direct`, `kache`, and `sccache` for the
 client the group runs and for any compile that runs there while the server is
 down. A compile that the sccache server runs for a cache miss is the server's
-child, not the group's, so it keeps the server's score until the compiler shim
-can write it; see [ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md).
+child, not the group's, so the supervisor ranks it through the generated
+compiler shim instead (see [Record cache outcomes](#record-cache-outcomes)).
+The shim is used in `sccache` mode whether or not outcomes are recorded. This
+is a change for hosts that never recorded outcomes: their compiler now runs
+through a generated script. The earlier approximately 2 ms sample covered a
+rustc query on another host, as recorded in ADR 014. A diagnostic sample on
+30 December 2026 alternated 41 direct and 41 shim calls to a shell stub under
+contention. Its median difference was 7.947 ms. Neither sample is a latency
+bound. See [the migration guide](migrating-to-0.2.0.md) for the diagnostic
+setup. Setup failures have one warning per reason for a compile the supervisor
+cannot wrap. The shim raises the compile's score from
+`BUILD_LIMITS_OOM_SCORE_ADJ`, passed by the supervisor, and leaves a cache hit
+alone. The score is not part of sccache's cache key. Setting
+`compiler_oom_score_adj = 0` installs no shim unless recording is on, which
+restores the earlier behaviour; the launch child then keeps the score it
+inherits, unless that is negative. See
+[ADR 016](adrs/adr-0016-oom-rank-for-admitted-compiles.md).
 
 If the supervisor cannot write the score, compiles run at the score they
 inherit and the build is unaffected. The supervisor writes one journal line the
-first time, naming the group and the reason, and no more:
+first time, naming the group and the reason, and no more. A cache-miss compile
+that the shim cannot rank is reported once as well. If the supervisor cannot
+prepare the report channel, it warns separately and retries on later requests.
+A preallocated reserve signals refusal if the report write fails. A refusal can
+still go unreported if both channels fail. The report is capped at 1 KiB and
+read in 512-byte pieces; the reserve signals one refusal after report
+saturation. Later refusals may go unreported once both bounded signals have
+been consumed. The shim keeps warnings out of cached compiler output.
+
+If compiler resolution or shim installation fails, the supervisor warns once
+per reason and still uses sccache. A miss then inherits the server score, even
+though the client runs at the requested score. Check the compiler path and
+permissions on the runtime directory if this warning appears.
+
+A supervisor warning looks like this:
 
 <!-- tested-example: buildlimits-oom-rank-journal-line -->
 ```plaintext
 group 7: cannot raise oom_score_adj to 800: Permission denied; compiles keep their inherited score (not logged again)
 ```
 
-The journal line appears once, but every refused ranking is counted. The
-supervisor writes an `oom_rank_failure` metric record for each one, carrying
-the running count in `oom_rank_refusals` and the bounded `oom_rank_reason`:
-`denied` (the kernel or container refuses the write), `gone` (the compile
-exited before it could be ranked), `invalid` (the score file held no number) or
-`other`. `build-limits-metrics` totals them as `oom_rank_failure_count` and
-splits them by reason in `oom_rank_failures` under `transitions`. A host that
-shows a steady `denied` count is running its compiles at the inherited score.
+The journal line appears once, but every observed refusal is counted. The
+supervisor writes an `oom_rank_failure` metric record for each observed one,
+carrying the running count in `oom_rank_refusals` and the bounded
+`oom_rank_reason`: `denied` (the kernel or container refuses the write), `gone`
+(the compile exited before it could be ranked), `invalid` (the score file held
+no number) or `other`. `build-limits-metrics` totals them as
+`oom_rank_failure_count` and splits them by reason in `oom_rank_failures` under
+`transitions`. A refused write from the cache-miss shim is not split by cause:
+it is counted as `other`, including a permission refusal, and an unusable score
+as `invalid`. A host that shows a steady `denied` count is running its compiles
+at the inherited score.
 
-A host that refuses the write refuses it for every compile, so only some of
-these records are warnings. The record for the first refusal is a warning, and
-so is each record whose `oom_rank_refusals` is a multiple of 100 after it; the
-rest are written at info. `journalctl -p warning` therefore shows the first
-refusal and then one line per hundred, each with the running count, while the
-count itself stays complete at the default priority. The count restarts at 1
-when the supervisor restarts.
+The supervisor emits a metric at warning priority for the first observed
+refusal and each hundredth refusal. The other metric records use info priority.
+Use `journalctl -p warning` to see those count milestones. The separate shim
+diagnostic line is written once per supervisor. Its warning budget is
+independent of the metric priority.
 
-Check a running compile with `cat /proc/PID/oom_score_adj`.
+The count covers only refusals the supervisor observes. Once the shim fills its
+1 KiB report and uses the one reserved notification, later shim refusals can go
+uncounted. Losing both reporting channels can also hide a refusal. Restarting
+the supervisor resets the count and the reporting budget.
+
+When a report cannot be read, the supervisor writes one warning beginning
+`compiler ranking primary report cannot be read` or
+`compiler ranking reserve report cannot be read`. It includes the bounded
+category `missing`, `denied` or `other`. Admission and cache routing continue.
+Repair access to the report directory if refusals must remain observable.
+Surviving report channels are still read, and a later successful read is
+counted. Losing both channels before observation can hide a refusal.
+
+With outcome recording off, `shim_rank_fallback` still counts requests whose
+ranking shim could not be installed or selected. It contains a closed
+`shim_rank_reason` and the running `shim_rank_fallbacks` count. Report setup
+and read faults produce `rank_report_failure`, with `rank_report_operation`
+(`prepare`, `primary`, `reserve`), `rank_report_category` (`missing`, `denied`,
+`other`) and `rank_report_failures`. Both events use info priority so repeated
+faults do not flood warning output. Their operator warnings remain once-only.
+These two events are written only with `journal_success_records = "each"`; by
+default the `gauges` record carries the two totals instead. These counters
+describe observations. They cannot reconstruct refusals lost after the report
+and reserve are exhausted or unavailable.
+
+#### What cache-miss ranking guarantees
+
+Ranking is best effort. A build that runs unranked is better than a build
+refused, so no ranking failure stops or fails a compile.
+
+Guaranteed:
+
+- the compile runs, whatever happens to ranking or its reporting;
+- ranking never lowers a score that a compile inherited.
+
+Not guaranteed:
+
+- that a cache-miss compile is ranked. If the shim cannot be installed, the
+  compile still runs, with the score it inherits from the cache server;
+- that every refusal is seen. Losing both report channels may hide a refusal;
+- that every refusal is counted. Saturating the report may cap the count.
+
+So the absence of a warning does not show that a compile is ranked. To check,
+read the score of each live compiler while a build runs:
+
+<!-- tested-example: buildlimits-oom-rank-live-scores -->
+```bash
+for pid in $(pgrep -x rustc); do
+  printf '%s %s\n' "$pid" "$(cat "/proc/$pid/oom_score_adj")"
+done
+```
+
+A ranked compile shows `compiler_oom_score_adj` or higher. A lower value is a
+compile that runs unranked.
 
 ### Record cache outcomes
 
@@ -2301,6 +2393,16 @@ observed cache-result counts, attribution coverage, reading reasons and skipped
 or failed readings, plus store-operation and discard counts. No outcome section
 data is inferred for an empty window.
 
+A `ranking` section gives `shim_rank_fallbacks` and `rank_report_failures` when
+either is above zero, read from their own records or from `gauges`. Each counts
+from the supervisor's start, so it can include observations older than the
+window. A restart inside the window adds the new count to the old one when the
+count falls; treat the figure as a lower bound across restarts. Records carry
+no process identity, on purpose, so a restart shows only in that way. `each`
+records a total at every occurrence and `summary` only on `gauges`, so across a
+restart the two modes can report different figures. A record whose journal time
+is missing or unreadable is left out of the figure.
+
 The archive command's `archive_run` record carries the firing's status and
 reason, its archived, trimmed, deleted and quarantined action counts, the
 closed cause each eviction served, the retained logical bytes, row count and
@@ -2319,6 +2421,67 @@ because the supervisor is restarting or unavailable. Query spans separately with
 metrics command ignores these records. Span fields describe the operation,
 elapsed time, bounded outcome and failure category, known stop mode and retry
 attempt. They do not include compiler arguments, paths or raw errors.
+
+### Summarized success records
+
+By default the supervisor does not write one journal entry for each successful
+operation. `journal_success_records = "summary"` changes four families:
+
+- a scope placement that succeeded in under one second, outside a stop, is
+  counted in the next `gauges` record, as `scope_placements` with the longest
+  of them in `scope_placement_seconds_max`;
+- clean outcome-store results are summed into one `outcome_store` record per
+  operation each minute and at stop;
+- the `admission_selection` span is not written. It recorded whether the host
+  was quiet enough to read cache statistics; the decisions are counted each
+  minute in `outcome_reading`, as `selections`, of which `selections_quiet`
+  found the host quiet; and
+- `shim_rank_fallback` and `rank_report_failure` are not written. Each later
+  `gauges` record carries the running `shim_rank_fallbacks` and
+  `rank_report_failures` totals once they are above zero. The first of each
+  kind is still logged as a warning. The reason, operation and category of each
+  occurrence are journalled only with `journal_success_records = "each"`.
+
+Other failures, refusals, retries, discarded rows, and placements or store
+operations of a second or more are still written as they happen. Apart from
+slow clean ones, store results with the same operation and reason that finish
+between two reads of the writer share one record, and its `store_discarded`
+counts every row lost. The record of a slow clean store operation carries
+`store_seconds`. Every `outcome_store` record, in either mode, carries
+`store_events`, the number of store operations it stands for; a record without
+it was written by an earlier version and stands for one. A diagnostic about an
+operation that another record already counts, such as `archive_backlog` after a
+seal, carries 0; `stop_timeout` carries 1.
+
+A summary belongs to the time it was written, not to when its operations ran. A
+query window can differ at each edge by what one summary holds: a summary
+written just inside the window includes operations from before its start, and
+one not yet written is missing from it. A `--since` window therefore counts a
+summary whole or not at all, and each of its edges can be off by up to one
+summary interval (60 seconds for store and decision counts, as for the gauge
+snapshots). That bound holds while the journal accepts records. Counts it
+refuses are kept and added to a later summary, which can then stand for a
+longer period. `build-limits-metrics` says so in `summary_window_note` whenever
+its window holds supervisor records, worded as a condition, because the journal
+does not say which mode wrote it. Totals over a whole workload are unaffected.
+
+When the supervisor stops it waits up to one second for the store writer, then
+reports what the writer finished. If the writer is still working, it writes one
+`outcome_store` record with `store_operation` of `stop` and `store_reason` of
+`stop_timeout`. Whatever the writer was still holding is not reported, and may
+not have been stored. If closing the writer fails outright, there is no such
+record: a warning says that the store writer could not be closed and that what
+it still holds may not be reported. A supervisor that crashes loses the success
+counts it had not yet reported. While the journal accepts records that is at
+most about 60 seconds of them; counts the journal refuses are kept and sent
+later, so a longer refusal puts more at risk. To diagnose a problem that needs
+every record, set `journal_success_records = "each"` in `supervisor.toml` and
+restart the supervisor.
+
+Use this version's `build-limits-metrics` to read these records. An older one
+counts each summary as a single store result, and does not say so. This version
+reports `newer_shape_records` when a later supervisor wrote records it may
+undercount.
 
 When the window holds pressure observations, the report adds a `pressure`
 section: the latest descriptor retention and budget, lifetime descriptor and
@@ -2412,34 +2575,34 @@ The native metric records carry the priority in journald's `PRIORITY` field.
 The tables below name each state and the priority it is written at. Every other
 state is written at info (6).
 
-| Event                   | State                                                                                                   | Priority | Meaning                                                                                                                       |
-| ----------------------- | ------------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `cache_recovery`        | `recovery_exhaustions` > 0                                                                              | err      | A recovery step ran out of retries; an operator must act.                                                                     |
-| `cache_recovery`        | `recovery_failures` > 0                                                                                 | err      | A recovery transaction ended with an unresolved fault.                                                                        |
-| `cache_recovery`        | `recovery_stale_openings` > 0                                                                           | warning  | A recovery opened because a `SERVER_DRAIN` token was held past its threshold.                                                 |
-| `cache_recovery`        | `recovery_roots_deadline_stops` > 0                                                                     | warning  | The cache was stopped on the roots deadline instead of the proof.                                                             |
-| `cache_recovery`        | `recovery_attempts` > 0                                                                                 | warning  | A recovery step failed and will be retried.                                                                                   |
-| `cache_recovery`        | `phase` = `quiescing`                                                                                   | warning  | A recovery transaction opened.                                                                                                |
-| `cache_recovery`        | `recovery_completions` > 0                                                                              | notice   | A recovery transaction completed.                                                                                             |
-| `drain_progress`        | `drain_state` = `failed`                                                                                | warning  | A drain fault opened.                                                                                                         |
-| `drain_progress`        | `drain_state` = `recovered`                                                                             | notice   | A drain fault cleared.                                                                                                        |
-| `server_drain_released` | always                                                                                                  | notice   | Tokens held for detached work were returned.                                                                                  |
-| `health_changed`        | `health` = `unhealthy`                                                                                  | warning  | Admission is blocked by an unhealthy state.                                                                                   |
-| `cache_reachability`    | `reachable` = `0`                                                                                       | warning  | The cache became unreachable and builds compile directly.                                                                     |
-| `pool_failure`          | always                                                                                                  | warning  | A pool read, return, poll or device check failed, or cache permission could not be observed (`operation="cache_permission"`). |
-| `observation_failure`   | always                                                                                                  | warning  | An observation raised an exception. Control effects continue.                                                                 |
-| `internal_error`        | always                                                                                                  | err      | The control loop failed and the supervisor is draining.                                                                       |
-| `oom_rank_failure`      | `oom_rank_refusals` is 1 or a multiple of 100                                                           | warning  | A compile ran with its inherited `oom_score_adj` because the ranking was refused.                                             |
-| `accept_pressure`       | `accept_state` = `paused`                                                                               | warning  | The listener paused for descriptor pressure.                                                                                  |
-| `accept_pressure`       | `accept_state` = `resume_failed`                                                                        | err      | The listener could not be resumed.                                                                                            |
-| `request_finished`      | `reason` = `launch_failed`                                                                              | err      | The supervisor could not place a compiler group in a scope.                                                                   |
-| `cache_quiesce`         | `quiesce_outcome` = `refused`, `timed_out`                                                              | warning  | A live cache could not be stopped at start-up.                                                                                |
-| `outcome_store`         | `store_reason` = `corrupt`, `save_failed`, `seal_failed`, `unreadable`                                  | err      | The outcome store cannot be read or written.                                                                                  |
-| `outcome_store`         | `store_reason` = `archive_backlog`, `clock_skew`, `salt_unavailable`, `version_mismatch`                | warning  | The outcome store is degraded but still writing.                                                                              |
-| `archive_run`           | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                      | warning  | The archive run did not complete.                                                                                             |
-| `archive_run`           | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable` | warning  | The archive run met a fault, even if the run itself completed.                                                                |
-| `retention_run`         | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                      | warning  | The retention run did not complete.                                                                                           |
-| `retention_run`         | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable` | warning  | The retention run met a fault, even if the run itself completed.                                                              |
+| Event                   | State                                                                                                    | Priority | Meaning                                                                                                                       |
+| ----------------------- | -------------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `cache_recovery`        | `recovery_exhaustions` > 0                                                                               | err      | A recovery step ran out of retries; an operator must act.                                                                     |
+| `cache_recovery`        | `recovery_failures` > 0                                                                                  | err      | A recovery transaction ended with an unresolved fault.                                                                        |
+| `cache_recovery`        | `recovery_stale_openings` > 0                                                                            | warning  | A recovery opened because a `SERVER_DRAIN` token was held past its threshold.                                                 |
+| `cache_recovery`        | `recovery_roots_deadline_stops` > 0                                                                      | warning  | The cache was stopped on the roots deadline instead of the proof.                                                             |
+| `cache_recovery`        | `recovery_attempts` > 0                                                                                  | warning  | A recovery step failed and will be retried.                                                                                   |
+| `cache_recovery`        | `phase` = `quiescing`                                                                                    | warning  | A recovery transaction opened.                                                                                                |
+| `cache_recovery`        | `recovery_completions` > 0                                                                               | notice   | A recovery transaction completed.                                                                                             |
+| `drain_progress`        | `drain_state` = `failed`                                                                                 | warning  | A drain fault opened.                                                                                                         |
+| `drain_progress`        | `drain_state` = `recovered`                                                                              | notice   | A drain fault cleared.                                                                                                        |
+| `server_drain_released` | always                                                                                                   | notice   | Tokens held for detached work were returned.                                                                                  |
+| `health_changed`        | `health` = `unhealthy`                                                                                   | warning  | Admission is blocked by an unhealthy state.                                                                                   |
+| `cache_reachability`    | `reachable` = `0`                                                                                        | warning  | The cache became unreachable and builds compile directly.                                                                     |
+| `pool_failure`          | always                                                                                                   | warning  | A pool read, return, poll or device check failed, or cache permission could not be observed (`operation="cache_permission"`). |
+| `observation_failure`   | always                                                                                                   | warning  | An observation raised an exception. Control effects continue.                                                                 |
+| `internal_error`        | always                                                                                                   | err      | The control loop failed and the supervisor is draining.                                                                       |
+| `oom_rank_failure`      | `oom_rank_refusals` is 1 or a multiple of 100                                                            | warning  | A compile ran with its inherited `oom_score_adj` because the ranking was refused.                                             |
+| `accept_pressure`       | `accept_state` = `paused`                                                                                | warning  | The listener paused for descriptor pressure.                                                                                  |
+| `accept_pressure`       | `accept_state` = `resume_failed`                                                                         | err      | The listener could not be resumed.                                                                                            |
+| `request_finished`      | `reason` = `launch_failed`                                                                               | err      | The supervisor could not place a compiler group in a scope.                                                                   |
+| `cache_quiesce`         | `quiesce_outcome` = `refused`, `timed_out`                                                               | warning  | A live cache could not be stopped at start-up.                                                                                |
+| `outcome_store`         | `store_reason` = `corrupt`, `save_failed`, `seal_failed`, `unreadable`                                   | err      | The outcome store cannot be read or written.                                                                                  |
+| `outcome_store`         | `store_reason` = `archive_backlog`, `clock_skew`, `salt_unavailable`, `stop_timeout`, `version_mismatch` | warning  | The outcome store is degraded but still writing.                                                                              |
+| `archive_run`           | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                       | warning  | The archive run did not complete.                                                                                             |
+| `archive_run`           | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable`  | warning  | The archive run met a fault, even if the run itself completed.                                                                |
+| `retention_run`         | `archive_status` = `corrupt`, `failed`, `no_headroom`, `unsettled`                                       | warning  | The retention run did not complete.                                                                                           |
+| `retention_run`         | `archive_reason` = `clock_baseline_failed`, `marker_cleanup_failed`, `state_write_failed`, `unreadable`  | warning  | The retention run met a fault, even if the run itself completed.                                                              |
 
 An `unsettled` archive run warns every time it happens, because one run cannot
 know whether the previous one was also unsettled; a repeat shows as repeated

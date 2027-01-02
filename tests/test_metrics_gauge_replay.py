@@ -19,9 +19,11 @@ from conftest import RecordingSink
 from journal_fixtures import journal_lines, journal_runner
 
 from buildlimits.metrics import Metrics
+from buildlimits.metrics_gauges import GaugeAccumulator
 from buildlimits.metrics_pressure import GaugePublisher
 from buildlimits.metrics_query import query
 from buildlimits.metrics_report import report
+from buildlimits.summary_totals import SummaryTotals
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -117,7 +119,12 @@ def _snapshot_window(
     """
     sink = RecordingSink()
     state: dict[str, object] = {}
-    observer = GaugePublisher(Metrics(sink), lambda: state, clock=lambda: 0.0)
+    observer = GaugePublisher(
+        Metrics(sink),
+        lambda: state,
+        clock=lambda: 0.0,
+        accumulator=GaugeAccumulator(totals=SummaryTotals()),
+    )
     published: list[float] = []
     for at, queued, held in workload:
         state.update(queued=queued, held=held)

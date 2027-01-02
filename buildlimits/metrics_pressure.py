@@ -116,9 +116,11 @@ class GaugePublisher:
         Reads cached producer state only; failures leave the interval open.
     clock : Callable[[], float]
         Monotonic time sampled by callers that do not pass their own reading.
-    accumulator : GaugeAccumulator | None
-        Interval peaks, queue integral and cadence; absent starts a new
-        supervisor lifetime.
+    accumulator : GaugeAccumulator
+        Interval peaks, queue integral and cadence, with the totals each record
+        carries. The publisher holds it privately; producers do not reach it,
+        and count into the supervisor's ``SummaryTotals``. The publisher
+        settles those totals once the journal has accepted a record.
 
     Notes
     -----
@@ -135,15 +137,13 @@ class GaugePublisher:
         snapshot: cabc.Callable[[], cabc.Mapping[str, object]],
         *,
         clock: cabc.Callable[[], float] = time.monotonic,
-        accumulator: GaugeAccumulator | None = None,
+        accumulator: GaugeAccumulator,
     ) -> None:
         """Bind the emitter, snapshot reader and interval state."""
         self._port = port
         self._snapshot = snapshot
         self._clock = clock
-        self._accumulator: GaugeAccumulator = (
-            accumulator if accumulator is not None else GaugeAccumulator()
-        )
+        self._accumulator = accumulator
         # One field holds the sample and its time so "did the endpoint get
         # read" is a single question rather than two that can disagree.
         self._latest: tuple[dict[str, object], float] | None = None
@@ -194,6 +194,9 @@ class GaugePublisher:
         with contextlib.suppress(Exception):
             accepted = bool(self._port.emit("gauges", **record))
         self._accumulator.settle(snapshot, sampled_at, accepted=accepted)
+        if accepted:
+            # A refused record leaves the counts for the next one.
+            self._accumulator.totals.settle()
         return Publication.WRITTEN if accepted else Publication.REFUSED
 
     def _sample(self, now: float) -> dict[str, object] | None:
@@ -239,7 +242,12 @@ def supervisor_publisher(supervisor: Supervisor, port: MetricsPort) -> GaugePubl
     GaugePublisher
         Publisher that neither samples resources nor changes domain state.
     """
-    return GaugePublisher(port, lambda: _snapshot(supervisor), clock=supervisor.clock)
+    return GaugePublisher(
+        port,
+        lambda: _snapshot(supervisor),
+        clock=supervisor.clock,
+        accumulator=GaugeAccumulator(totals=supervisor.summaries.totals),
+    )
 
 
 def _snapshot(supervisor: Supervisor) -> dict[str, object]:

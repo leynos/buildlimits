@@ -151,7 +151,11 @@ RULES: tuple[Rule, ...] = (
         Priority.WARNING,
         "store_reason",
         _tokens(
-            "archive_backlog", "version_mismatch", "salt_unavailable", "clock_skew"
+            "archive_backlog",
+            "version_mismatch",
+            "salt_unavailable",
+            "clock_skew",
+            "stop_timeout",
         ),
     ),
     # The nightly archive and retention runs. A run's status says whether the
@@ -186,6 +190,8 @@ RULES: tuple[Rule, ...] = (
 # routine here, never silently defaulted.
 ROUTINE_EVENTS = frozenset({
     "server_drain_settle",
+    "shim_rank_fallback",
+    "rank_report_failure",
     "supervisor_started",
     "supervisor_stopped",
     "request_queued",

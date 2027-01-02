@@ -166,7 +166,7 @@ class _World:
         """Compose, record and start request ``index``, then wait for it to arrive."""
         request = _REQUESTS[index]
         argv = (str(self.rustc), "--crate-name", "serde", "--out-dir", f"/o/{index}")
-        plan = self.labels.compose_and_reserve(
+        plan = self.labels.prepare_and_compose(
             argv, {"PATH": os.environ["PATH"]}, request.group_id, "/"
         )
         assert plan.is_labelled, "every request is composed with its shim"

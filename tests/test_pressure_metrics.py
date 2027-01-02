@@ -1,5 +1,8 @@
 """Cached pressure snapshots published only on periodic gauge records."""
 
+import time
+import typing as typ
+
 import pytest
 from conftest import RecordingSink
 from hypothesis import given
@@ -13,9 +16,30 @@ from buildlimits.metrics import (
     Metrics,
     decode_native_fields,
 )
-from buildlimits.metrics_gauges import GAUGE_INTERVAL_SECONDS
+from buildlimits.metrics_gauges import GAUGE_INTERVAL_SECONDS, GaugeAccumulator
 from buildlimits.metrics_pressure import EventForwarder, GaugePublisher, Publication
+from buildlimits.summary_totals import SummaryTotals
 from buildlimits.supervisor import Supervisor
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from buildlimits.metrics import MetricsPort
+
+
+def _standalone(
+    port: object,
+    snapshot: cabc.Callable[[], cabc.Mapping[str, object]],
+    *,
+    clock: cabc.Callable[[], float] = time.monotonic,
+) -> GaugePublisher:
+    """Build a publisher with totals of its own, which no test here reads."""
+    return GaugePublisher(
+        typ.cast("MetricsPort", port),
+        snapshot,
+        clock=clock,
+        accumulator=GaugeAccumulator(totals=SummaryTotals()),
+    )
 
 
 class FailingPort:
@@ -54,7 +78,7 @@ def _mutable_observer(
     GaugePublisher
         Observer whose readings follow *state* and whose time follows *now*.
     """
-    return GaugePublisher(Metrics(sink), lambda: state, clock=lambda: now[0])
+    return _standalone(Metrics(sink), lambda: state, clock=lambda: now[0])
 
 
 def test_real_supervisor_uses_cached_descriptor_snapshot(
@@ -106,7 +130,7 @@ def test_queue_high_water_tracks_lifetime(depths: list[int]) -> None:
     sink = RecordingSink()
     state: dict[str, object] = {"queued": 0}
     now = [0.0]
-    observer = GaugePublisher(Metrics(sink), lambda: state, clock=lambda: now[0])
+    observer = _standalone(Metrics(sink), lambda: state, clock=lambda: now[0])
     maxima = []
     for depth in depths:
         state["queued"] = depth
@@ -139,7 +163,7 @@ def test_a_lost_snapshot_keeps_its_maximum_for_the_next_record(metric_sink) -> N
 
     now = [0.0]
     state: dict[str, object] = {"queued": 8}
-    observer = GaugePublisher(FailOnce(), lambda: state, clock=lambda: now[0])
+    observer = _standalone(FailOnce(), lambda: state, clock=lambda: now[0])
     observer.sample(now[0])
     assert not observer.publish(now[0]).is_written, "the first attempt is lost"
     now[0] = 5.0
@@ -159,7 +183,7 @@ def test_a_failed_endpoint_sample_leaves_the_interval_open(metric_sink) -> None:
     """A read failure at the flush endpoint must not publish a measured mean."""
     now = [0.0]
     reader = SwitchableSnapshot({"queued": 2})
-    observer = GaugePublisher(Metrics(metric_sink), reader, clock=lambda: now[0])
+    observer = _standalone(Metrics(metric_sink), reader, clock=lambda: now[0])
     baseline = _flush(observer, metric_sink, now[0])
     assert baseline["BUILD_LIMITS_EVENT"] == "gauges", "the baseline reached the sink"
     reader.readable = False
@@ -188,7 +212,7 @@ def test_a_cached_endpoint_never_makes_the_next_interval_measured(
 ) -> None:
     """A poll's sample closes this interval but cannot anchor the next one."""
     reader = SwitchableSnapshot({"queued": 2})
-    observer = GaugePublisher(Metrics(metric_sink), reader, clock=lambda: 0.0)
+    observer = _standalone(Metrics(metric_sink), reader, clock=lambda: 0.0)
     observer.sample(31.0)  # A service poll reads later than the tick.
     reader.readable = False
     observer.sample(30.0)  # The tick's own reading fails.
@@ -232,7 +256,7 @@ def test_an_unmeasured_baseline_leaves_the_next_interval_without_a_mean(
 def test_the_cached_endpoint_keeps_the_freshest_sample(metric_sink) -> None:
     """A tick's earlier clock reading cannot overwrite a later poll sample."""
     state: dict[str, object] = {}
-    observer = GaugePublisher(Metrics(metric_sink), lambda: state, clock=lambda: 0.0)
+    observer = _standalone(Metrics(metric_sink), lambda: state, clock=lambda: 0.0)
     for sampled_at, depth in ((0.0, 2), (10.0, 5), (4.0, 1), (20.0, 5)):
         state["queued"] = depth
         observer.sample(sampled_at)
@@ -249,7 +273,7 @@ def test_the_cached_endpoint_keeps_the_freshest_sample(metric_sink) -> None:
 def test_snapshot_failure_is_isolated_from_forwarding(metric_sink) -> None:
     """An unavailable observation cannot drop events or invent a record."""
     forwarder = EventForwarder(Metrics(metric_sink))
-    publisher = GaugePublisher(Metrics(metric_sink), unavailable_snapshot)
+    publisher = _standalone(Metrics(metric_sink), unavailable_snapshot)
     assert forwarder.emit("supervisor_started", health="healthy"), "event forwarded"
     assert len(metric_sink.records) == 1, "no gauge record accompanies it"
     assert metric_sink.records[0]["BUILD_LIMITS_EVENT"] == "supervisor_started", (
@@ -264,7 +288,7 @@ def test_snapshot_failure_is_isolated_from_forwarding(metric_sink) -> None:
 def test_transport_failure_never_escapes_the_observer() -> None:
     """A failing sink reports refusal without raising into the caller."""
     forwarder = EventForwarder(FailingPort())
-    publisher = GaugePublisher(FailingPort(), lambda: {"queued": 1}, clock=lambda: 0.0)
+    publisher = _standalone(FailingPort(), lambda: {"queued": 1}, clock=lambda: 0.0)
     assert not forwarder.emit("request_finished"), "the event was not delivered"
     assert publisher.sample(0.0), "the snapshot itself was readable"
     assert publisher.publish(0.0) is Publication.REFUSED, (
@@ -282,7 +306,7 @@ def test_gauge_records_keep_fail_closed_zero_and_unknown(metric_sink) -> None:
         "fd_high_water": 4,
         "accept_paused": True,
     }
-    observer = GaugePublisher(Metrics(metric_sink), lambda: state, clock=lambda: 0.0)
+    observer = _standalone(Metrics(metric_sink), lambda: state, clock=lambda: 0.0)
     decoded = decode_native_fields(_flush(observer, metric_sink, 0.0))
     assert decoded["fd_budget"] == "0", "present effective zero is retained"
     assert decoded["fd_budget_known"] == "0", "unknown baseline remains explicit"
@@ -316,7 +340,7 @@ def test_invalid_queue_sample_cannot_raise_high_water(
 ) -> None:
     """Invalid cached counters do not invent a lifetime maximum."""
     state: dict[str, object] = {"queued": queued}
-    observer = GaugePublisher(Metrics(metric_sink), lambda: state, clock=lambda: 0.0)
+    observer = _standalone(Metrics(metric_sink), lambda: state, clock=lambda: 0.0)
     record = _flush(observer, metric_sink, 0.0)
     assert record["BUILD_LIMITS_QUEUED_HIGH_WATER"] == "0", (
         "invalid queue samples never inflate high-water"

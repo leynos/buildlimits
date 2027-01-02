@@ -1,4 +1,11 @@
-"""Place admitted compiler groups and record bounded scope outcomes."""
+"""Place admitted compiler groups and record bounded scope outcomes.
+
+The supervisor calls :func:`launch` when admission grants a token. It starts the
+compiler in a transient systemd scope, tells the requester, and hands a launched
+group to the outcome recorder. Each placement is traced as ``scope_placement``,
+or only counted in the caller's ``Summaries`` when it was quick and successful.
+:func:`exec_outcome` records why a released child could not run its compiler.
+"""
 
 import typing as typ
 
@@ -7,24 +14,39 @@ from buildlimits.journal import admitted_line
 from buildlimits.protocol import Admitted
 
 if typ.TYPE_CHECKING:
+    from buildlimits.effects import Launch
+    from buildlimits.journal_success import Summaries
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
+    from buildlimits.tracing import _OtelSpan
 
 
-def launch(
-    supervisor: Supervisor, request_id: int, group_id: str, *, cached: bool
-) -> None:
-    """Start an admitted compiler inside its transient systemd scope."""
+# The summaries are passed in so that placement never reaches for them.
+def launch(supervisor: Supervisor, effect: Launch, summaries: Summaries) -> None:
+    """Start an admitted compiler inside its transient systemd scope.
+
+    Parameters
+    ----------
+    supervisor : Supervisor
+        Owns the group, its scope and the admission books.
+    effect : Launch
+        The admitted request, its group and whether it uses the cache.
+    summaries : Summaries
+        Says whether a placement is traced or only counted. It must carry the
+        supervisor's shared totals, so that counted placements reach its gauge
+        publisher.
+    """
     span = (
         None
         if supervisor.tracer is None
         else supervisor.tracer.start("scope_placement")
     )
+    began = supervisor.clock()
     outcome = "failed"
     failure_category = "internal_error"
     stop_mode = placement_stop_mode(supervisor)
     try:
-        entry = supervisor.requests.pending[request_id]
+        entry = supervisor.requests.pending[effect.request_id]
         # This handler is the first code that runs after admission decided to
         # grant the token and launch the group. Read both clocks here, before
         # any placement work, so the recorded decision boundary is the moment
@@ -36,18 +58,20 @@ def launch(
         # which a stray from an earlier group is invisible; admission is when
         # the supervisor is about to make the same promise again.
         kache_guard.refresh_guard(supervisor.groups)
-        running = supervisor.groups.place(entry, group_id, cached=cached)
+        running = supervisor.groups.place(entry, effect.group_id, cached=effect.cached)
         if running is None:
             stop_mode = placement_stop_mode(supervisor)
-            supervisor_shutdown.fail_placement(supervisor, entry, group_id)
+            supervisor_shutdown.fail_placement(supervisor, entry, effect.group_id)
             stop_mode = placement_stop_mode(supervisor, stop_mode)
             outcome = "restarting" if stop_mode == "graceful" else "launch_failed"
             failure_category = "scope_placement"
             return
         # The requester learns of admission before the compiler can write.
-        notice = supervisor.groups.cache_notice(entry, cached=cached)
-        effect_dispatch.record_admitted(supervisor, entry, cached=cached)
-        supervisor.requests.notify(request_id, Admitted(group_id, cached, notice))
+        notice = supervisor.groups.cache_notice(entry, cached=effect.cached)
+        effect_dispatch.record_admitted(supervisor, entry, cached=effect.cached)
+        supervisor.requests.notify(
+            effect.request_id, Admitted(effect.group_id, effect.cached, notice)
+        )
         if entry.conn is None:
             supervisor.groups.abandon_held(running)
             outcome = "requester_gone"
@@ -57,22 +81,40 @@ def launch(
             failure_category = "launch_release"
         else:
             supervisor.routine_lines.write(
-                admitted_line(entry, cached=cached, cache_name=supervisor.backend.name),
+                admitted_line(
+                    entry, cached=effect.cached, cache_name=supervisor.backend.name
+                ),
                 routine=True,
             )
-            supervisor.outcomes.launched(entry, group_id)
+            supervisor.outcomes.launched(entry, effect.group_id)
             outcome = "admitted"
             failure_category = "none"
             return
         entry.exec_error = running.exec_error
-        supervisor._apply(supervisor.admission.launch_failed(group_id))
+        supervisor._apply(supervisor.admission.launch_failed(effect.group_id))
     finally:
-        if span is not None:
-            span.finish(
-                outcome=outcome,
-                failure_category=failure_category,
-                stop_mode=placement_stop_mode(supervisor, stop_mode),
-            )
+        _conclude(
+            summaries,
+            span,
+            supervisor.clock() - began,
+            (outcome, failure_category, placement_stop_mode(supervisor, stop_mode)),
+        )
+
+
+def _conclude(
+    summaries: Summaries,
+    span: _OtelSpan | None,
+    elapsed: float,
+    ending: tuple[str, str, str],
+) -> None:
+    """Trace a placement, or only count it when it was quick and successful."""
+    outcome, failure_category, stop_mode = ending
+    if summaries.policy.summarizes_placement(outcome, stop_mode, elapsed):
+        summaries.totals.note_placement(elapsed)
+    elif span is not None:
+        span.finish(
+            outcome=outcome, failure_category=failure_category, stop_mode=stop_mode
+        )
 
 
 def mark_admission(supervisor: Supervisor, entry: Pending) -> None:

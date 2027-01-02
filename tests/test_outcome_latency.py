@@ -134,7 +134,7 @@ def _writer_ready(writer: StoreWriter) -> bool:
     while time.monotonic() < deadline:
         compacted |= any(
             result.operation == "compact" and result.reason == "none"
-            for result in writer.results()
+            for result in writer.take_results()
         )
         if compacted:
             return True

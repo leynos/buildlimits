@@ -1,4 +1,13 @@
-"""Isolate cache-outcome recording from supervisor admission decisions."""
+"""Isolate cache-outcome recording from supervisor admission decisions.
+
+:class:`OutcomeShell` composes ``OutcomeRecorder``, ``StoreWriter``, the
+``OutcomeResources`` that owns the writer and helper reaper, and
+``OutcomeTelemetry`` with its ``PeriodSummary``. Recorder decisions and
+``StoreResult`` values become journal events, store rows and summary counts.
+Stopping, whether healthy or failed, closes the writer within a bound, drains
+it and then flushes the summaries. ``supervisor_outcome_setup`` decides whether
+this shell is built, and supplies the shells that own no resources.
+"""
 
 import contextlib
 import datetime as dt
@@ -18,7 +27,8 @@ from buildlimits import (
 from buildlimits.journal import log
 from buildlimits.nonblocking_child import ChildReaper
 from buildlimits.outcome_gate import quiet_point
-from buildlimits.outcome_ports import SampleFailure
+from buildlimits.outcome_period_summary import PeriodSummary
+from buildlimits.outcome_ports import SampleFailure, StoreResult
 from buildlimits.outcome_queries import PeerServerProcess, SccacheStatistics
 from buildlimits.outcome_record_encode import header_floor_bytes
 from buildlimits.outcome_record_format import MAX_COMPACT_BYTES
@@ -35,9 +45,7 @@ from buildlimits.outcome_recorder_types import (
 )
 from buildlimits.outcome_retention import policy_from_settings
 from buildlimits.outcome_sampling import ChildSampler
-from buildlimits.outcome_shell_dependencies import (
-    OutcomeDependencies as OutcomeDependencies,
-)
+from buildlimits.outcome_shell_dependencies import OutcomeDependencies
 from buildlimits.outcome_store import StoreWriter
 from buildlimits.supervisor_outcome_setup import (
     OUTCOME_CLOSE_SECONDS,
@@ -50,7 +58,6 @@ from buildlimits.supervisor_outcome_setup import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits.outcome_ports import StoreResult
     from buildlimits.outcome_recorder_types import Outputs
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
@@ -104,9 +111,16 @@ class OutcomeShell:
             policy = policy_from_settings(
                 supervisor.settings, header_floor=floor, segment_limit=limit
             )
-            writer = StoreWriter(path, policy=policy)
+            writer = StoreWriter(
+                path,
+                policy=policy,
+                keep_apart=dependencies.policy.keeps_apart,
+            )
         self._resources = outcome_resources.OutcomeResources(
-            reaper, writer, supervisor.clock
+            reaper,
+            writer,
+            supervisor.clock,
+            warn=dependencies.warn,
         )
         self._server = dependencies.server
         if self._server is None:
@@ -132,7 +146,10 @@ class OutcomeShell:
         )
         self._child_sampler = ChildSampler(self._server)
         self._telemetry = outcome_telemetry.OutcomeTelemetry(
-            supervisor.metrics, supervisor.tracer
+            supervisor.metrics,
+            supervisor.tracer,
+            policy=dependencies.policy,
+            summary=dependencies.summary or PeriodSummary(),
         )
         self._counters = outcome_shell_stats.OutcomeCounters(
             label_fallbacks=dependencies.labels.fallbacks
@@ -188,10 +205,8 @@ class OutcomeShell:
         """Cancel the query, reap its helper and close the writer within a bound."""
         if self._closed:
             return
-        if self._disabled:
-            self._close_resources(timeout)
-            return
-        self._guard(self._close, timeout)
+        self._guard(self._close)  # A disabled recorder has already stopped.
+        self._close_resources(timeout)
 
     def _guard(self, action: cabc.Callable[..., object], *args: object) -> object:
         """Make one loop-called shell boundary total and permanently fail closed.
@@ -309,19 +324,13 @@ class OutcomeShell:
             salt = self._resources.writer.salt_result()
             if isinstance(salt, outcome_key.Salt):
                 self._salt = salt
-        for result in self._resources.writer.results():
+        for result in self._resources.writer.take_results():
             self._consume_store_result(result)
 
-    def _consume_store_result(self, result: object) -> None:
+    def _consume_store_result(self, result: StoreResult) -> None:
         """Track and publish one aggregated writer result."""
-        store = typ.cast("StoreResult", result)
-        self._counters.record_store(store)
-        self._telemetry.store_result(
-            operation=store.operation,
-            reason=store.reason,
-            records=store.records,
-            discarded=store.discarded,
-        )
+        self._counters.record_store(result)
+        self._telemetry.store_result(result)
 
     def _publish(self, outputs: Outputs) -> None:
         """Publish metrics and enqueue immutable records from one transition."""
@@ -373,16 +382,18 @@ class OutcomeShell:
                 self._resources.writer.append(record)
         self._resources.service_failed()
 
-    def _close(self, timeout: float) -> None:
-        """Flush terminal recorder effects before closing owned resources."""
+    def _close(self) -> None:
+        """Publish the terminal recorder effects and queue their rows."""
         now = self._supervisor.clock()
         outputs = self._recorder.advance(Stopping(now, self._wall_clock()))
         self._publish(outputs)
-        self._close_resources(timeout)
 
     def _close_resources(self, timeout: float) -> None:
-        """Publish the last reading summary, then release owned resources."""
+        """Drain the writer, then publish the last summaries."""
+        closed = self._resources.close(timeout, self._consume_store_result)
+        if not (closed.stopped or closed.close_raised):
+            with contextlib.suppress(Exception):
+                self._telemetry.store_result(StoreResult.stop_timeout())
         with contextlib.suppress(Exception):
             self._telemetry.flush(self._supervisor.clock(), force=True)
-        self._resources.close(timeout)
         self._closed = True

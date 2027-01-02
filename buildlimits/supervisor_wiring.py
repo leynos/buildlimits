@@ -15,10 +15,11 @@ from buildlimits.server_watch import ServerWatch
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from buildlimits import config
+    from buildlimits import cache_backends, config
     from buildlimits.admission import Admission
     from buildlimits.cache_backend import CacheBackend, DetachedCacheBackend
     from buildlimits.metrics import MetricsPort
+    from buildlimits.supervisor import Supervisor
     from buildlimits.systemd import UserManager
 
 
@@ -54,6 +55,33 @@ class Wiring:
     metrics: MetricsPort
     server: DetachedCacheBackend
     backend: CacheBackend
+
+
+def wiring_for(supervisor: Supervisor, built: cache_backends.Backends) -> Wiring:
+    """Share the selected backend pair between the watch and recovery.
+
+    Parameters
+    ----------
+    supervisor : Supervisor
+        Owner of the settings, user manager, clock, books and metrics port.
+    built : Backends
+        Both adapters from one backend selection.
+
+    Returns
+    -------
+    Wiring
+        Inputs under which recovery always drives the very server the watch
+        probes.
+    """
+    return Wiring(
+        supervisor.settings,
+        supervisor.manager,
+        supervisor.clock,
+        supervisor.admission,
+        supervisor.metrics,
+        built.managed,
+        built.composition,
+    )
 
 
 def watch_and_recovery(

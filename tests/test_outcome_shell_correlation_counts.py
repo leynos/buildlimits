@@ -30,7 +30,7 @@ class _RefusingWriter(FakeWriter):
 
     The real writer reports a refusal asynchronously, so the shell's counters
     see only the offer. This double keeps that split: `append` retains the row,
-    and `results` reports the write as failed and discarded.
+    and `take_results` reports the write as failed and discarded.
     """
 
     def __init__(self) -> None:
@@ -38,7 +38,7 @@ class _RefusingWriter(FakeWriter):
         super().__init__()
         self._refusals: list[StoreResult] = [StoreResult("append", "save_failed", 0, 1)]
 
-    def results(self) -> tuple[StoreResult, ...]:
+    def take_results(self) -> tuple[StoreResult, ...]:
         """Return the pending refusal once, then nothing.
 
         Returns
