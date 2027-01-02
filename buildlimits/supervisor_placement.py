@@ -27,7 +27,6 @@ def launch(supervisor: Supervisor, effect: Launch, summaries: Summaries) -> None
 
     ``summaries`` says whether the placement is traced or only counted.
     """
-    request_id, group_id, cached = effect.request_id, effect.group_id, effect.cached
     span = (
         None
         if supervisor.tracer is None
@@ -38,7 +37,7 @@ def launch(supervisor: Supervisor, effect: Launch, summaries: Summaries) -> None
     failure_category = "internal_error"
     stop_mode = placement_stop_mode(supervisor)
     try:
-        entry = supervisor.requests.pending[request_id]
+        entry = supervisor.requests.pending[effect.request_id]
         # This handler is the first code that runs after admission decided to
         # grant the token and launch the group. Read both clocks here, before
         # any placement work, so the recorded decision boundary is the moment
@@ -50,18 +49,20 @@ def launch(supervisor: Supervisor, effect: Launch, summaries: Summaries) -> None
         # which a stray from an earlier group is invisible; admission is when
         # the supervisor is about to make the same promise again.
         kache_guard.refresh_guard(supervisor.groups)
-        running = supervisor.groups.place(entry, group_id, cached=cached)
+        running = supervisor.groups.place(entry, effect.group_id, cached=effect.cached)
         if running is None:
             stop_mode = placement_stop_mode(supervisor)
-            supervisor_shutdown.fail_placement(supervisor, entry, group_id)
+            supervisor_shutdown.fail_placement(supervisor, entry, effect.group_id)
             stop_mode = placement_stop_mode(supervisor, stop_mode)
             outcome = "restarting" if stop_mode == "graceful" else "launch_failed"
             failure_category = "scope_placement"
             return
         # The requester learns of admission before the compiler can write.
-        notice = supervisor.groups.cache_notice(entry, cached=cached)
-        effect_dispatch.record_admitted(supervisor, entry, cached=cached)
-        supervisor.requests.notify(request_id, Admitted(group_id, cached, notice))
+        notice = supervisor.groups.cache_notice(entry, cached=effect.cached)
+        effect_dispatch.record_admitted(supervisor, entry, cached=effect.cached)
+        supervisor.requests.notify(
+            effect.request_id, Admitted(effect.group_id, effect.cached, notice)
+        )
         if entry.conn is None:
             supervisor.groups.abandon_held(running)
             outcome = "requester_gone"
@@ -71,15 +72,17 @@ def launch(supervisor: Supervisor, effect: Launch, summaries: Summaries) -> None
             failure_category = "launch_release"
         else:
             supervisor.routine_lines.write(
-                admitted_line(entry, cached=cached, cache_name=supervisor.backend.name),
+                admitted_line(
+                    entry, cached=effect.cached, cache_name=supervisor.backend.name
+                ),
                 routine=True,
             )
-            supervisor.outcomes.launched(entry, group_id)
+            supervisor.outcomes.launched(entry, effect.group_id)
             outcome = "admitted"
             failure_category = "none"
             return
         entry.exec_error = running.exec_error
-        supervisor._apply(supervisor.admission.launch_failed(group_id))
+        supervisor._apply(supervisor.admission.launch_failed(effect.group_id))
     finally:
         _conclude(
             summaries,

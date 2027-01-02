@@ -81,11 +81,18 @@ def test_a_writer_that_does_not_stop_is_reported_as_such() -> None:
 class _UnreadableWriter(_Writer):
     """Fail the drain after handing over the results it holds."""
 
-    def results(self) -> cabc.Iterator[StoreResult]:  # ty: ignore[invalid-method-override]
-        """Yield the held results, then fail."""
-        yield from super().results()
-        msg = "cannot read the results"
-        raise OSError(msg)
+    def results(self) -> tuple[StoreResult, ...]:
+        """Give a drain that yields the held results, then fails."""
+        held = super().results()
+
+        def failing() -> cabc.Generator[StoreResult]:
+            """Hand over what was read before the failure."""
+            yield from held
+            msg = "cannot read the results"
+            raise OSError(msg)
+
+        # Lazy, so that some results are read before the failure.
+        return typ.cast("tuple[StoreResult, ...]", failing())
 
 
 @pytest.mark.parametrize("stops", [True, False], ids=["stopped", "stuck"])

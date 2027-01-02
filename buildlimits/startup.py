@@ -14,10 +14,16 @@ naming the token pool and cache mode.
 
 import fcntl
 import os
+import typing as typ
 from pathlib import Path, PurePosixPath
 
 from buildlimits import cgroups
 from buildlimits.timing import SYSTEM_CLOCK, Clock
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from buildlimits.config import SupervisorConfig
 
 
 class StartupError(Exception):
