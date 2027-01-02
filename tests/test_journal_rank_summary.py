@@ -31,7 +31,7 @@ def test_rank_observations_follow_the_record_mode(mode: str) -> None:
         telemetry=SupervisorTelemetry(metrics=Metrics(sink)),
     )
     with supervisor.selector:
-        setup = supervisor_composition.label_setup(supervisor, Journal())
+        _wiring, setup = supervisor_composition.outcome_wiring(supervisor, Journal())
         assert setup is not None, "the ranked cache mode composes a reporter"
         reporter = RefusalReporter(500, None, warnings.append, setup.emit)
         for _launch in range(2):
@@ -57,8 +57,15 @@ def test_rank_observations_follow_the_record_mode(mode: str) -> None:
     assert len(warnings) == 2, "one warning per reason stays"
     decoded = _decode(
         [
-            json.dumps(dict(record) | {"_SYSTEMD_USER_UNIT": SUPERVISOR_UNIT})
-            for record in sink.records
+            # The journal stamps every record; totals are read in that order.
+            json.dumps(
+                dict(record)
+                | {
+                    "_SYSTEMD_USER_UNIT": SUPERVISOR_UNIT,
+                    "__REALTIME_TIMESTAMP": str(1_798_761_600_000_000 + index),
+                }
+            )
+            for index, record in enumerate(sink.records)
         ],
         "all",
     )

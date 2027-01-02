@@ -29,7 +29,7 @@ def test_describing_the_supervisor_writes_nothing_and_keeps_the_totals(
     )
     totals = supervisor.summaries.totals
     totals.note_placement(0.5)
-    totals.note_rank("shim_rank_fallback", shim_rank_fallbacks=3)
+    totals.note_rank("shim_rank_fallback", 3)
     counted = totals.fields()
 
     with supervisor.selector:
@@ -49,6 +49,8 @@ def test_reporting_on_a_window_writes_nothing_and_leaves_its_records(
         "BUILD_LIMITS_SCHEMA": "1",
         "BUILD_LIMITS_SOURCE": "supervisor",
         "_SYSTEMD_USER_UNIT": SUPERVISOR_UNIT,
+        # The journal stamps every record; the ranking totals are read in order.
+        "__REALTIME_TIMESTAMP": "1798761600000000",
     }
     records = _decode(
         [

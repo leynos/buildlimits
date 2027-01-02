@@ -19,10 +19,7 @@ from buildlimits.outcome_retention import (
 )
 from buildlimits.request_labels import NO_LABELS
 from buildlimits.supervisor_outcome_setup import NullOutcomeShell, OutcomeShellPort
-from buildlimits.supervisor_outcomes import (
-    OutcomeDependencies,
-    OutcomeShell,
-)
+from buildlimits.supervisor_outcomes import OutcomeDependencies, OutcomeShell
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -156,7 +153,7 @@ class FakeWriter:
         return Salt(b"s" * 32, "test-salt")
 
     @staticmethod
-    def results() -> tuple[StoreResult, ...]:
+    def take_results() -> tuple[StoreResult, ...]:
         """Return no asynchronous store work by default.
 
         Returns
@@ -232,7 +229,8 @@ class OutcomeWorldOptions:
     so the opt-in host check drives the shell itself rather than the recorder
     beneath it; ``supervisor_generation`` fixes the clock domain.
     ``real_writer`` leaves the store writer to the shell, so the bytes under
-    test come from its own asynchronous append path.
+    test come from its own asynchronous append path. ``warn`` takes the
+    shell's shutdown warnings.
     """
 
     recovery_marker: Path | None = None
@@ -248,6 +246,7 @@ class OutcomeWorldOptions:
     tracer: JournalTracer | None = None
     policy_settings: SupervisorConfig | None = None
     record_mode: str = "each"  # Shell tests assert each writer result.
+    warn: cabc.Callable[[str], None] = lambda _line: None
 
 
 _DEFAULT_OUTCOME_WORLD_OPTIONS = OutcomeWorldOptions()
@@ -383,6 +382,7 @@ def make_outcome_world(
                     else options.server_port
                 ),
                 reaper=options.reaper,
+                warn=options.warn,
                 wall_clock=options.wall_clock,
                 supervisor_generation=options.supervisor_generation,
             ),

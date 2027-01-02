@@ -9,16 +9,17 @@ the other or escape into admission decisions.
 
 import contextlib
 import dataclasses as dc
-import time
 import typing as typ
 
 from buildlimits.supervisor_outcome_setup import OUTCOME_CLOSE_SECONDS
+from buildlimits.timing import SYSTEM_CLOCK
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.nonblocking_child import ChildReaper
     from buildlimits.outcome_ports import OutcomeStorePort, StoreResult
+    from buildlimits.timing import Clock
 
 _REAP_INTERVAL_SECONDS = 0.01
 
@@ -45,15 +46,22 @@ class StoreClose:
 class OutcomeResources:
     """Reap the statistics helper and close the store within a bound."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-parameters] - one argument per injectable seam; pylint: disable=too-many-arguments
         self,
         reaper: ChildReaper,
         writer: OutcomeStorePort,
         clock: cabc.Callable[[], float],
         *,
         warn: cabc.Callable[[str], None] = lambda _line: None,
+        timer: Clock = SYSTEM_CLOCK,
     ) -> None:
-        """Bind the two owned resources, the clock and the warning sink."""
+        """Bind the owned resources, the reaper's clock, sink and shutdown timer.
+
+        ``clock`` is the supervisor's, which the reaper's deadlines are set on.
+        ``timer`` bounds ``close``; it must advance by itself or when slept on,
+        so it is not the supervisor's clock, which a test may hold still.
+        """
+        self._timer = timer
         self._warn = warn
         self._reaper = reaper
         self._writer = writer
@@ -117,17 +125,17 @@ class OutcomeResources:
         ``close(1.0, take)`` returns within one second of a stuck writer.
         """
         wait = min(max(timeout, 0.0), OUTCOME_CLOSE_SECONDS)
-        deadline = time.monotonic() + wait
+        deadline = self._timer.now() + wait
         with contextlib.suppress(Exception):
             self._reap_until(deadline)
         is_stopped = False
         with contextlib.suppress(Exception):
-            remaining = max(0.0, deadline - time.monotonic())
+            remaining = max(0.0, deadline - self._timer.now())
             is_stopped = self._writer.close(remaining)
         refused = 0
         is_drained = True
         try:
-            for result in self._writer.results():
+            for result in self._writer.take_results():
                 try:
                     take(result)
                 except Exception:  # ruff: ignore[catch-exception-or-base-exception] - take the rest
@@ -150,10 +158,10 @@ class OutcomeResources:
         """Poll the reaper until it is empty or the shutdown deadline passes."""
         while True:
             self._reaper.poll(self._clock())
-            if not self._reaper.active_count or time.monotonic() >= deadline:
+            if not self._reaper.active_count or self._timer.now() >= deadline:
                 return
-            time.sleep(
-                min(_REAP_INTERVAL_SECONDS, max(0.0, deadline - time.monotonic()))
+            self._timer.sleep(
+                min(_REAP_INTERVAL_SECONDS, max(0.0, deadline - self._timer.now()))
             )
 
 

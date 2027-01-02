@@ -56,7 +56,7 @@ def test_writer_reports_queue_overflow_without_waiting_for_the_worker(
             writer.close(1.0)
             successful = tuple(
                 result
-                for result in writer.results()
+                for result in writer.take_results()
                 if result.operation == "append" and result.reason == "none"
             )
 

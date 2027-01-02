@@ -60,8 +60,8 @@ def test_the_totals_keep_the_count_the_longest_and_the_running_ranks() -> None:
     assert not totals.fields(), "nothing to say yet"
     totals.note_placement(0.2)
     totals.note_placement(0.7)
-    totals.note_rank("shim_rank_fallback", shim_rank_fallbacks=3, other=9)
-    totals.note_rank("rank_report_failure", rank_report_failures=2)
+    totals.note_rank("shim_rank_fallback", 3)
+    totals.note_rank("rank_report_failure", 2)
 
     fields = totals.fields()
     assert fields["scope_placements"] == 2, "every placement counts"
@@ -79,5 +79,5 @@ def test_an_event_without_a_running_total_is_refused() -> None:
     """A new event cannot be swallowed by counting it as nothing."""
     totals = SummaryTotals()
     with pytest.raises(ValueError, match="oom_rank_failure"):
-        totals.note_rank("oom_rank_failure", shim_rank_fallbacks=1)
+        totals.note_rank("oom_rank_failure", 1)
     assert not totals.fields(), "nothing was counted"

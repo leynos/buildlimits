@@ -118,6 +118,10 @@ class GaugeAccumulator:
         Largest queue depth observed for this supervisor's lifetime.
     totals : SummaryTotals
         What summary mode counts instead of writing; each record carries it.
+    on_written : Callable[[], None]
+        Called once the journal has accepted a record. The composition root
+        gives the action that starts the totals' next interval; the
+        accumulator itself only reads them.
 
     Notes
     -----
@@ -137,6 +141,7 @@ class GaugeAccumulator:
     held_peak: int | None = None
     queued_high_water: int = 0
     totals: SummaryTotals = dc.field(default_factory=SummaryTotals)
+    on_written: cabc.Callable[[], None] = lambda: None
     _previous_queued: int | None = None
     _previous_time: float | None = None
     _flushed: float | None = None
@@ -282,7 +287,7 @@ class GaugeAccumulator:
             self._deferred_until = now + self.min_spacing
             return
         self.queued_seconds = 0.0
-        self.totals.settle()
+        self.on_written()
         self.queued_peak = _count(snapshot.get("queued"))
         self.held_peak = _count(snapshot.get("held"))
         # The next interval is measured only when the integration pair starts

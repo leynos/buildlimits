@@ -2,27 +2,32 @@
 
 import time
 import typing as typ
-from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 from conftest import RecordingSink
 from outcome_result_waits import wait_for_results
-from outcome_shell_test_support import OutcomeWorldOptions, make_outcome_world
+from outcome_shell_test_support import (
+    FakeWriter,
+    OutcomeWorldOptions,
+    make_outcome_world,
+)
 from outcome_store_clock import FIXED_NOW
 from outcome_store_fault_helpers import stalled_append
 from outcome_store_helpers import close_writer, wait_for_salt
 from outcome_test_helpers import window_summary
 
-from buildlimits import outcome_resources, outcome_store, outcome_store_state
+from buildlimits import outcome_store, outcome_store_state
 from buildlimits.journal_success import SLOW_SECONDS, JournalPolicy
 from buildlimits.metrics import Metrics
 from buildlimits.outcome_ports import StoreResult
 from buildlimits.outcome_store import StoreWriter
 from buildlimits.outcome_telemetry import OutcomeTelemetry
 from buildlimits.supervisor_outcome_setup import OUTCOME_CLOSE_SECONDS
+from buildlimits.timing import Clock
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
     from outcome_shell_test_support import OutcomeWorld
@@ -62,10 +67,19 @@ def _world(tmp_path: Path, writer: StoreWriter) -> OutcomeWorld:
 
 
 @pytest.fixture
-def stopping(tmp_path: Path) -> tuple[StoreWriter, OutcomeWorld]:
-    """Give a ready writer and the summarizing shell that drains it."""
+def stopping(tmp_path: Path) -> cabc.Iterator[tuple[StoreWriter, OutcomeWorld]]:
+    """Give a ready writer and the summarizing shell that drains it.
+
+    Yields
+    ------
+    tuple[StoreWriter, OutcomeWorld]
+        The writer, which is closed however the test ends, and its shell.
+    """
     writer = _writer(tmp_path / "cache-outcomes.jsonl")
-    return writer, _world(tmp_path, writer)
+    try:
+        yield writer, _world(tmp_path, writer)
+    finally:
+        close_writer(writer)
 
 
 def _refuse_appends() -> mock._patch:
@@ -132,8 +146,9 @@ def test_a_stop_given_no_timeout_waits_one_second(
     """The default bound is what the worker's join is given."""
     writer, world = stopping
     # A still clock spends none of the bound before the join.
-    still = SimpleNamespace(monotonic=lambda: 0.0, sleep=time.sleep)
-    monkeypatch.setattr(outcome_resources, "time", still)
+    shell = typ.cast("OutcomeShell", world.shell)
+    resources = shell._resources  # pylint: disable=protected-access  # no public seam for the shutdown timer
+    monkeypatch.setattr(resources, "_timer", Clock(now=lambda: 0.0))
     # The wait itself is the subject, and timing it would flake.
     worker = writer._thread  # pylint: disable=protected-access
     with stalled_append() as (entered, release):
@@ -187,7 +202,7 @@ def test_startup_operations_are_timed_apart(
         )
         close_writer(writer)
 
-    timed = [result.operation for result in writer.results() if result.seconds]
+    timed = [result.operation for result in writer.take_results() if result.seconds]
     assert timed == slow, "only a step that reached the limit is timed apart"
 
 
@@ -231,7 +246,7 @@ def test_a_slow_clean_append_keeps_its_own_result(
         writer.append(window_summary())
         writer.append(window_summary())
         close_writer(writer)
-        results.extend(writer.results())
+        results.extend(writer.take_results())
 
     appends = sorted(
         (result.records, result.seconds)
@@ -282,3 +297,22 @@ def test_a_slow_duration_survives_the_journal_schema() -> None:
     (record,) = sink.records
     written = float(record["BUILD_LIMITS_STORE_SECONDS"])
     assert written == pytest.approx(SLOW_SECONDS), "the duration reaches the journal"
+
+
+def test_a_failed_drain_is_warned_to_the_sink_the_shell_was_given(
+    tmp_path: Path,
+) -> None:
+    """The shutdown warning goes to the injected port, and only once."""
+    warnings: list[str] = []
+    writer = FakeWriter()
+    world = make_outcome_world(
+        tmp_path, OutcomeWorldOptions(writer=writer, warn=warnings.append)
+    )
+
+    unreadable = OSError("cannot read the results")
+    with mock.patch.object(writer, "take_results", side_effect=unreadable):
+        world.shell.close()
+
+    assert warnings == [
+        "cache outcomes: not every store result could be read at shutdown"
+    ], "one warning on the injected sink"

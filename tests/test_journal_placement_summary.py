@@ -5,7 +5,7 @@ import types
 import typing as typ
 
 import pytest
-from conftest import RecordingSink
+from conftest import RecordingSink, RefusingSink
 from groups_helpers import FakeGroups, admit_group
 
 from buildlimits.config import SupervisorConfig
@@ -115,6 +115,31 @@ def test_the_gauge_record_totals_every_summarized_placement() -> None:
     assert gauges["BUILD_LIMITS_SCOPE_PLACEMENTS"] == "3", "every placement counts"
     longest = float(gauges["BUILD_LIMITS_SCOPE_PLACEMENT_SECONDS_MAX"])
     assert longest == pytest.approx(0.7), "the longest is kept"
+
+
+def test_a_refused_gauge_record_leaves_the_totals_unsettled() -> None:
+    """Only an accepted record starts the next interval of the totals."""
+    sink = RefusingSink()
+    sink.refusing = True
+    supervisor = Supervisor(
+        SupervisorConfig(),
+        clock=lambda: 100.0,
+        telemetry=SupervisorTelemetry(metrics=Metrics(sink)),
+    )
+    totals = supervisor.summaries.totals
+    with supervisor.selector:
+        totals.note_placement(0.2)
+        supervisor.gauges.sample(100.0)
+        supervisor.gauges.publish(100.0, force=True)
+        assert totals.scope_placements == 1, "a refused record settles nothing"
+
+        sink.refusing = False
+        supervisor.gauges.publish(100.0, force=True)
+
+    assert totals.scope_placements == 0, "an accepted record settles the totals"
+    assert sink.of_event("gauges")[-1]["BUILD_LIMITS_SCOPE_PLACEMENTS"] == "1", (
+        "and that record carried the count"
+    )
 
 
 def test_a_failed_placement_is_still_traced() -> None:

@@ -6,7 +6,7 @@ import secrets
 import typing as typ
 
 from buildlimits import outcome_key, outcome_parser, outcome_shell_keys
-from buildlimits.journal import Journal, log
+from buildlimits.journal import log
 from buildlimits.outcome_gate import QuietInputs
 from buildlimits.outcome_record_encode import header_floor_bytes
 from buildlimits.outcome_record_format import MAX_COMPACT_BYTES
@@ -19,7 +19,6 @@ from buildlimits.outcome_recorder_types import (
 from buildlimits.outcome_retention import policy_from_settings
 from buildlimits.outcome_retention_report import RetentionLimits
 from buildlimits.outcome_sightings import request_metadata
-from buildlimits.supervisor_composition import label_setup
 from buildlimits.supervisor_label_setup import (
     LabelSetup,
     ranking_only,
@@ -259,7 +258,11 @@ class OutcomeWiring(typ.NamedTuple):
     labels: LabelSource
 
 
-def build_shell(supervisor: Supervisor) -> OutcomeWiring:
+def build_shell(
+    supervisor: Supervisor,
+    setup: LabelSetup | None,
+    warn: cabc.Callable[[str], None],
+) -> OutcomeWiring:
     """Create resource-owning collaborators only for explicit record mode.
 
     Nothing here touches the marker directory: the label source it returns is
@@ -268,7 +271,11 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
     Parameters
     ----------
     supervisor : Supervisor
-        Supplies the settings and label resources.
+        Supplies the settings and the ports the shell reads.
+    setup : LabelSetup | None
+        Label and ranking inputs, or ``None`` when the cache is not labelled.
+    warn : Callable[[str], None]
+        Takes the recorder's shutdown warnings.
 
     Returns
     -------
@@ -277,7 +284,6 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
         label source its groups must use, not yet started; ``NO_LABELS`` unless
         requests are labelled or ranked.
     """
-    setup = label_setup(supervisor, Journal())
     if supervisor.settings.cache_outcomes != "record":
         return OutcomeWiring(NullOutcomeShell(), ranking_only(setup))
     try:
@@ -285,7 +291,8 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
         from buildlimits.supervisor_outcomes import OutcomeShell
 
         labels = recording_labels(setup)
-        shell = OutcomeShell(supervisor, dependencies=ShellPorts(labels=labels))
+        ports = ShellPorts(labels=labels, warn=warn)
+        shell = OutcomeShell(supervisor, dependencies=ports)
         return OutcomeWiring(shell, labels)
     except Exception:  # ruff: ignore[catch-exception-or-base-exception] - recorder construction must not block supervisor startup.
         with contextlib.suppress(Exception):

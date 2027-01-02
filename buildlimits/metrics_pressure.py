@@ -141,7 +141,7 @@ class GaugePublisher:
         self._port = port
         self._snapshot = snapshot
         self._clock = clock
-        self.accumulator: GaugeAccumulator = (
+        self._accumulator: GaugeAccumulator = (
             accumulator if accumulator is not None else GaugeAccumulator()
         )
         # One field holds the sample and its time so "did the endpoint get
@@ -186,14 +186,14 @@ class GaugePublisher:
         # stays open until a sample reaches the endpoint.
         if latest is None or latest[1] < now:
             return Publication.ENDPOINT_UNREAD
-        if not self.accumulator.is_due(now, force=force):
+        if not self._accumulator.is_due(now, force=force):
             return Publication.NOT_DUE
         snapshot, sampled_at = latest
-        record = self.accumulator.record(snapshot, sampled_at)
+        record = self._accumulator.record(snapshot, sampled_at)
         accepted = False
         with contextlib.suppress(Exception):
             accepted = bool(self._port.emit("gauges", **record))
-        self.accumulator.settle(snapshot, sampled_at, accepted=accepted)
+        self._accumulator.settle(snapshot, sampled_at, accepted=accepted)
         return Publication.WRITTEN if accepted else Publication.REFUSED
 
     def _sample(self, now: float) -> dict[str, object] | None:
@@ -212,9 +212,9 @@ class GaugePublisher:
         try:
             snapshot = dict(self._snapshot())
         except Exception:  # ruff: ignore[catch-exception-or-base-exception] - observation cannot affect admission.
-            self.accumulator.observe(None, now)
+            self._accumulator.observe(None, now)
             return None
-        self.accumulator.observe(snapshot, now)
+        self._accumulator.observe(snapshot, now)
         # A service poll inside a tick may already have sampled at a later
         # clock reading than the tick's own, so the cached endpoint only moves
         # forward; the interval that follows starts where the last one ended.
@@ -243,7 +243,10 @@ def supervisor_publisher(supervisor: Supervisor, port: MetricsPort) -> GaugePubl
         port,
         lambda: _snapshot(supervisor),
         clock=supervisor.clock,
-        accumulator=GaugeAccumulator(totals=supervisor.summaries.totals),
+        accumulator=GaugeAccumulator(
+            totals=supervisor.summaries.totals,
+            on_written=supervisor.summaries.totals.settle,
+        ),
     )
 
 

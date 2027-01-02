@@ -13,10 +13,12 @@ from buildlimits.metrics import Metrics
 from buildlimits.oom_rank import warning_ranker
 from buildlimits.supervisor_composition import label_setup
 from buildlimits.supervisor_label_setup import LabelMetrics
+from buildlimits.supervisor_rank_routing import rank_emitter
 
 if typ.TYPE_CHECKING:
     from buildlimits.admission_state import Counts
-    from buildlimits.supervisor import Supervisor
+    from buildlimits.config import SupervisorConfig
+    from buildlimits.groups import Groups
 
 
 def test_label_metric_reads_current_counts_only_when_emitting() -> None:
@@ -68,7 +70,12 @@ def test_label_setup_uses_the_current_public_ports(tmp_path: Path) -> None:
         admission=SimpleNamespace(counts=lambda: snapshot((), 3, 4)),
         metrics=Metrics(sink),
     )
-    setup = label_setup(typ.cast("Supervisor", owner), Journal())
+    setup = label_setup(
+        typ.cast("SupervisorConfig", owner.settings),
+        typ.cast("Groups", owner.groups),
+        rank_emitter(owner.metrics, owner.admission.counts, owner.summaries),
+        Journal().write,
+    )
     assert setup is not None, "sccache has a label projection"
     setup.emit(
         "shim_rank_fallback",

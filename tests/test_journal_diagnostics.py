@@ -85,7 +85,7 @@ def test_a_load_that_cannot_settle_counts_once(
             wall_clock=lambda: STORE_EPOCH,
         )
         close_writer(writer)
-    results = writer.results()
+    results = writer.take_results()
 
     loads = [result.reason for result in results if result.operation == "load"]
     assert len(loads) == 2, "the load and what went wrong after it"

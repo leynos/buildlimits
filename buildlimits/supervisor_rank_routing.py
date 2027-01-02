@@ -9,6 +9,7 @@ the next ``gauges`` record.
 
 import typing as typ
 
+from buildlimits.summary_totals import RANK_TOTALS
 from buildlimits.supervisor_label_setup import LabelMetrics
 
 if typ.TYPE_CHECKING:
@@ -17,13 +18,14 @@ if typ.TYPE_CHECKING:
     from buildlimits.admission import Counts
     from buildlimits.journal_success import Summaries
     from buildlimits.metrics import MetricsPort
+    from buildlimits.supervisor_label_setup import RankEmit
 
 
 def rank_emitter(
     metrics: MetricsPort,
     counts: cabc.Callable[[], Counts],
     summaries: Summaries,
-) -> cabc.Callable[..., None]:
+) -> RankEmit:
     """Record or count each ranking fallback and report fault, as policy says.
 
     Parameters
@@ -37,17 +39,19 @@ def rank_emitter(
 
     Returns
     -------
-    Callable[..., None]
+    RankEmit
         Takes an event name and its fields.
     """
     record = LabelMetrics(metrics, counts).emit
     policy, totals = summaries.policy, summaries.totals
 
-    def emit(event: str, **fields: object) -> None:
+    def emit(event: str, /, **fields: object) -> None:
         """Write the event, or keep only its running total."""
-        if policy.summarizes_rank(event):
-            totals.note_rank(event, **fields)
-        else:
+        if not policy.summarizes_rank(event):
             record(event, **fields)
+            return
+        total = fields.get(RANK_TOTALS[event])
+        if isinstance(total, int):
+            totals.note_rank(event, total)
 
     return emit

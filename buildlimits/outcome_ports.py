@@ -174,11 +174,11 @@ class OutcomeStorePort(typ.Protocol):
         """Enqueue a record without waiting for file I/O.
 
         Example:
-            A full queue reports failure through a later ``results()`` value.
+            A full queue reports failure through a later ``take_results()`` value.
         """
         ...
 
-    def results(self) -> tuple[StoreResult, ...]:
+    def take_results(self) -> tuple[StoreResult, ...]:
         """Drain pending results without waiting; each is handed over once.
 
         Example:

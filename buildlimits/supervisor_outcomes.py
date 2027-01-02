@@ -2,7 +2,6 @@
 
 import contextlib
 import datetime as dt
-import functools
 import os
 import typing as typ
 
@@ -16,8 +15,7 @@ from buildlimits import (
     outcome_telemetry,
     supervisor_outcome_setup,
 )
-from buildlimits.journal import Journal, log
-from buildlimits.journal_priority import Priority
+from buildlimits.journal import log
 from buildlimits.nonblocking_child import ChildReaper
 from buildlimits.outcome_gate import quiet_point
 from buildlimits.outcome_period_summary import PeriodSummary
@@ -115,7 +113,7 @@ class OutcomeShell:
             reaper,
             writer,
             supervisor.clock,
-            warn=functools.partial(Journal().write, priority=Priority.WARNING),
+            warn=dependencies.warn,
         )
         self._server = dependencies.server
         if self._server is None:
@@ -319,7 +317,7 @@ class OutcomeShell:
             salt = self._resources.writer.salt_result()
             if isinstance(salt, outcome_key.Salt):
                 self._salt = salt
-        for result in self._resources.writer.results():
+        for result in self._resources.writer.take_results():
             self._consume_store_result(result)
 
     def _consume_store_result(self, result: object) -> None:

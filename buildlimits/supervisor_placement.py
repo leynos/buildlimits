@@ -25,7 +25,16 @@ if typ.TYPE_CHECKING:
 def launch(supervisor: Supervisor, effect: Launch, summaries: Summaries) -> None:
     """Start an admitted compiler inside its transient systemd scope.
 
-    ``summaries`` says whether the placement is traced or only counted.
+    Parameters
+    ----------
+    supervisor : Supervisor
+        Owns the group, its scope and the admission books.
+    effect : Launch
+        The admitted request, its group and whether it uses the cache.
+    summaries : Summaries
+        Says whether a placement is traced or only counted. It must carry the
+        supervisor's shared totals, so that counted placements reach its gauge
+        publisher.
     """
     span = (
         None

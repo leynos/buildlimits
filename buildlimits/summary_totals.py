@@ -8,14 +8,15 @@ periodic record can stand for them all.
 ``supervisor_placement`` counts placements into it and
 ``supervisor_rank_routing`` counts ranking events. ``metrics_pressure`` gives it
 to :class:`~buildlimits.metrics_gauges.GaugeAccumulator`, which adds its fields
-to each ``gauges`` record and settles it once the journal has accepted one.
-Settling starts the placement counts afresh. The ranking totals are running
-figures that every later record repeats.
+to each ``gauges`` record. Once the journal has accepted one, the accumulator
+calls the ``on_written`` action that ``metrics_pressure`` gave it, which is
+:meth:`SummaryTotals.settle`. Settling starts the placement counts afresh. The
+ranking totals are running figures that every later record repeats.
 
 Only those three change it: ``supervisor_placement`` through
 :meth:`SummaryTotals.note_placement`, ``supervisor_rank_routing`` through
-:meth:`SummaryTotals.note_rank`, and the gauge accumulator through
-:meth:`SummaryTotals.settle`. All run on the supervisor's event loop. Status and
+:meth:`SummaryTotals.note_rank`, and the publisher's ``on_written`` action
+through :meth:`SummaryTotals.settle`. All run on the supervisor's event loop. Status and
 report readers only read.
 """
 
@@ -68,15 +69,15 @@ class SummaryTotals:
             self.scope_placement_seconds_max, seconds
         )
 
-    def note_rank(self, event: str, **fields: object) -> None:
+    def note_rank(self, event: str, total: int) -> None:
         """Keep the running total that a named ranking event carries.
 
         Parameters
         ----------
         event : str
             ``shim_rank_fallback`` or ``rank_report_failure``.
-        **fields : object
-            The event's fields, of which only its running total is kept.
+        total : int
+            The running total the event carries.
 
         Raises
         ------
@@ -87,9 +88,7 @@ class SummaryTotals:
         if name is None:
             msg = f"{event} is not a counted ranking event"
             raise ValueError(msg)
-        total = fields.get(name)
-        if isinstance(total, int):
-            self.rank_totals[name] = min(MAX_COUNTER, total)
+        self.rank_totals[name] = min(MAX_COUNTER, total)
 
     def fields(self) -> dict[str, object]:
         """Describe the totals for one ``gauges`` record.

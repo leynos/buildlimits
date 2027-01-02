@@ -89,7 +89,7 @@ def wait_for_results(
     deadline = time.monotonic() + timeout
     observed = _RESULT_BACKLOG.pop(writer, [])
     while time.monotonic() < deadline:
-        observed.extend(writer.results())
+        observed.extend(writer.take_results())
         matching = [
             result for result in observed if _matches(result, operation, reason)
         ]

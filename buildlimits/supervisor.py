@@ -196,10 +196,10 @@ class Supervisor:
         self.selector.register(self.listener, selectors.EVENT_READ, "listener")
         self._watch_signals()
         self.server.refresh_cache_mode()
-        self.outcomes, self.groups.labels = supervisor_outcomes.build_shell(self)
-        self.groups.labels = supervisor_outcomes.start_labels(
-            self.groups.labels, supervisor_composition.label_setup(self, Journal())
+        (self.outcomes, self.groups.labels), setup = (
+            supervisor_composition.outcome_wiring(self, Journal())
         )
+        self.groups.labels = supervisor_outcomes.start_labels(self.groups.labels, setup)
         # Only a backend that owns a detached service may run a recovery.
         if not self.backend.in_scope_work:
             self.requests.recovery = lambda: self.recovery.request(

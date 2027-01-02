@@ -50,3 +50,20 @@ def test_the_figure_is_a_lower_bound_and_exact_when_restarts_show(
     if all(new[0] < old[-1] for old, new in itertools.pairwise(supervisors)):
         assert counted == truth, "every visible restart is added"
     assert ranking_section(records[::-1]) == section, "timestamps give the order"
+
+
+def test_a_record_without_a_time_does_not_disturb_the_timed_totals() -> None:
+    """Sorting an untimed record first once counted an earlier total again."""
+    records = tuple(
+        Record(
+            "supervisor",
+            "gauges",
+            {"shim_rank_fallbacks": str(total)},
+            None if total == 2 else _START + dt.timedelta(seconds=total),
+        )
+        for total in (1, 2, 3)
+    )
+
+    assert ranking_section(records) == {"ranking": {"shim_rank_fallbacks": 3}}, (
+        "one supervisor counted three, not five"
+    )

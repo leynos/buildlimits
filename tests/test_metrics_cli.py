@@ -104,7 +104,12 @@ def test_cli_reports_summary_records(
     output: list[str], capsys: pytest.CaptureFixture[str], snapshot: SnapshotAssertion
 ) -> None:
     """Summaries reach the ranking totals, the window note and the shape count."""
-    base = {"BUILD_LIMITS_SCHEMA": "1", "BUILD_LIMITS_SOURCE": "supervisor"}
+    base = {
+        "BUILD_LIMITS_SCHEMA": "1",
+        "BUILD_LIMITS_SOURCE": "supervisor",
+        # The journal stamps every record; the ranking totals are read in order.
+        "__REALTIME_TIMESTAMP": "1798761600000000",
+    }
     summaries = [
         {
             "BUILD_LIMITS_EVENT": "gauges",

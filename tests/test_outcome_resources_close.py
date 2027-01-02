@@ -8,6 +8,7 @@ from outcome_shell_test_support import FakeWriter
 from buildlimits.nonblocking_child import ChildReaper
 from buildlimits.outcome_ports import StoreResult
 from buildlimits.outcome_resources import OutcomeResources
+from buildlimits.timing import Clock
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -22,7 +23,7 @@ class _Writer(FakeWriter):
         self._held = results
         self._stops = stops
 
-    def results(self) -> tuple[StoreResult, ...]:
+    def take_results(self) -> tuple[StoreResult, ...]:
         """Drain the held results, once."""
         held, self._held = self._held, ()
         return held
@@ -81,9 +82,9 @@ def test_a_writer_that_does_not_stop_is_reported_as_such() -> None:
 class _UnreadableWriter(_Writer):
     """Fail the drain after handing over the results it holds."""
 
-    def results(self) -> tuple[StoreResult, ...]:
+    def take_results(self) -> tuple[StoreResult, ...]:
         """Give a drain that yields the held results, then fails."""
-        held = super().results()
+        held = super().take_results()
 
         def failing() -> cabc.Generator[StoreResult]:
             """Hand over what was read before the failure."""
@@ -118,3 +119,34 @@ def test_a_drain_that_fails_is_warned_once_and_returned(
     assert warnings == [
         "cache outcomes: not every store result could be read at shutdown"
     ], "one bounded warning"
+
+
+class _StuckReaper:
+    """A reaper holding one helper that never exits."""
+
+    active_count = 1
+
+    def poll(self, now: float) -> None:
+        """Leave the helper where it is."""
+
+
+def test_the_close_bound_is_kept_on_the_injected_timer() -> None:
+    """The wait ends when the timer says so, and no test second is slept."""
+    now = [0.0]
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        """Advance the fake timer instead of waiting."""
+        slept.append(seconds)
+        now[0] += seconds
+
+    resources = OutcomeResources(
+        typ.cast("ChildReaper", _StuckReaper()),
+        _Writer((), stops=True),
+        lambda: 0.0,
+        timer=Clock(now=lambda: now[0], sleep=sleep),
+    )
+
+    resources.close(0.05, lambda _result: None)
+
+    assert sum(slept) == pytest.approx(0.05), "waited for the bound and no longer"

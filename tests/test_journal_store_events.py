@@ -36,7 +36,7 @@ def _writer(path: Path, now: list[float]) -> StoreWriter:
     )
     wait_for_salt(writer)
     wait_for_results(writer, operation="compact", reason="none")
-    writer.results()
+    writer.take_results()
     return writer
 
 
@@ -79,9 +79,9 @@ def test_the_events_of_all_records_sum_to_the_operations(
                     )
                 )
                 if drain:
-                    for result in writer.results():
+                    for result in writer.take_results():
                         telemetry.store_result(result)
-            for result in writer.results():
+            for result in writer.take_results():
                 telemetry.store_result(result)
         finally:
             close_writer(writer)
@@ -123,5 +123,5 @@ def test_a_failed_operation_ends_its_own_time(
         writer.append(window_summary())
         close_writer(writer)
 
-    timed = [result.operation for result in writer.results() if result.seconds]
+    timed = [result.operation for result in writer.take_results() if result.seconds]
     assert timed == slow, "only the operation that was slow is timed"

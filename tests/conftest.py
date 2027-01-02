@@ -159,6 +159,30 @@ class RecordingSink:
         ]
 
 
+class RefusingSink(RecordingSink):
+    """A journal that refuses records while told to.
+
+    Attributes
+    ----------
+    refusing : bool
+        Whether the next record is refused.
+    """
+
+    refusing = False
+
+    def emit(
+        self, record: cabc.Mapping[str, str], *, priority: Priority = Priority.INFO
+    ) -> bool:
+        """Keep the record unless refusing.
+
+        Returns
+        -------
+        bool
+            Whether the record was kept.
+        """
+        return not self.refusing and super().emit(record, priority=priority)
+
+
 @pytest.fixture
 def metric_sink() -> RecordingSink:
     """Provide a fresh record sink.

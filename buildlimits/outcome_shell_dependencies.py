@@ -25,6 +25,10 @@ if typ.TYPE_CHECKING:
     from buildlimits.request_labels import LabelSource
 
 
+def _unheard(_line: str) -> None:
+    """Drop a warning for a shell that was given nowhere to send it."""
+
+
 @dc.dataclass(slots=True)
 class OutcomeDependencies:
     """Optional collaborators used to test the shell's resource boundaries.
@@ -52,6 +56,9 @@ class OutcomeDependencies:
     labels : LabelSource
         The source the supervisor's groups use, so the shell reports its
         fallback counts. Defaults to one that never labels.
+    warn : Callable[[str], None]
+        Takes the shell's shutdown warnings. ``build_shell`` passes the
+        journal's warning writer; a shell given none drops them.
     """
 
     environment: cabc.Mapping[str, str] | None = None
@@ -62,3 +69,4 @@ class OutcomeDependencies:
     wall_clock: cabc.Callable[[], dt.datetime] | None = None
     supervisor_generation: str | None = None
     labels: LabelSource = NO_LABELS
+    warn: cabc.Callable[[str], None] = _unheard

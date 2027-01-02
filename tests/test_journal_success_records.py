@@ -4,7 +4,7 @@ import json
 import typing as typ
 
 import pytest
-from conftest import RecordingSink
+from conftest import RecordingSink, RefusingSink
 from hypothesis import given
 from hypothesis import strategies as st
 from outcome_shell_test_support import (
@@ -14,7 +14,6 @@ from outcome_shell_test_support import (
 )
 
 from buildlimits.config import ConfigError, SupervisorConfig, from_mapping, validate
-from buildlimits.journal_priority import Priority
 from buildlimits.journal_success import JournalPolicy
 from buildlimits.metrics import Metrics
 from buildlimits.metrics_query import Window
@@ -104,7 +103,9 @@ def test_clean_store_results_are_summed_once_a_period() -> None:
     ("reason", "discarded"),
     [("save_failed", 1), ("corrupt", 0), ("none", 2), ("archive_backlog", 0)],
 )
-def test_every_unclean_store_result_is_written_at_once(reason, discarded) -> None:
+def test_every_unclean_store_result_is_written_at_once(
+    reason: str, discarded: int
+) -> None:
     """Failures and discards keep their own record and fields."""
     sink = RecordingSink()
     telemetry = OutcomeTelemetry(Metrics(sink), policy=JournalPolicy(summarizes=True))
@@ -119,27 +120,9 @@ def test_every_unclean_store_result_is_written_at_once(reason, discarded) -> Non
     )
 
 
-class _RefusingSink(RecordingSink):
-    """A journal that refuses records while told to."""
-
-    refusing = False
-
-    def emit(
-        self, record: cabc.Mapping[str, str], *, priority: Priority = Priority.INFO
-    ) -> bool:
-        """Keep the record unless refusing.
-
-        Returns
-        -------
-        bool
-            Whether the record was kept.
-        """
-        return not self.refusing and super().emit(record, priority=priority)
-
-
 def test_a_refused_summary_is_kept_for_the_next_period() -> None:
     """A transport failure does not lose the counts it could not send."""
-    sink = _RefusingSink()
+    sink = RefusingSink()
     telemetry = OutcomeTelemetry(Metrics(sink), policy=JournalPolicy(summarizes=True))
     _store(telemetry)
     sink.refusing = True
@@ -196,7 +179,9 @@ def _totals(steps: list[tuple[typ.Any, ...]], *, summarize: bool) -> tuple[objec
 
 
 @given(_STEPS)
-def test_summary_and_each_give_the_same_totals(steps) -> None:
+def test_summary_and_each_give_the_same_totals(
+    steps: list[tuple[typ.Any, ...]],
+) -> None:
     """Summaries never change a total, including a stop inside a period."""
     assert _totals(steps, summarize=True) == _totals(steps, summarize=False), (
         "both modes report the same totals"
@@ -251,7 +236,7 @@ def test_the_real_shell_summarizes_by_default(
         writer = FakeWriter()
         pending = [StoreResult("append", "none", 2, 0)]
         monkeypatch.setattr(
-            writer, "results", lambda: (pending.pop(),) if pending else ()
+            writer, "take_results", lambda: (pending.pop(),) if pending else ()
         )
         options = OutcomeWorldOptions(writer=writer, record_mode=mode)
         world = make_outcome_world(tmp_path / mode, options)
@@ -269,7 +254,7 @@ def test_the_real_shell_summarizes_by_default(
 
 def test_a_refused_reading_summary_is_kept_for_the_next_one() -> None:
     """A journal that refuses a summary loses no decision."""
-    sink = _RefusingSink()
+    sink = RefusingSink()
     telemetry = OutcomeTelemetry(Metrics(sink), policy=JournalPolicy(summarizes=True))
     sink.refusing = True
     telemetry.selection(is_quiet=True)

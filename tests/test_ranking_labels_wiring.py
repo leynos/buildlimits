@@ -1,5 +1,6 @@
 """The supervisor routes sccache compiles through a ranking shim in every mode."""
 
+import io
 import typing as typ
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,24 +8,28 @@ from unittest import mock
 
 import pytest
 from concrete_rustc import concrete_rustc
+from ranking_test_helpers import wired
 
 from buildlimits import supervisor_outcomes
 from buildlimits.admission_state import snapshot
 from buildlimits.compiler_shim import MARKER_VARIABLE, OOM_REPORT_VARIABLE, OOM_VARIABLE
 from buildlimits.config import SupervisorConfig
 from buildlimits.journal import Journal
+from buildlimits.journal_priority import Priority
+from buildlimits.journal_stream import line_prefix
 from buildlimits.journal_success import Summaries
 from buildlimits.oom_rank import warning_ranker
 from buildlimits.request_labels import NO_LABELS
-from buildlimits.supervisor_composition import label_setup
+from buildlimits.supervisor_composition import outcome_wiring
 from buildlimits.supervisor_label_setup import LabelSetup, recording_labels
-from buildlimits.supervisor_outcome_setup import build_shell, start_labels
+from buildlimits.supervisor_outcome_setup import start_labels
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.request_composer import ComposedLaunch
     from buildlimits.supervisor import Supervisor
+    from buildlimits.supervisor_outcomes import OutcomeDependencies
 
 
 def _supervisor(tmp_path: Path, **settings: object) -> SimpleNamespace:
@@ -58,7 +63,7 @@ def test_a_configured_score_reaches_the_shim(tmp_path: Path) -> None:
     """The setting that ranks the launch child also ranks the miss compile."""
     supervisor = _supervisor(tmp_path, compiler_oom_score_adj=650)
 
-    _, supervisor.groups.labels = build_shell(typ.cast("Supervisor", supervisor))
+    _, supervisor.groups.labels = wired(supervisor)
 
     assert _compose(supervisor, tmp_path).env[OOM_VARIABLE] == "650", (
         "the configured score, not the default, reaches the shim"
@@ -80,7 +85,7 @@ def test_no_shim_is_used_when_nothing_would_use_it(
     """Only a miss compile needs the shim; elsewhere the launch child suffices."""
     supervisor = _supervisor(tmp_path, **settings)
 
-    _, supervisor.groups.labels = build_shell(typ.cast("Supervisor", supervisor))
+    _, supervisor.groups.labels = wired(supervisor)
 
     assert supervisor.groups.labels is NO_LABELS, "the compiler is left unwrapped"
     assert not (tmp_path / "runtime").exists(), "and nothing was created"
@@ -92,10 +97,18 @@ def _recorder_starts(_supervisor: object, *, dependencies: object) -> None:
 
 def _wire_recorder(
     supervisor: SimpleNamespace, recorder: cabc.Callable[..., None]
-) -> None:
-    """Install the real label source with a resource-free recorder double."""
+) -> LabelSetup | None:
+    """Install the real label source with a resource-free recorder double.
+
+    Returns
+    -------
+    LabelSetup | None
+        The setup ``start_labels`` takes for that source.
+    """
     with mock.patch.object(supervisor_outcomes, "OutcomeShell", recorder):
-        _, supervisor.groups.labels = build_shell(typ.cast("Supervisor", supervisor))
+        wiring, setup = outcome_wiring(typ.cast("Supervisor", supervisor), Journal())
+    supervisor.groups.labels = wiring.labels
+    return setup
 
 
 @pytest.mark.parametrize(
@@ -132,13 +145,10 @@ def test_marker_start_failure_preserves_ranking(tmp_path: Path) -> None:
     supervisor = _supervisor(tmp_path, cache_outcomes="record")
     observer = mock.Mock()
     supervisor.groups.oom_ranker = warning_ranker(failure_observer=observer)
-    _wire_recorder(supervisor, _recorder_starts)
+    setup = _wire_recorder(supervisor, _recorder_starts)
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "markers").touch()
-    supervisor.groups.labels = start_labels(
-        supervisor.groups.labels,
-        label_setup(typ.cast("Supervisor", supervisor), Journal()),
-    )
+    supervisor.groups.labels = start_labels(supervisor.groups.labels, setup)
     launch = _compose(supervisor, tmp_path)
     assert launch.env[OOM_VARIABLE] == "800", launch.env
     assert MARKER_VARIABLE not in launch.env, launch.env
@@ -159,3 +169,26 @@ def test_a_ranking_replacement_keeps_counting_in_the_recorders_tally(
     replacement.prepare_and_compose(("/usr/bin/true",), {}, "g1", "/")
 
     assert sum(recording.fallbacks.values()) == 1, "the recorder sees the fallback"
+
+
+def test_the_composed_recorder_warns_through_the_given_journal(
+    tmp_path: Path,
+) -> None:
+    """The journal built at the composition root reaches the recorder's port."""
+    stream = io.StringIO()
+    shells: list[cabc.Callable[[str], None]] = []
+
+    def recorder(_supervisor: object, *, dependencies: OutcomeDependencies) -> None:
+        """Keep the warning sink the shell was given."""
+        shells.append(dependencies.warn)
+
+    supervisor = _supervisor(tmp_path, cache_outcomes="record")
+    with mock.patch.object(supervisor_outcomes, "OutcomeShell", recorder):
+        outcome_wiring(typ.cast("Supervisor", supervisor), Journal(stream))
+    (warn,) = shells
+    warn("a result could not be read")
+
+    assert stream.getvalue() == (
+        f"{line_prefix(Priority.WARNING, stream)}build-limits-supervisor: "
+        "a result could not be read\n"
+    ), "one warning-priority line on the injected stream"

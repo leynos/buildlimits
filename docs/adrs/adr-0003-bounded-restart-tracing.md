@@ -122,7 +122,11 @@ logged as a warning, which does not wait for a summary, and all are counted in
 `gauges`. A supervisor that crashes loses what was counted since its last
 `gauges` record, and a refused record is covered by the next one. A query
 window differs at each edge by what one summary holds, also when that summary
-is not yet written; totals match over a whole workload.
+is not yet written. Store and placement totals match over a whole workload.
+Ranking totals do not: each counts from its supervisor's start, so they remain
+a lower bound across restarts even when a query covers the whole workload. A
+restart whose first reported total is not below the previous supervisor's last
+cannot be seen.
 
 The queries in the users' guide select by unit, source or priority, and none
 names one of these events.

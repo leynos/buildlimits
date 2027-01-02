@@ -10,14 +10,13 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from ranking_test_helpers import wired
 
 from buildlimits import supervisor_outcomes
 from buildlimits.admission_state import snapshot
-from buildlimits.journal import Journal
 from buildlimits.journal_success import Summaries
 from buildlimits.oom_rank import warning_ranker
 from buildlimits.request_labels import NO_LABELS, RequestLabels
-from buildlimits.supervisor_composition import label_setup
 from buildlimits.supervisor_outcome_setup import FailedOutcomeShell, GroupEnding
 from buildlimits.supervisor_outcomes import build_shell, start_labels
 
@@ -25,6 +24,10 @@ if typ.TYPE_CHECKING:
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
     from buildlimits.supervisor_outcomes import OutcomeDependencies
+
+
+def _ignore(_line: str) -> None:
+    """Take a warning no test here provokes."""
 
 
 def test_off_mode_has_no_recording_resource_effects() -> None:
@@ -42,7 +45,7 @@ def test_off_mode_has_no_recording_resource_effects() -> None:
         mock.patch.object(threading, "Thread") as start_thread,
         mock.patch.object(Path, "open") as open_path,
     ):
-        shell, _labels = build_shell(typ.cast("Supervisor", supervisor))
+        shell, _labels = build_shell(typ.cast("Supervisor", supervisor), None, _ignore)
         shell.launched(typ.cast("Pending", object()), "g1")
         shell.emptied(GroupEnding("g1", True, True))
         shell.on_tick(0.0)
@@ -59,7 +62,7 @@ def test_a_disabled_recorder_installs_no_labels_and_touches_no_groups() -> None:
         settings=SimpleNamespace(cache_outcomes="off", cache_mode="direct")
     )
 
-    _shell, labels = build_shell(typ.cast("Supervisor", supervisor))
+    _shell, labels = build_shell(typ.cast("Supervisor", supervisor), None, _ignore)
 
     assert labels is NO_LABELS, "an off recorder never labels a request"
     assert not hasattr(supervisor, "groups"), "build_shell does not reach into groups"
@@ -109,7 +112,7 @@ def test_the_wiring_returns_the_unstarted_label_source_to_the_caller(
     monkeypatch.setattr(supervisor_outcomes, "OutcomeShell", _Shell)
     supervisor = _recording_supervisor(tmp_path, cache_mode)
 
-    shell, labels = build_shell(typ.cast("Supervisor", supervisor))
+    shell, labels = wired(supervisor)
 
     assert isinstance(shell, _Shell), "the active shell was built"
     assert seen == [labels], "the shell reports the same source the groups will use"
@@ -127,7 +130,7 @@ def test_a_failed_recorder_returns_the_never_labelling_source(
     )
     supervisor = _recording_supervisor(tmp_path, "sccache")
 
-    shell, labels = build_shell(typ.cast("Supervisor", supervisor))
+    shell, labels = wired(supervisor)
 
     assert isinstance(shell, FailedOutcomeShell), "recording failed closed"
     assert labels is NO_LABELS, "no request is labelled without a recorder"
@@ -144,12 +147,9 @@ def _start(labels: RequestLabels) -> SimpleNamespace:
     """
     supervisor = SimpleNamespace(
         groups=SimpleNamespace(labels=labels),
-        settings=SimpleNamespace(cache_mode="direct"),
     )
-    supervisor.groups.labels = start_labels(
-        supervisor.groups.labels,
-        label_setup(typ.cast("Supervisor", supervisor), Journal()),
-    )
+    # A direct cache has no label setup.
+    supervisor.groups.labels = start_labels(supervisor.groups.labels, None)
     return supervisor
 
 

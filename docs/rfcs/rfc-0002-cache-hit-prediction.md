@@ -603,10 +603,10 @@ keeps the count independent of the retry and scoring work layer 2 adds later:
   process group and returns in-memory `-C metadata` values for full-emit
   compiler children (ADR 005 D24). This keeps server identity and child
   sightings separate from the statistics document;
-- an outcome-store port with non-blocking `append(line)` and `results()` calls,
-  and bounded `close(timeout)`. Its single `StoreWriter` performs bounded
-  loading and compaction internally under ADR 005 D17's file bounds and ageing
-  rules;
+- an outcome-store port with non-blocking `append(line)` and `take_results()`
+  calls, and bounded `close(timeout)`. Its single `StoreWriter` performs
+  bounded loading and compaction internally under ADR 005 D17's file bounds and
+  ageing rules;
 - a salt port offering one per-host random value, which is the only source the
   path digest draws on.
 
@@ -622,8 +622,8 @@ file operations and gives the reason token each failure carries.
 | statistics        | read one document                      | bounded document        | `timeout`, `read_error`                     |
 | ServerProcessPort | `generation()`                         | generation or no server | `generation_unavailable`                    |
 | ServerProcessPort | `full_emit_metadata()`                 | metadata values         | `server_unknown`, `group_unreadable`        |
-| OutcomeStorePort  | `append(line)` (non-blocking)          | queued                  | `save_failed` via `results()`               |
-| OutcomeStorePort  | `results()` (non-blocking)             | writer results          | none                                        |
+| OutcomeStorePort  | `append(line)` (non-blocking)          | queued                  | `save_failed` via `take_results()`          |
+| OutcomeStorePort  | `take_results()` (non-blocking)        | writer results          | none                                        |
 | OutcomeStorePort  | `close(timeout)` (bounded)             | bounded close           | none                                        |
 | StoreWriter       | `load` (bounded, internal)             | bounded JSONL records   | `corrupt`, `unreadable`, `version_mismatch` |
 | StoreWriter       | `append` or `compact` (internal)       | saved                   | `save_failed`                               |
@@ -632,11 +632,11 @@ file operations and gives the reason token each failure carries.
 _Table 2: Port methods, writer operations and their failure reasons._
 
 `OutcomeStorePort.append` only enqueues work; it never waits for file I/O.
-`results()` is also non-blocking and drains available writer outcomes. The
+`take_results()` is also non-blocking and drains available writer outcomes. The
 bounded `close(timeout)` call limits shutdown. `StoreWriter` performs the
 bounded load and compaction internally. The emitted `store_operation`
 vocabulary remains `load`, `append`, `compact` and `salt`; these values name
-file operations, not the port's `results()` or `close(timeout)` methods.
+file operations, not the port's `take_results()` or `close(timeout)` methods.
 
 The reason column names the vocabulary used to report each failure. The
 statistics row uses `outcome_reason`, whose tokens §1 defines. The internal

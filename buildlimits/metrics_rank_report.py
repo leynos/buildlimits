@@ -6,9 +6,13 @@ totals on ``shim_rank_fallback`` and ``rank_report_failure`` records, which
 ``each`` mode writes, and on ``gauges`` records, which carry them in ``summary``
 mode. A total counts from its supervisor's start, not from the start of the
 window, and across restarts it is a lower bound.
+
+Running totals are read in timestamp order. A record with no usable timestamp
+has no place in that order, so it is left out: put anywhere else, it could make
+a total seem to fall and an earlier count be added twice.
 """
 
-import math
+import operator
 import typing as typ
 
 if typ.TYPE_CHECKING:
@@ -26,7 +30,8 @@ def ranking_section(records: cabc.Sequence[Record]) -> dict[str, object]:
     observations older than the window. A total that falls means a new
     supervisor started, and its count is added to the earlier one. A restart
     whose new count has already passed the old one cannot be seen, so treat
-    the figure as a lower bound across restarts.
+    the figure as a lower bound across restarts. A record without a timestamp
+    is left out.
 
     Parameters
     ----------
@@ -38,12 +43,8 @@ def ranking_section(records: cabc.Sequence[Record]) -> dict[str, object]:
     dict[str, object]
         A ``ranking`` section, or an empty mapping when nothing was counted.
     """
-    ordered = sorted(
-        records,
-        key=lambda record: (
-            record.timestamp.timestamp() if record.timestamp is not None else -math.inf
-        ),
-    )
+    timed = [(r.timestamp, r) for r in records if r.timestamp is not None]
+    ordered = [record for _, record in sorted(timed, key=operator.itemgetter(0))]
     totals = {
         name: _total([int(r.fields[name]) for r in ordered if name in r.fields])
         for name in _TOTALS

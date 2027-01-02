@@ -314,7 +314,7 @@
         }
       }
     },
-    "first_timestamp": null,
+    "first_timestamp": "2027-01-01T00:00:00+00:00",
     "gauges": {
       "gauge_coverage_seconds": null,
       "held_maximum": null,
@@ -332,7 +332,7 @@
         },
         "self_reported": false,
         "source": "supervisor",
-        "timestamp": null
+        "timestamp": "2027-01-01T00:00:00+00:00"
       },
       {
         "event": "outcome_store",
@@ -346,7 +346,7 @@
         },
         "self_reported": false,
         "source": "supervisor",
-        "timestamp": null
+        "timestamp": "2027-01-01T00:00:00+00:00"
       },
       {
         "event": "gauges",
@@ -355,10 +355,10 @@
         },
         "self_reported": false,
         "source": "supervisor",
-        "timestamp": null
+        "timestamp": "2027-01-01T00:00:00+00:00"
       }
     ],
-    "last_timestamp": null,
+    "last_timestamp": "2027-01-01T00:00:00+00:00",
     "newer_shape_records": 1,
     "ranking": {
       "rank_report_failures": 2,
@@ -414,8 +414,8 @@
   window_seconds: 3600
   records: 3
   truncated: false
-  first_timestamp: null
-  last_timestamp: null
+  first_timestamp: "2027-01-01T00:00:00+00:00"
+  last_timestamp: "2027-01-01T00:00:00+00:00"
   requests: {"cancellations": {}, "outcomes": {}, "per_minute": 0.0, "reasons": {}, "runtime_seconds": {"count": 0, "maximum": null, "p50": null, "p90": null, "p99": null}, "wait_seconds": {"count": 0, "maximum": null, "p50": null, "p90": null, "p99": null}}
   gauges: {"gauge_coverage_seconds": null, "held_maximum": null, "queue_maximum": null, "queue_sample_mean": null, "queue_time_weighted_mean": null}
   cache: {"direct_fallback_ratio": null, "paths": {}}

@@ -146,7 +146,7 @@ class StoreWriter(OutcomeStorePort):
         Examples
         --------
         A full queue returns immediately and exposes ``save_failed`` in
-        ``results()``.
+        ``take_results()``.
         """
         try:
             line = outcome_records.encode_line(record).encode("utf-8")
@@ -181,7 +181,7 @@ class StoreWriter(OutcomeStorePort):
         """
         return self._files.retention()
 
-    def results(self) -> tuple[StoreResult, ...]:
+    def take_results(self) -> tuple[StoreResult, ...]:
         """Drain the pending results without waiting for the worker.
 
         This is not a query: each result is handed over once, and the next
