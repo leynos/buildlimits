@@ -48,7 +48,7 @@ class PeriodSummary:
 
     def __init__(self) -> None:
         """Start an empty interval."""
-        self.stores = StoreTally()
+        self.stores: StoreTally = StoreTally()
         self._pending: dict[str, int] = dict.fromkeys(_READING_COUNTERS, 0)
         self._next_summary_at: float | None = None
 

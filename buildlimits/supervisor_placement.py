@@ -20,7 +20,8 @@ if typ.TYPE_CHECKING:
     from buildlimits.tracing import _OtelSpan
 
 
-def launch(
+# The summaries are passed in so that placement never reaches for them.
+def launch(  # ruff: ignore[too-many-parameters]  # one each, permanent; pylint: disable=too-many-arguments
     supervisor: Supervisor,
     request_id: int,
     group_id: str,

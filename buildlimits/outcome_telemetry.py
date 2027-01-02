@@ -77,7 +77,7 @@ class OutcomeTelemetry:
         self._metrics = metrics
         self._tracer = tracer
         self._policy = policy
-        self._summary = PeriodSummary() if summary is None else summary
+        self._summary: PeriodSummary = summary or PeriodSummary()
         self._query_span: _QuerySpanPort | None = None
         self._last_label: tuple[str, str] | None = None
 
