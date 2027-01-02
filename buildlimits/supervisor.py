@@ -134,7 +134,7 @@ class Supervisor:
         self.groups = Groups(
             settings, self.manager, self.selector, self.clock, self.backend
         )
-        wiring = self._cache_wiring(built)
+        wiring = supervisor_wiring.wiring_for(self, built)
         self.server, self.recovery = supervisor_wiring.watch_and_recovery(wiring)
         self.pool: PoolPort | None = None
         self.listener: socket.socket | None = None
@@ -162,29 +162,6 @@ class Supervisor:
         self.pressure = observers.pressure
         self.gauges = observers.gauges
         self._effect_handlers = effect_dispatch.effect_handlers(self)
-
-    def _cache_wiring(self, built: cache_backends.Backends) -> supervisor_wiring.Wiring:
-        """Share the selected backend pair between the watch and recovery.
-
-        Returns
-        -------
-        supervisor_wiring.Wiring
-            The existing supervisor ports and both adapters from one selection.
-
-        Examples
-        --------
-        ``self._cache_wiring(built).server`` is ``built.managed``, so recovery
-        always drives the very server the watch probes.
-        """
-        return supervisor_wiring.Wiring(
-            self.settings,
-            self.manager,
-            self.clock,
-            self.admission,
-            self.metrics,
-            built.managed,
-            built.composition,
-        )
 
     def start(
         self,
