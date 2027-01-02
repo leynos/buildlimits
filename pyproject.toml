@@ -653,6 +653,11 @@ pytest_add_cli_args = [
     # Judges the project's own source, so against mutmut's copy it fails on
     # mutmut's additions.
     "--deselect=tests/test_model_drift.py::test_the_halves_together_cover_the_whole_surface",
+    "--deselect=tests/test_modelcheck_inventory_boundaries.py::test_a_cold_drift_command_creates_no_file_in_the_production_package",
+    # These run the command through `uv run`, whose environment has no mutmut,
+    # so it cannot import the instrumented package.
+    "--ignore=tests/test_modelcheck_cli_e2e.py",
+    "--ignore=tests/test_modelcheck_cli_evidence_e2e.py",
 ]
 # mutmut copies the tree before running the suite: tests that read
 # repository-root paths outside tests/ must either add those paths to
