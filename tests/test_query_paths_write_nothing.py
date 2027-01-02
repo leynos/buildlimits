@@ -75,9 +75,10 @@ def test_reporting_on_a_window_writes_nothing_and_leaves_its_records(
 
     first, second = report(window), report(window)
 
-    assert first == second, "asking twice gives one answer"
+    assert first == second, "the report depends only on its window"
     assert {"ranking", "summary_window_note", "newer_shape_records"} <= set(first), (
         "the sections this window holds were all built"
     )
     assert [dict(record.fields) for record in records] == before, "records unchanged"
-    assert capsys.readouterr() == ("", ""), "no line was written"
+    out, err = capsys.readouterr()
+    assert not out + err, "reporting prints nothing itself"

@@ -3010,6 +3010,9 @@ reason = "Matching import preludes: both compose a real supervisor over a record
 [[tool.duplication_gate.allow]]
 members = ["tests/test_journal_diagnostics.py", "tests/test_journal_success_records.py"]
 reason = "Matching import preludes: both feed writer results through telemetry under a chosen policy, so both name the same classes."
+[[tool.duplication_gate.allow]]
+members = ["tests/test_journal_stop_drain.py", "tests/test_journal_store_events.py"]
+reason = "Matching import preludes: both drive a real writer into the telemetry, so both name the same classes. Only import statements match."
 [[tool.duplication_gate.unit]]
 unit = "buildlimits/outcome_archive_verify.py"
 reason = "Both spans are the same min/max update: one counts a source as it scans, the other writes a trimmed archive. They live in one module because they are the read and write halves of the same verification contract, and collecting the update behind a helper would add a call per row to the bounded-memory loop."
