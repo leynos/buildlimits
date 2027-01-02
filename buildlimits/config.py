@@ -55,6 +55,9 @@ class SupervisorConfig:
 
     Attributes
     ----------
+    journal_success_records : str
+        ``summary`` counts routine successes and reports them once a period;
+        ``each`` turns the summaries off.
     pool_backend : str
         Local per-supervisor budget or shared Guildmaster device.
     device : Path

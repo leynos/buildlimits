@@ -49,3 +49,4 @@ def test_the_figure_is_a_lower_bound_and_exact_when_restarts_show(
     assert counted <= truth, "never more than the supervisors saw"
     if all(new[0] < old[-1] for old, new in itertools.pairwise(supervisors)):
         assert counted == truth, "every visible restart is added"
+    assert ranking_section(records[::-1]) == section, "timestamps give the order"
