@@ -14,7 +14,7 @@ pins a contract the stub could not satisfy.
 """
 
 import modelcheck_cases as cases
-from hypothesis import example, given
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 # Noise that cannot form an annotation: no colon, so a generated comment can
@@ -28,6 +28,9 @@ _NOISE_LINE = st.lists(_NOISE, max_size=40).map(lambda text: f"# {''.join(text)}
 """A comment line that carries no annotation."""
 
 
+# The property is about the text, not its speed: a loaded host once held an
+# explicit example for two seconds, ten times the default deadline.
+@settings(deadline=None)
 @given(
     name=cases.IDENTIFIER,
     value=st.integers(min_value=-1000, max_value=1000),
