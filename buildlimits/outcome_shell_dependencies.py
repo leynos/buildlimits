@@ -16,7 +16,9 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import datetime as dt
 
+    from buildlimits.journal_success import JournalPolicy
     from buildlimits.nonblocking_child import ChildReaper
+    from buildlimits.outcome_period_summary import PeriodSummary
     from buildlimits.outcome_ports import (
         OutcomeStorePort,
         ServerProcessPort,
@@ -59,6 +61,10 @@ class OutcomeDependencies:
     warn : Callable[[str], None]
         Takes the shell's shutdown warnings. ``build_shell`` passes the
         journal's warning writer; a shell given none drops them.
+    policy : JournalPolicy | None
+        What the journal summarizes, or the supervisor's own policy.
+    summary : PeriodSummary | None
+        Holds what is counted until its minute, or a new one.
     """
 
     environment: cabc.Mapping[str, str] | None = None
@@ -70,3 +76,5 @@ class OutcomeDependencies:
     supervisor_generation: str | None = None
     labels: LabelSource = NO_LABELS
     warn: cabc.Callable[[str], None] = _unheard
+    policy: JournalPolicy | None = None
+    summary: PeriodSummary | None = None

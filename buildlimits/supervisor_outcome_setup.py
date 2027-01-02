@@ -1,4 +1,13 @@
-"""Resource-free and construction boundaries for optional outcome recording."""
+"""Resource-free and construction boundaries for optional outcome recording.
+
+:func:`build_shell` returns the shell and label source for the configured mode:
+``NullOutcomeShell`` when recording is off, ``supervisor_outcomes.OutcomeShell``
+when it records, or ``FailedOutcomeShell`` when that cannot be assembled. The
+label source comes from ``supervisor_label_setup`` and is started by
+:func:`start_labels`. The writer, reaper and statistics helper are created and
+owned by ``supervisor_outcomes``; this module creates none of them. It also
+holds the pure inputs that shell derives from supervisor state.
+"""
 
 import contextlib
 import dataclasses as dc
@@ -27,15 +36,11 @@ from buildlimits.supervisor_label_setup import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import datetime as dt
     from pathlib import Path
 
-    from buildlimits.nonblocking_child import ChildReaper
     from buildlimits.outcome_key import Salt
     from buildlimits.outcome_ports import (
         OutcomeStorePort,
-        ServerProcessPort,
-        StatisticsPort,
     )
     from buildlimits.outcome_request_label import RequestEvidence
     from buildlimits.pending_request import Pending
@@ -47,18 +52,6 @@ _ORIGIN_PREFIXES: tuple[tuple[str, typ.Literal["registry", "git"]], ...] = (
     ("registry:", "registry"),
     ("git:", "git"),
 )
-
-
-@dc.dataclass(slots=True)
-class OutcomeDependencies:
-    """Optional collaborators used to test the shell's resource boundaries."""
-
-    environment: cabc.Mapping[str, str] | None = None
-    writer: OutcomeStorePort | None = None
-    statistics: StatisticsPort | None = None
-    server: ServerProcessPort | None = None
-    reaper: ChildReaper | None = None
-    wall_clock: cabc.Callable[[], dt.datetime] | None = None
 
 
 def retention_document(

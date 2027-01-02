@@ -601,19 +601,20 @@ Four seams let a test replace one resource boundary without a live host.
 accepts — `environment`, `writer`, `statistics`, `server`, `reaper` and
 `wall_clock` — and each defaults to `None`, meaning the shell builds its own.
 `warn` takes the shell's shutdown warnings: `build_shell` passes the journal's
-warning writer, and a shell given none drops them. `OutcomeRecorder` takes two
-callables of its own: `wall_clock`, which stamps the moment a port result
-became known so a reading's evidence and the recorder share one time source, and
-`generation_digest`, which turns the server identity the port read into the
-salted correlation key a row carries. The digest seam is a callback rather than
-a captured value because the store salt arrives asynchronously; a shell without
-one states no generation rather than an unkeyed one. `PeerServerProcess`
-accepts a `generation_port` that returns the server identity directly, which is
-how a test proves a generation-change refusal without a restarting process.
-`predict.accounting.HistoryLoss` is the value, not a seam: it records what
-closed history an extraction could and could not see, so a test can state an
-active-only read, a failed inventory or a retention floor without constructing
-a store.
+warning writer, and a shell given none drops them. `policy` and `summary`
+replace the supervisor's journal policy and the shell's new `PeriodSummary`.
+`OutcomeRecorder` takes two callables of its own: `wall_clock`, which stamps
+the moment a port result became known so a reading's evidence and the recorder
+share one time source, and `generation_digest`, which turns the server identity
+the port read into the salted correlation key a row carries. The digest seam is
+a callback rather than a captured value because the store salt arrives
+asynchronously; a shell without one states no generation rather than an unkeyed
+one. `PeerServerProcess` accepts a `generation_port` that returns the server
+identity directly, which is how a test proves a generation-change refusal
+without a restarting process. `predict.accounting.HistoryLoss` is the value,
+not a seam: it records what closed history an extraction could and could not
+see, so a test can state an active-only read, a failed inventory or a retention
+floor without constructing a store.
 
 Outcome recording is a shell around those decisions. `supervisor_placement`
 calls `outcomes.launched` only after `Groups.release` succeeds. For an emptied

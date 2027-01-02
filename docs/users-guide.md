@@ -2397,8 +2397,11 @@ A `ranking` section gives `shim_rank_fallbacks` and `rank_report_failures` when
 either is above zero, read from their own records or from `gauges`. Each counts
 from the supervisor's start, so it can include observations older than the
 window. A restart inside the window adds the new count to the old one when the
-count falls; treat the figure as a lower bound across restarts. A record whose
-journal time is missing or unreadable is left out of the figure.
+count falls; treat the figure as a lower bound across restarts. Records carry
+no process identity, on purpose, so a restart shows only in that way. `each`
+records a total at every occurrence and `summary` only on `gauges`, so across a
+restart the two modes can report different figures. A record whose journal time
+is missing or unreadable is left out of the figure.
 
 The archive command's `archive_run` record carries the firing's status and
 reason, its archived, trimmed, deleted and quarantined action counts, the

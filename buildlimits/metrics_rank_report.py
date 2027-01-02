@@ -5,7 +5,11 @@ document that ``build-limits-metrics`` prints. The figures come from the running
 totals on ``shim_rank_fallback`` and ``rank_report_failure`` records, which
 ``each`` mode writes, and on ``gauges`` records, which carry them in ``summary``
 mode. A total counts from its supervisor's start, not from the start of the
-window, and across restarts it is a lower bound.
+window, and across restarts it is a lower bound. Records carry no process
+identity, on purpose, so a restart shows only as a total that falls. ``each``
+mode records a total at every occurrence and ``summary`` mode only on
+``gauges``, so one mode can show a fall the other misses: across a restart the
+two can report different figures.
 
 Running totals are read in timestamp order. A record with no usable timestamp
 has no place in that order, so it is left out: put anywhere else, it could make

@@ -1,4 +1,13 @@
-"""Domain-owned ports and result values for outcome recording."""
+"""Domain-owned ports and result values for outcome recording.
+
+``outcome_store.StoreWriter`` implements ``OutcomeStorePort`` and supplies the
+``StorePublisher`` its file operations report through. ``outcome_queries``
+implements ``StatisticsPort`` and ``ServerProcessPort``, which the recorder
+driver calls. ``outcome_resources`` closes and drains the writer through
+``OutcomeStorePort``. The ``StoreResult`` values drained are consumed by
+``outcome_telemetry``, which writes or summarizes them, and by the shell's
+status counters.
+"""
 
 import collections.abc as cabc
 import dataclasses as dc

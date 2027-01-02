@@ -10,6 +10,9 @@ from groups_helpers import FakeGroups, admit_group
 
 from buildlimits.config import SupervisorConfig
 from buildlimits.metrics import Metrics
+from buildlimits.metrics_gauges import GaugeAccumulator
+from buildlimits.metrics_pressure import GaugePublisher
+from buildlimits.summary_totals import SummaryTotals
 from buildlimits.supervisor import Supervisor, SupervisorTelemetry
 
 if typ.TYPE_CHECKING:
@@ -140,6 +143,31 @@ def test_a_refused_gauge_record_leaves_the_totals_unsettled() -> None:
     assert sink.of_event("gauges")[-1]["BUILD_LIMITS_SCOPE_PLACEMENTS"] == "1", (
         "and that record carried the count"
     )
+
+
+def test_a_written_record_settles_the_totals_only_through_the_given_action() -> None:
+    """Without the composition root's action an accepted write settles nothing."""
+    totals = SummaryTotals()
+    totals.note_placement(0.2)
+    settled: list[int] = []
+    accumulator = GaugeAccumulator(
+        totals=totals, on_written=lambda: settled.append(totals.scope_placements)
+    )
+
+    accumulator.settle({}, 0.0, accepted=False)
+    assert not settled, "a refused record calls nothing"
+    accumulator.settle({}, 0.0, accepted=True)
+
+    assert settled == [1], "an accepted record calls the action once"
+    assert totals.scope_placements == 1, "the accumulator itself only reads"
+
+
+def test_a_publisher_is_not_built_without_explicit_totals() -> None:
+    """No default can collect counts that no producer reaches."""
+    with pytest.raises(TypeError, match="totals"):
+        GaugeAccumulator()  # ty: ignore[missing-argument]  # the omission is the subject
+    with pytest.raises(TypeError, match="accumulator"):
+        GaugePublisher(Metrics(RecordingSink()), dict)  # ty: ignore[missing-argument]  # the omission is the subject
 
 
 def test_a_failed_placement_is_still_traced() -> None:

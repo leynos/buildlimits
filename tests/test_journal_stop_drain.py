@@ -2,6 +2,7 @@
 
 import time
 import typing as typ
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -10,6 +11,7 @@ from outcome_result_waits import wait_for_results
 from outcome_shell_test_support import (
     FakeWriter,
     OutcomeWorldOptions,
+    RecordingMetrics,
     make_outcome_world,
 )
 from outcome_store_clock import FIXED_NOW
@@ -18,12 +20,15 @@ from outcome_store_helpers import close_writer, wait_for_salt
 from outcome_test_helpers import window_summary
 
 from buildlimits import outcome_store, outcome_store_state
+from buildlimits.config import SupervisorConfig
 from buildlimits.journal_success import SLOW_SECONDS, JournalPolicy
 from buildlimits.metrics import Metrics
+from buildlimits.outcome_period_summary import PeriodSummary
 from buildlimits.outcome_ports import StoreResult
 from buildlimits.outcome_store import StoreWriter
 from buildlimits.outcome_telemetry import OutcomeTelemetry
 from buildlimits.supervisor_outcome_setup import OUTCOME_CLOSE_SECONDS
+from buildlimits.supervisor_outcomes import OutcomeDependencies, OutcomeShell
 from buildlimits.timing import Clock
 
 if typ.TYPE_CHECKING:
@@ -32,7 +37,7 @@ if typ.TYPE_CHECKING:
 
     from outcome_shell_test_support import OutcomeWorld
 
-    from buildlimits.supervisor_outcomes import OutcomeShell
+    from buildlimits.supervisor import Supervisor
     from buildlimits.tracing import JournalTracer
 
 
@@ -316,3 +321,40 @@ def test_a_failed_drain_is_warned_to_the_sink_the_shell_was_given(
     assert warnings == [
         "cache outcomes: not every store result could be read at shutdown"
     ], "one warning on the injected sink"
+
+
+class _HeldSummary(PeriodSummary):
+    """Keep what was counted instead of writing it."""
+
+    def flush(self, metrics: object, now: float, *, force: bool = False) -> None:
+        """Leave the interval open."""
+
+
+def test_a_shell_uses_the_policy_and_summary_it_is_given(tmp_path: Path) -> None:
+    """The supervisor stand-in has no policy to read, only the ports."""
+    supervisor = SimpleNamespace(
+        settings=SupervisorConfig(socket_path=tmp_path / "supervisor.sock"),
+        metrics=RecordingMetrics(),
+        tracer=None,
+        clock=lambda: 0.0,
+    )
+    writer = FakeWriter()
+    summary = _HeldSummary()
+    shell = OutcomeShell(
+        typ.cast("Supervisor", supervisor),
+        dependencies=OutcomeDependencies(
+            environment={"HOME": str(tmp_path)},
+            writer=writer,
+            policy=JournalPolicy(summarizes=True),
+            summary=summary,
+        ),
+    )
+    clean = StoreResult("append", "none", records=1)
+
+    with mock.patch.object(writer, "take_results", return_value=(clean,)):
+        shell.close()
+
+    assert summary.stores, "the injected summary holds the clean result"
+    assert not [e for e, _ in supervisor.metrics.events if e == "outcome_store"], (
+        "the injected policy summarized it, so nothing was written"
+    )

@@ -25,10 +25,11 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits.metrics_schema import MAX_COUNTER
-from buildlimits.summary_totals import SummaryTotals
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from buildlimits.summary_totals import SummaryTotals
 
 GAUGE_INTERVAL_SECONDS = 30.0
 GAUGE_STEP = 4
@@ -117,11 +118,14 @@ class GaugeAccumulator:
     queued_high_water : int
         Largest queue depth observed for this supervisor's lifetime.
     totals : SummaryTotals
-        What summary mode counts instead of writing; each record carries it.
+        What summary mode counts instead of writing; each record carries it. It
+        has no default, so that a publisher cannot read totals that no producer
+        counts into.
     on_written : Callable[[], None]
-        Called once the journal has accepted a record. The composition root
-        gives the action that starts the totals' next interval; the
-        accumulator itself only reads them.
+        Called once the journal has accepted a ``gauges`` record. The
+        composition root gives ``SummaryTotals.settle``, so an accepted write
+        settles the placement counts through it; the accumulator itself only
+        reads the totals. The default does nothing.
 
     Notes
     -----
@@ -140,7 +144,7 @@ class GaugeAccumulator:
     queued_peak: int | None = None
     held_peak: int | None = None
     queued_high_water: int = 0
-    totals: SummaryTotals = dc.field(default_factory=SummaryTotals)
+    totals: SummaryTotals = dc.field(kw_only=True)
     on_written: cabc.Callable[[], None] = lambda: None
     _previous_queued: int | None = None
     _previous_time: float | None = None

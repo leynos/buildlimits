@@ -126,7 +126,11 @@ is not yet written. Store and placement totals match over a whole workload.
 Ranking totals do not: each counts from its supervisor's start, so they remain
 a lower bound across restarts even when a query covers the whole workload. A
 restart whose first reported total is not below the previous supervisor's last
-cannot be seen.
+cannot be seen. This is accepted: the records deliberately carry no process
+identity. The two modes record a total at different moments, `each` at every
+occurrence and `summary` only on `gauges`, so across a restart they can report
+different figures. The report had no ranking totals before summaries, so they
+are not among the totals the two modes must agree on.
 
 The queries in the users' guide select by unit, source or priority, and none
 names one of these events.

@@ -1,4 +1,13 @@
-"""Isolate cache-outcome recording from supervisor admission decisions."""
+"""Isolate cache-outcome recording from supervisor admission decisions.
+
+:class:`OutcomeShell` composes ``OutcomeRecorder``, ``StoreWriter``, the
+``OutcomeResources`` that owns the writer and helper reaper, and
+``OutcomeTelemetry`` with its ``PeriodSummary``. Recorder decisions and
+``StoreResult`` values become journal events, store rows and summary counts.
+Stopping, whether healthy or failed, closes the writer within a bound, drains
+it and then flushes the summaries. ``supervisor_outcome_setup`` decides whether
+this shell is built, and supplies the shells that own no resources.
+"""
 
 import contextlib
 import datetime as dt
@@ -36,9 +45,7 @@ from buildlimits.outcome_recorder_types import (
 )
 from buildlimits.outcome_retention import policy_from_settings
 from buildlimits.outcome_sampling import ChildSampler
-from buildlimits.outcome_shell_dependencies import (
-    OutcomeDependencies as OutcomeDependencies,
-)
+from buildlimits.outcome_shell_dependencies import OutcomeDependencies
 from buildlimits.outcome_store import StoreWriter
 from buildlimits.supervisor_outcome_setup import (
     OUTCOME_CLOSE_SECONDS,
@@ -97,6 +104,7 @@ class OutcomeShell:
         )
         reaper = ChildReaper() if dependencies.reaper is None else dependencies.reaper
         path = outcome_store_salt.store_path(env)
+        journalled = dependencies.policy or supervisor.summaries.policy
         writer = dependencies.writer
         if writer is None:
             floor = header_floor_bytes()
@@ -107,7 +115,7 @@ class OutcomeShell:
             writer = StoreWriter(
                 path,
                 policy=policy,
-                keep_apart=supervisor.summaries.policy.keeps_apart,
+                keep_apart=journalled.keeps_apart,
             )
         self._resources = outcome_resources.OutcomeResources(
             reaper,
@@ -141,8 +149,8 @@ class OutcomeShell:
         self._telemetry = outcome_telemetry.OutcomeTelemetry(
             supervisor.metrics,
             supervisor.tracer,
-            policy=supervisor.summaries.policy,
-            summary=PeriodSummary(),
+            policy=journalled,
+            summary=dependencies.summary or PeriodSummary(),
         )
         self._counters = outcome_shell_stats.OutcomeCounters(
             label_fallbacks=dependencies.labels.fallbacks
