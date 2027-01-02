@@ -5,6 +5,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from conftest import RecordingSink
 from outcome_result_waits import wait_for_results
 from outcome_sealing_helpers import open_writer
 from outcome_store_helpers import close_writer
@@ -12,10 +13,13 @@ from outcome_test_helpers import STORE_EPOCH, record_after
 from segment_test_helpers import history_policy
 
 from buildlimits import outcome_store_restart, outcome_store_state
+from buildlimits.journal_success import JournalPolicy
+from buildlimits.metrics import Metrics
 from buildlimits.metrics_query import Window
 from buildlimits.metrics_records import SUPERVISOR_UNIT, _decode
 from buildlimits.metrics_report import report
 from buildlimits.outcome_store import StoreWriter
+from buildlimits.outcome_telemetry import OutcomeTelemetry
 from buildlimits.predict.observer_accounting import observer_accounting
 
 if typ.TYPE_CHECKING:
@@ -29,7 +33,8 @@ def _events(results: tuple[StoreResult, ...], operation: str) -> int:
     return sum(result.events for result in results if result.operation == operation)
 
 
-def test_a_seal_that_reports_a_backlog_counts_once(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", ["summary", "each"])
+def test_a_seal_that_reports_a_backlog_counts_once(tmp_path: Path, mode: str) -> None:
     """The backlog is news about the seal, not a second seal."""
     with open_writer(tmp_path / "cache-outcomes.jsonl") as writer:
         for minute in range(5):
@@ -41,6 +46,18 @@ def test_a_seal_that_reports_a_backlog_counts_once(tmp_path: Path) -> None:
         "the fourth seal crosses the backlog step"
     )
     assert _events(results, "seal") == 4, "five rows at one a segment seal four times"
+
+    sink = RecordingSink()
+    telemetry = OutcomeTelemetry(Metrics(sink), policy=JournalPolicy.from_setting(mode))
+    for result in results:
+        telemetry.store_result(result)
+    telemetry.flush(0.0, force=True)
+    written = sum(
+        int(record["BUILD_LIMITS_STORE_EVENTS"])
+        for record in sink.records
+        if record["BUILD_LIMITS_STORE_OPERATION"] == "seal"
+    )
+    assert written == 4, "the journal holds four seals"
 
 
 @pytest.mark.parametrize(
