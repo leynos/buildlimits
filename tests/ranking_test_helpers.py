@@ -7,6 +7,7 @@ process and leaves cancellation and report faults explicit in each test.
 import dataclasses as dc
 import typing as typ
 
+from buildlimits.journal_success import Summaries
 from buildlimits.metrics import Metrics
 from buildlimits.supervisor_outcome_setup import build_shell
 
@@ -37,5 +38,6 @@ def ranking_harness(factory: HarnessFactory, sink: RecordingSink) -> Harness:
     supervisor.settings = dc.replace(
         supervisor.settings, journal_success_records="each"
     )
+    supervisor.summaries = Summaries.from_setting("each")
     _, supervisor.groups.labels = build_shell(supervisor)
     return harness

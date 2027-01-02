@@ -82,6 +82,16 @@ second, outside a stop, now writes no span; the `gauges` record counts it.
 Every other placement, and every adapter span, is written as before.
 `journal_success_records = "each"` restores the span for every placement.
 
+One object, `JournalPolicy` in `journal_success`, is built from the setting and
+decides, from plain values, whether a placement, a store result, a ranking
+event or a quiet-point decision is summarized. It alone holds the one-second
+threshold. `SummaryTotals` in `summary_totals` keeps what the next `gauges`
+record carries instead, and `supervisor_composition` gives the policy and the
+totals to the ranking emitter. `tests/test_journal_policy.py` decides both from
+plain values, `tests/test_journal_placement_summary.py` covers placements, and
+`tests/test_journal_success_records_systemd.py` reads a real journal in each
+mode.
+
 Reports older than this change read `outcome_store` summaries as single results
 and undercount without saying so. From this version a summary carries
 `record_shape`, and the report counts records of a shape newer than its own as

@@ -4,7 +4,6 @@ import typing as typ
 
 from buildlimits import effect_dispatch, kache_guard, supervisor_shutdown
 from buildlimits.journal import admitted_line
-from buildlimits.journal_success import SLOW_SECONDS
 from buildlimits.protocol import Admitted
 
 if typ.TYPE_CHECKING:
@@ -73,7 +72,7 @@ def launch(
         _conclude(
             supervisor,
             span,
-            began,
+            supervisor.clock() - began,
             (outcome, failure_category, placement_stop_mode(supervisor, stop_mode)),
         )
 
@@ -81,16 +80,13 @@ def launch(
 def _conclude(
     supervisor: Supervisor,
     span: _OtelSpan | None,
-    began: float,
+    elapsed: float,
     ending: tuple[str, str, str],
 ) -> None:
     """Trace a placement, or only count it when it was quick and successful."""
     outcome, failure_category, stop_mode = ending
-    elapsed = supervisor.clock() - began
-    is_quick = elapsed < SLOW_SECONDS
-    is_routine = (outcome, stop_mode) == ("admitted", "none") and is_quick
-    if supervisor.settings.journal_success_records == "summary" and is_routine:
-        supervisor.gauges.accumulator.note_placement(elapsed)
+    if supervisor.summaries.policy.summarizes_placement(outcome, stop_mode, elapsed):
+        supervisor.summaries.totals.note_placement(elapsed)
     elif span is not None:
         span.finish(
             outcome=outcome, failure_category=failure_category, stop_mode=stop_mode

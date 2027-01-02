@@ -28,6 +28,7 @@ __all__ = [
     "BootReading",
     "BootState",
     "Clocks",
+    "OperationTimer",
     "system_boot_id",
     "system_boottime",
 ]
@@ -141,3 +142,38 @@ class Clocks:
         self.monotonic = time.monotonic if monotonic is None else monotonic
         self.boot_id = system_boot_id if boot_id is None else boot_id
         self.boottime = system_boottime if boottime is None else boottime
+
+
+class OperationTimer:
+    """Time the writer thread's operations, one after another.
+
+    Only the worker owns one. Each ``lap`` ends an operation and starts the
+    next, because one queued item can finish several.
+
+    Examples
+    --------
+    >>> ticks = iter([1.0, 3.0])
+    >>> OperationTimer(lambda: next(ticks)).lap()
+    2.0
+    """
+
+    def __init__(self, monotonic: cabc.Callable[[], float]) -> None:
+        """Start timing on the given monotonic clock."""
+        self._monotonic = monotonic
+        self._began = monotonic()
+
+    def restart(self) -> None:
+        """Begin an operation now, dropping the time since the last one."""
+        self._began = self._monotonic()
+
+    def lap(self) -> float:
+        """End the current operation and begin the next.
+
+        Returns
+        -------
+        float
+            How long the ended operation took.
+        """
+        now = self._monotonic()
+        elapsed, self._began = now - self._began, now
+        return elapsed

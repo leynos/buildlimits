@@ -1,6 +1,6 @@
 """Compose request_labels policies and their RefusalReporter from LabelSetup.
 
-supervisor_observability supplies the effect ports at the application root.
+supervisor_composition supplies the effect ports at the application root.
 """
 
 import dataclasses as dc

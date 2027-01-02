@@ -12,10 +12,10 @@ import time
 import typing as typ
 
 from buildlimits import outcome_records
-from buildlimits.journal_success import SLOW_SECONDS
+from buildlimits.journal_success import JournalPolicy
 from buildlimits.outcome_key import Salt
 from buildlimits.outcome_ports import OutcomeStorePort, StoreFailure, StoreResult
-from buildlimits.outcome_store_clock import Clocks
+from buildlimits.outcome_store_clock import Clocks, OperationTimer
 from buildlimits.outcome_store_salt import file_salt as file_salt
 from buildlimits.outcome_store_salt import store_path as store_path
 from buildlimits.outcome_store_state import StoreFiles
@@ -103,14 +103,13 @@ class StoreWriter(OutcomeStorePort):
             tuple[StoreOperation, StoreReason], tuple[int, int, int]
         ] = {}
         self._slow_results: list[StoreResult] = []
-        self._monotonic = monotonic_clock
-        # When the worker's current operation began, for slow-operation records.
-        self._began = monotonic_clock()
+        # The worker's own, for slow-operation records.
+        self._timer = OperationTimer(monotonic_clock)
         self._state_lock = threading.Lock()
         self._closing = False
         self._files = StoreFiles(
             path,
-            self._publish,
+            self._publish_timed,
             Clocks(wall_clock, monotonic_clock),
             policy,
         )
@@ -236,7 +235,7 @@ class StoreWriter(OutcomeStorePort):
         completes, so a diagnostic read never pairs one state's rows with
         another state's byte size.
         """
-        self._began = self._monotonic()
+        self._timer.restart()
         self._initialize()
         self._files.publish_snapshot()
         while True:
@@ -246,21 +245,21 @@ class StoreWriter(OutcomeStorePort):
                 # A quiet store must still let aged rows leave. Without this
                 # wake-up a writer that receives no appends would keep them
                 # until shutdown, however long that takes.
-                self._began = self._monotonic()
+                self._timer.restart()
                 if self._files.ready and self._files.expire_if_aged():
                     # The compaction replaced the retained rows and their
                     # bytes, so a status read must see the compacted state
                     # rather than the one published before it.
                     self._files.publish_snapshot()
                 continue
-            self._began = self._monotonic()
+            self._timer.restart()
             if item is _STOP:
                 if self._files.ready:
                     self._files.final_flush()
                     self._files.publish_snapshot()
                 return
             if not self._files.ready:
-                self._publish("append", "save_failed", discarded=1)
+                self._publish_timed("append", "save_failed", discarded=1)
                 continue
             line, record = item
             self._files.append(line, record)
@@ -272,11 +271,11 @@ class StoreWriter(OutcomeStorePort):
         if salt is None:
             return
         # Loading is timed apart from creating the salt.
-        self._began = self._monotonic()
+        self._timer.restart()
         try:
             now = self._files.record_clock_observation()
         except TypeError, ValueError, OverflowError:
-            self._publish("load", "unreadable")
+            self._publish_timed("load", "unreadable")
             return
         self._files.load_and_settle(salt, now)
 
@@ -295,14 +294,14 @@ class StoreWriter(OutcomeStorePort):
         self._salt_results.put_nowait(salt)
         match salt:
             case StoreFailure() as failure:
-                self._publish("salt", failure.reason)
+                self._publish_timed("salt", failure.reason)
                 return None
             case Salt() as active_salt:
                 self._files.salt = active_salt
-                self._publish("salt", "none")
+                self._publish_timed("salt", "none")
                 return active_salt
 
-    def _publish(
+    def _publish_timed(
         self,
         operation: StoreOperation,
         reason: StoreReason,
@@ -310,19 +309,31 @@ class StoreWriter(OutcomeStorePort):
         records: int = 0,
         discarded: int = 0,
     ) -> None:
-        """Coalesce results into a fixed operation/reason vocabulary map."""
+        """Publish for the worker, ending the operation it was timing."""
+        self._publish(
+            operation,
+            reason,
+            records=records,
+            discarded=discarded,
+            seconds=self._timer.lap(),
+        )
+
+    def _publish(  # ruff: ignore[too-many-parameters]  # one field each, permanent; pylint: disable=too-many-arguments
+        self,
+        operation: StoreOperation,
+        reason: StoreReason,
+        *,
+        records: int = 0,
+        discarded: int = 0,
+        seconds: float = 0.0,
+    ) -> None:
+        """Coalesce results into a fixed operation/reason vocabulary map.
+
+        Callers other than the worker publish here, and carry no duration.
+        """
         key = (operation, reason)
-        seconds = 0.0
-        # ``_began`` is the worker's own. Other threads publish failures and
-        # must not move it. Every result the worker publishes ends one
-        # operation and starts the next, as one queued item can finish several.
-        if threading.current_thread() is self._thread:
-            now = self._monotonic()
-            elapsed, self._began = now - self._began, now
-            if reason == "none" and not discarded:
-                seconds = elapsed
         with self._result_lock:
-            if seconds >= SLOW_SECONDS:
+            if JournalPolicy.keeps_apart(reason, discarded, seconds):
                 self._slow_results.append(
                     StoreResult(operation, reason, records, discarded, seconds)
                 )

@@ -1,7 +1,6 @@
 """Every store record says how many writer operations it stands for."""
 
 import tempfile
-import threading
 import typing as typ
 from pathlib import Path
 from unittest import mock
@@ -16,7 +15,7 @@ from outcome_store_helpers import close_writer, wait_for_salt
 from outcome_test_helpers import window_summary
 
 from buildlimits import outcome_store_state
-from buildlimits.journal_success import SLOW_SECONDS
+from buildlimits.journal_success import SLOW_SECONDS, JournalPolicy
 from buildlimits.metrics import Metrics
 from buildlimits.outcome_store import StoreWriter
 from buildlimits.outcome_telemetry import OutcomeTelemetry
@@ -56,7 +55,9 @@ def test_the_events_of_all_records_sum_to_the_operations(
     """Coalescing and summarizing never hide how many operations ran."""
     sink = RecordingSink()
     telemetry = OutcomeTelemetry(
-        Metrics(sink), typ.cast("JournalTracer", None), summarize=summarize
+        Metrics(sink),
+        typ.cast("JournalTracer", None),
+        policy=JournalPolicy(summarizes=summarize),
     )
     with tempfile.TemporaryDirectory() as directory:
         now = [100.0]
@@ -64,14 +65,11 @@ def test_the_events_of_all_records_sum_to_the_operations(
         try:
             for operation, reason, slow, drain in operations:
                 now[0] += SLOW_SECONDS if slow else 0.0
-                # Publish as the worker does, so that slow results are timed.
-                with mock.patch.object(
-                    threading, "current_thread", return_value=writer._thread
-                ):
-                    writer._publish(
-                        typ.cast("StoreOperation", operation),
-                        typ.cast("StoreReason", reason),
-                    )
+                # The worker's own path, so that slow results are timed.
+                writer._publish_timed(
+                    typ.cast("StoreOperation", operation),
+                    typ.cast("StoreReason", reason),
+                )
                 if drain:
                     for result in writer.results():
                         telemetry.store_result(result)

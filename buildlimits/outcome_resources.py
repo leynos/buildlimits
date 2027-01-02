@@ -17,7 +17,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.nonblocking_child import ChildReaper
-    from buildlimits.outcome_ports import OutcomeStorePort
+    from buildlimits.outcome_ports import OutcomeStorePort, StoreResult
 
 _REAP_INTERVAL_SECONDS = 0.01
 
@@ -30,8 +30,11 @@ class OutcomeResources:
         reaper: ChildReaper,
         writer: OutcomeStorePort,
         clock: cabc.Callable[[], float],
+        *,
+        warn: cabc.Callable[[str], None] = lambda _line: None,
     ) -> None:
-        """Bind the two owned resources and the supervisor's monotonic clock."""
+        """Bind the two owned resources, the clock and the warning sink."""
+        self._warn = warn
         self._reaper = reaper
         self._writer = writer
         self._clock = clock
@@ -70,15 +73,16 @@ class OutcomeResources:
         with contextlib.suppress(Exception):
             self._writer.close(0.0)
 
-    def close(self, timeout: float, take: cabc.Callable[[object], None]) -> bool:
+    def close(self, timeout: float, take: cabc.Callable[[StoreResult], None]) -> bool:
         """Reap the helper, close the store, then hand over what it finished.
 
         Parameters
         ----------
         timeout : float
             The shutdown bound, capped at ``OUTCOME_CLOSE_SECONDS``.
-        take : Callable[[object], None]
-            Takes each writer result; one that raises is skipped.
+        take : Callable[[StoreResult], None]
+            Takes each writer result. One that raises does not stop the rest;
+            one warning says how many raised.
 
         Returns
         -------
@@ -99,10 +103,19 @@ class OutcomeResources:
         with contextlib.suppress(Exception):
             remaining = max(0.0, deadline - time.monotonic())
             is_stopped = self._writer.close(remaining)
+        refused = 0
         with contextlib.suppress(Exception):
             for result in self._writer.results():
-                with contextlib.suppress(Exception):
+                try:
                     take(result)
+                except Exception:  # ruff: ignore[catch-exception-or-base-exception] - take the rest
+                    refused += 1
+        if refused:
+            with contextlib.suppress(Exception):
+                self._warn(
+                    f"cache outcomes: {refused} store result(s) could not be "
+                    "reported at shutdown"
+                )
         return is_stopped
 
     def _reap_until(self, deadline: float) -> None:

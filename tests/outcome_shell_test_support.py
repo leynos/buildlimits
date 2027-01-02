@@ -6,6 +6,7 @@ import typing as typ
 from types import SimpleNamespace
 
 from buildlimits.admission import Admission, CachePermission, Launch
+from buildlimits.journal_success import Summaries
 from buildlimits.metrics import Metrics
 from buildlimits.outcome_archive_history import ActiveHistory
 from buildlimits.outcome_attribution import Generation
@@ -359,17 +360,16 @@ def make_outcome_world(
         settings=_world_settings(tmp_path, options),
         metrics=metrics,
         tracer=options.tracer,
-        clock=lambda: 0.0,
+        clock=(lambda: 0.0) if options.clock is None else options.clock,
         admission=admission,
+        summaries=Summaries.from_setting(options.record_mode),
         server=SimpleNamespace(cache_allowed=lambda: True),
         recovery=SimpleNamespace(describe=lambda _now: {"phase": "idle"}),
-        # Production's entry clock; labels stay off unless a test installs them.
         groups=SimpleNamespace(
             wall_clock=options.wall_clock or (lambda: dt.datetime.now(dt.UTC)),
             labels=NO_LABELS,
         ),
     )
-    supervisor.clock = (lambda: 0.0) if options.clock is None else options.clock
     if options.recording:
         shell = OutcomeShell(
             typ.cast("Supervisor", supervisor),

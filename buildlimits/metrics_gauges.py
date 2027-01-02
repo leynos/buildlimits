@@ -25,6 +25,7 @@ import dataclasses as dc
 import typing as typ
 
 from buildlimits.metrics_schema import MAX_COUNTER
+from buildlimits.summary_totals import SummaryTotals
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -90,9 +91,6 @@ def _wider(peak: int | None, sample: int) -> int:
     return sample if peak is None else max(peak, sample)
 
 
-_RANK_TOTALS = ("shim_rank_fallbacks", "rank_report_failures")
-
-
 @dc.dataclass(slots=True)
 class GaugeAccumulator:
     """Interval peaks, the queue integral and the snapshot cadence.
@@ -118,13 +116,8 @@ class GaugeAccumulator:
         Largest held-token count observed in the interval.
     queued_high_water : int
         Largest queue depth observed for this supervisor's lifetime.
-    rank_totals : dict[str, int]
-        Running ranking fallback and report-fault totals that summary mode
-        writes no record for; every later record repeats them.
-    scope_placements : int
-        Quick successful placements in the interval that were not traced.
-    scope_placement_seconds_max : float
-        The longest of those placements.
+    totals : SummaryTotals
+        What summary mode counts instead of writing; each record carries it.
 
     Notes
     -----
@@ -143,9 +136,7 @@ class GaugeAccumulator:
     queued_peak: int | None = None
     held_peak: int | None = None
     queued_high_water: int = 0
-    scope_placements: int = 0
-    scope_placement_seconds_max: float = 0.0
-    rank_totals: dict[str, int] = dc.field(default_factory=dict)
+    totals: SummaryTotals = dc.field(default_factory=SummaryTotals)
     _previous_queued: int | None = None
     _previous_time: float | None = None
     _flushed: float | None = None
@@ -154,34 +145,6 @@ class GaugeAccumulator:
     _stepped: bool = False
     _deferred_until: float = 0.0
     _queue_unobserved: bool = False
-
-    def note_rank(self, _event: str, **fields: object) -> None:
-        """Keep the running ranking totals a summary mode writes no record for.
-
-        Parameters
-        ----------
-        _event : str
-            The event that would have been written.
-        **fields : object
-            Its fields, of which only the running totals are kept.
-        """
-        for name in _RANK_TOTALS:
-            total = fields.get(name)
-            if isinstance(total, int):
-                self.rank_totals[name] = min(MAX_COUNTER, total)
-
-    def note_placement(self, seconds: float) -> None:
-        """Count one summarized placement.
-
-        Parameters
-        ----------
-        seconds : float
-            How long the successful placement took.
-        """
-        self.scope_placements = min(MAX_COUNTER, self.scope_placements + 1)
-        self.scope_placement_seconds_max = max(
-            self.scope_placement_seconds_max, seconds
-        )
 
     def observe(self, snapshot: cabc.Mapping[str, object] | None, now: float) -> None:
         """Fold one supervisor sample into the open interval.
@@ -282,8 +245,6 @@ class GaugeAccumulator:
             queue integral.
         """
         fields: dict[str, object] = dict(snapshot)
-        # Running totals, so a refused record loses nothing.
-        fields.update(self.rank_totals)
         if not self._queue_unobserved:
             # An interval with an unread depth has no measured mean, and a zero
             # integral would read as an empty queue rather than a missing one.
@@ -296,9 +257,8 @@ class GaugeAccumulator:
             fields["queued_peak"] = self.queued_peak
         if self.held_peak is not None:
             fields["held_peak"] = self.held_peak
-        if self.scope_placements:
-            fields["scope_placements"] = self.scope_placements
-            fields["scope_placement_seconds_max"] = self.scope_placement_seconds_max
+        # Ranking totals are running ones, so a refused record loses nothing.
+        fields.update(self.totals.fields())
         return fields
 
     def settle(
@@ -322,8 +282,7 @@ class GaugeAccumulator:
             self._deferred_until = now + self.min_spacing
             return
         self.queued_seconds = 0.0
-        self.scope_placements = 0
-        self.scope_placement_seconds_max = 0.0
+        self.totals.settle()
         self.queued_peak = _count(snapshot.get("queued"))
         self.held_peak = _count(snapshot.get("held"))
         # The next interval is measured only when the integration pair starts

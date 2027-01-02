@@ -18,6 +18,7 @@ from request_helpers import crate_pending
 
 from buildlimits.admission import Group
 from buildlimits.config import SupervisorConfig
+from buildlimits.journal_success import JournalPolicy
 from buildlimits.metrics import Metrics
 from buildlimits.outcome_ports import StoreResult
 from buildlimits.outcome_telemetry import OutcomeTelemetry
@@ -67,7 +68,7 @@ def _replay(mode: str, monkeypatch: pytest.MonkeyPatch) -> _CountingSink:
         FakeGroups(order=[], placed=types.SimpleNamespace(exec_error=None)),
     )
     telemetry = OutcomeTelemetry(
-        supervisor.metrics, supervisor.tracer, summarize=mode == "summary"
+        supervisor.metrics, supervisor.tracer, policy=JournalPolicy.from_setting(mode)
     )
     attach_pool(supervisor)
     client, connection = socket.socketpair()

@@ -20,6 +20,7 @@ from buildlimits import (
     startup,
     status,
     supervisor_accept,
+    supervisor_composition,
     supervisor_observability,
     supervisor_outcome_setup,
     supervisor_outcomes,
@@ -36,6 +37,7 @@ from buildlimits.groups import Groups
 from buildlimits.journal import log
 from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
+from buildlimits.journal_success import Summaries
 from buildlimits.metrics import Metrics, MetricsPort, gauge_fields
 from buildlimits.requesters import RequestObservation, Requests, listen
 from buildlimits.service_readiness import notify_ready
@@ -99,6 +101,7 @@ class Supervisor:
     ) -> None:
         """Assemble the supervisor; :meth:`start` does the work of starting."""
         self.settings = settings
+        self.summaries = Summaries.from_setting(settings.journal_success_records)
         self.manager = manager or UserManager()
         self.timing = as_clock(clock)
         self.clock = self.timing.now
@@ -217,7 +220,7 @@ class Supervisor:
         self.server.refresh_cache_mode()
         self.outcomes, self.groups.labels = supervisor_outcomes.build_shell(self)
         self.groups.labels = supervisor_outcomes.start_labels(
-            self.groups.labels, supervisor_observability.label_setup(self)
+            self.groups.labels, supervisor_composition.label_setup(self)
         )
         # Only a backend that owns a detached service may run a recovery.
         if not self.backend.in_scope_work:
@@ -225,7 +228,7 @@ class Supervisor:
                 "manual", self.clock()
             )
         self.requests.descriptors.configure(slots=self.settings.slots)
-        supervisor_observability.announce_admission(self.settings, log)
+        supervisor_composition.announce_admission(self.settings, log)
         notify_ready()
         self._metric("supervisor_started", health="healthy")
 

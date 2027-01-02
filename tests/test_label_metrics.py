@@ -7,10 +7,11 @@ from types import SimpleNamespace
 from conftest import RecordingSink
 
 from buildlimits.admission_state import snapshot
+from buildlimits.journal_success import Summaries
 from buildlimits.metrics import Metrics
 from buildlimits.oom_rank import warning_ranker
+from buildlimits.supervisor_composition import label_setup
 from buildlimits.supervisor_label_setup import LabelMetrics
-from buildlimits.supervisor_observability import label_setup
 
 if typ.TYPE_CHECKING:
     from buildlimits.admission_state import Counts
@@ -62,6 +63,7 @@ def test_label_setup_uses_the_current_public_ports(tmp_path: Path) -> None:
             journal_success_records="each",
         ),
         groups=SimpleNamespace(process_id=42, oom_ranker=warning_ranker()),
+        summaries=Summaries.from_setting("each"),
         admission=SimpleNamespace(counts=lambda: snapshot((), 3, 4)),
         metrics=Metrics(sink),
     )

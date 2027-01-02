@@ -2,6 +2,7 @@
 
 import contextlib
 import datetime as dt
+import functools
 import os
 import typing as typ
 
@@ -15,7 +16,8 @@ from buildlimits import (
     outcome_telemetry,
     supervisor_outcome_setup,
 )
-from buildlimits.journal import log
+from buildlimits.journal import Journal, log
+from buildlimits.journal_priority import Priority
 from buildlimits.nonblocking_child import ChildReaper
 from buildlimits.outcome_gate import quiet_point
 from buildlimits.outcome_ports import SampleFailure, StoreResult
@@ -105,7 +107,10 @@ class OutcomeShell:
             )
             writer = StoreWriter(path, policy=policy)
         self._resources = outcome_resources.OutcomeResources(
-            reaper, writer, supervisor.clock
+            reaper,
+            writer,
+            supervisor.clock,
+            warn=functools.partial(Journal().write, priority=Priority.WARNING),
         )
         self._server = dependencies.server
         if self._server is None:
@@ -133,7 +138,7 @@ class OutcomeShell:
         self._telemetry = outcome_telemetry.OutcomeTelemetry(
             supervisor.metrics,
             supervisor.tracer,
-            summarize=supervisor.settings.journal_success_records == "summary",
+            policy=supervisor.summaries.policy,
         )
         self._counters = outcome_shell_stats.OutcomeCounters(
             label_fallbacks=dependencies.labels.fallbacks
@@ -377,7 +382,7 @@ class OutcomeShell:
         """Drain the writer, then publish the last summaries."""
         if not self._resources.close(timeout, self._consume_store_result):
             with contextlib.suppress(Exception):
-                self._telemetry.store_result(StoreResult("stop", "stop_timeout", 0, 0))
+                self._telemetry.store_result(StoreResult.stop_timeout())
         with contextlib.suppress(Exception):
             self._telemetry.flush(self._supervisor.clock(), force=True)
         self._closed = True

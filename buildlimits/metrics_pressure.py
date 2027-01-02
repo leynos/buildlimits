@@ -239,7 +239,12 @@ def supervisor_publisher(supervisor: Supervisor, port: MetricsPort) -> GaugePubl
     GaugePublisher
         Publisher that neither samples resources nor changes domain state.
     """
-    return GaugePublisher(port, lambda: _snapshot(supervisor), clock=supervisor.clock)
+    return GaugePublisher(
+        port,
+        lambda: _snapshot(supervisor),
+        clock=supervisor.clock,
+        accumulator=GaugeAccumulator(totals=supervisor.summaries.totals),
+    )
 
 
 def _snapshot(supervisor: Supervisor) -> dict[str, object]:

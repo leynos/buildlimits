@@ -12,10 +12,11 @@ from buildlimits import supervisor_outcomes
 from buildlimits.admission_state import snapshot
 from buildlimits.compiler_shim import MARKER_VARIABLE, OOM_REPORT_VARIABLE, OOM_VARIABLE
 from buildlimits.config import SupervisorConfig
+from buildlimits.journal_success import Summaries
 from buildlimits.oom_rank import warning_ranker
 from buildlimits.request_labels import NO_LABELS
+from buildlimits.supervisor_composition import label_setup
 from buildlimits.supervisor_label_setup import LabelSetup, recording_labels
-from buildlimits.supervisor_observability import label_setup
 from buildlimits.supervisor_outcome_setup import build_shell, start_labels
 
 if typ.TYPE_CHECKING:
@@ -37,6 +38,7 @@ def _supervisor(tmp_path: Path, **settings: object) -> SimpleNamespace:
         _metric=mock.Mock(),
         admission=SimpleNamespace(counts=lambda: snapshot((), 0, 2)),
         settings=config,
+        summaries=Summaries.from_setting(config.journal_success_records),
         groups=SimpleNamespace(
             labels=NO_LABELS, process_id=4242, oom_ranker=warning_ranker()
         ),

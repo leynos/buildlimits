@@ -6,7 +6,7 @@ import json
 import pytest
 from conftest import RecordingSink
 
-from buildlimits import supervisor_observability
+from buildlimits import supervisor_composition, supervisor_observability
 from buildlimits.config import SupervisorConfig
 from buildlimits.metrics import Metrics
 from buildlimits.metrics_query import Window
@@ -30,7 +30,7 @@ def test_rank_observations_follow_the_record_mode(mode: str) -> None:
         telemetry=SupervisorTelemetry(metrics=Metrics(sink)),
     )
     with supervisor.selector:
-        setup = supervisor_observability.label_setup(supervisor)
+        setup = supervisor_composition.label_setup(supervisor)
         assert setup is not None, "the ranked cache mode composes a reporter"
         reporter = RefusalReporter(500, None, warnings.append, setup.emit)
         for _launch in range(2):

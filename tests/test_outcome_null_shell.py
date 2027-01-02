@@ -13,9 +13,10 @@ import pytest
 
 from buildlimits import supervisor_outcomes
 from buildlimits.admission_state import snapshot
+from buildlimits.journal_success import Summaries
 from buildlimits.oom_rank import warning_ranker
 from buildlimits.request_labels import NO_LABELS, RequestLabels
-from buildlimits.supervisor_observability import label_setup
+from buildlimits.supervisor_composition import label_setup
 from buildlimits.supervisor_outcome_setup import FailedOutcomeShell, GroupEnding
 from buildlimits.supervisor_outcomes import build_shell, start_labels
 
@@ -78,6 +79,7 @@ def _recording_supervisor(tmp_path: Path, cache_mode: str) -> SimpleNamespace:
         ),
         _metric=mock.Mock(),
         admission=SimpleNamespace(counts=lambda: snapshot((), 0, 2)),
+        summaries=Summaries.from_setting("each"),
         metrics=SimpleNamespace(emit=lambda *_a, **_k: None),
     )
 

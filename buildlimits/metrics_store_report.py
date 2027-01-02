@@ -3,7 +3,7 @@
 import collections
 import typing as typ
 
-from buildlimits.journal_success import RECORD_SHAPE
+from buildlimits.outcome_vocabulary import RECORD_SHAPE
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

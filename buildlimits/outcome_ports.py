@@ -77,6 +77,17 @@ class StoreResult:
     seconds: float = 0.0
     events: int = 1
 
+    @classmethod
+    def stop_timeout(cls) -> StoreResult:
+        """Say that the writer did not confirm that it stopped.
+
+        Returns
+        -------
+        StoreResult
+            The ``stop`` operation refused for ``stop_timeout``.
+        """
+        return cls("stop", "stop_timeout", 0, 0)
+
 
 type SaltSource = cabc.Callable[[], Salt | StoreFailure]
 

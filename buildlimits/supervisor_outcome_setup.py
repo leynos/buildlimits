@@ -19,12 +19,12 @@ from buildlimits.outcome_recorder_types import (
 from buildlimits.outcome_retention import policy_from_settings
 from buildlimits.outcome_retention_report import RetentionLimits
 from buildlimits.outcome_sightings import request_metadata
+from buildlimits.supervisor_composition import label_setup
 from buildlimits.supervisor_label_setup import (
     LabelSetup,
     ranking_only,
     recording_labels,
 )
-from buildlimits.supervisor_observability import label_setup
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

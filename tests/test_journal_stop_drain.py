@@ -14,7 +14,7 @@ from outcome_store_helpers import close_writer, wait_for_salt
 from outcome_test_helpers import window_summary
 
 from buildlimits import outcome_store, outcome_store_state
-from buildlimits.journal_success import SLOW_SECONDS
+from buildlimits.journal_success import SLOW_SECONDS, JournalPolicy
 from buildlimits.metrics import Metrics
 from buildlimits.outcome_ports import StoreResult
 from buildlimits.outcome_store import StoreWriter
@@ -235,7 +235,9 @@ def test_a_slow_duration_survives_the_journal_schema() -> None:
     """The field the report diagnoses with passes real schema validation."""
     sink = RecordingSink()
     telemetry = OutcomeTelemetry(
-        Metrics(sink), typ.cast("JournalTracer", None), summarize=True
+        Metrics(sink),
+        typ.cast("JournalTracer", None),
+        policy=JournalPolicy(summarizes=True),
     )
 
     telemetry.store_result(StoreResult("append", "none", 1, 0, SLOW_SECONDS))

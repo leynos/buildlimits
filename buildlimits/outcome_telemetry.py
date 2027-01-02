@@ -2,10 +2,12 @@
 
 import typing as typ
 
-from buildlimits.journal_success import SLOW_SECONDS, StoreTally
+from buildlimits.journal_success import EVERY_RECORD
 from buildlimits.outcome_recorder_types import QueryFinished, QueryStarted
+from buildlimits.outcome_store_summary import StoreTally, emit_result
 
 if typ.TYPE_CHECKING:
+    from buildlimits.journal_success import JournalPolicy
     from buildlimits.metrics import MetricsPort
     from buildlimits.outcome_ports import StoreResult
     from buildlimits.outcome_recorder_types import Outputs
@@ -54,9 +56,8 @@ class OutcomeTelemetry:
         Failure-isolated supervisor event transport.
     tracer : JournalTracer | None
         Optional span producer.
-    summarize : bool
-        Whether clean store results are reported once a period and quiet-point
-        decisions are left to the reading counters.
+    policy : JournalPolicy
+        Says which store results and quiet-point decisions are summarized.
     """
 
     def __init__(
@@ -64,12 +65,12 @@ class OutcomeTelemetry:
         metrics: MetricsPort,
         tracer: JournalTracer | None = None,
         *,
-        summarize: bool = False,
+        policy: JournalPolicy = EVERY_RECORD,
     ) -> None:
         """Bind the observation ports and start an empty reading interval."""
         self._metrics = metrics
         self._tracer = tracer
-        self._summarize = summarize
+        self._policy = policy
         self._stores = StoreTally()
         self._query_span: _QuerySpanPort | None = None
         self._pending: dict[str, int] = dict.fromkeys(_READING_COUNTERS, 0)
@@ -149,19 +150,13 @@ class OutcomeTelemetry:
 
     def store_result(self, result: StoreResult) -> None:
         """Publish one aggregated asynchronous writer result, or count it."""
-        if self._summarize and _is_routine(result):
+        if self._policy.summarizes_store(
+            result.reason, result.discarded, result.seconds
+        ):
             self._stores.add(result.operation, result.records, result.events)
             return
-        is_slow = result.seconds >= SLOW_SECONDS
-        self._metrics.emit(
-            "outcome_store",
-            store_operation=result.operation,
-            store_reason=result.reason,
-            store_records=result.records,
-            store_discarded=result.discarded,
-            store_events=result.events,
-            **({"store_seconds": result.seconds} if is_slow else {}),
-        )
+        is_slow = self._policy.is_slow(result.seconds)
+        emit_result(self._metrics, result, is_slow=is_slow)
 
     def offer(self, *, uncorrelated: int, repeated: int) -> None:
         """Publish the correlation outcome of one published record batch.
@@ -181,7 +176,7 @@ class OutcomeTelemetry:
 
     def selection(self, *, is_quiet: bool) -> None:
         """Count or trace one due quiet-point decision, without identifiers."""
-        if self._summarize:
+        if self._policy.summarizes:
             self._pending["selections"] += 1
             self._pending["selections_quiet"] += int(is_quiet)
             return
@@ -214,16 +209,3 @@ class OutcomeTelemetry:
             outcome="completed" if reason == "none" else "failed",
             failure_category="none" if reason == "none" else "statistics_query",
         )
-
-
-def _is_routine(result: StoreResult) -> bool:
-    """Say whether a result is clean and quick enough to be summed.
-
-    Returns
-    -------
-    bool
-        ``True`` when a summary can stand for it.
-    """
-    if result.reason != "none" or result.discarded:
-        return False
-    return result.seconds < SLOW_SECONDS
