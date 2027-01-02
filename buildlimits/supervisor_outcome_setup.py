@@ -6,7 +6,7 @@ import secrets
 import typing as typ
 
 from buildlimits import outcome_key, outcome_parser, outcome_shell_keys
-from buildlimits.journal import log
+from buildlimits.journal import Journal, log
 from buildlimits.outcome_gate import QuietInputs
 from buildlimits.outcome_record_encode import header_floor_bytes
 from buildlimits.outcome_record_format import MAX_COMPACT_BYTES
@@ -277,7 +277,7 @@ def build_shell(supervisor: Supervisor) -> OutcomeWiring:
         label source its groups must use, not yet started; ``NO_LABELS`` unless
         requests are labelled or ranked.
     """
-    setup = label_setup(supervisor)
+    setup = label_setup(supervisor, Journal())
     if supervisor.settings.cache_outcomes != "record":
         return OutcomeWiring(NullOutcomeShell(), ranking_only(setup))
     try:

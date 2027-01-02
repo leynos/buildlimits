@@ -1,4 +1,17 @@
-"""Count what summary mode writes no record for, until ``gauges`` carries it."""
+"""Count what summary mode writes no record for, until ``gauges`` carries it.
+
+In ``summary`` mode a quick placement is not traced and a ranking fallback or
+report fault is not written. :class:`SummaryTotals` keeps their number, so one
+periodic record can stand for them all.
+
+``journal_success.Summaries`` owns the one instance for a supervisor.
+``supervisor_placement`` counts placements into it and
+``supervisor_composition`` counts ranking events. ``metrics_pressure`` gives it
+to :class:`~buildlimits.metrics_gauges.GaugeAccumulator`, which adds its fields
+to each ``gauges`` record and settles it once the journal has accepted one.
+Settling starts the placement counts afresh. The ranking totals are running
+figures that every later record repeats.
+"""
 
 import dataclasses as dc
 

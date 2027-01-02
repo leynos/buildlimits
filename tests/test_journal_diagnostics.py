@@ -121,4 +121,6 @@ def test_readers_count_a_diagnostic_as_a_reason_and_not_an_operation() -> None:
 
     assert store["operations"] == {"seal": 1}, "one seal"
     assert store["reasons"] == {"archive_backlog": 1, "none": 1}, "both reasons seen"
-    assert observer_accounting(records).by_store_operation == {"seal": 1}, "one seal"
+    observed = observer_accounting(records)
+    assert observed.by_store_operation == {"seal": 1}, "one seal"
+    assert not observed.by_store_reason, "the observer counts discarded rows only"

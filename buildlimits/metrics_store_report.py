@@ -1,4 +1,12 @@
-"""Aggregate outcome-store records, whether written singly or summarized."""
+"""Aggregate outcome-store records, whether written singly or summarized.
+
+``metrics_report.report`` uses this module for ``build-limits-metrics``. It
+builds the ``cache_outcomes.store`` section, weighting each ``outcome_store``
+record by its ``store_events``. It also adds two notices to the document: how
+many records have a newer shape than this reader knows, and how far the edges
+of a window that holds summaries can be out. The prediction observer reads the
+same records for itself, in ``predict.observer_accounting``.
+"""
 
 import collections
 import typing as typ

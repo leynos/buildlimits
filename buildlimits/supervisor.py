@@ -34,7 +34,7 @@ from buildlimits.admission import Admission
 from buildlimits.drain_loop import MAX_INTERNAL_FAILURES as MAX_INTERNAL_FAILURES
 from buildlimits.drain_loop import DrainLoop, LoopEffects
 from buildlimits.groups import Groups
-from buildlimits.journal import log
+from buildlimits.journal import Journal, log
 from buildlimits.journal_policy import RoutineLineWriter
 from buildlimits.journal_priority import Priority
 from buildlimits.journal_success import Summaries
@@ -197,7 +197,7 @@ class Supervisor:
         self.server.refresh_cache_mode()
         self.outcomes, self.groups.labels = supervisor_outcomes.build_shell(self)
         self.groups.labels = supervisor_outcomes.start_labels(
-            self.groups.labels, supervisor_composition.label_setup(self)
+            self.groups.labels, supervisor_composition.label_setup(self, Journal())
         )
         # Only a backend that owns a detached service may run a recovery.
         if not self.backend.in_scope_work:
@@ -301,7 +301,9 @@ class Supervisor:
 
     def _launch(self, request_id: int, group_id: str, *, cached: bool) -> None:
         """Delegate scope placement to its focused workflow module."""
-        supervisor_placement.launch(self, request_id, group_id, cached=cached)
+        supervisor_placement.launch(
+            self, request_id, group_id, cached=cached, summaries=self.summaries
+        )
 
     request_stop = supervisor_shutdown.request_stop
     request_graceful_stop = supervisor_shutdown.request_graceful_stop

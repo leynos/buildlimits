@@ -13,6 +13,7 @@ import pytest
 
 from buildlimits import supervisor_outcomes
 from buildlimits.admission_state import snapshot
+from buildlimits.journal import Journal
 from buildlimits.journal_success import Summaries
 from buildlimits.oom_rank import warning_ranker
 from buildlimits.request_labels import NO_LABELS, RequestLabels
@@ -146,7 +147,8 @@ def _start(labels: RequestLabels) -> SimpleNamespace:
         settings=SimpleNamespace(cache_mode="direct"),
     )
     supervisor.groups.labels = start_labels(
-        supervisor.groups.labels, label_setup(typ.cast("Supervisor", supervisor))
+        supervisor.groups.labels,
+        label_setup(typ.cast("Supervisor", supervisor), Journal()),
     )
     return supervisor
 

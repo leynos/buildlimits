@@ -28,7 +28,10 @@ if typ.TYPE_CHECKING:
 def _writer(path: Path, now: list[float]) -> StoreWriter:
     """Start a writer on a hand-driven clock and drain its start-up results."""
     writer = StoreWriter(
-        path, wall_clock=lambda: FIXED_NOW, monotonic_clock=lambda: now[0]
+        path,
+        wall_clock=lambda: FIXED_NOW,
+        monotonic_clock=lambda: now[0],
+        keep_apart=JournalPolicy.keeps_apart,
     )
     wait_for_salt(writer)
     wait_for_results(writer, operation="compact", reason="none")

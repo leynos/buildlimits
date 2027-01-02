@@ -1,10 +1,22 @@
-"""Publish recorder effects through the supervisor's bounded observations."""
+"""Publish recorder effects through the supervisor's bounded observations.
+
+``supervisor_outcomes.OutcomeShell`` gives :class:`OutcomeTelemetry` what the
+cache-outcome recorder decided and what the store writer finished. It turns them
+into ``cache_outcome``, ``outcome_reading``, ``outcome_store`` and
+``outcome_offers`` events and the statistics and quiet-point spans. The journal
+policy says which successes are only counted; the counts and their pacing belong
+to ``outcome_period_summary``.
+"""
 
 import typing as typ
 
 from buildlimits.journal_success import EVERY_RECORD
+from buildlimits.outcome_period_summary import (
+    READING_SUMMARY_SECONDS as READING_SUMMARY_SECONDS,
+)
+from buildlimits.outcome_period_summary import PeriodSummary
 from buildlimits.outcome_recorder_types import QueryFinished, QueryStarted
-from buildlimits.outcome_store_summary import StoreTally, emit_result
+from buildlimits.outcome_store_summary import emit_result
 
 if typ.TYPE_CHECKING:
     from buildlimits.journal_success import JournalPolicy
@@ -12,19 +24,6 @@ if typ.TYPE_CHECKING:
     from buildlimits.outcome_ports import StoreResult
     from buildlimits.outcome_recorder_types import Outputs
     from buildlimits.tracing import JournalTracer
-
-READING_SUMMARY_SECONDS = 60.0
-"""Longest interval between aggregate ``outcome_reading`` summary events."""
-
-_READING_COUNTERS = (
-    "readings",
-    "readings_skipped",
-    "readings_failed",
-    "child_samples_taken",
-    "child_sample_failures",
-    "selections",
-    "selections_quiet",
-)
 
 
 class _QuerySpanPort(typ.Protocol):
@@ -42,7 +41,11 @@ class _QuerySpanPort(typ.Protocol):
 
 
 class OutcomeTelemetry:
-    """Map recorder values to the fixed metrics and tracing catalogues.
+    """Turn recorder values and store results into records and spans.
+
+    Values are mapped to the fixed metrics and tracing catalogues. The policy
+    decides whether a store result or quiet-point decision is written now or
+    counted in the ``summary``, which holds the counts and paces their records.
 
     ``outcome_reading`` is deliberately not one event per decision. A reading
     failure retried every second would otherwise write roughly 86,400 events a
@@ -58,6 +61,8 @@ class OutcomeTelemetry:
         Optional span producer.
     policy : JournalPolicy
         Says which store results and quiet-point decisions are summarized.
+    summary : PeriodSummary | None
+        Where counts wait for their record; omitted, a new one is started.
     """
 
     def __init__(
@@ -66,16 +71,15 @@ class OutcomeTelemetry:
         tracer: JournalTracer | None = None,
         *,
         policy: JournalPolicy = EVERY_RECORD,
+        summary: PeriodSummary | None = None,
     ) -> None:
-        """Bind the observation ports and start an empty reading interval."""
+        """Bind the observation ports and the open summary."""
         self._metrics = metrics
         self._tracer = tracer
         self._policy = policy
-        self._stores = StoreTally()
+        self._summary = PeriodSummary() if summary is None else summary
         self._query_span: _QuerySpanPort | None = None
-        self._pending: dict[str, int] = dict.fromkeys(_READING_COUNTERS, 0)
         self._last_label: tuple[str, str] | None = None
-        self._next_summary_at: float | None = None
 
     def publish(self, outputs: Outputs) -> None:
         """Publish completed outcome events, reasons and query transitions."""
@@ -96,8 +100,8 @@ class OutcomeTelemetry:
                 record_omitted=event.record_omitted,
             )
         for reason in outputs.reading_reasons:
-            self._pending["readings"] += 1
-            self._pending["readings_failed"] += int(reason != "none")
+            self._summary.count("readings")
+            self._summary.count("readings_failed", int(reason != "none"))
             self._transition("outcome_reason", reason)
         for transition in outputs.spans:
             match transition:
@@ -113,13 +117,13 @@ class OutcomeTelemetry:
         --------
         A gate that stays closed reports its reason once, not once a tick.
         """
-        self._pending["readings_skipped"] += 1
+        self._summary.count("readings_skipped")
         self._transition("gate_reason", reason)
 
     def child_sample(self, *, failed: bool) -> None:
         """Accumulate one full-emit sampling success or failure."""
         field = "child_sample_failures" if failed else "child_samples_taken"
-        self._pending[field] += 1
+        self._summary.count(field)
 
     def flush(self, now: float, *, force: bool = False) -> None:
         """Emit the interval's reading counters at most once a minute.
@@ -135,25 +139,14 @@ class OutcomeTelemetry:
         --------
         Forced at stop, the summary still carries the final partial interval.
         """
-        if self._next_summary_at is None:
-            self._next_summary_at = now + READING_SUMMARY_SECONDS
-        counts = {name: value for name, value in self._pending.items() if value}
-        if not counts and not self._stores:
-            return
-        if not force and now < self._next_summary_at:
-            return
-        # A refused summary keeps its counts for the next one.
-        if counts and self._metrics.emit("outcome_reading", **counts) is not False:
-            self._pending = dict.fromkeys(_READING_COUNTERS, 0)
-        self._stores.publish(self._metrics)
-        self._next_summary_at = now + READING_SUMMARY_SECONDS
+        self._summary.flush(self._metrics, now, force=force)
 
     def store_result(self, result: StoreResult) -> None:
         """Publish one aggregated asynchronous writer result, or count it."""
         if self._policy.summarizes_store(
             result.reason, result.discarded, result.seconds
         ):
-            self._stores.add(result.operation, result.records, result.events)
+            self._summary.stores.add(result.operation, result.records, result.events)
             return
         is_slow = self._policy.is_slow(result.seconds)
         emit_result(self._metrics, result, is_slow=is_slow)
@@ -177,8 +170,8 @@ class OutcomeTelemetry:
     def selection(self, *, is_quiet: bool) -> None:
         """Count or trace one due quiet-point decision, without identifiers."""
         if self._policy.summarizes:
-            self._pending["selections"] += 1
-            self._pending["selections_quiet"] += int(is_quiet)
+            self._summary.count("selections")
+            self._summary.count("selections_quiet", int(is_quiet))
             return
         if self._tracer is None:
             return

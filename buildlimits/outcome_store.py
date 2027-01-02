@@ -12,7 +12,6 @@ import time
 import typing as typ
 
 from buildlimits import outcome_records
-from buildlimits.journal_success import JournalPolicy
 from buildlimits.outcome_key import Salt
 from buildlimits.outcome_ports import OutcomeStorePort, StoreFailure, StoreResult
 from buildlimits.outcome_store_clock import Clocks, OperationTimer
@@ -37,6 +36,17 @@ IDLE_TICK_SECONDS = 60.0
 _STOP = None
 
 
+def _group_every_result(_reason: str, _discarded: int, _seconds: float) -> bool:
+    """Keep no result apart, for a writer given no rule.
+
+    Returns
+    -------
+    bool
+        Always ``False``.
+    """
+    return False
+
+
 class StoreWriter(OutcomeStorePort):
     """Own store I/O on one worker behind non-blocking port methods.
 
@@ -54,6 +64,10 @@ class StoreWriter(OutcomeStorePort):
         The effective retention policy. A policy that requires segmentation
         makes the writer seal the active file at ``segment_bytes`` instead of
         compacting it in place; the legacy default keeps in-place compaction.
+    keep_apart : Callable[[str, int, float], bool]
+        Given a result's reason, discarded rows and duration, says whether it
+        must not share a record. The composing code passes the rule; without
+        one every result is grouped.
     idle_tick : float
         Seconds an idle worker waits before re-checking the age bound, so a
         store that receives no appends still lets aged rows leave.
@@ -77,6 +91,7 @@ class StoreWriter(OutcomeStorePort):
         monotonic_clock: cabc.Callable[[], float] = time.monotonic,
         policy: RetentionPolicy | None = None,
         idle_tick: float = IDLE_TICK_SECONDS,
+        keep_apart: cabc.Callable[[str, int, float], bool] = _group_every_result,
     ) -> None:
         """Start the sole file-owning worker without waiting for its setup.
 
@@ -92,6 +107,7 @@ class StoreWriter(OutcomeStorePort):
             msg = "idle tick must be a positive number of seconds"
             raise ValueError(msg)
         self._idle_tick = idle_tick
+        self._keep_apart = keep_apart
         self._salt_path = path.with_name("cache-outcomes.salt")
         self._queue_capacity = queue_capacity
         self._work: queue.Queue[tuple[bytes, StoreRecord] | None] = queue.Queue(
@@ -165,7 +181,10 @@ class StoreWriter(OutcomeStorePort):
         return self._files.retention()
 
     def results(self) -> tuple[StoreResult, ...]:
-        """Drain aggregated writer outcomes without waiting for I/O.
+        """Drain the pending results without waiting for the worker.
+
+        This is not a query: each result is handed over once, and the next
+        call returns only what has finished since.
 
         Returns
         -------
@@ -336,7 +355,7 @@ class StoreWriter(OutcomeStorePort):
         """
         key = (operation, reason)
         with self._result_lock:
-            if JournalPolicy.keeps_apart(reason, discarded, seconds):
+            if self._keep_apart(reason, discarded, seconds):
                 self._slow_results.append(
                     StoreResult(operation, reason, records, discarded, seconds, events)
                 )

@@ -20,6 +20,7 @@ from buildlimits.journal import Journal, log
 from buildlimits.journal_priority import Priority
 from buildlimits.nonblocking_child import ChildReaper
 from buildlimits.outcome_gate import quiet_point
+from buildlimits.outcome_period_summary import PeriodSummary
 from buildlimits.outcome_ports import SampleFailure, StoreResult
 from buildlimits.outcome_queries import PeerServerProcess, SccacheStatistics
 from buildlimits.outcome_record_encode import header_floor_bytes
@@ -105,7 +106,11 @@ class OutcomeShell:
             policy = policy_from_settings(
                 supervisor.settings, header_floor=floor, segment_limit=limit
             )
-            writer = StoreWriter(path, policy=policy)
+            writer = StoreWriter(
+                path,
+                policy=policy,
+                keep_apart=supervisor.summaries.policy.keeps_apart,
+            )
         self._resources = outcome_resources.OutcomeResources(
             reaper,
             writer,
@@ -139,6 +144,7 @@ class OutcomeShell:
             supervisor.metrics,
             supervisor.tracer,
             policy=supervisor.summaries.policy,
+            summary=PeriodSummary(),
         )
         self._counters = outcome_shell_stats.OutcomeCounters(
             label_fallbacks=dependencies.labels.fallbacks

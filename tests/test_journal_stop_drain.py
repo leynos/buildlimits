@@ -34,7 +34,12 @@ if typ.TYPE_CHECKING:
 def _writer(path: Path, now: list[float] | None = None) -> StoreWriter:
     """Start a writer and wait until it accepts rows."""
     clock = time.monotonic if now is None else lambda: now[0]
-    writer = StoreWriter(path, wall_clock=lambda: FIXED_NOW, monotonic_clock=clock)
+    writer = StoreWriter(
+        path,
+        wall_clock=lambda: FIXED_NOW,
+        monotonic_clock=clock,
+        keep_apart=JournalPolicy.keeps_apart,
+    )
     wait_for_salt(writer)
     wait_for_results(writer, operation="compact", reason="none")
     return writer
@@ -178,6 +183,7 @@ def test_startup_operations_are_timed_apart(
             tmp_path / "cache-outcomes.jsonl",
             wall_clock=lambda: FIXED_NOW,
             monotonic_clock=lambda: now[0],
+            keep_apart=JournalPolicy.keeps_apart,
         )
         close_writer(writer)
 

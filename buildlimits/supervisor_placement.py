@@ -1,4 +1,11 @@
-"""Place admitted compiler groups and record bounded scope outcomes."""
+"""Place admitted compiler groups and record bounded scope outcomes.
+
+The supervisor calls :func:`launch` when admission grants a token. It starts the
+compiler in a transient systemd scope, tells the requester, and hands a launched
+group to the outcome recorder. Each placement is traced as ``scope_placement``,
+or only counted in the caller's ``Summaries`` when it was quick and successful.
+:func:`exec_outcome` records why a released child could not run its compiler.
+"""
 
 import typing as typ
 
@@ -7,15 +14,24 @@ from buildlimits.journal import admitted_line
 from buildlimits.protocol import Admitted
 
 if typ.TYPE_CHECKING:
+    from buildlimits.journal_success import Summaries
     from buildlimits.pending_request import Pending
     from buildlimits.supervisor import Supervisor
     from buildlimits.tracing import _OtelSpan
 
 
 def launch(
-    supervisor: Supervisor, request_id: int, group_id: str, *, cached: bool
+    supervisor: Supervisor,
+    request_id: int,
+    group_id: str,
+    *,
+    cached: bool,
+    summaries: Summaries,
 ) -> None:
-    """Start an admitted compiler inside its transient systemd scope."""
+    """Start an admitted compiler inside its transient systemd scope.
+
+    ``summaries`` says whether the placement is traced or only counted.
+    """
     span = (
         None
         if supervisor.tracer is None
@@ -70,7 +86,7 @@ def launch(
         supervisor._apply(supervisor.admission.launch_failed(group_id))
     finally:
         _conclude(
-            supervisor,
+            summaries,
             span,
             supervisor.clock() - began,
             (outcome, failure_category, placement_stop_mode(supervisor, stop_mode)),
@@ -78,15 +94,15 @@ def launch(
 
 
 def _conclude(
-    supervisor: Supervisor,
+    summaries: Summaries,
     span: _OtelSpan | None,
     elapsed: float,
     ending: tuple[str, str, str],
 ) -> None:
     """Trace a placement, or only count it when it was quick and successful."""
     outcome, failure_category, stop_mode = ending
-    if supervisor.summaries.policy.summarizes_placement(outcome, stop_mode, elapsed):
-        supervisor.summaries.totals.note_placement(elapsed)
+    if summaries.policy.summarizes_placement(outcome, stop_mode, elapsed):
+        summaries.totals.note_placement(elapsed)
     elif span is not None:
         span.finish(
             outcome=outcome, failure_category=failure_category, stop_mode=stop_mode

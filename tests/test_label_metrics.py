@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from conftest import RecordingSink
 
 from buildlimits.admission_state import snapshot
+from buildlimits.journal import Journal
 from buildlimits.journal_success import Summaries
 from buildlimits.metrics import Metrics
 from buildlimits.oom_rank import warning_ranker
@@ -67,7 +68,7 @@ def test_label_setup_uses_the_current_public_ports(tmp_path: Path) -> None:
         admission=SimpleNamespace(counts=lambda: snapshot((), 3, 4)),
         metrics=Metrics(sink),
     )
-    setup = label_setup(typ.cast("Supervisor", owner))
+    setup = label_setup(typ.cast("Supervisor", owner), Journal())
     assert setup is not None, "sccache has a label projection"
     setup.emit(
         "shim_rank_fallback",

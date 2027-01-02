@@ -1,4 +1,12 @@
-"""Pure aggregation of bounded supervisor and self-reported adapter records."""
+"""Pure aggregation of bounded supervisor and self-reported adapter records.
+
+:func:`report` turns one validated journal window into the document that
+``build-limits-metrics`` prints; ``metrics_cli`` reads the window and calls it.
+Supervisor and adapter records are counted apart, because an adapter's figures
+are its own claims. Outcome-store totals come from ``metrics_store_report``,
+ranking totals from ``metrics_rank_report``, and the pressure and priority
+sections from their own modules. Nothing here reads the journal or a clock.
+"""
 
 import collections
 import math

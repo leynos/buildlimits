@@ -12,6 +12,7 @@ from buildlimits import supervisor_outcomes
 from buildlimits.admission_state import snapshot
 from buildlimits.compiler_shim import MARKER_VARIABLE, OOM_REPORT_VARIABLE, OOM_VARIABLE
 from buildlimits.config import SupervisorConfig
+from buildlimits.journal import Journal
 from buildlimits.journal_success import Summaries
 from buildlimits.oom_rank import warning_ranker
 from buildlimits.request_labels import NO_LABELS
@@ -135,7 +136,8 @@ def test_marker_start_failure_preserves_ranking(tmp_path: Path) -> None:
     (tmp_path / "runtime").mkdir()
     (tmp_path / "runtime" / "markers").touch()
     supervisor.groups.labels = start_labels(
-        supervisor.groups.labels, label_setup(typ.cast("Supervisor", supervisor))
+        supervisor.groups.labels,
+        label_setup(typ.cast("Supervisor", supervisor), Journal()),
     )
     launch = _compose(supervisor, tmp_path)
     assert launch.env[OOM_VARIABLE] == "800", launch.env

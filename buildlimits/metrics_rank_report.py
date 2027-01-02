@@ -1,4 +1,12 @@
-"""Total the ranking fallbacks and report faults a window saw."""
+"""Total the ranking fallbacks and report faults a window saw.
+
+``metrics_report.report`` adds the ``ranking`` section built here to the
+document that ``build-limits-metrics`` prints. The figures come from the running
+totals on ``shim_rank_fallback`` and ``rank_report_failure`` records, which
+``each`` mode writes, and on ``gauges`` records, which carry them in ``summary``
+mode. A total counts from its supervisor's start, not from the start of the
+window, and across restarts it is a lower bound.
+"""
 
 import math
 import typing as typ

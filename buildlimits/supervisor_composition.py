@@ -1,9 +1,16 @@
-"""Compose the supervisor's label policy, rank routing and admission notice."""
+"""Compose the supervisor's label policy, rank routing and admission notice.
+
+:func:`label_setup` projects the supervisor's settings, groups, metrics port and
+admission counts into a ``LabelSetup`` for ranking and request labels.
+``supervisor`` and ``supervisor_outcome_setup`` call it. The rank events it
+routes go to ``LabelMetrics`` as records, or into ``SummaryTotals`` as running
+totals, as the journal policy says. :func:`announce_admission` writes the
+supervisor's one start-up line naming the token pool and cache mode.
+"""
 
 import functools
 import typing as typ
 
-from buildlimits.journal import Journal
 from buildlimits.journal_priority import Priority
 from buildlimits.supervisor_label_setup import LabelMetrics, LabelSetup
 
@@ -11,6 +18,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from buildlimits.config import SupervisorConfig
+    from buildlimits.journal import Journal
     from buildlimits.supervisor import Supervisor
 
 
@@ -35,13 +43,15 @@ def announce_admission(
     )
 
 
-def label_setup(supervisor: Supervisor) -> LabelSetup | None:
+def label_setup(supervisor: Supervisor, journal: Journal) -> LabelSetup | None:
     """Project only ranking and label resources from the application owner.
 
     Parameters
     ----------
     supervisor : Supervisor
         The application owner to project from.
+    journal : Journal
+        Where ranking warnings are written.
 
     Returns
     -------
@@ -56,7 +66,7 @@ def label_setup(supervisor: Supervisor) -> LabelSetup | None:
         supervisor.groups.process_id,
         supervisor.groups.oom_ranker,
         _rank_emitter(supervisor),
-        functools.partial(Journal().write, priority=Priority.WARNING),
+        functools.partial(journal.write, priority=Priority.WARNING),
     )
 
 

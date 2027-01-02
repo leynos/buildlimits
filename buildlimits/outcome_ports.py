@@ -186,7 +186,7 @@ class OutcomeStorePort(typ.Protocol):
         ...
 
     def results(self) -> tuple[StoreResult, ...]:
-        """Return pending writer results without waiting for the writer.
+        """Drain pending results without waiting; each is handed over once.
 
         Example:
             An idle writer returns ``()``.
