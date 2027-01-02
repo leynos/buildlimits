@@ -34,6 +34,7 @@ jobs:
       # Flat package layout: the package directory sits at the
       # repository root, so no module prefix is stripped.
       paths: "buildlimits/"
+      extra-args: "buildlimits.unit_faults.*"
       module-prefix-strip: ""
       # Always >= 3.13 here: this job renders only when the project's
       # baseline interpreter satisfies the shared workflow's helper
