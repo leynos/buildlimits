@@ -658,6 +658,9 @@ pytest_add_cli_args = [
     # so it cannot import the instrumented package.
     "--ignore=tests/test_modelcheck_cli_e2e.py",
     "--ignore=tests/test_modelcheck_cli_evidence_e2e.py",
+    # Checks the function object, not behaviour: mutmut's wrapper has no
+    # __defaults__.
+    "--deselect=tests/test_unit_faults.py::test_the_command_defaults_are_the_real_query_and_the_real_reader",
 ]
 # mutmut copies the tree before running the suite: tests that read
 # repository-root paths outside tests/ must either add those paths to
