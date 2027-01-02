@@ -1430,10 +1430,11 @@ inputs), and `metrics_report`, `metrics_pressure_report`,
 `metrics_priority_report` and `metrics_rank_report` aggregate their respective
 report sections. `metrics_report` adds the `ranking` section that
 `metrics_rank_report.ranking_section` builds to the `build-limits-metrics`
-document when the window holds a ranking fallback or report fault. Each of its
-totals counts from its supervisor's start, not the window's, and is a lower
-bound across restarts. High-water values are producer-lifetime maxima; drain
-counters are cumulative snapshots and are never summed.
+document when the window's supervisor records carry a running total above zero.
+Each total counts from its supervisor's start, so a `gauges` record can bring
+in an event from before the window, and it is a lower bound across restarts.
+High-water values are producer-lifetime maxima; drain counters are cumulative
+snapshots and are never summed.
 
 Per-request records carry only request-specific fields. `request_admitted`
 holds the cache path, backend and `priority_class`; `request_finished` holds
